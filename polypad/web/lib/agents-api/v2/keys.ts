@@ -3,8 +3,12 @@
  *
  * A key buys higher per-minute limits (10x the free limits — "Pro free while growing",
  * decided by Jon Nov 18, 2026) and nothing else: same tools, same 25 ETH per-action
- * cap, same 1 ETH confirmLarge rule. Keys are optional — a call with no key works exactly
- * as before, at the free limits. A call with a bad key gets a 401.
+ * cap, same 1 ETH confirmLarge rule. Keys are optional for the public tools — a call
+ * with no key works exactly as before, at the free limits. They are REQUIRED for the
+ * five keyed-service tools (Stripe reads, Meta Ads, model ask, Slack search, Notion
+ * search): those tools refuse an unkeyed or unverifiable caller outright, because
+ * their data is internal once the service key exists — see requiresApiKey in
+ * tools.ts. A call with a bad key gets a 401.
  *
  * Keys are the v1 REST keys (`pp_live_` + 24 random bytes, SHA-256 hash stored, shown
  * once), issued from /agents/accounts and checked the v1 way. One key works for both the

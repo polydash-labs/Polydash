@@ -704,7 +704,7 @@ export function BuildContent({ mcpToolCount, mcpTools }: { mcpToolCount: number;
       <section className="relative overflow-hidden border-b border-white/10">
         <div className={HERO_GLOW} />
         <div className="relative mx-auto max-w-6xl px-4 sm:px-6 py-20 sm:py-28">
-          <p className={KICKER}>Build on Polypad · Robinhood Chain</p>
+          <p className={KICKER}>Build on Polypad · Robinhood Chain + Arbitrum</p>
           <h1 className="mt-4 max-w-3xl text-4xl sm:text-6xl font-bold leading-[1.05] tracking-tight">
             Build on{' '}
             <span className="bg-gradient-to-r from-emerald-300 via-emerald-400 to-green-500 bg-clip-text text-transparent">
@@ -734,7 +734,7 @@ export function BuildContent({ mcpToolCount, mcpTools }: { mcpToolCount: number;
               { value: String(mcpToolCount), label: 'MCP tools', note: 'Trade, launch, funds, NFTs, read & pay' },
               { value: '5', label: 'Agent skills', note: 'Installable skills for Claude Code' },
               { value: '~2 min', label: 'To connect', note: 'One command, no signup' },
-              { value: '4663', label: 'Robinhood Chain', note: 'Fast, low-cost settlement' },
+              { value: '4663 + 42161', label: 'Robinhood Chain + Arbitrum', note: 'Fast, low-cost settlement — reads + quotes live on both' },
             ]}
           />
         </div>

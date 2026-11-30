@@ -1,4 +1,4 @@
-// Research read tools (v2.5.0) — unit tests.
+// Research read tools (v2.6.0) — unit tests.
 // Run from the repo root:  npx tsx lib/agents-api/v2/research.test.ts
 // No network, no DB: global fetch is stubbed in every test. The live
 // vectors are in scripts/research-dry-run.ts (real data, $0).
@@ -454,7 +454,7 @@ test('registry: all six tools exist, are visible reads with GET paths, and the v
   process.env.WORMHOLE_VERIFY_ENABLED = 'true';
   process.env.PAY_AGENT_ENABLED = 'true';
   const names = ['polypad_token_research', 'polypad_defi_yields', 'polypad_market_prices', 'polypad_market_signals', 'polypad_prediction_markets', 'polypad_web_research'];
-  assert.equal(TOOLS.length, 61);
+  assert.equal(TOOLS.length, 66);
   for (const name of names) {
     const t = TOOLS.find((x) => x.name === name);
     assert.ok(t, `${name} must exist in TOOLS`);

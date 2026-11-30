@@ -2,10 +2,16 @@
  * Read-only portfolio for a wallet address: ETH, launch tokens, fund shares, and NFTs.
  * Result figures are in ETH units. There is no USD value, no forecast, and no price target.
  * Cost basis comes from on-chain events, so each figure says what it covers.
+ *
+ * Chain: pass { chain: 'arbitrum' } (or 42161) for Arbitrum One. There, tokenized
+ * funds, launches, and Polypad NFT collections do not exist yet — the read returns
+ * the ETH balance plus balances of the well-known Arbitrum tokens (WETH, USDC,
+ * USDG, ARB) and says so. Hood is the default and is unchanged.
  */
 import { erc20Abi, fundNftAbi, launchAbi, nftCollectionAbi } from './abis';
-import { CHAIN_FIRST_BLOCK, LIMITS, SITE_ORIGIN, WORDING } from './config';
+import { ARBITRUM_CHAIN_ID, CHAIN_ADDRESSES, CHAIN_FIRST_BLOCK, LIMITS, SITE_ORIGIN, WORDING } from './config';
 import { cached, ethDisplay, unitsDisplay, type Addr, type Ctx } from './core';
+import { ARBITRUM, ctxForChain, explorerForChain, resolveChain, type ChainRecord } from './chains';
 import { allFunds } from './funds';
 import { allLaunches } from './launches';
 import { allCollections, loadListings } from './nfts';
@@ -17,8 +23,58 @@ const soldEv = launchAbi.find((x) => x.type === 'event' && x.name === 'Sold')!;
 const mintedEv = fundNftAbi.find((x) => x.type === 'event' && x.name === 'Minted')!;
 const FIRST_BLOCK = CHAIN_FIRST_BLOCK;
 
-export async function portfolioOf(ctx: Ctx, owner: Addr) {
-  return cached(ctx, `portfolio:${owner}`, 20_000, async () => {
+/** Well-known Arbitrum tokens shown in an Arbitrum portfolio (name, symbol, decimals). */
+const ARBITRUM_TOKENS = [
+  { address: CHAIN_ADDRESSES[ARBITRUM_CHAIN_ID].weth, name: 'Wrapped Ether', symbol: 'WETH', decimals: 18 },
+  { address: CHAIN_ADDRESSES[ARBITRUM_CHAIN_ID].usdc, name: 'USD Coin', symbol: 'USDC', decimals: 6 },
+  { address: CHAIN_ADDRESSES[ARBITRUM_CHAIN_ID].usdg, name: 'Global Dollar', symbol: 'USDG', decimals: 6 },
+  { address: CHAIN_ADDRESSES[ARBITRUM_CHAIN_ID].arb, name: 'Arbitrum', symbol: 'ARB', decimals: 18 },
+] as const;
+
+export async function portfolioOf(ctx: Ctx, owner: Addr, input: Record<string, unknown> = {}) {
+  const chain: ChainRecord = resolveChain(input);
+  const chainCtx = ctxForChain(ctx, chain);
+  if (chain.id === ARBITRUM_CHAIN_ID) {
+    return cached(ctx, `portfolio:arbitrum:${owner}`, 20_000, async () => {
+      const [ethBal, tokBal] = await Promise.all([
+        chainCtx.client.getBalance({ address: owner }),
+        chainCtx.client.multicall({
+          contracts: ARBITRUM_TOKENS.map((t) => ({ address: t.address, abi: erc20Abi, functionName: 'balanceOf' as const, args: [owner] as const })),
+          allowFailure: true,
+        }),
+      ]);
+      const tokens: Record<string, unknown>[] = [];
+      ARBITRUM_TOKENS.forEach((t, i) => {
+        const r = tokBal[i];
+        const bal = r.status === 'success' ? (r.result as bigint) : 0n;
+        if (bal === 0n) return;
+        tokens.push({
+          name: t.name, symbol: t.symbol, token: t.address,
+          balance: bal.toString(), balanceDisplay: `${unitsDisplay(bal, t.decimals)} ${t.symbol}`,
+          page: `${explorerForChain(ARBITRUM)}/token/${t.address}?a=${owner}`,
+        });
+      });
+      return {
+        ok: true,
+        chain: chain.slug,
+        chainId: chain.id,
+        address: owner,
+        readOnly: true,
+        unit: 'ETH',
+        ethBalance: ethDisplay(ethBal),
+        tokens,
+        funds: [],
+        nfts: [],
+        empty: tokens.length === 0 && ethBal === 0n,
+        coverage: 'Arbitrum One: ETH balance plus WETH, USDC, USDG, and ARB balances. Tokenized funds, token launches, and Polypad NFT collections live on Robinhood Chain only for now — they are not part of an Arbitrum portfolio yet.',
+        reading: 'Figures are readings of on-chain data. They are readings, not forecasts.',
+        disclaimer: WORDING.notAudited,
+        explorer: `${explorerForChain(ARBITRUM)}/address/${owner}`,
+        rateNote: `At most ${LIMITS.rate.read.limit} reads per minute per client.`,
+      };
+    });
+  }
+  return cached(ctx, `portfolio:hood:${owner}`, 20_000, async () => {
     const [ethBal, launches, funds, collections] = await Promise.all([ctx.client.getBalance({ address: owner }), allLaunches(ctx), allFunds(ctx), allCollections(ctx)]);
 
     // ---- launch tokens
@@ -116,6 +172,8 @@ export async function portfolioOf(ctx: Ctx, owner: Addr) {
 
     return {
       ok: true,
+      chain: chain.slug,
+      chainId: chain.id,
       address: owner,
       readOnly: true,
       unit: 'ETH',

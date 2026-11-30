@@ -145,7 +145,7 @@ export default function DocsPage() {
               items={[
                 { value: String(mcpToolCount), label: 'MCP tools', note: 'Generated from the code itself' },
                 { value: '5', label: 'Agent skills', note: 'SDKs: TypeScript + Python' },
-                { value: '4663', label: 'Robinhood Chain', note: 'Every response includes the chain id' },
+                { value: '4663', label: 'Robinhood Chain', note: 'Every response includes the chain id — 42161 Arbitrum too' },
                 { value: '0', label: 'Signup needed', note: 'No key, no approval to start' },
               ]}
             />
@@ -263,7 +263,7 @@ export default function DocsPage() {
                 quotes, and build transactions for launch, commit, uncommit, refunds, buy, sell and creator-fee
                 claims. Every transaction is simulated and returned unsigned; the user’s own wallet signs and sends
                 it. Polypad never accepts private keys. Amounts are decimal base-unit strings and every response
-                includes the chain id (4663, Robinhood Chain). Not financial advice.
+                includes the chain id (4663, Robinhood Chain; 42161, Arbitrum One). Not financial advice.
               </p>
               <p className="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-[13px]">
                 <a href="/api/agents/v1/spec" className="text-emerald-300 hover:underline">

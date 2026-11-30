@@ -1,5 +1,5 @@
 /**
- * Research read tools (v2.5.0) — market + web data for agents. All read-only.
+ * Research read tools (v2.6.0) — market + web data for agents. All read-only.
  *
  * Sources (all free; keyless unless noted):
  *   - AlphaGrowth REST https://alphagrowth.io/api/v1 — TVL, funding, unlocks,
@@ -120,6 +120,41 @@ function optStr(input: Record<string, unknown>, field: string): string | undefin
   return v === '' ? undefined : v;
 }
 
+/**
+ * Chains the research tools accept. The underlying sources are chain-agnostic
+ * (AlphaGrowth, CoinMarketCap, Polymarket, Exa), so the value is validated
+ * and echoed — a caller can scope a question to Arbitrum without guessing
+ * whether the tool understands it. Unknown chains are the caller's error.
+ * Aliases normalize to the canonical slug ('arb' -> 'arbitrum').
+ */
+const RESEARCH_CHAINS = new Set([
+  'arbitrum', 'arb', 'hood', 'robinhood', 'ethereum', 'eth', 'base', 'optimism',
+  'polygon', 'solana', 'avalanche', 'bnb', 'berachain', 'unichain', 'ink', 'mode',
+]);
+
+function optChainParam(input: Record<string, unknown>): string | undefined {
+  const raw = optStr(input, 'chain')?.toLowerCase();
+  if (!raw) return undefined;
+  if (!RESEARCH_CHAINS.has(raw)) {
+    throw new ApiError(400, 'invalid_params', `Unknown chain "${raw}". Try arbitrum, hood, ethereum, or base.`, { field: 'chain' });
+  }
+  if (raw === 'arb') return 'arbitrum';
+  if (raw === 'eth') return 'ethereum';
+  return raw;
+}
+
+/**
+ * AlphaGrowth's own chain slug for a research chain: 'arbitrum' is
+ * 'arbitrum-one' there and Hood is 'robinhood-chain' (verified live Nov 30,
+ * 2026 — /fees/chain?chain=arbitrum 404s, ?chain=arbitrum-one serves).
+ * Other chains keep their slug.
+ */
+function agChainSlug(chain: string): string {
+  if (chain === 'arbitrum') return 'arbitrum-one';
+  if (chain === 'hood' || chain === 'robinhood') return 'robinhood-chain';
+  return chain;
+}
+
 // ---------------------------------------------------------------- AlphaGrowth
 
 const AG_BASE = 'https://alphagrowth.io/api/v1';
@@ -194,6 +229,7 @@ function projectMetricsView(raw: unknown): Obj {
 }
 
 export async function researchToken(ctx: Ctx, input: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const chain = optChainParam(input);
   const project = await agProject(ctx, input);
   const slug = strOf(project, ['slug']);
   const days = optUint(input.days, 'days', 30, 7, 365);
@@ -231,6 +267,7 @@ export async function researchToken(ctx: Ctx, input: Record<string, unknown>): P
   return {
     ok: true,
     source: 'AlphaGrowth (alphagrowth.io), free keyless REST, cached 60s',
+    chain: chain ?? null,
     project: {
       slug,
       name: strOf(project, ['name']),
@@ -264,16 +301,23 @@ export async function researchToken(ctx: Ctx, input: Record<string, unknown>): P
 }
 
 export async function researchYields(ctx: Ctx, input: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const chain = optStr(input, 'chain')?.toLowerCase();
+  // 'arbitrum' is the chain value the tool accepts; AlphaGrowth calls it
+  // 'arbitrum-one' (and Hood 'robinhood-chain'). The echoed chain is the
+  // AlphaGrowth slug the pools were actually filtered by.
+  const chain = optChainParam(input);
+  const agChain = chain ? agChainSlug(chain) : undefined;
   const minTvl = typeof input.minTvlUsd === 'number' ? input.minTvlUsd : typeof input.minTvlUsd === 'string' && input.minTvlUsd !== '' ? Number(input.minTvlUsd) : undefined;
   const limit = optUint(input.limit, 'limit', 20, 1, 50);
   const [poolsRaw, stablesRaw, feesRaw] = await Promise.all([
     agGet(ctx, '/yields/pools', { limit: 50 }),
     agGet(ctx, '/stablecoins', { limit: 5 }),
-    chain ? agGet(ctx, '/fees/chain', { chain, limit: 5 }) : Promise.resolve(null),
+    // A chain AlphaGrowth has no fee data for 404s — that is an empty fee
+    // list, not a failure of the whole yields read (same pattern as the
+    // treasury 404 in researchToken).
+    agChain ? agGet(ctx, '/fees/chain', { chain: agChain, limit: 5 }).catch(() => null) : Promise.resolve(null),
   ]);
   let pools = arrOf(poolsRaw, ['pools']).map(asObj);
-  if (chain) pools = pools.filter((p) => strOf(p, ['chain_slug']).toLowerCase() === chain);
+  if (agChain) pools = pools.filter((p) => strOf(p, ['chain_slug']).toLowerCase() === agChain);
   if (minTvl !== undefined && Number.isFinite(minTvl)) {
     pools = pools.filter((p) => {
       const tvl = numOf(p, ['tvl_usd']);
@@ -284,7 +328,7 @@ export async function researchYields(ctx: Ctx, input: Record<string, unknown>): 
   return {
     ok: true,
     source: 'AlphaGrowth (alphagrowth.io), free keyless REST, cached 60s',
-    chain: chain ?? null,
+    chain: agChain ?? null,
     showing: Math.min(pools.length, limit),
     pools: pools.slice(0, limit).map((p) => {
       const proj = asObj(p.project);
@@ -349,6 +393,7 @@ function cmcQuoteView(item: unknown): Obj | null {
 }
 
 export async function marketPrices(ctx: Ctx, input: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const chain = optChainParam(input);
   const symbols = optStr(input, 'symbols')
     ?.split(',')
     .map((s) => s.trim().toUpperCase())
@@ -384,6 +429,7 @@ export async function marketPrices(ctx: Ctx, input: Record<string, unknown>): Pr
   return {
     ok: true,
     source: 'CoinMarketCap keyless web API (api.coinmarketcap.com/data-api/v3), cached 60s. The pro-api keyless path does not serve without a key — a free CMC API key would unlock it.',
+    chain: chain ?? null,
     sort: sort ?? 'market_cap',
     showing: quotes.length,
     quotes,
@@ -446,6 +492,7 @@ function macd(closes: number[]): { macd: number; signal: number; histogram: numb
 }
 
 export async function marketSignals(ctx: Ctx, input: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const chain = optChainParam(input);
   const symbol = optStr(input, 'symbol')?.toUpperCase();
   const idInput = input.id === undefined || input.id === '' ? undefined : optUint(input.id, 'id', 1, 1, 1_000_000);
   let id = idInput;
@@ -523,6 +570,7 @@ export async function marketSignals(ctx: Ctx, input: Record<string, unknown>): P
   return {
     ok: true,
     source: 'CoinMarketCap keyless web API (api.coinmarketcap.com/data-api/v3). Indicators are computed here from daily closes — they are not CoinMarketCap precomputed values.',
+    chain: chain ?? null,
     symbol: symbol ?? null,
     id,
     name: name || undefined,
@@ -581,6 +629,7 @@ function gammaMarketView(m: unknown): Obj {
 }
 
 export async function predictionMarkets(ctx: Ctx, input: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const chain = optChainParam(input);
   const marketRef = optStr(input, 'market');
   const q = optStr(input, 'q')?.toLowerCase();
   const tag = optStr(input, 'tag');
@@ -618,6 +667,7 @@ export async function predictionMarkets(ctx: Ctx, input: Record<string, unknown>
     return {
       ok: true,
       source: 'Polymarket Gamma + CLOB, free keyless reads. No trading — Polymarket does not serve US persons.',
+      chain: chain ?? null,
       event: {
         id: typeof e.id === 'number' || typeof e.id === 'string' ? e.id : null,
         slug: strOf(e, ['slug']),
@@ -642,6 +692,7 @@ export async function predictionMarkets(ctx: Ctx, input: Record<string, unknown>
     return {
       ok: true,
       source: 'Polymarket Gamma public search, free keyless reads. No trading — Polymarket does not serve US persons.',
+      chain: chain ?? null,
       q,
       showing: Math.min(list.length, limit),
       events: list.slice(0, limit).map((e) => ({
@@ -669,6 +720,7 @@ export async function predictionMarkets(ctx: Ctx, input: Record<string, unknown>
   return {
     ok: true,
     source: 'Polymarket Gamma, free keyless reads. No trading — Polymarket does not serve US persons.',
+    chain: chain ?? null,
     tag: tag ?? null,
     showing: Math.min(list.length, limit),
     events: list.slice(0, limit).map((e) => ({
@@ -691,6 +743,7 @@ export function exaConfigured(): boolean {
 }
 
 export async function webResearch(ctx: Ctx, input: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const chain = optChainParam(input);
   const query = reqStr(input, 'query', 'what to search for, in plain words');
   const numResults = optUint(input.numResults, 'numResults', 5, 1, 10);
   const withContents = input.contents === true || input.contents === 'true';
@@ -711,6 +764,7 @@ export async function webResearch(ctx: Ctx, input: Record<string, unknown>): Pro
   return {
     ok: true,
     source: 'Exa (exa.ai) — cited web search. Costs pennies per search on the Starter plan.',
+    chain: chain ?? null,
     query,
     showing: results.length,
     results: results.map((r) => ({

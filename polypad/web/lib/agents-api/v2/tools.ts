@@ -34,6 +34,10 @@ import {
 } from './wormhole';
 import { isPayAgentTool, payAgentEnabled, preparePayAgent } from './pay-agent';
 import {
+  isStockTokenTool, prepareStockTokenTrade, quoteStockTokenTrade, stockTokenAssets, stockTokenOverview,
+  stockTokenPrices, stockTokensEnabled,
+} from './stock-tokens';
+import {
   marketPrices, marketSignals, predictionMarkets, researchToken, researchYields, webResearch,
 } from './research';
 import { chainlinkPrices, duneAnalytics, geminiMarkets, krakenMarkets, krakenPaperTrade } from './markets';
@@ -65,6 +69,16 @@ export type Tool = {
   handler: (ctx: Ctx, input: Json, meta: Meta) => Promise<Json>;
   /** When true, only a key id in the tool's allowlist may call it (enforced in runTool, so MCP, REST, and nested intent calls all check it). */
   requiresAllowlistedKey?: boolean;
+  /**
+   * When true, only a caller with a valid unrevoked API key (Pro tier) may call it.
+   * Enforced in runTool, so MCP, REST, and nested intent calls all check it, and in
+   * the MCP dispatcher so a task for one of these tools cannot even be created
+   * without a key. This is the gate for the keyed-service tools (Stripe, Meta Ads,
+   * model, Slack, Notion): their handlers return *_not_configured when the service
+   * key is absent, but once a service key exists the data they return is internal,
+   * so the caller must be authenticated first. Public read/prepare tools stay open.
+   */
+  requiresApiKey?: boolean;
 };
 
 const str = (description: string, extra: Json = {}) => ({ type: 'string', description, ...extra });
@@ -208,6 +222,7 @@ export const TOOLS: Tool[] = [
       tokenOut: str('Token to buy: a token address on Robinhood Chain, or a symbol (ETH, WETH, USDG, POLYDASH).'),
       amountIn: str('Amount to sell, in the token\'s smallest units as a decimal string (e.g. 1000000000000000000 = 1 WETH).'),
       slippageBps: SLIP,
+      chain: str('Chain: "hood" (Robinhood Chain, default) or "arbitrum" (Arbitrum One).'),
     }, ['tokenIn', 'tokenOut', 'amountIn']),
     handler: async (ctx, i) => quoteSwap(ctx, i),
   },
@@ -380,16 +395,16 @@ export const TOOLS: Tool[] = [
     title: 'Wallet portfolio (read-only)',
     description: 'Read-only view of a wallet: ETH, launch tokens with current exit value, fund shares with net value, and NFTs. Results are in ETH units from on-chain data. No USD value, no forecasts.',
     kind: 'read', method: 'GET', path: 'portfolio',
-    inputSchema: obj({ address: str('Wallet address (0x...).') }, ['address']),
-    handler: async (ctx, i) => portfolioOf(ctx, reqAddress(i, 'address')),
+    inputSchema: obj({ address: str('Wallet address (0x...).'), chain: str('Chain: "hood" (Robinhood Chain, default) or "arbitrum" (Arbitrum One).') }, ['address']),
+    handler: async (ctx, i) => portfolioOf(ctx, reqAddress(i, 'address'), i),
   },
   {
     name: 'polypad_get_tx_status',
     title: 'Transaction status',
     description: 'Follow up on a transaction: pending, confirmed, or failed, with a plain result (tokens bought, fund created, and so on) and an explorer link.',
     kind: 'read', method: 'GET', path: 'tx/status',
-    inputSchema: obj({ hash: str('Transaction hash (0x, 32 bytes).') }, ['hash']),
-    handler: async (ctx, i) => txStatus(ctx, reqTxHash(i)),
+    inputSchema: obj({ hash: str('Transaction hash (0x, 32 bytes).'), chain: str('Chain: "hood" (Robinhood Chain, default) or "arbitrum" (Arbitrum One).') }, ['hash']),
+    handler: async (ctx, i) => txStatus(ctx, reqTxHash(i), i),
   },
   {
     name: 'polypad_stats',
@@ -680,12 +695,77 @@ export const TOOLS: Tool[] = [
     handler: async (ctx, i, m) => preparePayAgent(ctx, i, m),
   },
   {
+    name: 'polypad_stock_token_prices',
+    title: 'Stock-token prices',
+    description: 'Live prices for Robinhood Stock Tokens on Robinhood Chain: Robinhood\'s own free Stock Token API (token bid/ask — the underlying-equity price x the token multiplier) next to the on-chain Chainlink feed price, with the spread between the two and the feed age. Omit symbol to list the 39 tokens with a Chainlink feed; pass one symbol or a comma-separated list (max 10). Stock feeds update 24/5, so outside US market hours a reading hours old is expected, not stale. Robinhood lists 205 stock tokens in total — the full catalog is polypad_stock_token_assets.',
+    kind: 'read', method: 'GET', path: 'stock-tokens/prices',
+    inputSchema: obj({
+      symbol: str('One stock-token ticker (e.g. AAPL, TSLA, NVDA). Omit it to list the 39 Chainlink-covered tokens.'),
+      symbols: str('Comma-separated tickers (max 10), e.g. AAPL,TSLA,NVDA.'),
+    }),
+    handler: async (ctx, i) => stockTokenPrices(ctx, i),
+  },
+  {
+    name: 'polypad_stock_token_overview',
+    title: 'Stock-token market overview',
+    description: 'One row per Chainlink-covered stock token: the live Robinhood token price next to the on-chain Chainlink feed price, the spread, the feed age, and whether the token is halted — plus the full-universe summary (205 tokens, how many are halted, the five biggest by daily trading volume).',
+    kind: 'read', method: 'GET', path: 'stock-tokens/overview',
+    inputSchema: obj({
+      limit: int('How many rows to return, 1 to 39. Default 39.', { minimum: 1, maximum: 39 }),
+    }),
+    handler: async (ctx, i) => stockTokenOverview(ctx, i),
+  },
+  {
+    name: 'polypad_stock_token_assets',
+    title: 'Stock-token catalog and corporate actions',
+    description: 'The Robinhood stock-token catalog (what=assets): every token with its Robinhood Chain contract address, current multiplier, and any pending multiplier change — searchable by symbol or name. Or processed corporate actions (what=corporate-actions): splits and dividends, most-recent first, which explain why a token\'s multiplier and price moved. A token price is the underlying-equity price x the multiplier.',
+    kind: 'read', method: 'GET', path: 'stock-tokens/assets',
+    inputSchema: obj({
+      what: str('assets (default) or corporate-actions.'),
+      symbol: str('Filter to one ticker, e.g. AAPL.'),
+      q: str('Search tickers and names, e.g. "tesla" or "nvda".'),
+      limit: int('How many rows to return, 1 to 100. Default 20.', { minimum: 1, maximum: 100 }),
+    }),
+    handler: async (ctx, i) => stockTokenAssets(ctx, i),
+  },
+  {
+    name: 'polypad_quote_stock_token_trade',
+    title: 'Quote a stock-token trade',
+    description: 'A USD-priced quote for a stock-token trade: buy spends USDG for the token at the live Robinhood token ask, sell sells the token for USDG at the live token bid, routed through the live aggregators (Velora, Uniswap V4, KyberSwap). Read-only — it returns the quote, not a transaction. USDG <-> stock token only, at most $25,000; the generic polypad_prepare_swap covers every other pair.',
+    kind: 'read', method: 'GET', path: 'stock-tokens/quote-trade',
+    inputSchema: obj({
+      symbol: str('Stock-token ticker, e.g. AAPL, TSLA, NVDA.', {}),
+      side: str('"buy" to spend USDG for the token, or "sell" to sell the token for USDG.', {}),
+      amountUsd: num('USD amount to trade, 1 to 25,000.', { minimum: 1, maximum: 25000 }),
+      slippageBps: SLIP,
+    }, ['symbol', 'side', 'amountUsd']),
+    handler: async (ctx, i) => quoteStockTokenTrade(ctx, i),
+  },
+  {
+    name: 'polypad_prepare_stock_token_trade',
+    title: 'Prepare a stock-token trade',
+    description: 'An UNSIGNED prepared transaction to trade a Robinhood Stock Token — buy with USDG or sell for USDG — the same non-custodial model as polypad_prepare_swap: the user signs in their own wallet; Polypad never signs or holds keys. At most $25,000 per trade; above $1,000 needs confirmLarge. A halted token refuses. The quote is re-taken fresh at prepare time, so the minimum-out reflects the price when the transaction is prepared, and the wallet must hold the USDG (buy) or the tokens (sell).',
+    kind: 'prepare', method: 'POST', path: 'prepare/stock-token-trade',
+    inputSchema: obj({
+      from: FROM,
+      symbol: str('Stock-token ticker, e.g. AAPL, TSLA, NVDA.', {}),
+      side: str('"buy" to spend USDG for the token, or "sell" to sell the token for USDG.', {}),
+      amountUsd: num('USD amount to trade, 1 to 25,000.', { minimum: 1, maximum: 25000 }),
+      slippageBps: SLIP,
+      aggregator: str('Which venue to execute through. Omit it to take the best quote.', { enum: ['velora', 'kyberswap', 'bitget', 'uniswap'] }),
+      confirmLarge: CONFIRM,
+      ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
+    }, ['from', 'symbol', 'side', 'amountUsd']),
+    handler: async (ctx, i, m) => prepareStockTokenTrade(ctx, i, m),
+  },
+  {
     name: 'polypad_token_research',
     title: 'Research a token or project',
     description: 'Research a crypto project from public data (AlphaGrowth, free, no key): TVL and its history, funding rounds and investors, upcoming token unlocks, and the DAO treasury. Give a name, symbol, or slug. A reading from public data — never a price prediction or a recommendation.',
     kind: 'read', method: 'GET', path: 'research/token',
     inputSchema: obj({
       project: str('Project name, symbol, or slug (e.g. Uniswap, UNI, uniswap).', {}),
+      chain: str('Chain slug to filter by (e.g. ethereum, base, arbitrum). Omit it for all chains.'),
       days: int('TVL history window in days, 7 to 365. Default 30.', { minimum: 7, maximum: 365 }),
     }, ['project']),
     handler: async (ctx, i) => researchToken(ctx, i),
@@ -709,6 +789,7 @@ export const TOOLS: Tool[] = [
     kind: 'read', method: 'GET', path: 'research/prices',
     inputSchema: obj({
       symbols: str('Comma-separated symbols to quote (e.g. BTC,ETH). Resolves against the top 200 by market cap; symbols outside it are listed as unresolved.'),
+      chain: str('Chain slug to filter by (e.g. ethereum, base, arbitrum). Omit it for all chains.'),
       top: int('How many of the top coins to return, 1 to 100. Default 20.', { minimum: 1, maximum: 100 }),
       sort: str('How to order the top coins: market_cap, volume, gainers, or losers. Default market_cap.', { enum: ['market_cap', 'volume', 'gainers', 'losers'] }),
     }),
@@ -721,6 +802,7 @@ export const TOOLS: Tool[] = [
     kind: 'read', method: 'GET', path: 'research/signals',
     inputSchema: obj({
       symbol: str('Coin symbol (e.g. BTC). Resolves against the top 200 by market cap.'),
+      chain: str('Chain slug to filter by (e.g. ethereum, base, arbitrum). Omit it for all chains.'),
       id: int('CoinMarketCap id instead of a symbol (1 is Bitcoin). Use it for coins outside the top 200.', { minimum: 1 }),
     }),
     handler: async (ctx, i) => marketSignals(ctx, i),
@@ -732,6 +814,7 @@ export const TOOLS: Tool[] = [
     kind: 'read', method: 'GET', path: 'research/prediction-markets',
     inputSchema: obj({
       q: str('Search text (e.g. election, bitcoin, nba).'),
+      chain: str('Chain slug to filter by (e.g. ethereum, base, arbitrum). Omit it for all chains.'),
       tag: str('Topic tag (e.g. crypto, politics, sports).'),
       limit: int('How many events to return, 1 to 50. Default 10.', { minimum: 1, maximum: 50 }),
       market: str('One event slug to open (with outcomes, prices, and the order book).'),
@@ -745,6 +828,7 @@ export const TOOLS: Tool[] = [
     kind: 'read', method: 'GET', path: 'research/web',
     inputSchema: obj({
       query: str('What to search for, in plain words.'),
+      chain: str('Chain slug to filter by (e.g. ethereum, base, arbitrum). Omit it for all chains.'),
       numResults: int('How many pages to return, 1 to 10. Default 5.', { minimum: 1, maximum: 10 }),
       contents: bool('Also fetch the full page text for each result. Default false (snippets only).'),
     }, ['query']),
@@ -796,6 +880,7 @@ export const TOOLS: Tool[] = [
     kind: 'read', method: 'GET', path: 'markets/chainlink',
     inputSchema: obj({
       feed: str('Feed symbol: ETH, BTC, LINK, USDG, AAPL, NVDA, TSLA, SPY, and more. Omit it to list all served feeds.'),
+      chain: str('Chain: "hood" (Robinhood Chain, default) or "arbitrum" (Arbitrum One).'),
     }),
     handler: async (ctx, i) => chainlinkPrices(ctx, i),
   },
@@ -815,8 +900,9 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_stripe_reads',
     title: 'Stripe reads',
-    description: 'Read-only Stripe data: balance, balance transactions, invoices, customers, and PaymentIntents. Not configured yet — it returns stripe_not_configured until Polypad adds a scoped read-only agent API key (STRIPE_AGENT_KEY). There are no write tools here: no invoice or payment-link creation, no Treasury moves — money movement is out of scope. Full-access secret keys stop working with Stripe MCP on Jan 11, 2027; the scoped agent key is the fix.',
+    description: 'Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). Read-only Stripe data: balance, balance transactions, invoices, customers, and PaymentIntents. Not configured yet — it returns stripe_not_configured until Polypad adds a scoped read-only agent API key (STRIPE_AGENT_KEY). There are no write tools here: no invoice or payment-link creation, no Treasury moves — money movement is out of scope. Full-access secret keys stop working with Stripe MCP on Jan 11, 2027; the scoped agent key is the fix.',
     kind: 'read', method: 'GET', path: 'commerce/stripe',
+    requiresApiKey: true,
     inputSchema: obj({
       what: str('balance, balance_transactions, invoices, customers, or payment_intents. Default balance.', { enum: ['balance', 'balance_transactions', 'invoices', 'customers', 'payment_intents'] }),
       limit: int('How many rows to return, 1 to 100. Default 10.', { minimum: 1, maximum: 100 }),
@@ -845,8 +931,9 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_meta_ads',
     title: 'Meta Ads reads + drafts',
-    description: 'Meta Ads performance reads (insights, campaigns, ad sets, ads) plus DRAFT campaigns, ad sets, and creatives only — drafts are always created paused, spend-capped at $100/day (default $10), and need confirmDraft=true; a human activates them in Ads Manager. Not configured yet — it returns meta_ads_not_configured until Polypad adds an Employee system-user token (META_ADS_SYSTEM_USER_TOKEN). No organic Page or Instagram posting.',
+    description: 'Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). Meta Ads performance reads (insights, campaigns, ad sets, ads) plus DRAFT campaigns, ad sets, and creatives only — drafts are always created paused, spend-capped at $100/day (default $10), and need confirmDraft=true; a human activates them in Ads Manager. Not configured yet — it returns meta_ads_not_configured until Polypad adds an Employee system-user token (META_ADS_SYSTEM_USER_TOKEN). No organic Page or Instagram posting.',
     kind: 'prepare', method: 'POST', path: 'commerce/meta-ads',
+    requiresApiKey: true,
     inputSchema: obj({
       action: str('insights, campaigns, adsets, ads, draft_campaign, draft_adset, or draft_ad. Default insights.', { enum: ['insights', 'campaigns', 'adsets', 'ads', 'draft_campaign', 'draft_adset', 'draft_ad'] }),
       adAccountId: str('Meta ad account id, digits with or without the act_ prefix.'),
@@ -866,8 +953,9 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_model_ask',
     title: 'Ask a model (cost-routed)',
-    description: 'One cost-routed inference call across Gemini, OpenAI, and Anthropic — they expose no MCP servers, so this tool wraps their REST APIs directly. Auto routing picks the cheapest configured provider first (Gemini free tier, then OpenAI, then Anthropic); a provider with no key is simply unavailable, never an error for the whole tool. Capped at 2,000 tokens per call. Not configured yet — it returns model_not_configured until Polypad adds at least one of GEMINI_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY. Do not route user PII or confidential data through the Gemini free tier.',
+    description: 'Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). One cost-routed inference call across Gemini, OpenAI, and Anthropic — they expose no MCP servers, so this tool wraps their REST APIs directly. Auto routing picks the cheapest configured provider first (Gemini free tier, then OpenAI, then Anthropic); a provider with no key is simply unavailable, never an error for the whole tool. Capped at 2,000 tokens per call. Not configured yet — it returns model_not_configured until Polypad adds at least one of GEMINI_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY. Do not route user PII or confidential data through the Gemini free tier.',
     kind: 'read', method: 'GET', path: 'ops/model',
+    requiresApiKey: true,
     inputSchema: obj({
       prompt: str('What to ask the model, in plain words. At most 4,000 characters.'),
       provider: str('auto, gemini, openai, or anthropic. Default auto (cheapest configured first).', { enum: ['auto', 'gemini', 'openai', 'anthropic'] }),
@@ -879,8 +967,9 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_slack_search',
     title: 'Slack search (own workspace)',
-    description: 'Search and read Polypad\'s OWN Slack workspace (messages by text, or a channel\'s recent history). Not configured yet — it returns slack_not_configured until Polypad adds an internal Slack app token (SLACK_API_KEY). Reads only: sends and drafts are behind approval and there is no open chat:write here.',
+    description: 'Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). Search and read Polypad\'s OWN Slack workspace (messages by text, or a channel\'s recent history). Not configured yet — it returns slack_not_configured until Polypad adds an internal Slack app token (SLACK_API_KEY). Reads only: sends and drafts are behind approval and there is no open chat:write here.',
     kind: 'read', method: 'GET', path: 'ops/slack',
+    requiresApiKey: true,
     inputSchema: obj({
       q: str('What to search for in the workspace.'),
       channel: str('Channel id to read recent history from, instead of searching.'),
@@ -891,8 +980,9 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_notion_search',
     title: 'Notion search (own workspace)',
-    description: 'Search and read Polypad\'s OWN Notion workspace (search pages by text, or read one page\'s blocks). Not configured yet — it returns notion_not_configured until Polypad adds a Notion integration token (NOTION_API_KEY). The hosted Notion MCP needs user OAuth and does not support bearer tokens, so this tool uses the REST API. Reads only: writes are behind approval and there is no write call here.',
+    description: 'Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). Search and read Polypad\'s OWN Notion workspace (search pages by text, or read one page\'s blocks). Not configured yet — it returns notion_not_configured until Polypad adds a Notion integration token (NOTION_API_KEY). The hosted Notion MCP needs user OAuth and does not support bearer tokens, so this tool uses the REST API. Reads only: writes are behind approval and there is no write call here.',
     kind: 'read', method: 'GET', path: 'ops/notion',
+    requiresApiKey: true,
     inputSchema: obj({
       q: str('What to search for in the workspace.'),
       pageId: str('Page id to read, instead of searching.'),
@@ -902,12 +992,13 @@ export const TOOLS: Tool[] = [
   },
 ];
 
-/** Tools visible in the index and in tools/list. Phase 2 Longbow prepares stay hidden until LONGBOW_PREPARE_ENABLED is on. Wormhole tools stay hidden until WORMHOLE_VERIFY_ENABLED is on. The pay-agent tool stays hidden until PAY_AGENT_ENABLED is on. The registry itself (and tools_v2.json) always lists all of them. Exported: the site's "N MCP tools" number everywhere is this list's length (see visibleToolCount), so the UI can never drift from what tools/list actually returns. */
+/** Tools visible in the index and in tools/list. Phase 2 Longbow prepares stay hidden until LONGBOW_PREPARE_ENABLED is on. Wormhole tools stay hidden until WORMHOLE_VERIFY_ENABLED is on. The pay-agent tool stays hidden until PAY_AGENT_ENABLED is on. Stock-token tools stay hidden until STOCK_TOKENS_ENABLED is on. The registry itself (and tools_v2.json) always lists all of them. Exported: the site's "N MCP tools" number everywhere is this list's length (see visibleToolCount), so the UI can never drift from what tools/list actually returns. */
 export function visibleTools(): Tool[] {
   return TOOLS.filter((t) => {
     if (isLongbowPrepareTool(t.name) && !longbowPrepareEnabled()) return false;
     if (isWormholeTool(t.name) && !wormholeEnabled()) return false;
     if (isPayAgentTool(t.name) && !payAgentEnabled()) return false;
+    if (isStockTokenTool(t.name) && !stockTokensEnabled()) return false;
     return true;
   });
 }
@@ -927,7 +1018,7 @@ export function indexBody(): Json {
     chain: 'Robinhood Chain',
     custody: 'non-custodial',
     description: 'Browse launches, funds, and NFTs. Prepare buys, sells, NFT purchases, fund launches and investments, and token launches. Every write returns an unsigned transaction, a summary, and a signing link. Polypad never holds or accepts keys.',
-    mcp: { url: `${SITE_ORIGIN}/api/mcp`, transport: 'streamable-http, stateless', auth: 'none', tools: shown.map((t) => t.name), skills: SKILLS.map((s) => s.name), skillsExtension: 'io.modelcontextprotocol/skills' },
+    mcp: { url: `${SITE_ORIGIN}/api/mcp`, transport: 'streamable-http, stateless', auth: 'none for public tools; a valid API key (x-api-key) is required for the Stripe, Meta Ads, model, Slack, and Notion tools', tools: shown.map((t) => t.name), keyedTools: shown.filter((t) => t.requiresApiKey).map((t) => t.name), skills: SKILLS.map((s) => s.name), skillsExtension: 'io.modelcontextprotocol/skills' },
     rateLimits: { read: `${LIMITS.rate.read.limit}/min/ip`, prepare: `${LIMITS.rate.prepare.limit}/min/ip and ${LIMITS.rate.perWalletPrepare.limit}/min/wallet`, intent: `${LIMITS.rate.intent.limit}/min/ip` },
     limits: { defaultSlippageBps: LIMITS.defaultSlippageBps, maxSlippageBps: LIMITS.maxSlippageBps, confirmAboveEth: Number(LIMITS.confirmLargeWei / 10n ** 18n), maxActionEth: Number(LIMITS.maxActionWei / 10n ** 18n) },
     headers: { 'x-polypad-client': 'Optional client name, 1 to 64 characters, for traffic measurement.' },
@@ -952,6 +1043,17 @@ export async function runTool(ctx: Ctx, tool: Tool, input: Json, meta: Meta, lim
     console.warn('[agent-chat] key not allowlisted');
     throw new ApiError(403, 'tool_not_available', 'This tool is only available to allowlisted business API keys.');
   }
+  // Keyed-service tools (Stripe, Meta Ads, model, Slack, Notion) need a valid
+  // API key: their data is internal once the service key exists, so an anonymous
+  // caller must never reach the handler. A valid key means Pro tier (any valid
+  // unrevoked key is Pro — the key table has no tier column). No key, or a key
+  // that could not be verified (database outage degrades to free), is refused
+  // here, fail closed; a valid caller with the service key still absent gets the
+  // honest *_not_configured answer from the handler instead. Placed before the
+  // rate limit so refused calls never consume budget.
+  if (tool.requiresApiKey && meta.tier !== 'pro') {
+    throw new ApiError(401, 'api_key_required', 'This tool requires a valid Polypad API key. Send your API key in the x-api-key header. Get one at polypad.family/agents/accounts.');
+  }
   // Longbow Phase 2 prepares are built but gated: they refuse (MCP, REST,
   // and nested intent calls all go through here) until the legal memo clears
   // LONGBOW_PREPARE_ENABLED. The read tools are unaffected.
@@ -969,6 +1071,12 @@ export async function runTool(ctx: Ctx, tool: Tool, input: Json, meta: Meta, lim
   // PAY_AGENT_ENABLED is on.
   if (isPayAgentTool(tool.name) && !payAgentEnabled()) {
     throw new ApiError(409, 'pay_agent_disabled', 'The pay-agent tool is built but not enabled yet. It stays off until PAY_AGENT_ENABLED is on.');
+  }
+  // Stock-token tools are built but gated the same way: they refuse
+  // (MCP, REST, and nested intent calls all go through here) until
+  // STOCK_TOKENS_ENABLED is on.
+  if (isStockTokenTool(tool.name) && !stockTokensEnabled()) {
+    throw new ApiError(409, 'stock_tokens_disabled', 'Stock-token tools are built but not enabled yet. They stay off until STOCK_TOKENS_ENABLED is on.');
   }
   if (tool.kind === 'prepare' || tool.name === 'polypad_intent') bodyGuard(input);
   // A wallet token resolves `from` before the per-wallet limit is counted, so the bound wallet —

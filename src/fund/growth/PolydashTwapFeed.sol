@@ -40,16 +40,28 @@ interface IERC20Decimals {
 ///           not been poked recently reports nothing rather than an extrapolated price.
 ///         - Pool uninitialized (`sqrtPriceX96 == 0`) at deploy or at poke: revert.
 ///         - A flash spike in the current block contributes nothing until a poke records
-///           it, and then only for the time the moved tick actually persists. A 10x price
-///           spike is ~23,026 ticks; held for one 2-second block it moves a 30-minute
-///           TWAP by ~26 ticks (~0.26%), held for 12 seconds by ~154 ticks (~1.5%) —
-///           either way far inside the fund's 5% execution-deviation check.
+///           it. Once recorded, the moved tick accrues in the cumulative until the NEXT
+///           poke, whatever the pool does afterwards: the weight is set by the poke
+///           cadence, not by how long the pool price stays moved. A 10x price spike is
+///           ~23,027 ticks; one poisoned observation accrues for the full poke interval,
+///           so the 30-minute TWAP moves by up to 23,027 x (poke interval / 1800) ticks.
+///           At the deployed keeper cadence (~15 minutes) that is ~11,514 ticks (~3.16x)
+///           — the old 2-second / 12-second figures (~26 / ~154 ticks, ~0.26% / ~1.5%)
+///           only bound the case where a poke lands 2s / 12s after the spike. The peak
+///           elevation lasts until the poisoned interval exits the 30-minute window
+///           (~15 minutes at full weight, then decaying over ~15 minutes). The allowlist
+///           band ([spot/2, spot*2] at deploy) rejects a TWAP above 2x the deploy-time
+///           spot, so a ~3.16x TWAP fails closed; a smaller spike passes the band, and
+///           the fund's 5% deviation check caps any buy above the TWAP, so a poisoned
+///           TWAP only matters if the spot is re-elevated to it at buy time.
 ///         Liveness depends on pokes: a keeper (or anyone) must call `poke()` at least
 ///         every `maxObservationAge`. Poking is permissionless and only costs gas.
 ///
 ///         Window choice (30 minutes): the pool trades rarely (~$41/day), so the TWAP
-///         is ~spot in practice and its real job is killing single-block manipulation,
-///         which any window >= ~15 minutes already does (see above). 30 minutes is the
+///         is ~spot in practice and its real job is bounding single-block manipulation:
+///         a spike no poke records contributes nothing, and one a poke does record is
+///         diluted by the window (peak move = spike ticks x poke interval / window, see
+///         above). 30 minutes is the
 ///         standard Uniswap V3 TWAP window and matches the buyback vault's observation
 ///         cadence (5-minute delay, 1-hour max age). A longer window (1 hour+) would
 ///         need longer observation history before first use and track real moves more
@@ -175,8 +187,10 @@ contract PolydashTwapFeed is IFundPriceFeed {
     /// @notice Record the pool's current tick and cumulative. Permissionless; call at
     ///         least every `maxObservationAge` (a keeper poking every 5-15 minutes is
     ///         ample). A second poke in the same block is a no-op. The cumulative
-    ///         between pokes accrues at the previously recorded tick, which is the tick
-    ///         that was actually in effect for that interval.
+    ///         between pokes accrues at the previously recorded tick — the tick recorded
+    ///         at the last poke, whatever the pool does afterwards. A tick recorded by a
+    ///         poke therefore weighs on the TWAP for the full interval until the next
+    ///         poke; see `PolydashTwapFeed` for the manipulation analysis.
     function poke() external returns (uint64 timestamp, int256 tickCumulative, int24 tick) {
         (uint160 sqrtPriceX96, int24 currentTick,,) = poolManager.getSlot0(poolKey().toId());
         if (sqrtPriceX96 == 0) revert PriceUnavailable();

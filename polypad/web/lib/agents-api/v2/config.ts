@@ -12,6 +12,10 @@ export const CHAIN_ID = 4663;
 export const CHAIN_NAME = 'Robinhood Chain';
 export const SITE_ORIGIN = 'https://polypad.family';
 export const EXPLORER = 'https://robinhoodchain.blockscout.com';
+/** Arbitrum One (42161) — Polypad's second chain (Phase 0, Nov 30, 2026). */
+export const ARBITRUM_CHAIN_ID = 42161;
+export const ARBITRUM_CHAIN_NAME = 'Arbitrum One';
+export const ARBITRUM_EXPLORER = 'https://arbiscan.io';
 export const NATIVE = '0x0000000000000000000000000000000000000000' as const;
 
 const a = (v: string) => getAddress(v);
@@ -114,6 +118,56 @@ export const WORDING = {
 export function rpcUrl(): string {
   return process.env.POLYPAD_RPC_URL?.trim() || process.env.NEXT_PUBLIC_RPC_URL?.trim() || 'https://rpc.mainnet.chain.robinhood.com';
 }
+
+/**
+ * Arbitrum RPC. Public endpoints verified live Nov 30, 2026 (arb1.arbitrum.io,
+ * arbitrum-one.publicnode.com, arbitrum.drpc.org). Override with ARBITRUM_RPC_URL
+ * (server) or NEXT_PUBLIC_ARBITRUM_RPC_URL (client build). arb1 is the default:
+ * publicnode gates older receipt lookups behind a token, which breaks
+ * tx-status reads.
+ */
+export function arbitrumRpcUrl(): string {
+  return (
+    process.env.ARBITRUM_RPC_URL?.trim() ||
+    process.env.NEXT_PUBLIC_ARBITRUM_RPC_URL?.trim() ||
+    'https://arb1.arbitrum.io/rpc'
+  );
+}
+
+export function arbitrumExplorerUrl(): string {
+  return process.env.NEXT_PUBLIC_ARBITRUM_EXPLORER_URL?.trim() || ARBITRUM_EXPLORER;
+}
+
+/**
+ * Per-chain address maps. Hood lives in ADDR above (unchanged); Arbitrum
+ * entries are the verified addresses from the Nov 30 expansion plan —
+ * Uniswap V4 deployment list, Circle (USDC), Paxos (USDG), Arbitrum docs
+ * (WETH, ARB, USDT0), Morpho docs (Blue). Nothing here is a Polypad
+ * deployment: funds, staking, and agent wallets are Hood-only until their
+ * own phases redeploy them.
+ */
+export const CHAIN_ADDRESSES = {
+  [ARBITRUM_CHAIN_ID]: {
+    weth: a('0x82aF49447D8a07e3bd95BD0d56f35241523fBab1'),
+    usdc: a('0xaf88d065e77c8cC2239327C5EDb3A432268e5831'),
+    usdt0: a('0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9'),
+    usdg: a('0x004B506865409877C9fA29bfb1ebA929984B9bbC'),
+    arb: a('0x912CE59144191C1204E64559FE8253a0e49E6548'),
+    /** Uniswap V4 on Arbitrum One (docs.uniswap.org/contracts/v4/deployments). */
+    poolManager: a('0x360e68faccca8ca495c1b759fd9eee466db9fb32'),
+    stateView: a('0x76fd297e2d437cd7f76d50f01afe6160f86e9990'),
+    v4Quoter: a('0x3972c00f7ed4885e145823eb7c655375d275a1c5'),
+    positionManager: a('0xd88f38f930b7952f2db2432cb002e7abbf3dd869'),
+    universalRouter: a('0xa51afafe0263b40edaef0df8781ea9aa03e381a3'),
+    permit2: a('0x000000000022D473030F116dDEE9F6B43aC78BA3'),
+    /** Morpho Blue on Arbitrum (docs.morpho.org). No Longbow on Arbitrum — Longbow is Hood-only. */
+    morpho: a('0x6c247b1F6182318877311737BaC0844bAa518F5e'),
+    /** Safe v1.3.0 singleton + proxy factory + ERC-4337 EntryPoint v0.7 (verified on-chain Nov 30). */
+    safeSingleton: a('0xd9Db270c1B5E3Bd161E8c8503c55cEABeE709552'),
+    safeProxyFactory: a('0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67'),
+    entryPoint: a('0x0000000071727De22E5E9d8BAf0edAc6f37da032'),
+  },
+} as const;
 
 export function siteOrigin(): string {
   const raw = process.env.POLYPAD_SITE_ORIGIN?.trim();

@@ -1,7 +1,7 @@
 import { connectorsForWallets, type WalletList } from '@rainbow-me/rainbowkit';
 import { injectedWallet, rainbowWallet, walletConnectWallet } from '@rainbow-me/rainbowkit/wallets';
 import { createConfig, http } from 'wagmi';
-import { robinhoodChain } from './chain';
+import { arbitrumChain, chains, robinhoodChain } from './chain';
 import { buildDeepLinkWallets, buildPolycube, buildRobinhoodWallet } from './deep-link-wallets';
 import { privyEnabled } from './privy-config';
 import { privyWalletConnector } from './privy/privy-connector';
@@ -47,9 +47,11 @@ export const wagmiConfig = createConfig({
   // after an email login sets its provider (see lib/privy/privy-connector).
   // RainbowKit never lists it, so the wallet dialog is unchanged.
   connectors: privyEnabled ? [...connectors, privyWalletConnector] : connectors,
-  chains: [robinhoodChain],
+  // Multi-chain (Phase 0, Nov 30, 2026): Hood first (default), Arbitrum second.
+  chains: [...chains],
   transports: {
     [robinhoodChain.id]: http(robinhoodChain.rpcUrls.default.http[0]),
+    [arbitrumChain.id]: http(arbitrumChain.rpcUrls.default.http[0]),
   },
   ssr: true,
 });

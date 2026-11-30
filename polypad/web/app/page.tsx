@@ -14,8 +14,8 @@ import { EMERALD_CARD, KICKER, H2, SUB, CTA_PRIMARY } from '@/lib/ui/template';
 // Home keeps its title/description; share tags + canonical come from the site-wide SITE_SHARE values.
 export const metadata: Metadata = {
   ...pageMetadata({
-    title: 'Polypad: The premiere agentic marketplace — create your agent, give it a wallet, launch, invest, and pay on Robinhood Chain',
-    description: 'The premiere agentic marketplace. Create your agent, give it a secure wallet, then launch, invest, stake, and pay per call — all on Robinhood Chain.',
+    title: 'Polypad: The premiere agentic marketplace — create your agent, give it a wallet, launch, invest, and pay on Robinhood Chain and Arbitrum',
+    description: 'The premiere agentic marketplace. Create your agent, give it a secure wallet, then launch, invest, stake, and pay per call — all on Robinhood Chain, with Arbitrum prices, quotes, and reads live too.',
     path: '/',
   }),
   ...SITE_SHARE,

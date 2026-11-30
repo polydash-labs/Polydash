@@ -12,6 +12,7 @@ import { usePrivy, useWallets, type ConnectedWallet } from '@privy-io/react-auth
 import type { EIP1193Provider } from 'viem';
 import { useAccount, useConnect, useDisconnect, type Connector } from 'wagmi';
 import { privyEnabled } from '@/lib/privy-config';
+import { ConnectChainPicker } from '@/lib/chain-choice';
 import { setPrivyProvider } from '@/lib/privy/privy-connector';
 import { cn } from '@/lib/utils';
 
@@ -128,17 +129,19 @@ function EmailSignInButtonInner({ className }: { className?: string }) {
     );
   }
   if (!authenticated) {
+    // Chain choice at connect time: the network picker sits next to the
+    // email button, so the wallet is made on the chain the user picked.
     return (
-      <button
-        type="button"
-        onClick={() => void login()}
-        className={cn(
-          'inline-flex h-11 shrink-0 items-center justify-center whitespace-nowrap rounded-full border border-white/15 bg-white/[0.04] px-3.5 text-[13px] font-medium text-white hover:bg-white/10',
-          className,
-        )}
-      >
-        Continue with email
-      </button>
+      <span className={cn('inline-flex items-center gap-2', className)}>
+        <ConnectChainPicker />
+        <button
+          type="button"
+          onClick={() => void login()}
+          className="inline-flex h-11 shrink-0 items-center justify-center whitespace-nowrap rounded-full border border-white/15 bg-white/[0.04] px-3.5 text-[13px] font-medium text-white hover:bg-white/10"
+        >
+          Continue with email
+        </button>
+      </span>
     );
   }
   // Signed in but the wallet is not connected (e.g. disconnected on purpose):
@@ -183,15 +186,18 @@ function PrivySignInRowInner({ className }: { className?: string }) {
     return (
       <div className={cn('space-y-2', className)}>
         <p className="text-[13px] leading-relaxed text-white/60">
-          No wallet yet? Continue with email — we&rsquo;ll make you a wallet.
+          No wallet yet? Pick your network, then continue with email — we&rsquo;ll make you a wallet on that chain.
         </p>
-        <button
-          type="button"
-          onClick={() => void login()}
-          className="inline-flex h-11 w-full items-center justify-center rounded-full border border-white/15 bg-white/[0.04] px-4 text-[13px] font-medium text-white hover:bg-white/10"
-        >
-          Continue with email
-        </button>
+        <div className="flex items-center gap-2">
+          <ConnectChainPicker />
+          <button
+            type="button"
+            onClick={() => void login()}
+            className="inline-flex h-11 flex-1 items-center justify-center rounded-full border border-white/15 bg-white/[0.04] px-4 text-[13px] font-medium text-white hover:bg-white/10"
+          >
+            Continue with email
+          </button>
+        </div>
         <PrivyKeyNote />
       </div>
     );

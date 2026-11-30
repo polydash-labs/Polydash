@@ -10,7 +10,7 @@ export const metadata: Metadata = trustMetadata({
 });
 
 const channels = [
-  { label: 'X', text: '@Polydash_', href: 'https://x.com/Polydash_' },
+  { label: 'X', text: '@polydasheco', href: 'https://x.com/polydasheco' },
   { label: 'Telegram', text: 't.me/polydashofficial', href: 'https://t.me/polydashofficial' },
   { label: 'GitHub', text: 'PolydashDev/Polydash', href: 'https://github.com/PolydashDev/Polydash' },
 ];

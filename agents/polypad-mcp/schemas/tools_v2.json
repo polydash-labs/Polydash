@@ -221,6 +221,10 @@
             "description": "Slippage limit in basis points. Default 100, maximum 1000.",
             "minimum": 0,
             "maximum": 1000
+          },
+          "chain": {
+            "type": "string",
+            "description": "Chain: \"hood\" (Robinhood Chain, default) or \"arbitrum\" (Arbitrum One)."
           }
         },
         "required": [
@@ -1036,6 +1040,10 @@
           "address": {
             "type": "string",
             "description": "Wallet address (0x...)."
+          },
+          "chain": {
+            "type": "string",
+            "description": "Chain: \"hood\" (Robinhood Chain, default) or \"arbitrum\" (Arbitrum One)."
           }
         },
         "required": [
@@ -1057,6 +1065,10 @@
           "hash": {
             "type": "string",
             "description": "Transaction hash (0x, 32 bytes)."
+          },
+          "chain": {
+            "type": "string",
+            "description": "Chain: \"hood\" (Robinhood Chain, default) or \"arbitrum\" (Arbitrum One)."
           }
         },
         "required": [
@@ -1943,6 +1955,192 @@
       "x-kind": "prepare"
     },
     {
+      "name": "polypad_stock_token_prices",
+      "title": "Stock-token prices",
+      "description": "Live prices for Robinhood Stock Tokens on Robinhood Chain: Robinhood's own free Stock Token API (token bid/ask \u2014 the underlying-equity price x the token multiplier) next to the on-chain Chainlink feed price, with the spread between the two and the feed age. Omit symbol to list the 39 tokens with a Chainlink feed; pass one symbol or a comma-separated list (max 10). Stock feeds update 24/5, so outside US market hours a reading hours old is expected, not stale. Robinhood lists 205 stock tokens in total \u2014 the full catalog is polypad_stock_token_assets.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "One stock-token ticker (e.g. AAPL, TSLA, NVDA). Omit it to list the 39 Chainlink-covered tokens."
+          },
+          "symbols": {
+            "type": "string",
+            "description": "Comma-separated tickers (max 10), e.g. AAPL,TSLA,NVDA."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "x-method": "GET",
+      "x-path": "stock-tokens/prices",
+      "x-kind": "read"
+    },
+    {
+      "name": "polypad_stock_token_overview",
+      "title": "Stock-token market overview",
+      "description": "One row per Chainlink-covered stock token: the live Robinhood token price next to the on-chain Chainlink feed price, the spread, the feed age, and whether the token is halted \u2014 plus the full-universe summary (205 tokens, how many are halted, the five biggest by daily trading volume).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "How many rows to return, 1 to 39. Default 39.",
+            "minimum": 1,
+            "maximum": 39
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "x-method": "GET",
+      "x-path": "stock-tokens/overview",
+      "x-kind": "read"
+    },
+    {
+      "name": "polypad_stock_token_assets",
+      "title": "Stock-token catalog and corporate actions",
+      "description": "The Robinhood stock-token catalog (what=assets): every token with its Robinhood Chain contract address, current multiplier, and any pending multiplier change \u2014 searchable by symbol or name. Or processed corporate actions (what=corporate-actions): splits and dividends, most-recent first, which explain why a token's multiplier and price moved. A token price is the underlying-equity price x the multiplier.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "what": {
+            "type": "string",
+            "description": "assets (default) or corporate-actions."
+          },
+          "symbol": {
+            "type": "string",
+            "description": "Filter to one ticker, e.g. AAPL."
+          },
+          "q": {
+            "type": "string",
+            "description": "Search tickers and names, e.g. \"tesla\" or \"nvda\"."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "How many rows to return, 1 to 100. Default 20.",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "x-method": "GET",
+      "x-path": "stock-tokens/assets",
+      "x-kind": "read"
+    },
+    {
+      "name": "polypad_quote_stock_token_trade",
+      "title": "Quote a stock-token trade",
+      "description": "A USD-priced quote for a stock-token trade: buy spends USDG for the token at the live Robinhood token ask, sell sells the token for USDG at the live token bid, routed through the live aggregators (Velora, Uniswap V4, KyberSwap). Read-only \u2014 it returns the quote, not a transaction. USDG <-> stock token only, at most $25,000; the generic polypad_prepare_swap covers every other pair.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "Stock-token ticker, e.g. AAPL, TSLA, NVDA."
+          },
+          "side": {
+            "type": "string",
+            "description": "\"buy\" to spend USDG for the token, or \"sell\" to sell the token for USDG."
+          },
+          "amountUsd": {
+            "type": "number",
+            "description": "USD amount to trade, 1 to 25,000.",
+            "minimum": 1,
+            "maximum": 25000
+          },
+          "slippageBps": {
+            "type": "integer",
+            "description": "Slippage limit in basis points. Default 100, maximum 1000.",
+            "minimum": 0,
+            "maximum": 1000
+          }
+        },
+        "required": [
+          "symbol",
+          "side",
+          "amountUsd"
+        ],
+        "additionalProperties": false
+      },
+      "x-method": "GET",
+      "x-path": "stock-tokens/quote-trade",
+      "x-kind": "read"
+    },
+    {
+      "name": "polypad_prepare_stock_token_trade",
+      "title": "Prepare a stock-token trade",
+      "description": "An UNSIGNED prepared transaction to trade a Robinhood Stock Token \u2014 buy with USDG or sell for USDG \u2014 the same non-custodial model as polypad_prepare_swap: the user signs in their own wallet; Polypad never signs or holds keys. At most $25,000 per trade; above $1,000 needs confirmLarge. A halted token refuses. The quote is re-taken fresh at prepare time, so the minimum-out reflects the price when the transaction is prepared, and the wallet must hold the USDG (buy) or the tokens (sell).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "The wallet address that will sign (0x...). Never a private key. Omit it when a walletToken is passed \u2014 the wallet is resolved from the token instead."
+          },
+          "symbol": {
+            "type": "string",
+            "description": "Stock-token ticker, e.g. AAPL, TSLA, NVDA."
+          },
+          "side": {
+            "type": "string",
+            "description": "\"buy\" to spend USDG for the token, or \"sell\" to sell the token for USDG."
+          },
+          "amountUsd": {
+            "type": "number",
+            "description": "USD amount to trade, 1 to 25,000.",
+            "minimum": 1,
+            "maximum": 25000
+          },
+          "slippageBps": {
+            "type": "integer",
+            "description": "Slippage limit in basis points. Default 100, maximum 1000.",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "aggregator": {
+            "type": "string",
+            "description": "Which venue to execute through. Omit it to take the best quote.",
+            "enum": [
+              "velora",
+              "kyberswap",
+              "bitget",
+              "uniswap"
+            ]
+          },
+          "confirmLarge": {
+            "type": "boolean",
+            "description": "Set true only after the user confirmed an amount above 1 ETH."
+          },
+          "ref": {
+            "type": "string",
+            "description": "Attribution tag for traffic measurement. Default \"grok\"."
+          },
+          "returnUrl": {
+            "type": "string",
+            "description": "Optional https:// link back to your agent flow. The signing page shows it as a button after the transaction confirms, with ?tx=<hash>&status=confirmed added. Anything that is not an https:// URL is ignored."
+          },
+          "walletToken": {
+            "type": "string",
+            "description": "A wallet token from /sign?connect=1: connect once, store the token, and pass it instead of from on every prepare call. The wallet is resolved from the token (signature-checked, 90-day expiry). When both are passed they must name the same wallet."
+          }
+        },
+        "required": [
+          "from",
+          "symbol",
+          "side",
+          "amountUsd"
+        ],
+        "additionalProperties": false
+      },
+      "x-method": "POST",
+      "x-path": "prepare/stock-token-trade",
+      "x-kind": "prepare"
+    },
+    {
       "name": "polypad_token_research",
       "title": "Research a token or project",
       "description": "Research a crypto project from public data (AlphaGrowth, free, no key): TVL and its history, funding rounds and investors, upcoming token unlocks, and the DAO treasury. Give a name, symbol, or slug. A reading from public data \u2014 never a price prediction or a recommendation.",
@@ -1958,6 +2156,10 @@
             "description": "TVL history window in days, 7 to 365. Default 30.",
             "minimum": 7,
             "maximum": 365
+          },
+          "chain": {
+            "type": "string",
+            "description": "Chain slug to filter by (e.g. ethereum, base, arbitrum). Omit it for all chains."
           }
         },
         "required": [
@@ -2024,6 +2226,10 @@
               "gainers",
               "losers"
             ]
+          },
+          "chain": {
+            "type": "string",
+            "description": "Chain slug to filter by (e.g. ethereum, base, arbitrum). Omit it for all chains."
           }
         },
         "required": [],
@@ -2048,6 +2254,10 @@
             "type": "integer",
             "description": "CoinMarketCap id instead of a symbol (1 is Bitcoin). Use it for coins outside the top 200.",
             "minimum": 1
+          },
+          "chain": {
+            "type": "string",
+            "description": "Chain slug to filter by (e.g. ethereum, base, arbitrum). Omit it for all chains."
           }
         },
         "required": [],
@@ -2081,6 +2291,10 @@
           "market": {
             "type": "string",
             "description": "One event slug to open (with outcomes, prices, and the order book)."
+          },
+          "chain": {
+            "type": "string",
+            "description": "Chain slug to filter by (e.g. ethereum, base, arbitrum). Omit it for all chains."
           }
         },
         "required": [],
@@ -2110,6 +2324,10 @@
           "contents": {
             "type": "boolean",
             "description": "Also fetch the full page text for each result. Default false (snippets only)."
+          },
+          "chain": {
+            "type": "string",
+            "description": "Chain slug to filter by (e.g. ethereum, base, arbitrum). Omit it for all chains."
           }
         },
         "required": [
@@ -2258,6 +2476,10 @@
           "feed": {
             "type": "string",
             "description": "Feed symbol: ETH, BTC, LINK, USDG, AAPL, NVDA, TSLA, SPY, and more. Omit it to list all served feeds."
+          },
+          "chain": {
+            "type": "string",
+            "description": "Chain: \"hood\" (Robinhood Chain, default) or \"arbitrum\" (Arbitrum One)."
           }
         },
         "required": [],

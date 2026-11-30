@@ -1,5 +1,5 @@
 /**
- * Markets read tools (v2.5.0) — exchange data, on-chain prices, Hood analytics.
+ * Markets read tools (v2.6.0) — exchange data, on-chain prices, Hood analytics.
  * All read-only. No live trading, no order placement, no money movement.
  *
  * Sources:
@@ -47,6 +47,7 @@
  */
 import { parseAbi } from 'viem';
 import { ApiError, cached, optUint, type Ctx } from './core';
+import { ARBITRUM, HOOD, ctxForChain, resolveChain, type ChainRecord } from './chains';
 
 const UA = 'Polypad/2.5 (+https://polypad.family)';
 const FETCH_TIMEOUT_MS = 8_000;
@@ -519,28 +520,54 @@ export const CHAINLINK_FEEDS: Record<string, { address: `0x${string}`; label: st
   SPY: { address: '0x319724394D3A0e3669269846abE664Cd621f9f6A', label: 'Robinhood SPY / USD' },
 };
 
+/**
+ * Chainlink Data Feeds on Arbitrum One (EACAggregatorProxy addresses,
+ * from Chainlink's reference-data directory; all five verified on-chain
+ * Nov 30, 2026). The AAPL feed is the Arbitrum stock feed — the same
+ * total-return token price as the Hood one.
+ */
+export const CHAINLINK_FEEDS_ARBITRUM: Record<string, { address: `0x${string}`; label: string }> = {
+  ETH: { address: '0x639Fe6ab55C921f74e7fac1ee960C0B6293ba612', label: 'ETH / USD' },
+  BTC: { address: '0x6ce185860a4963106506C203335A2910413708e9', label: 'BTC / USD' },
+  USDC: { address: '0x50834F3163758fcC1Df9973b6e91f0F0F0434aD3', label: 'USDC / USD' },
+  ARB: { address: '0xb2A824043730FE05F3DA2efaFa1CBbe83fa548D6', label: 'ARB / USD' },
+  AAPL: { address: '0x8d0CC5f38f9E802475f2CFf4F9fc7000C2E1557c', label: 'Arbitrum AAPL / USD' },
+};
+
+/** Feed map per chain id. Hood keeps the 16 feeds above; Arbitrum serves the 5 verified ones. */
+export const CHAINLINK_FEEDS_BY_CHAIN: Record<number, Record<string, { address: `0x${string}`; label: string }>> = {
+  [HOOD.id]: CHAINLINK_FEEDS,
+  [ARBITRUM.id]: CHAINLINK_FEEDS_ARBITRUM,
+};
+
 export async function chainlinkPrices(ctx: Ctx, input: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const chain: ChainRecord = resolveChain(input);
+  const feeds = CHAINLINK_FEEDS_BY_CHAIN[chain.id] ?? CHAINLINK_FEEDS;
   const feed = optStr(input, 'feed')?.toUpperCase();
   if (!feed) {
     return {
-      ok: true, source: 'Chainlink Data Feeds on Robinhood Chain (on-chain, keyless)',
-      feeds: Object.entries(CHAINLINK_FEEDS).map(([symbol, f]) => ({ symbol, label: f.label, address: f.address })),
-      count: Object.keys(CHAINLINK_FEEDS).length,
-      note: 'Pass feed to read one price. Chainlink publishes 62 feeds for Robinhood Chain; this tool serves the most-used 16. Most stock tokens have no Chainlink feed.',
+      ok: true, chain: chain.slug, chainId: chain.id,
+      source: `Chainlink Data Feeds on ${chain.name} (on-chain, keyless)`,
+      feeds: Object.entries(feeds).map(([symbol, f]) => ({ symbol, label: f.label, address: f.address })),
+      count: Object.keys(feeds).length,
+      note: chain.id === ARBITRUM.id
+        ? 'Pass feed to read one price. These are the Arbitrum feeds verified live Nov 30, 2026; more Chainlink feeds exist on Arbitrum and more can be added on request.'
+        : 'Pass feed to read one price. Chainlink publishes 62 feeds for Robinhood Chain; this tool serves the most-used 16. Most stock tokens have no Chainlink feed.',
     };
   }
-  const entry = CHAINLINK_FEEDS[feed];
+  const entry = feeds[feed];
   if (!entry) {
-    throw new ApiError(400, 'invalid_params', `No Chainlink feed for "${feed}" in this tool. Omit feed to list the ${Object.keys(CHAINLINK_FEEDS).length} served feeds.`, { field: 'feed' });
+    throw new ApiError(400, 'invalid_params', `No Chainlink feed for "${feed}" on ${chain.name} in this tool. Omit feed to list the ${Object.keys(feeds).length} served feeds on this chain.`, { field: 'feed' });
   }
-  const read = await cached(ctx, `markets-chainlink:${feed}`, 30_000, async () => {
-    const [roundId, answer, , updatedAt] = await ctx.client.readContract({
+  const chainCtx = ctxForChain(ctx, chain);
+  const read = await cached(ctx, `markets-chainlink:${chain.slug}:${feed}`, 30_000, async () => {
+    const [roundId, answer, , updatedAt] = await chainCtx.client.readContract({
       address: entry.address,
       abi: CHAINLINK_ABI,
       functionName: 'latestRoundData',
       args: [],
     });
-    const decimals = await ctx.client.readContract({
+    const decimals = await chainCtx.client.readContract({
       address: entry.address,
       abi: CHAINLINK_ABI,
       functionName: 'decimals',
@@ -550,9 +577,10 @@ export async function chainlinkPrices(ctx: Ctx, input: Record<string, unknown>):
   });
   const priceUsd = Number(read.answer) / 10 ** read.decimals;
   const ageSeconds = Math.max(0, Math.floor(Date.now() / 1000) - read.updatedAt);
-  const isStock = /Robinhood/.test(entry.label);
+  const isStock = /Robinhood|AAPL/.test(entry.label);
   return {
-    ok: true, source: 'Chainlink Data Feed, read on-chain (keyless)', feed, label: entry.label,
+    ok: true, chain: chain.slug, chainId: chain.id,
+    source: 'Chainlink Data Feed, read on-chain (keyless)', feed, label: entry.label,
     address: entry.address, priceUsd, decimals: read.decimals, roundId: read.roundId,
     updatedAt: new Date(read.updatedAt * 1000).toISOString(), ageSeconds,
     stale: ageSeconds > 3600,

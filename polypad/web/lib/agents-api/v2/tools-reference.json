@@ -3,8 +3,8 @@
     "by": "scripts/generate-tool-reference.ts",
     "source": "lib/agents-api/v2/tools.ts",
     "note": "Do not edit by hand. Edit the tool definitions (or the sample/error maps in the script) and re-run: npx tsx scripts/generate-tool-reference.ts",
-    "toolCount": 61,
-    "visibleToolCount": 49
+    "toolCount": 66,
+    "visibleToolCount": 66
   },
   "errors": [
     {
@@ -46,6 +46,11 @@
       "code": "not_a_402",
       "status": 400,
       "meaning": "The URL did not return a 402 payment challenge. Cross-chain pay needs an x402 endpoint."
+    },
+    {
+      "code": "api_key_required",
+      "status": 401,
+      "meaning": "This tool needs a valid Polypad API key. Send it in the x-api-key header; get one at polypad.family/agents/accounts."
     },
     {
       "code": "invalid_api_key",
@@ -191,6 +196,16 @@
       "code": "sold_out",
       "status": 409,
       "meaning": "Sold out (NFT collection, or no shares left)."
+    },
+    {
+      "code": "stock_token_halted",
+      "status": 409,
+      "meaning": "The stock token is halted right now — Robinhood reports an active trading halt. Try again when the halt lifts."
+    },
+    {
+      "code": "stock_tokens_disabled",
+      "status": 409,
+      "meaning": "Stock-token tools are built but not enabled yet. They stay off until STOCK_TOKENS_ENABLED is on."
     },
     {
       "code": "unsupported_fund",
@@ -373,6 +388,11 @@
       "meaning": "Slack did not answer. Try again shortly."
     },
     {
+      "code": "stock_tokens_unavailable",
+      "status": 503,
+      "meaning": "The Robinhood Stock Token API (or the Chainlink feed read) did not answer, or answered in a format this server could not read. Try again shortly."
+    },
+    {
       "code": "stripe_not_configured",
       "status": 503,
       "meaning": "Stripe reads are not configured yet — Polypad needs a scoped read-only agent API key (STRIPE_AGENT_KEY)."
@@ -401,6 +421,7 @@
       "group": "Read",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "GET",
       "path": "onboard",
       "inputs": [],
@@ -442,6 +463,7 @@
       "group": "Read",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "POST",
       "path": "intent",
       "inputs": [
@@ -525,6 +547,7 @@
       "group": "Launch",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "GET",
       "path": "tokens",
       "inputs": [
@@ -609,6 +632,7 @@
       "group": "Launch",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "GET",
       "path": "token",
       "inputs": [
@@ -669,6 +693,7 @@
       "group": "Read",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "GET",
       "path": "protections",
       "inputs": [
@@ -729,6 +754,7 @@
       "group": "Trade",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "GET",
       "path": "quote",
       "inputs": [
@@ -828,6 +854,7 @@
       "group": "Trade",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "GET",
       "path": "quote-swap",
       "inputs": [
@@ -854,6 +881,12 @@
           "type": "integer",
           "required": false,
           "description": "Slippage limit in basis points. Default 100, maximum 1000."
+        },
+        {
+          "field": "chain",
+          "type": "string",
+          "required": false,
+          "description": "Chain: \"hood\" (Robinhood Chain, default) or \"arbitrum\" (Arbitrum One)."
         }
       ],
       "exampleArgs": {
@@ -898,6 +931,7 @@
       "group": "Trade",
       "visible": true,
       "kind": "prepare",
+      "requiresApiKey": false,
       "method": "POST",
       "path": "prepare/buy",
       "inputs": [
@@ -1047,6 +1081,7 @@
       "group": "Trade",
       "visible": true,
       "kind": "prepare",
+      "requiresApiKey": false,
       "method": "POST",
       "path": "prepare/sell",
       "inputs": [
@@ -1185,6 +1220,7 @@
       "group": "Trade",
       "visible": true,
       "kind": "prepare",
+      "requiresApiKey": false,
       "method": "POST",
       "path": "prepare/swap",
       "inputs": [
@@ -1353,6 +1389,7 @@
       "group": "NFTs",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "GET",
       "path": "nfts",
       "inputs": [
@@ -1429,6 +1466,7 @@
       "group": "NFTs",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "GET",
       "path": "nfts/listings",
       "inputs": [
@@ -1500,6 +1538,7 @@
       "group": "NFTs",
       "visible": true,
       "kind": "prepare",
+      "requiresApiKey": false,
       "method": "POST",
       "path": "prepare/nft-buy",
       "inputs": [
@@ -1668,6 +1707,7 @@
       "group": "NFTs",
       "visible": true,
       "kind": "prepare",
+      "requiresApiKey": false,
       "method": "POST",
       "path": "prepare/nft-create",
       "inputs": [
@@ -1811,6 +1851,7 @@
       "group": "Tokenized Funds",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "GET",
       "path": "fund-templates",
       "inputs": [],
@@ -1852,6 +1893,7 @@
       "group": "Tokenized Funds",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "GET",
       "path": "funds",
       "inputs": [
@@ -1967,6 +2009,7 @@
       "group": "Tokenized Funds",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "GET",
       "path": "fund",
       "inputs": [
@@ -2027,6 +2070,7 @@
       "group": "Tokenized Funds",
       "visible": true,
       "kind": "prepare",
+      "requiresApiKey": false,
       "method": "POST",
       "path": "prepare/fund-create",
       "inputs": [
@@ -2220,6 +2264,7 @@
       "group": "Tokenized Funds",
       "visible": true,
       "kind": "prepare",
+      "requiresApiKey": false,
       "method": "POST",
       "path": "prepare/fund-mint",
       "inputs": [
@@ -2362,6 +2407,7 @@
       "group": "Tokenized Funds",
       "visible": true,
       "kind": "prepare",
+      "requiresApiKey": false,
       "method": "POST",
       "path": "prepare/fund-redeem",
       "inputs": [
@@ -2494,6 +2540,7 @@
       "group": "Launch",
       "visible": true,
       "kind": "prepare",
+      "requiresApiKey": false,
       "method": "POST",
       "path": "prepare/token-launch",
       "inputs": [
@@ -2650,6 +2697,7 @@
       "group": "Read",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "GET",
       "path": "portfolio",
       "inputs": [
@@ -2658,6 +2706,12 @@
           "type": "string",
           "required": true,
           "description": "Wallet address (0x...)."
+        },
+        {
+          "field": "chain",
+          "type": "string",
+          "required": false,
+          "description": "Chain: \"hood\" (Robinhood Chain, default) or \"arbitrum\" (Arbitrum One)."
         }
       ],
       "exampleArgs": {
@@ -2705,6 +2759,7 @@
       "group": "Read",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "GET",
       "path": "tx/status",
       "inputs": [
@@ -2713,6 +2768,12 @@
           "type": "string",
           "required": true,
           "description": "Transaction hash (0x, 32 bytes)."
+        },
+        {
+          "field": "chain",
+          "type": "string",
+          "required": false,
+          "description": "Chain: \"hood\" (Robinhood Chain, default) or \"arbitrum\" (Arbitrum One)."
         }
       ],
       "exampleArgs": {
@@ -2760,6 +2821,7 @@
       "group": "Read",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "GET",
       "path": "stats",
       "inputs": [],
@@ -2801,6 +2863,7 @@
       "group": "x402",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "GET",
       "path": "x402/cross-chain/quote",
       "inputs": [
@@ -2883,6 +2946,7 @@
       "group": "x402",
       "visible": true,
       "kind": "prepare",
+      "requiresApiKey": false,
       "method": "POST",
       "path": "x402/cross-chain/pay",
       "inputs": [
@@ -2983,6 +3047,7 @@
       "group": "Business",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "POST",
       "path": "agent-chat",
       "inputs": [
@@ -3072,6 +3137,7 @@
       "group": "Longbow",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "GET",
       "path": "longbow/markets",
       "inputs": [
@@ -3143,6 +3209,7 @@
       "group": "Longbow",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "GET",
       "path": "longbow/market",
       "inputs": [
@@ -3193,6 +3260,7 @@
       "group": "Longbow",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "GET",
       "path": "longbow/position",
       "inputs": [
@@ -3250,6 +3318,7 @@
       "group": "Longbow",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "GET",
       "path": "longbow/vaults",
       "inputs": [],
@@ -3291,6 +3360,7 @@
       "group": "Longbow",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "GET",
       "path": "longbow/plan-multiply",
       "inputs": [
@@ -3375,8 +3445,9 @@
       "title": "Prepare a Longbow vault deposit",
       "description": "Prepares depositing USDG (Core / Frontier vault) or WETH (ETH vault) into a Longbow ERC-4626 vault. Adds the exact-amount approval step if needed, simulates step 1, and returns unsigned transactions, a summary, and a signing link. Never signs.",
       "group": "Longbow",
-      "visible": false,
+      "visible": true,
       "kind": "prepare",
+      "requiresApiKey": false,
       "method": "POST",
       "path": "prepare/longbow-supply",
       "inputs": [
@@ -3474,8 +3545,9 @@
       "title": "Prepare a Longbow borrow",
       "description": "Prepares borrowing USDG against collateral in a Longbow market, optionally posting new collateral in the same action. Refuses when the market fails the screen (Chainlink-priced, LLTV within the limit) or the resulting health factor would fall below 1.15. Returns unsigned transactions, the resulting health factor and liquidation price, and a signing link. Never signs.",
       "group": "Longbow",
-      "visible": false,
+      "visible": true,
       "kind": "prepare",
+      "requiresApiKey": false,
       "method": "POST",
       "path": "prepare/longbow-borrow",
       "inputs": [
@@ -3579,8 +3651,9 @@
       "title": "Prepare a Longbow repayment",
       "description": "Prepares repaying USDG debt in a Longbow market, in part or in full (all: true burns the borrow shares, so it stays correct as interest accrues). Returns unsigned transactions, the debt left after, and a signing link. Never signs.",
       "group": "Longbow",
-      "visible": false,
+      "visible": true,
       "kind": "prepare",
+      "requiresApiKey": false,
       "method": "POST",
       "path": "prepare/longbow-repay",
       "inputs": [
@@ -3678,8 +3751,9 @@
       "title": "Prepare adding Longbow collateral",
       "description": "Prepares posting more collateral in a Longbow market. Adds the exact-amount approval step if needed, simulates step 1, and returns unsigned transactions, the health factor after, and a signing link. Never signs.",
       "group": "Longbow",
-      "visible": false,
+      "visible": true,
       "kind": "prepare",
+      "requiresApiKey": false,
       "method": "POST",
       "path": "prepare/longbow-add-collateral",
       "inputs": [
@@ -3771,8 +3845,9 @@
       "title": "Prepare withdrawing Longbow collateral",
       "description": "Prepares withdrawing collateral from a Longbow market, in part or in full (all: true). Refuses when the health factor after would fall below 1.15. Returns the unsigned transaction, the health factor after, and a signing link. Never signs.",
       "group": "Longbow",
-      "visible": false,
+      "visible": true,
       "kind": "prepare",
+      "requiresApiKey": false,
       "method": "POST",
       "path": "prepare/longbow-withdraw-collateral",
       "inputs": [
@@ -3864,8 +3939,9 @@
       "title": "Prepare closing a Longbow position",
       "description": "Prepares closing a Longbow position: repays the whole debt (by burning the borrow shares) and withdraws all posted collateral. Returns unsigned transactions and a signing link. Never signs.",
       "group": "Longbow",
-      "visible": false,
+      "visible": true,
       "kind": "prepare",
+      "requiresApiKey": false,
       "method": "POST",
       "path": "prepare/longbow-close",
       "inputs": [
@@ -3939,8 +4015,9 @@
       "title": "Prepare a Longbow multiply",
       "description": "Prepares a Longbow multiply in one atomic Bundler3 bundle: borrow USDG against WETH collateral, swap it for more WETH on Uniswap V4, post the WETH as more collateral. No flash loan — the borrow is sized so the position stays above the 1.15 health-factor floor before the swap. WETH-collateral markets only. Returns unsigned transactions, the resulting health factor, liquidation price, and leverage, and a signing link. Never signs.",
       "group": "Longbow",
-      "visible": false,
+      "visible": true,
       "kind": "prepare",
+      "requiresApiKey": false,
       "method": "POST",
       "path": "prepare/longbow-multiply",
       "inputs": [
@@ -4050,8 +4127,9 @@
       "title": "Prepare staking BOW",
       "description": "Prepares staking BOW in Longbow’s staking contract to earn USDG (borrower interest and a share of BOW trading fees, streamed per second). No lock, no cooldown. Adds the exact-amount approval step if needed, simulates step 1, and returns unsigned transactions, a summary, and a signing link. Never signs.",
       "group": "Longbow",
-      "visible": false,
+      "visible": true,
       "kind": "prepare",
+      "requiresApiKey": false,
       "method": "POST",
       "path": "prepare/longbow-stake-bow",
       "inputs": [
@@ -4136,8 +4214,9 @@
       "title": "Prepare claiming a Longbow borrow rebate",
       "description": "Claims a Longbow borrow rebate for one epoch from the Merkle distributor. Currently refuses: the distributor is verified on-chain, but the exact claim function and the per-epoch Merkle proof source are not, so no claim transaction can be built correctly yet. Claim from Longbow’s staking page until this tool is completed.",
       "group": "Longbow",
-      "visible": false,
+      "visible": true,
       "kind": "prepare",
+      "requiresApiKey": false,
       "method": "POST",
       "path": "prepare/longbow-claim-rebate",
       "inputs": [
@@ -4211,8 +4290,9 @@
       "title": "Verify an x402 payment with Wormhole",
       "description": "Sends an x402 payment + quote to Wormhole's hosted verifier (POST /v1/verify) and returns the decision (allow / refuse / abstain / needs_approval), findings, and the Wormhole-signed receipt. An allow means the payment conforms to the quote you supplied (caller_asserted provenance) — it checks conformance to that quote only and does not authenticate the merchant. Polypad absorbs the $0.003/verify cost; the tool itself moves no funds.",
       "group": "Verify",
-      "visible": false,
+      "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "POST",
       "path": "wormhole/verify-payment",
       "inputs": [
@@ -4301,8 +4381,9 @@
       "title": "Verify a paid delivery with Wormhole",
       "description": "Checks what a PAID x402 request actually delivered, AFTER the payment — the other half of the purchase. Catches paid-but-denied (4xx/5xx after settlement), being asked to pay again (a second 402), a content-type that contradicts the quote, an empty body, and unparseable quoted JSON. Returns allow / refuse / abstain with a delivery receipt (sha256 resource_digest, chained to the verify receipt's request_digest when you pass it). Runs locally and offline — no Wormhole call, no cost. Note: textual bodies are not scanned for prompt injection in v1, so treat paid content as untrusted text regardless of this verdict.",
       "group": "Verify",
-      "visible": false,
+      "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "POST",
       "path": "wormhole/verify-delivery",
       "inputs": [
@@ -4369,8 +4450,9 @@
       "title": "Pay another agent",
       "description": "Send USDG to another agent on Robinhood Chain — the Venmo for agents. Give an agent name, an agent id, or a wallet address and it resolves the recipient (names and ids come from the AgentRegistry; a plain address pays any wallet), checks the wallet holds enough, and returns the unsigned ERC-20 transfer, a summary, a signing link, and a digest to verify after submission. Never signs. USDG only, one payment per call: at most 25,000 USDG, and above 1,000 USDG needs confirmLarge. No Polypad fee — the signing wallet still needs a little ETH for gas, since gasless sends are not built yet. After it confirms, follow it with polypad_get_tx_status — and with polypad_verify_payment when it was an x402 payment.",
       "group": "Pay",
-      "visible": false,
+      "visible": true,
       "kind": "prepare",
+      "requiresApiKey": false,
       "method": "POST",
       "path": "prepare/pay-agent",
       "inputs": [
@@ -4509,12 +4591,464 @@
       ]
     },
     {
+      "name": "polypad_stock_token_prices",
+      "title": "Stock-token prices",
+      "description": "Live prices for Robinhood Stock Tokens on Robinhood Chain: Robinhood's own free Stock Token API (token bid/ask — the underlying-equity price x the token multiplier) next to the on-chain Chainlink feed price, with the spread between the two and the feed age. Omit symbol to list the 39 tokens with a Chainlink feed; pass one symbol or a comma-separated list (max 10). Stock feeds update 24/5, so outside US market hours a reading hours old is expected, not stale. Robinhood lists 205 stock tokens in total — the full catalog is polypad_stock_token_assets.",
+      "group": "Stock Tokens",
+      "visible": true,
+      "kind": "read",
+      "requiresApiKey": false,
+      "method": "GET",
+      "path": "stock-tokens/prices",
+      "inputs": [
+        {
+          "field": "symbol",
+          "type": "string",
+          "required": false,
+          "description": "One stock-token ticker (e.g. AAPL, TSLA, NVDA). Omit it to list the 39 Chainlink-covered tokens."
+        },
+        {
+          "field": "symbols",
+          "type": "string",
+          "required": false,
+          "description": "Comma-separated tickers (max 10), e.g. AAPL,TSLA,NVDA."
+        }
+      ],
+      "exampleArgs": {},
+      "exampleCurl": "curl \"https://polypad.family/api/agents/v2/stock-tokens/prices\"",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_stock_token_prices\",\"arguments\":{}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "stock_tokens_disabled",
+          "status": 409,
+          "meaning": "Stock-token tools are built but not enabled yet. They stay off until STOCK_TOKENS_ENABLED is on."
+        },
+        {
+          "code": "stock_tokens_unavailable",
+          "status": 503,
+          "meaning": "The Robinhood Stock Token API (or the Chainlink feed read) did not answer, or answered in a format this server could not read. Try again shortly."
+        }
+      ]
+    },
+    {
+      "name": "polypad_stock_token_overview",
+      "title": "Stock-token market overview",
+      "description": "One row per Chainlink-covered stock token: the live Robinhood token price next to the on-chain Chainlink feed price, the spread, the feed age, and whether the token is halted — plus the full-universe summary (205 tokens, how many are halted, the five biggest by daily trading volume).",
+      "group": "Stock Tokens",
+      "visible": true,
+      "kind": "read",
+      "requiresApiKey": false,
+      "method": "GET",
+      "path": "stock-tokens/overview",
+      "inputs": [
+        {
+          "field": "limit",
+          "type": "integer",
+          "required": false,
+          "description": "How many rows to return, 1 to 39. Default 39."
+        }
+      ],
+      "exampleArgs": {},
+      "exampleCurl": "curl \"https://polypad.family/api/agents/v2/stock-tokens/overview\"",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_stock_token_overview\",\"arguments\":{}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "stock_tokens_disabled",
+          "status": 409,
+          "meaning": "Stock-token tools are built but not enabled yet. They stay off until STOCK_TOKENS_ENABLED is on."
+        },
+        {
+          "code": "stock_tokens_unavailable",
+          "status": 503,
+          "meaning": "The Robinhood Stock Token API (or the Chainlink feed read) did not answer, or answered in a format this server could not read. Try again shortly."
+        }
+      ]
+    },
+    {
+      "name": "polypad_stock_token_assets",
+      "title": "Stock-token catalog and corporate actions",
+      "description": "The Robinhood stock-token catalog (what=assets): every token with its Robinhood Chain contract address, current multiplier, and any pending multiplier change — searchable by symbol or name. Or processed corporate actions (what=corporate-actions): splits and dividends, most-recent first, which explain why a token's multiplier and price moved. A token price is the underlying-equity price x the multiplier.",
+      "group": "Stock Tokens",
+      "visible": true,
+      "kind": "read",
+      "requiresApiKey": false,
+      "method": "GET",
+      "path": "stock-tokens/assets",
+      "inputs": [
+        {
+          "field": "what",
+          "type": "string",
+          "required": false,
+          "description": "assets (default) or corporate-actions."
+        },
+        {
+          "field": "symbol",
+          "type": "string",
+          "required": false,
+          "description": "Filter to one ticker, e.g. AAPL."
+        },
+        {
+          "field": "q",
+          "type": "string",
+          "required": false,
+          "description": "Search tickers and names, e.g. \"tesla\" or \"nvda\"."
+        },
+        {
+          "field": "limit",
+          "type": "integer",
+          "required": false,
+          "description": "How many rows to return, 1 to 100. Default 20."
+        }
+      ],
+      "exampleArgs": {},
+      "exampleCurl": "curl \"https://polypad.family/api/agents/v2/stock-tokens/assets\"",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_stock_token_assets\",\"arguments\":{}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "stock_tokens_disabled",
+          "status": 409,
+          "meaning": "Stock-token tools are built but not enabled yet. They stay off until STOCK_TOKENS_ENABLED is on."
+        },
+        {
+          "code": "stock_tokens_unavailable",
+          "status": 503,
+          "meaning": "The Robinhood Stock Token API (or the Chainlink feed read) did not answer, or answered in a format this server could not read. Try again shortly."
+        }
+      ]
+    },
+    {
+      "name": "polypad_quote_stock_token_trade",
+      "title": "Quote a stock-token trade",
+      "description": "A USD-priced quote for a stock-token trade: buy spends USDG for the token at the live Robinhood token ask, sell sells the token for USDG at the live token bid, routed through the live aggregators (Velora, Uniswap V4, KyberSwap). Read-only — it returns the quote, not a transaction. USDG <-> stock token only, at most $25,000; the generic polypad_prepare_swap covers every other pair.",
+      "group": "Stock Tokens",
+      "visible": true,
+      "kind": "read",
+      "requiresApiKey": false,
+      "method": "GET",
+      "path": "stock-tokens/quote-trade",
+      "inputs": [
+        {
+          "field": "symbol",
+          "type": "string",
+          "required": true,
+          "description": "Stock-token ticker, e.g. AAPL, TSLA, NVDA."
+        },
+        {
+          "field": "side",
+          "type": "string",
+          "required": true,
+          "description": "\"buy\" to spend USDG for the token, or \"sell\" to sell the token for USDG."
+        },
+        {
+          "field": "amountUsd",
+          "type": "number",
+          "required": true,
+          "description": "USD amount to trade, 1 to 25,000."
+        },
+        {
+          "field": "slippageBps",
+          "type": "integer",
+          "required": false,
+          "description": "Slippage limit in basis points. Default 100, maximum 1000."
+        }
+      ],
+      "exampleArgs": {
+        "symbol": "EXMPL",
+        "side": "buy",
+        "amountUsd": "10"
+      },
+      "exampleCurl": "curl \"https://polypad.family/api/agents/v2/stock-tokens/quote-trade?symbol=EXMPL&side=buy&amountUsd=10\"",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_quote_stock_token_trade\",\"arguments\":{\"symbol\":\"EXMPL\",\"side\":\"buy\",\"amountUsd\":\"10\"}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "stock_tokens_disabled",
+          "status": 409,
+          "meaning": "Stock-token tools are built but not enabled yet. They stay off until STOCK_TOKENS_ENABLED is on."
+        },
+        {
+          "code": "stock_tokens_unavailable",
+          "status": 503,
+          "meaning": "The Robinhood Stock Token API (or the Chainlink feed read) did not answer, or answered in a format this server could not read. Try again shortly."
+        },
+        {
+          "code": "stock_token_halted",
+          "status": 409,
+          "meaning": "The stock token is halted right now — Robinhood reports an active trading halt. Try again when the halt lifts."
+        }
+      ]
+    },
+    {
+      "name": "polypad_prepare_stock_token_trade",
+      "title": "Prepare a stock-token trade",
+      "description": "An UNSIGNED prepared transaction to trade a Robinhood Stock Token — buy with USDG or sell for USDG — the same non-custodial model as polypad_prepare_swap: the user signs in their own wallet; Polypad never signs or holds keys. At most $25,000 per trade; above $1,000 needs confirmLarge. A halted token refuses. The quote is re-taken fresh at prepare time, so the minimum-out reflects the price when the transaction is prepared, and the wallet must hold the USDG (buy) or the tokens (sell).",
+      "group": "Stock Tokens",
+      "visible": true,
+      "kind": "prepare",
+      "requiresApiKey": false,
+      "method": "POST",
+      "path": "prepare/stock-token-trade",
+      "inputs": [
+        {
+          "field": "from",
+          "type": "string",
+          "required": true,
+          "description": "The wallet address that will sign (0x...). Never a private key. Omit it when a walletToken is passed — the wallet is resolved from the token instead."
+        },
+        {
+          "field": "symbol",
+          "type": "string",
+          "required": true,
+          "description": "Stock-token ticker, e.g. AAPL, TSLA, NVDA."
+        },
+        {
+          "field": "side",
+          "type": "string",
+          "required": true,
+          "description": "\"buy\" to spend USDG for the token, or \"sell\" to sell the token for USDG."
+        },
+        {
+          "field": "amountUsd",
+          "type": "number",
+          "required": true,
+          "description": "USD amount to trade, 1 to 25,000."
+        },
+        {
+          "field": "slippageBps",
+          "type": "integer",
+          "required": false,
+          "description": "Slippage limit in basis points. Default 100, maximum 1000."
+        },
+        {
+          "field": "aggregator",
+          "type": "string",
+          "required": false,
+          "description": "Which venue to execute through. Omit it to take the best quote.",
+          "enum": [
+            "velora",
+            "kyberswap",
+            "bitget",
+            "uniswap"
+          ]
+        },
+        {
+          "field": "confirmLarge",
+          "type": "boolean",
+          "required": false,
+          "description": "Set true only after the user confirmed an amount above 1 ETH."
+        },
+        {
+          "field": "ref",
+          "type": "string",
+          "required": false,
+          "description": "Attribution tag for traffic measurement. Default \"grok\"."
+        },
+        {
+          "field": "returnUrl",
+          "type": "string",
+          "required": false,
+          "description": "Optional https:// link back to your agent flow. The signing page shows it as a button after the transaction confirms, with ?tx=<hash>&status=confirmed added. Anything that is not an https:// URL is ignored."
+        },
+        {
+          "field": "walletToken",
+          "type": "string",
+          "required": false,
+          "description": "A wallet token from /sign?connect=1: connect once, store the token, and pass it instead of from on every prepare call. The wallet is resolved from the token (signature-checked, 90-day expiry). When both are passed they must name the same wallet."
+        }
+      ],
+      "exampleArgs": {
+        "from": "0x1111111111111111111111111111111111111111",
+        "symbol": "EXMPL",
+        "side": "buy",
+        "amountUsd": "10"
+      },
+      "exampleCurl": "curl -X POST \"https://polypad.family/api/agents/v2/prepare/stock-token-trade\" -H \"content-type: application/json\" -d '{\"from\":\"0x1111111111111111111111111111111111111111\",\"symbol\":\"EXMPL\",\"side\":\"buy\",\"amountUsd\":\"10\"}'",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_prepare_stock_token_trade\",\"arguments\":{\"from\":\"0x1111111111111111111111111111111111111111\",\"symbol\":\"EXMPL\",\"side\":\"buy\",\"amountUsd\":\"10\"}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "stock_tokens_disabled",
+          "status": 409,
+          "meaning": "Stock-token tools are built but not enabled yet. They stay off until STOCK_TOKENS_ENABLED is on."
+        },
+        {
+          "code": "stock_tokens_unavailable",
+          "status": 503,
+          "meaning": "The Robinhood Stock Token API (or the Chainlink feed read) did not answer, or answered in a format this server could not read. Try again shortly."
+        },
+        {
+          "code": "stock_token_halted",
+          "status": 409,
+          "meaning": "The stock token is halted right now — Robinhood reports an active trading halt. Try again when the halt lifts."
+        },
+        {
+          "code": "confirm_large_required",
+          "status": 400,
+          "meaning": "The amount is above 1 ETH. Confirm it with the user first, then resend with \"confirmLarge\": true."
+        },
+        {
+          "code": "no_swap_route",
+          "status": 409,
+          "meaning": "No aggregator could quote this pair right now. The pair may have no liquid route on Robinhood Chain, or the quote services are briefly down."
+        },
+        {
+          "code": "swap_build_failed",
+          "status": 422,
+          "meaning": "The venue quoted but could not build the transaction. Try again or pick another route."
+        },
+        {
+          "code": "insufficient_balance",
+          "status": 409,
+          "meaning": "The wallet holds less than the amount requested."
+        },
+        {
+          "code": "simulation_reverted",
+          "status": 422,
+          "meaning": "The on-chain simulation reverted — the transaction as built would fail. Nothing was sent."
+        },
+        {
+          "code": "payload_too_large",
+          "status": 413,
+          "meaning": "Request body over 16 KB."
+        },
+        {
+          "code": "key_material_rejected",
+          "status": 400,
+          "meaning": "The request contained a private key or seed phrase. Never send one — Polypad never needs it. Nothing was processed."
+        }
+      ]
+    },
+    {
       "name": "polypad_token_research",
       "title": "Research a token or project",
       "description": "Research a crypto project from public data (AlphaGrowth, free, no key): TVL and its history, funding rounds and investors, upcoming token unlocks, and the DAO treasury. Give a name, symbol, or slug. A reading from public data — never a price prediction or a recommendation.",
       "group": "Research",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "GET",
       "path": "research/token",
       "inputs": [
@@ -4523,6 +5057,12 @@
           "type": "string",
           "required": true,
           "description": "Project name, symbol, or slug (e.g. Uniswap, UNI, uniswap)."
+        },
+        {
+          "field": "chain",
+          "type": "string",
+          "required": false,
+          "description": "Chain slug to filter by (e.g. ethereum, base, arbitrum). Omit it for all chains."
         },
         {
           "field": "days",
@@ -4586,6 +5126,7 @@
       "group": "Research",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "GET",
       "path": "research/yields",
       "inputs": [
@@ -4651,6 +5192,7 @@
       "group": "Research",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "GET",
       "path": "research/prices",
       "inputs": [
@@ -4659,6 +5201,12 @@
           "type": "string",
           "required": false,
           "description": "Comma-separated symbols to quote (e.g. BTC,ETH). Resolves against the top 200 by market cap; symbols outside it are listed as unresolved."
+        },
+        {
+          "field": "chain",
+          "type": "string",
+          "required": false,
+          "description": "Chain slug to filter by (e.g. ethereum, base, arbitrum). Omit it for all chains."
         },
         {
           "field": "top",
@@ -4722,6 +5270,7 @@
       "group": "Research",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "GET",
       "path": "research/signals",
       "inputs": [
@@ -4730,6 +5279,12 @@
           "type": "string",
           "required": false,
           "description": "Coin symbol (e.g. BTC). Resolves against the top 200 by market cap."
+        },
+        {
+          "field": "chain",
+          "type": "string",
+          "required": false,
+          "description": "Chain slug to filter by (e.g. ethereum, base, arbitrum). Omit it for all chains."
         },
         {
           "field": "id",
@@ -4786,6 +5341,7 @@
       "group": "Research",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "GET",
       "path": "research/prediction-markets",
       "inputs": [
@@ -4794,6 +5350,12 @@
           "type": "string",
           "required": false,
           "description": "Search text (e.g. election, bitcoin, nba)."
+        },
+        {
+          "field": "chain",
+          "type": "string",
+          "required": false,
+          "description": "Chain slug to filter by (e.g. ethereum, base, arbitrum). Omit it for all chains."
         },
         {
           "field": "tag",
@@ -4862,6 +5424,7 @@
       "group": "Research",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "GET",
       "path": "research/web",
       "inputs": [
@@ -4870,6 +5433,12 @@
           "type": "string",
           "required": true,
           "description": "What to search for, in plain words."
+        },
+        {
+          "field": "chain",
+          "type": "string",
+          "required": false,
+          "description": "Chain slug to filter by (e.g. ethereum, base, arbitrum). Omit it for all chains."
         },
         {
           "field": "numResults",
@@ -4934,6 +5503,7 @@
       "group": "Research",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "GET",
       "path": "markets/kraken",
       "inputs": [
@@ -5014,6 +5584,7 @@
       "group": "Research",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "GET",
       "path": "markets/kraken-paper",
       "inputs": [
@@ -5093,6 +5664,7 @@
       "group": "Research",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "GET",
       "path": "markets/gemini",
       "inputs": [
@@ -5181,6 +5753,7 @@
       "group": "Research",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "GET",
       "path": "markets/chainlink",
       "inputs": [
@@ -5189,6 +5762,12 @@
           "type": "string",
           "required": false,
           "description": "Feed symbol: ETH, BTC, LINK, USDG, AAPL, NVDA, TSLA, SPY, and more. Omit it to list all served feeds."
+        },
+        {
+          "field": "chain",
+          "type": "string",
+          "required": false,
+          "description": "Chain: \"hood\" (Robinhood Chain, default) or \"arbitrum\" (Arbitrum One)."
         }
       ],
       "exampleArgs": {},
@@ -5234,6 +5813,7 @@
       "group": "Research",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "GET",
       "path": "markets/hood-analytics",
       "inputs": [
@@ -5311,10 +5891,11 @@
     {
       "name": "polypad_stripe_reads",
       "title": "Stripe reads",
-      "description": "Read-only Stripe data: balance, balance transactions, invoices, customers, and PaymentIntents. Not configured yet — it returns stripe_not_configured until Polypad adds a scoped read-only agent API key (STRIPE_AGENT_KEY). There are no write tools here: no invoice or payment-link creation, no Treasury moves — money movement is out of scope. Full-access secret keys stop working with Stripe MCP on Jan 11, 2027; the scoped agent key is the fix.",
+      "description": "Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). Read-only Stripe data: balance, balance transactions, invoices, customers, and PaymentIntents. Not configured yet — it returns stripe_not_configured until Polypad adds a scoped read-only agent API key (STRIPE_AGENT_KEY). There are no write tools here: no invoice or payment-link creation, no Treasury moves — money movement is out of scope. Full-access secret keys stop working with Stripe MCP on Jan 11, 2027; the scoped agent key is the fix.",
       "group": "Commerce",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": true,
       "method": "GET",
       "path": "commerce/stripe",
       "inputs": [
@@ -5380,6 +5961,11 @@
           "meaning": "Unexpected error. Nothing was signed or sent."
         },
         {
+          "code": "api_key_required",
+          "status": 401,
+          "meaning": "This tool needs a valid Polypad API key. Send it in the x-api-key header; get one at polypad.family/agents/accounts."
+        },
+        {
           "code": "stripe_not_configured",
           "status": 503,
           "meaning": "Stripe reads are not configured yet — Polypad needs a scoped read-only agent API key (STRIPE_AGENT_KEY)."
@@ -5398,6 +5984,7 @@
       "group": "Commerce",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": false,
       "method": "GET",
       "path": "commerce/shop",
       "inputs": [
@@ -5495,10 +6082,11 @@
     {
       "name": "polypad_meta_ads",
       "title": "Meta Ads reads + drafts",
-      "description": "Meta Ads performance reads (insights, campaigns, ad sets, ads) plus DRAFT campaigns, ad sets, and creatives only — drafts are always created paused, spend-capped at $100/day (default $10), and need confirmDraft=true; a human activates them in Ads Manager. Not configured yet — it returns meta_ads_not_configured until Polypad adds an Employee system-user token (META_ADS_SYSTEM_USER_TOKEN). No organic Page or Instagram posting.",
+      "description": "Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). Meta Ads performance reads (insights, campaigns, ad sets, ads) plus DRAFT campaigns, ad sets, and creatives only — drafts are always created paused, spend-capped at $100/day (default $10), and need confirmDraft=true; a human activates them in Ads Manager. Not configured yet — it returns meta_ads_not_configured until Polypad adds an Employee system-user token (META_ADS_SYSTEM_USER_TOKEN). No organic Page or Instagram posting.",
       "group": "Commerce",
       "visible": true,
       "kind": "prepare",
+      "requiresApiKey": true,
       "method": "POST",
       "path": "commerce/meta-ads",
       "inputs": [
@@ -5616,6 +6204,11 @@
           "meaning": "Unexpected error. Nothing was signed or sent."
         },
         {
+          "code": "api_key_required",
+          "status": 401,
+          "meaning": "This tool needs a valid Polypad API key. Send it in the x-api-key header; get one at polypad.family/agents/accounts."
+        },
+        {
           "code": "meta_ads_not_configured",
           "status": 503,
           "meaning": "Meta Ads is not configured yet — Polypad needs an Employee system-user token (META_ADS_SYSTEM_USER_TOKEN)."
@@ -5630,10 +6223,11 @@
     {
       "name": "polypad_model_ask",
       "title": "Ask a model (cost-routed)",
-      "description": "One cost-routed inference call across Gemini, OpenAI, and Anthropic — they expose no MCP servers, so this tool wraps their REST APIs directly. Auto routing picks the cheapest configured provider first (Gemini free tier, then OpenAI, then Anthropic); a provider with no key is simply unavailable, never an error for the whole tool. Capped at 2,000 tokens per call. Not configured yet — it returns model_not_configured until Polypad adds at least one of GEMINI_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY. Do not route user PII or confidential data through the Gemini free tier.",
+      "description": "Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). One cost-routed inference call across Gemini, OpenAI, and Anthropic — they expose no MCP servers, so this tool wraps their REST APIs directly. Auto routing picks the cheapest configured provider first (Gemini free tier, then OpenAI, then Anthropic); a provider with no key is simply unavailable, never an error for the whole tool. Capped at 2,000 tokens per call. Not configured yet — it returns model_not_configured until Polypad adds at least one of GEMINI_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY. Do not route user PII or confidential data through the Gemini free tier.",
       "group": "Research",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": true,
       "method": "GET",
       "path": "ops/model",
       "inputs": [
@@ -5700,6 +6294,11 @@
           "meaning": "Unexpected error. Nothing was signed or sent."
         },
         {
+          "code": "api_key_required",
+          "status": 401,
+          "meaning": "This tool needs a valid Polypad API key. Send it in the x-api-key header; get one at polypad.family/agents/accounts."
+        },
+        {
           "code": "model_not_configured",
           "status": 503,
           "meaning": "No model backend is configured yet — Polypad needs at least one of GEMINI_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY."
@@ -5729,10 +6328,11 @@
     {
       "name": "polypad_slack_search",
       "title": "Slack search (own workspace)",
-      "description": "Search and read Polypad's OWN Slack workspace (messages by text, or a channel's recent history). Not configured yet — it returns slack_not_configured until Polypad adds an internal Slack app token (SLACK_API_KEY). Reads only: sends and drafts are behind approval and there is no open chat:write here.",
+      "description": "Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). Search and read Polypad's OWN Slack workspace (messages by text, or a channel's recent history). Not configured yet — it returns slack_not_configured until Polypad adds an internal Slack app token (SLACK_API_KEY). Reads only: sends and drafts are behind approval and there is no open chat:write here.",
       "group": "Business",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": true,
       "method": "GET",
       "path": "ops/slack",
       "inputs": [
@@ -5785,6 +6385,11 @@
           "meaning": "Unexpected error. Nothing was signed or sent."
         },
         {
+          "code": "api_key_required",
+          "status": 401,
+          "meaning": "This tool needs a valid Polypad API key. Send it in the x-api-key header; get one at polypad.family/agents/accounts."
+        },
+        {
           "code": "slack_not_configured",
           "status": 503,
           "meaning": "Slack search is not configured yet — Polypad needs an internal Slack app token (SLACK_API_KEY)."
@@ -5799,10 +6404,11 @@
     {
       "name": "polypad_notion_search",
       "title": "Notion search (own workspace)",
-      "description": "Search and read Polypad's OWN Notion workspace (search pages by text, or read one page's blocks). Not configured yet — it returns notion_not_configured until Polypad adds a Notion integration token (NOTION_API_KEY). The hosted Notion MCP needs user OAuth and does not support bearer tokens, so this tool uses the REST API. Reads only: writes are behind approval and there is no write call here.",
+      "description": "Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). Search and read Polypad's OWN Notion workspace (search pages by text, or read one page's blocks). Not configured yet — it returns notion_not_configured until Polypad adds a Notion integration token (NOTION_API_KEY). The hosted Notion MCP needs user OAuth and does not support bearer tokens, so this tool uses the REST API. Reads only: writes are behind approval and there is no write call here.",
       "group": "Business",
       "visible": true,
       "kind": "read",
+      "requiresApiKey": true,
       "method": "GET",
       "path": "ops/notion",
       "inputs": [
@@ -5853,6 +6459,11 @@
           "code": "internal_error",
           "status": 500,
           "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "api_key_required",
+          "status": 401,
+          "meaning": "This tool needs a valid Polypad API key. Send it in the x-api-key header; get one at polypad.family/agents/accounts."
         },
         {
           "code": "notion_not_configured",

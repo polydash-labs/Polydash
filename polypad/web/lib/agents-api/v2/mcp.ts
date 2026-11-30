@@ -1,9 +1,11 @@
 /**
  * Remote MCP over Streamable HTTP, stateless: each POST is one JSON-RPC message (or a batch) and gets one JSON reply.
  * Supports initialize, ping, tools/list, tools/call, resources (Polypad Skills), skills/list, skills/get,
- * tasks (Tasks + Elicitation), and notifications (202). No sessions, no streaming, no auth.
+ * tasks (Tasks + Elicitation), and notifications (202). No sessions, no streaming. No auth on public tools; the
+ * keyed-service tools (Stripe, Meta Ads, model, Slack, Notion) require a valid API key — tools/call refuses them
+ * before a task can be created, and runTool enforces the same check again at execution time.
  *
- * Server version 2.5.0 — Polypad Skills over MCP (SEP-2640, extension `io.modelcontextprotocol/skills`):
+ * Server version 2.6.0 — Polypad Skills over MCP (SEP-2640, extension `io.modelcontextprotocol/skills`):
  * skills are SKILL.md workflow docs served through the Resources primitive; see lib/agents-api/v2/skills.ts.
  *
  * Tasks + Elicitation (base spec): a tools/call carrying `params.task = { ttl }` runs as a task instead of
@@ -36,7 +38,7 @@ import {
 } from './tasks';
 
 export const MCP_PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'] as const;
-export const SERVER_INFO = { name: 'polypad', title: 'Polypad on Robinhood Chain', version: '2.5.0' };
+export const SERVER_INFO = { name: 'polypad', title: 'Polypad on Robinhood Chain', version: '2.6.0' };
 export const INSTRUCTIONS =
   'Polypad is non-custodial. Tools only read data or prepare unsigned transactions. After any prepare_* tool, show the user the summary (what they pay, minimum they receive, fees, risks) BEFORE the signing link, and never ask for a private key or seed phrase. Start with polypad_what_can_i_do. Use polypad_intent for plain-language requests. Wallet addresses only. Skills are available via skills/list (extension io.modelcontextprotocol/skills): read the skill for a job before calling its tools, and follow its steps. Prepare tools called as MCP Tasks pause for human approval (elicitation) before anything is prepared.';
 
@@ -228,6 +230,13 @@ export async function handleRpc(msg: Rpc, req: Request, ctx: Ctx, key: KeyResolu
       const name = msg.params?.name;
       const tool = TOOLS.find((t) => t.name === name);
       if (!tool) return fail(msg.id, -32602, `Unknown tool: ${typeof name === 'string' ? name.slice(0, 64) : ''}`);
+      // Keyed-service tools refuse before a task can even be created: a free-tier
+      // caller must not be able to start a task or an elicitation for one of them.
+      // runTool enforces the same check again at execution time (defense in depth),
+      // so the gate also holds for REST and nested intent calls.
+      if (tool.requiresApiKey && key.tier !== 'pro') {
+        return fail(msg.id, -32001, 'This tool requires a valid Polypad API key. Send your API key in the x-api-key header. Get one at polypad.family/agents/accounts.');
+      }
       const args = (msg.params?.arguments ?? {}) as Record<string, unknown>;
       if (typeof args !== 'object' || Array.isArray(args)) return fail(msg.id, -32602, 'arguments must be an object');
       if (msg.params?.task !== undefined && msg.params.task !== null && typeof msg.params.task === 'object') {

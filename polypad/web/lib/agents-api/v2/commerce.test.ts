@@ -1,4 +1,4 @@
-// Commerce read/draft tools (v2.5.0) — unit tests.
+// Commerce read/draft tools (v2.6.0) — unit tests.
 // Run from the repo root:  npx tsx lib/agents-api/v2/commerce.test.ts
 // No network, no DB: global fetch is stubbed in every test. The live
 // vectors are in scripts/plus10-dry-run.ts (real data, $0).
@@ -56,8 +56,8 @@ function ctx() {
   return makeCtx({} as never);
 }
 
-function meta() {
-  return { client: 'test', tier: 'free', keyId: null, ref: 'test' } as never;
+function meta(tier: 'free' | 'pro' = 'free') {
+  return { client: 'test', tier, keyId: tier === 'pro' ? 'test-key' : null, ref: 'test' } as never;
 }
 
 // --- Stripe -----------------------------------------------------------------
@@ -276,7 +276,8 @@ test('runTool: polypad_stripe_reads answers through the registry with a stubbed 
   process.env.STRIPE_AGENT_KEY = 'rk_test_agent';
   fetchImpl = async () => json(200, { available: [{ currency: 'usd', amount: 1000 }], pending: [] });
   const tool = TOOLS.find((t) => t.name === 'polypad_stripe_reads') as never;
-  const out = await runTool(ctx(), tool, { what: 'balance' }, meta()) as Record<string, unknown>;
+  // Keyed tool (Nov 30, 2026): the registry path needs a Pro caller.
+  const out = await runTool(ctx(), tool, { what: 'balance' }, meta('pro')) as Record<string, unknown>;
   assert.equal(out.ok, true);
   assert.equal(((out.available as Record<string, unknown>[])[0] as Record<string, unknown>).amountUsd, 10);
 });

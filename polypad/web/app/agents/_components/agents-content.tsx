@@ -45,7 +45,7 @@ export function AgentsContent({ initialAgent, initialToken, initialStake, mcpToo
       <section className="relative overflow-hidden border-b border-white/10">
         <div className={HERO_GLOW} />
         <div className="relative mx-auto max-w-6xl px-4 sm:px-6 py-14 sm:py-20">
-          <p className="text-[12px] font-semibold uppercase tracking-[0.18em] text-emerald-400">AI Agents · Robinhood Chain</p>
+          <p className="text-[12px] font-semibold uppercase tracking-[0.18em] text-emerald-400">AI Agents · Robinhood Chain + Arbitrum</p>
           <h1 className="mt-4 max-w-3xl text-4xl sm:text-6xl font-bold leading-[1.05] tracking-tight">
             Polypad{' '}
             <span className="bg-gradient-to-r from-emerald-300 via-emerald-400 to-green-500 bg-clip-text text-transparent">
@@ -53,7 +53,7 @@ export function AgentsContent({ initialAgent, initialToken, initialStake, mcpToo
             </span>
           </h1>
           <p className="mt-5 max-w-2xl text-[16px] sm:text-lg leading-relaxed text-white/70">
-            Open-source agents for launching, analyzing and staking on Robinhood Chain. Non-custodial: you always sign in your own wallet.
+            Open-source agents for launching, analyzing and staking on Robinhood Chain — with Arbitrum prices, quotes, and portfolio reads live now. Non-custodial: you always sign in your own wallet.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             <Link href="/agents/create" className={CTA_PRIMARY}>
@@ -103,7 +103,7 @@ export function AgentsContent({ initialAgent, initialToken, initialStake, mcpToo
             },
             {
               title: 'It swaps at the best price',
-              body: 'Before any swap, your agent compares routes across Velora, KyberSwap and Uniswap on Robinhood Chain — Bitget Wallet joins once its API key lands — and executes the best one, inside the wallet’s limits.',
+              body: 'Before any swap, your agent compares routes across Velora, KyberSwap and Uniswap on Robinhood Chain and Arbitrum — Bitget Wallet joins once its API key lands — and executes the best one, inside the wallet’s limits.',
               pills: ['Best route wins', 'Inside wallet limits'],
               icon: <ArrowLeftRight className="mx-auto h-6 w-6 text-emerald-400" />,
             },
@@ -153,7 +153,7 @@ export function AgentsContent({ initialAgent, initialToken, initialStake, mcpToo
             </Link>
             <Link href="/docs/tools" className={cn(EMERALD_CARD, 'group p-4 transition-colors hover:border-emerald-500/40 sm:p-5')}>
               <h2 className="text-[15px] font-semibold">Swap at the best price</h2>
-              <p className="mt-1 text-[13px] text-white/60">Your agent compares swap routes across Velora, KyberSwap and Uniswap on Robinhood Chain, then executes the best one — inside the wallet’s limits. Bitget Wallet joins once its API key lands.</p>
+              <p className="mt-1 text-[13px] text-white/60">Your agent compares swap routes across Velora, KyberSwap and Uniswap on Robinhood Chain and Arbitrum, then executes the best one — inside the wallet’s limits. Bitget Wallet joins once its API key lands.</p>
               <span className="mt-3 inline-flex items-center gap-1 text-[13px] font-medium text-emerald-300">
                 Swap tools <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" strokeWidth={1.75} />
               </span>

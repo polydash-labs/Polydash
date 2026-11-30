@@ -1,4 +1,4 @@
-// Ops read tools (v2.5.0) — unit tests.
+// Ops read tools (v2.6.0) — unit tests.
 // Run from the repo root:  npx tsx lib/agents-api/v2/ops.test.ts
 // No network, no DB: global fetch is stubbed in every test. The live
 // vectors are in scripts/plus10-dry-run.ts (real data, $0).
@@ -59,8 +59,8 @@ function ctx() {
   return makeCtx({} as never);
 }
 
-function meta() {
-  return { client: 'test', tier: 'free', keyId: null, ref: 'test' } as never;
+function meta(tier: 'free' | 'pro' = 'free') {
+  return { client: 'test', tier, keyId: tier === 'pro' ? 'test-key' : null, ref: 'test' } as never;
 }
 
 // --- Model ask --------------------------------------------------------------
@@ -284,7 +284,8 @@ test('runTool: polypad_model_ask answers through the registry with a stubbed ups
     usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 3, totalTokenCount: 8 },
   });
   const tool = TOOLS.find((t) => t.name === 'polypad_model_ask') as never;
-  const out = await runTool(ctx(), tool, { prompt: 'Hello' }, meta()) as Record<string, unknown>;
+  // Keyed tool (Nov 30, 2026): the registry path needs a Pro caller.
+  const out = await runTool(ctx(), tool, { prompt: 'Hello' }, meta('pro')) as Record<string, unknown>;
   assert.equal(out.ok, true);
   assert.equal(out.text, 'Stubbed answer.');
 });

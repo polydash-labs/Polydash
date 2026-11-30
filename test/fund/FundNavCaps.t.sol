@@ -134,7 +134,7 @@ contract FundNavCapsTest is Test {
         FundVaultInvest defaults = _create(_params()).vault();
         assertEq(defaults.maxPositionBps(), 7500);
         assertEq(defaults.maxTradeBps(), 7500);
-        assertEq(defaults.maxDeviationBps(), 5000);
+        assertEq(defaults.maxDeviationBps(), 500);
     }
 
     function test_position_cap_blocks_an_overweight_buy() public {

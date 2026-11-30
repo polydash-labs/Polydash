@@ -51,7 +51,7 @@ export const ORGANIZATION_JSON_LD = {
   url: SITE_URL,
   logo: `${SITE_URL}/polydash-logo-cmc-200.png`,
   description: SHARE_DESCRIPTION,
-  sameAs: ['https://x.com/Polydash_', 'https://github.com/polydash-labs/Polydash', 'https://www.instagram.com/polydash_/'],
+  sameAs: ['https://x.com/polydasheco', 'https://github.com/polydash-labs/Polydash', 'https://www.instagram.com/polydash_/'],
 };
 
 export const WEBSITE_JSON_LD = {

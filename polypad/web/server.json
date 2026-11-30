@@ -5,10 +5,10 @@
       "chain": "Robinhood Chain (4663)",
       "skills": 5,
       "tool": "mcp-publisher",
-      "tools": 61
+      "tools": 66
     }
   },
-  "description": "Launch tokens and funds on Robinhood Chain. 61 tools, 5 skills. You sign everything.",
+  "description": "Launch tokens and funds on Robinhood Chain. 66 tools, 5 skills. You sign everything.",
   "name": "family.polypad/polypad",
   "remotes": [
     {
@@ -22,6 +22,6 @@
     "url": "https://github.com/polydash-labs/Polydash"
   },
   "title": "Polypad",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "websiteUrl": "https://polypad.family"
 }

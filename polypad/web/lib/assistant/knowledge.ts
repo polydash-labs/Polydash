@@ -75,7 +75,7 @@ X402 PAY-PER-CALL
 
 MCP + SDK
 - MCP endpoint: https://polypad.family/api/mcp — ${visibleToolCount()} tools (trade, launch tokens, join tokenized funds, buy NFTs, portfolio, agent chat). No signup and no API key needed for reads.
-- SDK "polypad-agent" v2.1.0 on npm and PyPI (the MCP server is v2.5.0 — versioned separately): npm install polypad-agent / pip install polypad-agent. Connect it to Claude Code, Cursor, Codex, Gemini, or VS Code with: npx -y polypad-agent connect <tool>. Docs on /build and /docs/sdks. Source: https://github.com/polydash-labs/polypad-agent.
+- SDK "polypad-agent" v2.1.0 on npm and PyPI (the MCP server is v2.6.0 — versioned separately): npm install polypad-agent / pip install polypad-agent. Connect it to Claude Code, Cursor, Codex, Gemini, or VS Code with: npx -y polypad-agent connect <tool>. Docs on /build and /docs/sdks. Source: https://github.com/polydash-labs/polypad-agent.
 
 NFTS
 - Fixed-price factory 0x297c232F2EBCbB4e3Cd0b97167a971fF795EDdDd, curve factory 0x8bdb1d8Db9aeC18bB464F719d5Bd97cFf8F1Ee94, marketplace 0x4Ff1d0E3Aa767C05b2D9983e14dDbC243CB0120A. Marketplace fee is 0.2%.

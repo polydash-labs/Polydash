@@ -25,7 +25,7 @@ export class ApiError extends Error {
 /** Remove anything that could carry an RPC endpoint, credential, or key lookalike from an outgoing message. */
 export function scrub(text: string): string {
   return text
-    .replace(/https?:\/\/[^\s"'<>)\]]+/gi, (m) => (/^https:\/\/(polypad\.family|robinhoodchain\.blockscout\.com|polydash\.gitbook\.io)(\/|$)/i.test(m) ? m : '[url]'))
+    .replace(/https?:\/\/[^\s"'<>)\]]+/gi, (m) => (/^https:\/\/(polypad\.family|robinhoodchain\.blockscout\.com|arbiscan\.io|polydash\.gitbook\.io)(\/|$)/i.test(m) ? m : '[url]'))
     .replace(/0x[0-9a-fA-F]{64}\b/g, '[hex32]')
     .replace(/\b(?:api[_-]?key|secret|authorization)\s*[:=]\s*\S+/gi, '$1=[redacted]')
     .slice(0, 400);

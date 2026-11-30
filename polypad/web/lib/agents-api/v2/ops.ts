@@ -1,5 +1,5 @@
 /**
- * Ops read tools (v2.5.0) — model inference, Slack search, Notion search.
+ * Ops read tools (v2.6.0) — model inference, Slack search, Notion search.
  * All read-only except model inference (a paid API call the caller pays
  * for via the provider key — no on-chain money movement).
  *
