@@ -34,20 +34,18 @@ contract MigrateWalletV2Part2 is Script {
     address internal constant BACKUP_KEY = 0x976A793c51C5266382B6A949D8C3F13428bC8Aa5;
     address internal constant SCORE = 0x1F7ebaAf16aEAa2F519D2Cc69B6091f908C6C92b;
 
-    bytes32 internal constant FALLBACK_SLOT =
-        0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5;
+    bytes32 internal constant FALLBACK_SLOT = 0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5;
 
     uint256 internal _pk;
 
     function run() external {
-        if (
-            keccak256(bytes(vm.envString("CONFIRM_WALLET_V2_MIGRATION_PART2"))) !=
-            keccak256(bytes("yes"))
-        ) revert MigrateNotConfirmed();
+        if (keccak256(bytes(vm.envString("CONFIRM_WALLET_V2_MIGRATION_PART2"))) != keccak256(bytes("yes"))) {
+            revert MigrateNotConfirmed();
+        }
         _pk = vm.envUint("DEPLOYER_PRIVATE_KEY");
 
         // Pre-check the exact intermediate state part 1 left behind.
-        (address[] memory mods, ) = ISafeMigrate(SAFE).getModulesPaginated(address(0x1), 10);
+        (address[] memory mods,) = ISafeMigrate(SAFE).getModulesPaginated(address(0x1), 10);
         if (mods.length != 3 || mods[0] != NEW_MODULE || mods[1] != OLD_4337 || mods[2] != OLD_MODULE) {
             revert UnexpectedState();
         }
@@ -56,17 +54,11 @@ contract MigrateWalletV2Part2 is Script {
         vm.startBroadcast(_pk);
 
         // 6. Allowlist the Score contract on the new module.
-        _execSafe(
-            NEW_MODULE,
-            abi.encodeWithSignature("setAllowedTarget(address,address,bool)", SAFE, SCORE, true)
-        );
+        _execSafe(NEW_MODULE, abi.encodeWithSignature("setAllowedTarget(address,address,bool)", SAFE, SCORE, true));
         console2.log("6. setAllowedTarget Score on NEW_MODULE");
 
         // 7. Set the backup key on the new module.
-        _execSafe(
-            NEW_MODULE,
-            abi.encodeWithSignature("setBackupKey(address,address)", SAFE, BACKUP_KEY)
-        );
+        _execSafe(NEW_MODULE, abi.encodeWithSignature("setBackupKey(address,address)", SAFE, BACKUP_KEY));
         console2.log("7. setBackupKey on NEW_MODULE");
 
         // 8. Enable the new 4337 module.
@@ -87,9 +79,11 @@ contract MigrateWalletV2Part2 is Script {
 
         vm.stopBroadcast();
 
-        (address[] memory finalMods, ) = ISafeMigrate(SAFE).getModulesPaginated(address(0x1), 10);
+        (address[] memory finalMods,) = ISafeMigrate(SAFE).getModulesPaginated(address(0x1), 10);
         console2.log("Final modules:");
-        for (uint256 i = 0; i < finalMods.length; i++) console2.log("  ", finalMods[i]);
+        for (uint256 i = 0; i < finalMods.length; i++) {
+            console2.log("  ", finalMods[i]);
+        }
         address handler = address(uint160(uint256(vm.load(SAFE, FALLBACK_SLOT))));
         console2.log("Fallback handler:", handler);
         require(finalMods.length == 2 && finalMods[0] == NEW_4337 && finalMods[1] == NEW_MODULE, "modules mismatch");
@@ -99,14 +93,10 @@ contract MigrateWalletV2Part2 is Script {
 
     function _execSafe(address to, bytes memory data) internal {
         uint256 nonce = ISafeMigrate(SAFE).nonce();
-        bytes32 txHash = ISafeMigrate(SAFE).getTransactionHash(
-            to, 0, data, 0, 0, 0, 0, address(0), address(0), nonce
-        );
+        bytes32 txHash = ISafeMigrate(SAFE).getTransactionHash(to, 0, data, 0, 0, 0, 0, address(0), address(0), nonce);
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(_pk, txHash);
         bytes memory sig = abi.encodePacked(r, s, v);
-        bool ok = ISafeMigrate(SAFE).execTransaction(
-            to, 0, data, 0, 0, 0, 0, address(0), address(0), sig
-        );
+        bool ok = ISafeMigrate(SAFE).execTransaction(to, 0, data, 0, 0, 0, 0, address(0), address(0), sig);
         if (!ok) revert SafeTxFailed();
     }
 }

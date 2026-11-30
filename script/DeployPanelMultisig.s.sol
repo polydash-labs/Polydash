@@ -54,8 +54,7 @@ contract DeployPanelMultisig is Script {
         owners[2] = SIGNER_3;
 
         bytes memory initializer = abi.encodeCall(
-            ISafe.setup,
-            (owners, 2, address(0), bytes(""), address(0), address(0), 0, payable(address(0)))
+            ISafe.setup, (owners, 2, address(0), bytes(""), address(0), address(0), 0, payable(address(0)))
         );
 
         vm.startBroadcast(pk);

@@ -71,13 +71,23 @@ contract AuditV2Agent4337Test is Test {
         identity = new MockIdentityRegistry4337();
         PolypadPaymaster placeholder = new PolypadPaymaster(address(entryPoint), address(this));
         factory = new PolypadWalletFactoryV2(
-            address(singleton), address(proxyFactory), address(module), address(agent4337),
-            address(identity), USDG, address(placeholder)
+            address(singleton),
+            address(proxyFactory),
+            address(module),
+            address(agent4337),
+            address(identity),
+            USDG,
+            address(placeholder)
         );
         paymaster = new PolypadPaymaster(address(entryPoint), address(factory));
         factory = new PolypadWalletFactoryV2(
-            address(singleton), address(proxyFactory), address(module), address(agent4337),
-            address(identity), USDG, address(paymaster)
+            address(singleton),
+            address(proxyFactory),
+            address(module),
+            address(agent4337),
+            address(identity),
+            USDG,
+            address(paymaster)
         );
         paymaster.setFactory(address(factory));
 
@@ -104,7 +114,7 @@ contract AuditV2Agent4337Test is Test {
         vm.prank(owner); // factory is owner-only (M-01 fix)
         safe = factory.createWalletCustom(owner, backup, agentKey, policy, 1);
         deal(safe, 10 ether);
-        token.mint(safe, 1_000 ether);
+        token.mint(safe, 1000 ether);
         // Prefund the Safe's EntryPoint deposit so self-funded ops can pay.
         deal(safe, 10 ether);
         vm.prank(safe);
@@ -146,22 +156,18 @@ contract AuditV2Agent4337Test is Test {
     }
 
     function _agentOpCalldata(address to, uint256 value, bytes memory data) internal view returns (bytes memory) {
-        bytes memory inner = abi.encodeCall(
-            module.executeVia4337, (safe, agentKey, to, value, data, EnumOperationV2.Call)
-        );
+        bytes memory inner =
+            abi.encodeCall(module.executeVia4337, (safe, agentKey, to, value, data, EnumOperationV2.Call));
         return abi.encodeCall(agent4337.executeUserOp, (address(module), 0, inner, 0));
     }
 
     function _safeExec(address to, bytes memory data) internal {
         Safe s = Safe(payable(safe));
-        bytes32 txHash = s.getTransactionHash(
-            to, 0, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), s.nonce()
-        );
+        bytes32 txHash =
+            s.getTransactionHash(to, 0, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), s.nonce());
         (uint8 v, bytes32 r, bytes32 sigS) = vm.sign(ownerPk, txHash);
         bytes memory sigs = abi.encodePacked(r, sigS, v);
-        bool ok = s.execTransaction(
-            to, 0, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), sigs
-        );
+        bool ok = s.execTransaction(to, 0, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), sigs);
         require(ok, "owner safe exec failed");
     }
 
@@ -176,9 +182,7 @@ contract AuditV2Agent4337Test is Test {
         returns (bool callSucceeded, uint256 validationData)
     {
         vm.prank(address(entryPoint));
-        (bool ok, bytes memory ret) = safe.call(
-            abi.encodeCall(IAccount.validateUserOp, (op, bytes32(0), 0))
-        );
+        (bool ok, bytes memory ret) = safe.call(abi.encodeCall(IAccount.validateUserOp, (op, bytes32(0), 0)));
         if (!ok) return (false, type(uint256).max);
         return (true, abi.decode(ret, (uint256)));
     }
@@ -314,13 +318,20 @@ contract AuditV2Agent4337Test is Test {
     function _malformedOp(uint256 innerLen) internal view returns (PackedUserOperation memory op) {
         bytes memory fullInner = abi.encodeCall(
             module.executeVia4337,
-            (safe, agentKey, address(token), 0,
-             abi.encodeWithSignature("transfer(address,uint256)", recipient, 1 ether),
-             EnumOperationV2.Call)
+            (
+                safe,
+                agentKey,
+                address(token),
+                0,
+                abi.encodeWithSignature("transfer(address,uint256)", recipient, 1 ether),
+                EnumOperationV2.Call
+            )
         );
         require(innerLen <= fullInner.length, "innerLen too long");
         bytes memory truncated = new bytes(innerLen);
-        for (uint256 i = 0; i < innerLen; i++) truncated[i] = fullInner[i];
+        for (uint256 i = 0; i < innerLen; i++) {
+            truncated[i] = fullInner[i];
+        }
         op = _baseOp();
         op.callData = abi.encodeCall(agent4337.executeUserOp, (address(module), 0, truncated, 0));
     }

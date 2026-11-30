@@ -69,32 +69,27 @@ contract RevokeFreezeTestWalletV2 is Script {
     uint256 internal _pk;
 
     function run() external {
-        if (
-            keccak256(bytes(vm.envString("CONFIRM_TEST_WALLET_FREEZE"))) !=
-            keccak256(bytes("yes"))
-        ) revert FreezeNotConfirmed();
+        if (keccak256(bytes(vm.envString("CONFIRM_TEST_WALLET_FREEZE"))) != keccak256(bytes("yes"))) {
+            revert FreezeNotConfirmed();
+        }
         _pk = vm.envUint("DEPLOYER_PRIVATE_KEY");
 
         // Pre-checks: old module enabled, key active, wallet not frozen.
         require(ISafeFreeze(SAFE).isModuleEnabled(OLD_MODULE), "old module not enabled");
         require(_isKeyActive(), "agent key not active");
         require(!_isFrozen(), "wallet already frozen");
-        console2.log("Pre-check OK: old module enabled, agent key active, not frozen. Nonce:", ISafeFreeze(SAFE).nonce());
+        console2.log(
+            "Pre-check OK: old module enabled, agent key active, not frozen. Nonce:", ISafeFreeze(SAFE).nonce()
+        );
 
         vm.startBroadcast(_pk);
 
         // 1. Revoke the publicly-derivable agent key on the old module.
-        _execSafe(
-            OLD_MODULE,
-            abi.encodeWithSignature("revokeKey(address,address)", SAFE, AGENT_KEY)
-        );
+        _execSafe(OLD_MODULE, abi.encodeWithSignature("revokeKey(address,address)", SAFE, AGENT_KEY));
         console2.log("1. revokeKey done");
 
         // 2. Freeze the wallet on the old module (blocks all agent executes).
-        _execSafe(
-            OLD_MODULE,
-            abi.encodeWithSignature("setFrozen(address,bool)", SAFE, true)
-        );
+        _execSafe(OLD_MODULE, abi.encodeWithSignature("setFrozen(address,bool)", SAFE, true));
         console2.log("2. setFrozen(true) done");
 
         vm.stopBroadcast();
@@ -107,17 +102,14 @@ contract RevokeFreezeTestWalletV2 is Script {
     }
 
     function _isKeyActive() internal view returns (bool) {
-        (bool ok, bytes memory ret) = OLD_MODULE.staticcall(
-            abi.encodeWithSignature("isKeyActive(address,address)", SAFE, AGENT_KEY)
-        );
+        (bool ok, bytes memory ret) =
+            OLD_MODULE.staticcall(abi.encodeWithSignature("isKeyActive(address,address)", SAFE, AGENT_KEY));
         require(ok, "isKeyActive call failed");
         return abi.decode(ret, (bool));
     }
 
     function _isFrozen() internal view returns (bool) {
-        (bool ok, bytes memory ret) = OLD_MODULE.staticcall(
-            abi.encodeWithSignature("frozen(address)", SAFE)
-        );
+        (bool ok, bytes memory ret) = OLD_MODULE.staticcall(abi.encodeWithSignature("frozen(address)", SAFE));
         require(ok, "frozen call failed");
         return abi.decode(ret, (bool));
     }
@@ -127,14 +119,10 @@ contract RevokeFreezeTestWalletV2 is Script {
     ///         gasPrice are 0 (deployer pays the outer gas, no refund).
     function _execSafe(address to, bytes memory data) internal {
         uint256 nonce = ISafeFreeze(SAFE).nonce();
-        bytes32 txHash = ISafeFreeze(SAFE).getTransactionHash(
-            to, 0, data, 0, 0, 0, 0, address(0), address(0), nonce
-        );
+        bytes32 txHash = ISafeFreeze(SAFE).getTransactionHash(to, 0, data, 0, 0, 0, 0, address(0), address(0), nonce);
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(_pk, txHash);
         bytes memory sig = abi.encodePacked(r, s, v);
-        bool ok = ISafeFreeze(SAFE).execTransaction(
-            to, 0, data, 0, 0, 0, 0, address(0), address(0), sig
-        );
+        bool ok = ISafeFreeze(SAFE).execTransaction(to, 0, data, 0, 0, 0, 0, address(0), address(0), sig);
         if (!ok) revert SafeTxFailed();
     }
 }

@@ -98,7 +98,7 @@ contract AuditV2PullPatternTest is Test {
     MockPullVault internal pullVault;
 
     uint256 internal constant SAFE_POLYDASH = 100_000 ether;
-    uint256 internal constant POLYDASH_CAP = 1_000 ether; // one bond / day
+    uint256 internal constant POLYDASH_CAP = 1000 ether; // one bond / day
 
     function setUp() public {
         owner = vm.addr(ownerPk);
@@ -109,13 +109,23 @@ contract AuditV2PullPatternTest is Test {
         identity = new MockIdentityRegistryPull();
         PolypadPaymaster placeholder = new PolypadPaymaster(MOCK_ENTRYPOINT, address(this));
         factory = new PolypadWalletFactoryV2(
-            address(singleton), address(proxyFactory), address(module), address(agent4337),
-            address(identity), USDG, address(placeholder)
+            address(singleton),
+            address(proxyFactory),
+            address(module),
+            address(agent4337),
+            address(identity),
+            USDG,
+            address(placeholder)
         );
         paymaster = new PolypadPaymaster(MOCK_ENTRYPOINT, address(factory));
         factory = new PolypadWalletFactoryV2(
-            address(singleton), address(proxyFactory), address(module), address(agent4337),
-            address(identity), USDG, address(paymaster)
+            address(singleton),
+            address(proxyFactory),
+            address(module),
+            address(agent4337),
+            address(identity),
+            USDG,
+            address(paymaster)
         );
         paymaster.setFactory(address(factory));
         polydash = new MockERC20("POLYDASH", "PDASH", 0);
@@ -123,9 +133,8 @@ contract AuditV2PullPatternTest is Test {
         // src/agent/AgentRegistry.sol), deployed via deployCode so the
         // exact-0.8.24 pragma does not clash with this file's ^0.8.28
         // transitive imports.
-        registry = IAgentRegistryAudit(
-            deployCode("AgentRegistry.sol:AgentRegistry", abi.encode(address(polydash), owner))
-        );
+        registry =
+            IAgentRegistryAudit(deployCode("AgentRegistry.sol:AgentRegistry", abi.encode(address(polydash), owner)));
         pullVault = new MockPullVault(polydash);
     }
 
@@ -198,9 +207,7 @@ contract AuditV2PullPatternTest is Test {
         );
         (uint8 v, bytes32 r, bytes32 sigS) = vm.sign(ownerPk, txHash);
         bytes memory sigs = abi.encodePacked(r, sigS, v);
-        bool ok = s.execTransaction(
-            token, 0, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), sigs
-        );
+        bool ok = s.execTransaction(token, 0, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), sigs);
         require(ok, "owner approve failed");
     }
 
@@ -213,7 +220,9 @@ contract AuditV2PullPatternTest is Test {
         // registerAgent returns the id; capture it via a static-style call
         // is not possible through the module, so read agentIdByWallet after.
         _agentExecute(
-            safe, address(registry), 0,
+            safe,
+            address(registry),
+            0,
             abi.encodeWithSignature("registerAgent(string,address,address)", name, wallet, address(0))
         );
         agentId = registry.agentIdByWallet(wallet);
@@ -231,21 +240,25 @@ contract AuditV2PullPatternTest is Test {
         address safe = _createWallet(1);
         // Agent approves the registry for exactly one bond: charged 1,000.
         _agentExecute(
-            safe, address(polydash), 0,
-            abi.encodeWithSignature("approve(address,uint256)", address(registry), 1_000 ether)
+            safe,
+            address(polydash),
+            0,
+            abi.encodeWithSignature("approve(address,uint256)", address(registry), 1000 ether)
         );
-        assertEq(_spent(safe), 1_000 ether);
+        assertEq(_spent(safe), 1000 ether);
         // One registration pulls the bond.
         address attacker1 = makeAddr("attacker1");
         _agentRegister(safe, "agent-one", attacker1);
-        assertEq(polydash.balanceOf(address(registry)), 1_000 ether);
-        assertEq(_spent(safe), 1_000 ether);
+        assertEq(polydash.balanceOf(address(registry)), 1000 ether);
+        assertEq(_spent(safe), 1000 ether);
         // Allowance exhausted: a second registration reverts.
         address attacker2 = makeAddr("attacker2");
         vm.prank(agentKey);
         vm.expectRevert(PolypadSessionKeyModuleV2.ModuleCallFailed.selector);
         module.execute(
-            safe, address(registry), 0,
+            safe,
+            address(registry),
+            0,
             abi.encodeWithSignature("registerAgent(string,address,address)", "agent-two", attacker2, address(0)),
             EnumOperationV2.Call
         );
@@ -253,11 +266,13 @@ contract AuditV2PullPatternTest is Test {
         vm.prank(agentKey);
         vm.expectRevert(PolypadSessionKeyModuleV2.CapExceeded.selector);
         module.execute(
-            safe, address(polydash), 0,
+            safe,
+            address(polydash),
+            0,
             abi.encodeWithSignature("approve(address,uint256)", address(registry), 1),
             EnumOperationV2.Call
         );
-        assertEq(polydash.balanceOf(safe), SAFE_POLYDASH - 1_000 ether);
+        assertEq(polydash.balanceOf(safe), SAFE_POLYDASH - 1000 ether);
     }
 
     // ---- REPRO B (now FIXED): owner pre-approved (max) -> pull binds to the cap ----
@@ -279,21 +294,23 @@ contract AuditV2PullPatternTest is Test {
         address wallet1 = makeAddr("drain-wallet-0");
         uint256 id1 = _agentRegister(safe, "drain-0", wallet1);
         assertEq(_spent(safe), POLYDASH_CAP, "FIX FAILED: pull was not charged");
-        assertEq(polydash.balanceOf(address(registry)), 1_000 ether);
-        assertEq(polydash.balanceOf(safe), SAFE_POLYDASH - 1_000 ether);
+        assertEq(polydash.balanceOf(address(registry)), 1000 ether);
+        assertEq(polydash.balanceOf(safe), SAFE_POLYDASH - 1000 ether);
 
         // Second registration: the delta would push spent past the cap.
         address wallet2 = makeAddr("drain-wallet-1");
         vm.prank(agentKey);
         vm.expectRevert(PolypadSessionKeyModuleV2.CapExceeded.selector);
         module.execute(
-            safe, address(registry), 0,
+            safe,
+            address(registry),
+            0,
             abi.encodeWithSignature("registerAgent(string,address,address)", "drain-1", wallet2, address(0)),
             EnumOperationV2.Call
         );
         assertEq(_spent(safe), POLYDASH_CAP);
-        assertEq(polydash.balanceOf(address(registry)), 1_000 ether);
-        assertEq(polydash.balanceOf(safe), SAFE_POLYDASH - 1_000 ether);
+        assertEq(polydash.balanceOf(address(registry)), 1000 ether);
+        assertEq(polydash.balanceOf(safe), SAFE_POLYDASH - 1000 ether);
         emit log_named_uint("bonds the agent could register in one day", 1);
         emit log_named_uint("stated daily cap (POLYDASH)", POLYDASH_CAP);
         emit log_named_uint("cap actually charged (POLYDASH)", _spent(safe));
@@ -302,7 +319,7 @@ contract AuditV2PullPatternTest is Test {
         // first registration is legitimate movement within the cap).
         vm.prank(wallet1);
         registry.unregisterAgent(id1);
-        assertEq(polydash.balanceOf(wallet1), 1_000 ether);
+        assertEq(polydash.balanceOf(wallet1), 1000 ether);
         assertEq(polydash.balanceOf(address(registry)), 0);
     }
 
@@ -330,7 +347,9 @@ contract AuditV2PullPatternTest is Test {
         vm.prank(agentKey);
         vm.expectRevert(PolypadSessionKeyModuleV2.CapExceeded.selector);
         module.execute(
-            safe, address(polydash), 0,
+            safe,
+            address(polydash),
+            0,
             abi.encodeWithSignature("approve(address,uint256)", address(registry), 1),
             EnumOperationV2.Call
         );
@@ -341,9 +360,9 @@ contract AuditV2PullPatternTest is Test {
             address w = makeAddr(string.concat("nocap-wallet-", vm.toString(i)));
             _agentRegister(safe, string.concat("nocap-", vm.toString(i)), w);
         }
-        assertEq(polydash.balanceOf(address(registry)), n * 1_000 ether);
+        assertEq(polydash.balanceOf(address(registry)), n * 1000 ether);
         assertEq(_spent(safe), 0);
-        assertEq(polydash.balanceOf(safe), SAFE_POLYDASH - n * 1_000 ether);
+        assertEq(polydash.balanceOf(safe), SAFE_POLYDASH - n * 1000 ether);
     }
 
     // ---- REPRO D (now FIXED): the hole generalizes to any pull-pattern contract ----
@@ -364,30 +383,23 @@ contract AuditV2PullPatternTest is Test {
         vm.prank(agentKey);
         vm.expectRevert(PolypadSessionKeyModuleV2.CapExceeded.selector);
         module.execute(
-            safe, address(pullVault), 0,
-            abi.encodeWithSignature("deposit(uint256)", 5_000 ether),
-            EnumOperationV2.Call
+            safe, address(pullVault), 0, abi.encodeWithSignature("deposit(uint256)", 5000 ether), EnumOperationV2.Call
         );
         assertEq(pullVault.totalDeposited(), 0);
         assertEq(_spent(safe), 0);
         // One cap-sized pull: succeeds, fully charged.
-        _agentExecute(
-            safe, address(pullVault), 0,
-            abi.encodeWithSignature("deposit(uint256)", 1_000 ether)
-        );
+        _agentExecute(safe, address(pullVault), 0, abi.encodeWithSignature("deposit(uint256)", 1000 ether));
         assertEq(_spent(safe), POLYDASH_CAP, "FIX FAILED: pull was not charged");
-        assertEq(pullVault.totalDeposited(), 1_000 ether);
-        assertEq(polydash.balanceOf(address(pullVault)), 1_000 ether);
-        assertEq(polydash.balanceOf(safe), SAFE_POLYDASH - 1_000 ether);
+        assertEq(pullVault.totalDeposited(), 1000 ether);
+        assertEq(polydash.balanceOf(address(pullVault)), 1000 ether);
+        assertEq(polydash.balanceOf(safe), SAFE_POLYDASH - 1000 ether);
         // Second pull: cap exhausted, reverts.
         vm.prank(agentKey);
         vm.expectRevert(PolypadSessionKeyModuleV2.CapExceeded.selector);
         module.execute(
-            safe, address(pullVault), 0,
-            abi.encodeWithSignature("deposit(uint256)", 1_000 ether),
-            EnumOperationV2.Call
+            safe, address(pullVault), 0, abi.encodeWithSignature("deposit(uint256)", 1000 ether), EnumOperationV2.Call
         );
-        assertEq(pullVault.totalDeposited(), 1_000 ether);
+        assertEq(pullVault.totalDeposited(), 1000 ether);
     }
 
     /// @notice Control: without a pre-existing allowance the generic pull
@@ -397,9 +409,7 @@ contract AuditV2PullPatternTest is Test {
         vm.prank(agentKey);
         vm.expectRevert(PolypadSessionKeyModuleV2.ModuleCallFailed.selector);
         module.execute(
-            safe, address(pullVault), 0,
-            abi.encodeWithSignature("deposit(uint256)", 5_000 ether),
-            EnumOperationV2.Call
+            safe, address(pullVault), 0, abi.encodeWithSignature("deposit(uint256)", 5000 ether), EnumOperationV2.Call
         );
         assertEq(polydash.balanceOf(address(pullVault)), 0);
     }

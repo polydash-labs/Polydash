@@ -75,10 +75,7 @@ contract AgentWalletHandler is Test {
         perPayment = bound(perPayment, 1, type(uint256).max);
         vm.prank(agentKey);
         try module.setTokenCaps(
-            safe,
-            agentKey,
-            address(token),
-            PolypadSessionKeyModule.TokenCaps(perPayment, perPayment, perPayment)
+            safe, agentKey, address(token), PolypadSessionKeyModule.TokenCaps(perPayment, perPayment, perPayment)
         ) {
             // Should never succeed.
             failedAgentAdminAttempts++;
@@ -111,16 +108,13 @@ contract AgentWalletHandler is Test {
         bytes32 txHash = _txHash(s, to, data);
         (uint8 v, bytes32 r, bytes32 sigS) = vm.sign(ownerPk, txHash);
         bytes memory sigs = abi.encodePacked(r, sigS, v);
-        bool ok = s.execTransaction(
-            to, 0, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), sigs
-        );
+        bool ok = s.execTransaction(to, 0, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), sigs);
         require(ok, "owner safe exec failed");
     }
 
     function _txHash(Safe s, address to, bytes memory data) internal view returns (bytes32) {
-        return s.getTransactionHash(
-            to, 0, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), s.nonce()
-        );
+        return
+            s.getTransactionHash(to, 0, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), s.nonce());
     }
 }
 
@@ -166,9 +160,7 @@ contract PolypadSessionKeyModuleInvariantTest is Test {
         deal(safe, 100 ether);
         token.mint(safe, 10_000 ether);
 
-        handler = new AgentWalletHandler(
-            module, factory, token, safe, owner, ownerPk, agentKey, recipient
-        );
+        handler = new AgentWalletHandler(module, factory, token, safe, owner, ownerPk, agentKey, recipient);
         targetContract(address(handler));
         bytes4[] memory selectors = new bytes4[](7);
         selectors[0] = AgentWalletHandler.executeEth.selector;

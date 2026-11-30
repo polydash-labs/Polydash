@@ -114,27 +114,45 @@ contract AuditV2Handler is Test {
         vm.startPrank(agentKey);
         bool ok = false;
         if (choice == 0) {
-            try module.setTokenCaps(
-                safe, agentKey, address(token), PolypadSessionKeyModuleV2.DailyCap(amount)
-            ) { ok = true; } catch {}
+            try module.setTokenCaps(safe, agentKey, address(token), PolypadSessionKeyModuleV2.DailyCap(amount)) {
+                ok = true;
+            } catch {}
         } else if (choice == 1) {
-            try module.setAllowedTarget(safe, recipient, false) { ok = true; } catch {}
+            try module.setAllowedTarget(safe, recipient, false) {
+                ok = true;
+            } catch {}
         } else if (choice == 2) {
-            try module.setKeyPolicy(safe, agentKey, block.timestamp + 365 days, 0, 0) { ok = true; } catch {}
+            try module.setKeyPolicy(safe, agentKey, block.timestamp + 365 days, 0, 0) {
+                ok = true;
+            } catch {}
         } else if (choice == 3) {
-            try module.setBackupKey(safe, agentKey) { ok = true; } catch {}
+            try module.setBackupKey(safe, agentKey) {
+                ok = true;
+            } catch {}
         } else if (choice == 4) {
-            try module.setFrozen(safe, false) { ok = true; } catch {}
+            try module.setFrozen(safe, false) {
+                ok = true;
+            } catch {}
         } else if (choice == 5) {
-            try module.unfreeze(safe) { ok = true; } catch {}
+            try module.unfreeze(safe) {
+                ok = true;
+            } catch {}
         } else if (choice == 6) {
-            try module.revokeKey(safe, agentKey) { ok = true; } catch {}
+            try module.revokeKey(safe, agentKey) {
+                ok = true;
+            } catch {}
         } else if (choice == 7) {
-            try module.rotateKey(safe, agentKey, makeAddr("evil")) { ok = true; } catch {}
+            try module.rotateKey(safe, agentKey, makeAddr("evil")) {
+                ok = true;
+            } catch {}
         } else if (choice == 8) {
-            try module.cancelOwnerRotation(safe) { ok = true; } catch {}
+            try module.cancelOwnerRotation(safe) {
+                ok = true;
+            } catch {}
         } else {
-            try module.initiateOwnerRotation(safe, agentKey) { ok = true; } catch {}
+            try module.initiateOwnerRotation(safe, agentKey) {
+                ok = true;
+            } catch {}
         }
         vm.stopPrank();
         if (ok) successfulAgentAdminAttempts++;
@@ -155,14 +173,11 @@ contract AuditV2Handler is Test {
 
     function _safeExec(address to, bytes memory data) internal {
         Safe s = Safe(payable(safe));
-        bytes32 txHash = s.getTransactionHash(
-            to, 0, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), s.nonce()
-        );
+        bytes32 txHash =
+            s.getTransactionHash(to, 0, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), s.nonce());
         (uint8 v, bytes32 r, bytes32 sigS) = vm.sign(ownerPk, txHash);
         bytes memory sigs = abi.encodePacked(r, sigS, v);
-        bool ok = s.execTransaction(
-            to, 0, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), sigs
-        );
+        bool ok = s.execTransaction(to, 0, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), sigs);
         require(ok, "owner safe exec failed");
     }
 }
@@ -213,13 +228,23 @@ contract AuditV2InvariantsTest is Test {
         identity = new MockIdentityRegistryAudit();
         PolypadPaymaster placeholder = new PolypadPaymaster(MOCK_ENTRYPOINT, address(this));
         factory = new PolypadWalletFactoryV2(
-            address(singleton), address(proxyFactory), address(module), address(agent4337),
-            address(identity), USDG, address(placeholder)
+            address(singleton),
+            address(proxyFactory),
+            address(module),
+            address(agent4337),
+            address(identity),
+            USDG,
+            address(placeholder)
         );
         paymaster = new PolypadPaymaster(MOCK_ENTRYPOINT, address(factory));
         factory = new PolypadWalletFactoryV2(
-            address(singleton), address(proxyFactory), address(module), address(agent4337),
-            address(identity), USDG, address(paymaster)
+            address(singleton),
+            address(proxyFactory),
+            address(module),
+            address(agent4337),
+            address(identity),
+            USDG,
+            address(paymaster)
         );
         paymaster.setFactory(address(factory));
         token = new MockERC20("Token", "TKN", 0);
@@ -229,9 +254,7 @@ contract AuditV2InvariantsTest is Test {
         deal(safe, 100 ether);
         token.mint(safe, 10_000 ether);
 
-        handler = new AuditV2Handler(
-            module, token, target, safe, owner, ownerPk, agentKey, backup, recipient
-        );
+        handler = new AuditV2Handler(module, token, target, safe, owner, ownerPk, agentKey, backup, recipient);
         targetContract(address(handler));
         bytes4[] memory selectors = new bytes4[](7);
         selectors[0] = AuditV2Handler.executeEth.selector;
@@ -278,21 +301,20 @@ contract AuditV2InvariantsTest is Test {
 
     function _safeExecAs(address _safe, uint256 pk, address to, bytes memory data) internal {
         Safe s = Safe(payable(_safe));
-        bytes32 txHash = s.getTransactionHash(
-            to, 0, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), s.nonce()
-        );
+        bytes32 txHash =
+            s.getTransactionHash(to, 0, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), s.nonce());
         (uint8 v, bytes32 r, bytes32 sigS) = vm.sign(pk, txHash);
         bytes memory sigs = abi.encodePacked(r, sigS, v);
-        bool ok = s.execTransaction(
-            to, 0, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), sigs
-        );
+        bool ok = s.execTransaction(to, 0, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), sigs);
         require(ok, "owner safe exec failed");
     }
 
     function _agentTransfer(uint256 amount) internal {
         vm.prank(agentKey);
         module.execute(
-            safe, address(token), 0,
+            safe,
+            address(token),
+            0,
             abi.encodeWithSignature("transfer(address,uint256)", recipient, amount),
             EnumOperationV2.Call
         );
@@ -357,7 +379,9 @@ contract AuditV2InvariantsTest is Test {
         vm.prank(agentKey);
         vm.expectRevert(PolypadSessionKeyModuleV2.CapExceeded.selector);
         module.execute(
-            safe, address(token), 0,
+            safe,
+            address(token),
+            0,
             abi.encodeWithSignature("transfer(address,uint256)", recipient, 1),
             EnumOperationV2.Call
         );
@@ -401,10 +425,13 @@ contract AuditV2InvariantsTest is Test {
         for (uint256 i = 0; i < 3; i++) {
             vm.prank(agentKey);
             try module.execute(
-                safe, address(token), 0,
+                safe,
+                address(token),
+                0,
                 abi.encodeWithSignature("transfer(address,uint256)", recipient, amounts[i]),
                 EnumOperationV2.Call
-            ) {} catch {}
+            ) {}
+                catch {}
         }
         (uint256 spent,) = module.getSpent(safe, agentKey, address(token));
         assertLe(spent, TOKEN_CAP);
@@ -418,7 +445,9 @@ contract AuditV2InvariantsTest is Test {
         vm.prank(agentKey);
         vm.expectRevert(PolypadSessionKeyModuleV2.KeyExpired.selector);
         module.execute(
-            safe, address(token), 0,
+            safe,
+            address(token),
+            0,
             abi.encodeWithSignature("transfer(address,uint256)", recipient, 1 ether),
             EnumOperationV2.Call
         );
@@ -430,7 +459,9 @@ contract AuditV2InvariantsTest is Test {
         vm.prank(agentKey);
         vm.expectRevert(PolypadSessionKeyModuleV2.WalletFrozen.selector);
         module.execute(
-            safe, address(token), 0,
+            safe,
+            address(token),
+            0,
             abi.encodeWithSignature("transfer(address,uint256)", recipient, 1 ether),
             EnumOperationV2.Call
         );
@@ -442,7 +473,9 @@ contract AuditV2InvariantsTest is Test {
         vm.prank(agentKey);
         vm.expectRevert(PolypadSessionKeyModuleV2.NoPolicy.selector);
         module.execute(
-            safe, address(token), 0,
+            safe,
+            address(token),
+            0,
             abi.encodeWithSignature("transfer(address,uint256)", recipient, 1 ether),
             EnumOperationV2.Call
         );
@@ -450,7 +483,9 @@ contract AuditV2InvariantsTest is Test {
         // New key works and inherits the cap.
         vm.prank(agentKey2);
         module.execute(
-            safe, address(token), 0,
+            safe,
+            address(token),
+            0,
             abi.encodeWithSignature("transfer(address,uint256)", recipient, 1 ether),
             EnumOperationV2.Call
         );
@@ -462,7 +497,9 @@ contract AuditV2InvariantsTest is Test {
         vm.prank(agentKey);
         vm.expectRevert(PolypadSessionKeyModuleV2.NoPolicy.selector);
         module.execute(
-            safe, address(token), 0,
+            safe,
+            address(token),
+            0,
             abi.encodeWithSignature("transfer(address,uint256)", recipient, 1 ether),
             EnumOperationV2.Call
         );
@@ -530,25 +567,45 @@ contract AuditV2InvariantsTest is Test {
         vm.startPrank(agentKey);
         bool succeeded;
         if (choice == 0) {
-            try module.setTokenCaps(safe, agentKey, address(token), PolypadSessionKeyModuleV2.DailyCap(amount)) { succeeded = true; } catch {}
+            try module.setTokenCaps(safe, agentKey, address(token), PolypadSessionKeyModuleV2.DailyCap(amount)) {
+                succeeded = true;
+            } catch {}
         } else if (choice == 1) {
-            try module.setAllowedTarget(safe, stranger, true) { succeeded = true; } catch {}
+            try module.setAllowedTarget(safe, stranger, true) {
+                succeeded = true;
+            } catch {}
         } else if (choice == 2) {
-            try module.setKeyPolicy(safe, agentKey, block.timestamp + 365 days, 0, 0) { succeeded = true; } catch {}
+            try module.setKeyPolicy(safe, agentKey, block.timestamp + 365 days, 0, 0) {
+                succeeded = true;
+            } catch {}
         } else if (choice == 3) {
-            try module.setBackupKey(safe, agentKey) { succeeded = true; } catch {}
+            try module.setBackupKey(safe, agentKey) {
+                succeeded = true;
+            } catch {}
         } else if (choice == 4) {
-            try module.setFrozen(safe, false) { succeeded = true; } catch {}
+            try module.setFrozen(safe, false) {
+                succeeded = true;
+            } catch {}
         } else if (choice == 5) {
-            try module.unfreeze(safe) { succeeded = true; } catch {}
+            try module.unfreeze(safe) {
+                succeeded = true;
+            } catch {}
         } else if (choice == 6) {
-            try module.revokeKey(safe, agentKey) { succeeded = true; } catch {}
+            try module.revokeKey(safe, agentKey) {
+                succeeded = true;
+            } catch {}
         } else if (choice == 7) {
-            try module.rotateKey(safe, agentKey, stranger) { succeeded = true; } catch {}
+            try module.rotateKey(safe, agentKey, stranger) {
+                succeeded = true;
+            } catch {}
         } else if (choice == 8) {
-            try module.cancelOwnerRotation(safe) { succeeded = true; } catch {}
+            try module.cancelOwnerRotation(safe) {
+                succeeded = true;
+            } catch {}
         } else {
-            try module.initiateOwnerRotation(safe, stranger) { succeeded = true; } catch {}
+            try module.initiateOwnerRotation(safe, stranger) {
+                succeeded = true;
+            } catch {}
         }
         vm.stopPrank();
         assertFalse(succeeded, "agent admin attempt succeeded");
@@ -568,9 +625,8 @@ contract AuditV2InvariantsTest is Test {
     }
 
     function testTransferFromOtherAddressReverts() public {
-        bytes memory data = abi.encodeWithSignature(
-            "transferFrom(address,address,uint256)", stranger, recipient, 1 ether
-        );
+        bytes memory data =
+            abi.encodeWithSignature("transferFrom(address,address,uint256)", stranger, recipient, 1 ether);
         vm.prank(agentKey);
         vm.expectRevert(PolypadSessionKeyModuleV2.TargetForbidden.selector);
         module.execute(safe, address(token), 0, data, EnumOperationV2.Call);
@@ -621,8 +677,7 @@ contract AuditV2InvariantsTest is Test {
         // Owner rotates directly (still holds the key): pending.oldOwner is
         // no longer an owner, so the pending swapOwner can never succeed.
         _safeExec(
-            safe, safe,
-            abi.encodeWithSignature("swapOwner(address,address,address)", address(0x1), owner, otherOwner)
+            safe, safe, abi.encodeWithSignature("swapOwner(address,address,address)", address(0x1), owner, otherOwner)
         );
         assertEq(Safe(payable(safe)).getOwners()[0], otherOwner);
         vm.warp(block.timestamp + 2 days);

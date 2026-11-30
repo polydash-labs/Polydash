@@ -88,7 +88,7 @@ contract PolypadAgent4337ForkTest is Test {
         vm.prank(owner); // factory is owner-only (M-01 fix)
         safe = factory.createWalletCustom(owner, backup, agentKey, policy, 1);
         deal(safe, 10 ether);
-        token.mint(safe, 1_000 ether);
+        token.mint(safe, 1000 ether);
     }
 
     // ---- Helpers ----
@@ -130,9 +130,8 @@ contract PolypadAgent4337ForkTest is Test {
     }
 
     function _agentOpCalldata(address to, uint256 value, bytes memory data) internal view returns (bytes memory) {
-        bytes memory inner = abi.encodeCall(
-            module.executeVia4337, (safe, agentKey, to, value, data, EnumOperationV2.Call)
-        );
+        bytes memory inner =
+            abi.encodeCall(module.executeVia4337, (safe, agentKey, to, value, data, EnumOperationV2.Call));
         return abi.encodeCall(agent4337.executeUserOp, (address(module), 0, inner, 0));
     }
 

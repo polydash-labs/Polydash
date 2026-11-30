@@ -44,9 +44,7 @@ contract AgentWalletForkTest is Test {
         address[] memory allowed = new address[](2);
         allowed[0] = USDG;
         allowed[1] = recipient;
-        address predicted = factory.predictWalletAddress(
-            owner, backup, agentKey, factory.presetPolicy(0, allowed), 1
-        );
+        address predicted = factory.predictWalletAddress(owner, backup, agentKey, factory.presetPolicy(0, allowed), 1);
         address safe = factory.createWalletWithPreset(owner, backup, agentKey, 0, allowed, 1);
         assertEq(safe, predicted);
         assertTrue(safe.code.length > 0, "proxy has no code");
@@ -69,11 +67,7 @@ contract AgentWalletForkTest is Test {
         deal(safe, 1 ether);
         vm.prank(agentKey);
         module.execute(
-            safe,
-            USDG,
-            0,
-            abi.encodeWithSignature("transfer(address,uint256)", recipient, 50_000),
-            EnumOperation.Call
+            safe, USDG, 0, abi.encodeWithSignature("transfer(address,uint256)", recipient, 50_000), EnumOperation.Call
         );
         assertEq(IERC20(USDG).balanceOf(recipient), 50_000);
         (uint256 dailySpent,,,) = module.getSpent(safe, agentKey, USDG);
@@ -83,11 +77,7 @@ contract AgentWalletForkTest is Test {
         vm.prank(agentKey);
         vm.expectRevert(PolypadSessionKeyModule.CapExceeded.selector);
         module.execute(
-            safe,
-            USDG,
-            0,
-            abi.encodeWithSignature("transfer(address,uint256)", recipient, 100_001),
-            EnumOperation.Call
+            safe, USDG, 0, abi.encodeWithSignature("transfer(address,uint256)", recipient, 100_001), EnumOperation.Call
         );
     }
 

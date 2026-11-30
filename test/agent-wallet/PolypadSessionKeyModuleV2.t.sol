@@ -111,7 +111,7 @@ contract PolypadSessionKeyModuleV2Test is Test {
         target = new MockTargetV2();
         safe = _createWallet(1);
         deal(safe, 10 ether);
-        token.mint(safe, 1_000 ether);
+        token.mint(safe, 1000 ether);
         usdg.mint(safe, 1_000_000_000); // $1,000,000 in 6-decimals
     }
 
@@ -152,14 +152,11 @@ contract PolypadSessionKeyModuleV2Test is Test {
     function _safeExec(address _safe, address to, bytes memory data) internal {
         Safe s = Safe(payable(_safe));
         uint256 nonce = s.nonce();
-        bytes32 txHash = s.getTransactionHash(
-            to, 0, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), nonce
-        );
+        bytes32 txHash =
+            s.getTransactionHash(to, 0, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), nonce);
         (uint8 v, bytes32 r, bytes32 sigS) = vm.sign(ownerPk, txHash);
         bytes memory sigs = abi.encodePacked(r, sigS, v);
-        bool ok = s.execTransaction(
-            to, 0, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), sigs
-        );
+        bool ok = s.execTransaction(to, 0, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), sigs);
         require(ok, "owner safe exec failed");
     }
 
@@ -217,10 +214,7 @@ contract PolypadSessionKeyModuleV2Test is Test {
         assertEq(bytes(uri).length, 38 + 42);
         assertEq(
             uri,
-            string.concat(
-                "https://polypad.family/agents/wallets/",
-                Strings.toHexString(uint256(uint160(safe)), 20)
-            )
+            string.concat("https://polypad.family/agents/wallets/", Strings.toHexString(uint256(uint160(safe)), 20))
         );
     }
 

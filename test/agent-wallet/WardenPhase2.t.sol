@@ -105,7 +105,7 @@ contract WardenPhase2Test is Test {
     W2MockPullVault internal uncappedVault;
 
     uint256 internal constant SAFE_POLYDASH = 100_000 ether;
-    uint256 internal constant POLYDASH_CAP = 1_000 ether;
+    uint256 internal constant POLYDASH_CAP = 1000 ether;
 
     function setUp() public {
         owner = vm.addr(ownerPk);
@@ -118,21 +118,29 @@ contract WardenPhase2Test is Test {
         identity = new W2MockIdentity();
         PolypadPaymaster placeholder = new PolypadPaymaster(address(entryPoint), address(this));
         factory = new PolypadWalletFactoryV2(
-            address(singleton), address(proxyFactory), address(module), address(agent4337),
-            address(identity), USDG, address(placeholder)
+            address(singleton),
+            address(proxyFactory),
+            address(module),
+            address(agent4337),
+            address(identity),
+            USDG,
+            address(placeholder)
         );
         paymaster = new PolypadPaymaster(address(entryPoint), address(factory));
         factory = new PolypadWalletFactoryV2(
-            address(singleton), address(proxyFactory), address(module), address(agent4337),
-            address(identity), USDG, address(paymaster)
+            address(singleton),
+            address(proxyFactory),
+            address(module),
+            address(agent4337),
+            address(identity),
+            USDG,
+            address(paymaster)
         );
         paymaster.setFactory(address(factory));
         polydash = new W2MockERC20Allowances("POLYDASH", "PDASH", 0);
         token = new MockERC20("Token", "TKN", 0);
         uncapped = new MockERC20("Uncapped", "UNC", 0);
-        registry = IW2Registry(
-            deployCode("AgentRegistry.sol:AgentRegistry", abi.encode(address(polydash), owner))
-        );
+        registry = IW2Registry(deployCode("AgentRegistry.sol:AgentRegistry", abi.encode(address(polydash), owner)));
         pullVault = new W2MockPullVault(polydash);
         uncappedVault = new W2MockPullVault(uncapped);
         deal(address(paymaster), 0.01 ether);
@@ -179,7 +187,7 @@ contract WardenPhase2Test is Test {
         safe = factory.createWalletCustom(owner, backup, agentKey, _policy(polydashCap), saltNonce);
         deal(safe, 10 ether);
         polydash.mint(safe, SAFE_POLYDASH);
-        token.mint(safe, 1_000 ether);
+        token.mint(safe, 1000 ether);
         uncapped.mint(safe, 50_000 ether);
     }
 
@@ -189,9 +197,8 @@ contract WardenPhase2Test is Test {
     ///      pass does not).
     function _ownerSafeCall(address safe, address target, bytes memory data) internal {
         bytes memory sigs = _ownerSignSafeTx(safe, target, data);
-        bool ok = Safe(payable(safe)).execTransaction(
-            target, 0, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), sigs
-        );
+        bool ok = Safe(payable(safe))
+            .execTransaction(target, 0, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), sigs);
         require(ok, "owner Safe call failed");
     }
 
@@ -209,9 +216,7 @@ contract WardenPhase2Test is Test {
     }
 
     function _ownerApprove(address safe, address tokenAddr, address spender, uint256 amount) internal {
-        _ownerSafeCall(
-            safe, tokenAddr, abi.encodeWithSignature("approve(address,uint256)", spender, amount)
-        );
+        _ownerSafeCall(safe, tokenAddr, abi.encodeWithSignature("approve(address,uint256)", spender, amount));
     }
 
     function _agentExec(address safe, address to, uint256 value, bytes memory data) internal {
@@ -226,7 +231,9 @@ contract WardenPhase2Test is Test {
 
     function _agentRegister(address safe, string memory name, address wallet) internal returns (uint256 agentId) {
         _agentExec(
-            safe, address(registry), 0,
+            safe,
+            address(registry),
+            0,
             abi.encodeWithSignature("registerAgent(string,address,address)", name, wallet, address(0))
         );
         agentId = registry.agentIdByWallet(wallet);
@@ -237,7 +244,9 @@ contract WardenPhase2Test is Test {
         vm.prank(agentKey);
         vm.expectRevert(err);
         module.execute(
-            safe, address(registry), 0,
+            safe,
+            address(registry),
+            0,
             abi.encodeWithSignature("registerAgent(string,address,address)", name, wallet, address(0)),
             EnumOperationV2.Call
         );
@@ -312,18 +321,28 @@ contract WardenPhase2Test is Test {
     function _registerInner(address safe, string memory name, address wallet) internal view returns (bytes memory) {
         return abi.encodeCall(
             module.executeVia4337,
-            (safe, agentKey, address(registry), 0,
-             abi.encodeWithSignature("registerAgent(string,address,address)", name, wallet, address(0)),
-             EnumOperationV2.Call)
+            (
+                safe,
+                agentKey,
+                address(registry),
+                0,
+                abi.encodeWithSignature("registerAgent(string,address,address)", name, wallet, address(0)),
+                EnumOperationV2.Call
+            )
         );
     }
 
     function _transferInner(address safe) internal view returns (bytes memory) {
         return abi.encodeCall(
             module.executeVia4337,
-            (safe, agentKey, address(token), 0,
-             abi.encodeWithSignature("transfer(address,uint256)", recipient, 1 ether),
-             EnumOperationV2.Call)
+            (
+                safe,
+                agentKey,
+                address(token),
+                0,
+                abi.encodeWithSignature("transfer(address,uint256)", recipient, 1 ether),
+                EnumOperationV2.Call
+            )
         );
     }
 
@@ -346,13 +365,15 @@ contract WardenPhase2Test is Test {
         assertEq(_spentPd(safe), POLYDASH_CAP);
         for (uint256 i = 1; i < 30; i++) {
             _agentRegisterReverts(
-                safe, string.concat("w2-", vm.toString(i)), makeAddr(string.concat("w2-wallet-", vm.toString(i))),
+                safe,
+                string.concat("w2-", vm.toString(i)),
+                makeAddr(string.concat("w2-wallet-", vm.toString(i))),
                 PolypadSessionKeyModuleV2.CapExceeded.selector
             );
         }
         assertEq(_spentPd(safe), POLYDASH_CAP, "cap moved after the first bond");
-        assertEq(polydash.balanceOf(address(registry)), 1_000 ether);
-        assertEq(polydash.balanceOf(safe), SAFE_POLYDASH - 1_000 ether);
+        assertEq(polydash.balanceOf(address(registry)), 1000 ether);
+        assertEq(polydash.balanceOf(safe), SAFE_POLYDASH - 1000 ether);
     }
 
     /// @notice Sharpest Phase 1 case: NO polydash cap at all (cap 0 =
@@ -361,8 +382,9 @@ contract WardenPhase2Test is Test {
     function testW2_H01_NoCapPullReverts() public {
         address safe = _createWalletWithCap(2, 0);
         _ownerApprove(safe, address(polydash), address(registry), type(uint256).max);
-        _agentRegisterReverts(safe, "w2-nocap", makeAddr("w2-nocap-wallet"),
-            PolypadSessionKeyModuleV2.CapExceeded.selector);
+        _agentRegisterReverts(
+            safe, "w2-nocap", makeAddr("w2-nocap-wallet"), PolypadSessionKeyModuleV2.CapExceeded.selector
+        );
         assertEq(polydash.balanceOf(address(registry)), 0, "tokens moved with no cap set");
         assertEq(polydash.balanceOf(safe), SAFE_POLYDASH);
     }
@@ -373,8 +395,10 @@ contract WardenPhase2Test is Test {
         address safe = _createWallet(3);
         uint256 day1 = _day();
         _agentExec(
-            safe, address(polydash), 0,
-            abi.encodeWithSignature("approve(address,uint256)", address(registry), 1_000 ether)
+            safe,
+            address(polydash),
+            0,
+            abi.encodeWithSignature("approve(address,uint256)", address(registry), 1000 ether)
         );
         assertEq(module.spentDaily(safe, agentKey, address(polydash), day1), POLYDASH_CAP);
         _ownerApprove(safe, address(polydash), address(registry), type(uint256).max);
@@ -384,9 +408,10 @@ contract WardenPhase2Test is Test {
         _agentRegister(safe, "w2-d2-one", makeAddr("w2-d2-wallet-1"));
         assertEq(module.spentDaily(safe, agentKey, address(polydash), day2), POLYDASH_CAP);
         assertEq(module.spentDaily(safe, agentKey, address(polydash), day1), POLYDASH_CAP);
-        _agentRegisterReverts(safe, "w2-d2-two", makeAddr("w2-d2-wallet-2"),
-            PolypadSessionKeyModuleV2.CapExceeded.selector);
-        assertEq(polydash.balanceOf(address(registry)), 1_000 ether);
+        _agentRegisterReverts(
+            safe, "w2-d2-two", makeAddr("w2-d2-wallet-2"), PolypadSessionKeyModuleV2.CapExceeded.selector
+        );
+        assertEq(polydash.balanceOf(address(registry)), 1000 ether);
     }
 
     /// @notice Generic pull-vault: oversized deposit reverts, cap-sized
@@ -397,19 +422,21 @@ contract WardenPhase2Test is Test {
 
         vm.prank(agentKey);
         vm.expectRevert(PolypadSessionKeyModuleV2.CapExceeded.selector);
-        module.execute(safe, address(pullVault), 0,
-            abi.encodeWithSignature("deposit(uint256)", 5_000 ether), EnumOperationV2.Call);
+        module.execute(
+            safe, address(pullVault), 0, abi.encodeWithSignature("deposit(uint256)", 5000 ether), EnumOperationV2.Call
+        );
         assertEq(pullVault.totalDeposited(), 0);
 
-        _agentExec(safe, address(pullVault), 0, abi.encodeWithSignature("deposit(uint256)", 1_000 ether));
+        _agentExec(safe, address(pullVault), 0, abi.encodeWithSignature("deposit(uint256)", 1000 ether));
         assertEq(_spentPd(safe), POLYDASH_CAP);
-        assertEq(pullVault.totalDeposited(), 1_000 ether);
+        assertEq(pullVault.totalDeposited(), 1000 ether);
 
         vm.prank(agentKey);
         vm.expectRevert(PolypadSessionKeyModuleV2.CapExceeded.selector);
-        module.execute(safe, address(pullVault), 0,
-            abi.encodeWithSignature("deposit(uint256)", 1_000 ether), EnumOperationV2.Call);
-        assertEq(pullVault.totalDeposited(), 1_000 ether);
+        module.execute(
+            safe, address(pullVault), 0, abi.encodeWithSignature("deposit(uint256)", 1000 ether), EnumOperationV2.Call
+        );
+        assertEq(pullVault.totalDeposited(), 1000 ether);
     }
 
     /// @notice Agent-granted approval is charged once; the pull that
@@ -417,12 +444,14 @@ contract WardenPhase2Test is Test {
     function testW2_H01_AgentApproveNotDoubleCharged() public {
         address safe = _createWallet(5);
         _agentExec(
-            safe, address(polydash), 0,
-            abi.encodeWithSignature("approve(address,uint256)", address(registry), 1_000 ether)
+            safe,
+            address(polydash),
+            0,
+            abi.encodeWithSignature("approve(address,uint256)", address(registry), 1000 ether)
         );
         assertEq(_spentPd(safe), POLYDASH_CAP);
         (uint256 prepaid,) = module.prepaidAllowance(safe, agentKey, address(polydash), address(registry));
-        assertEq(prepaid, 1_000 ether);
+        assertEq(prepaid, 1000 ether);
 
         _agentRegister(safe, "w2-off-one", makeAddr("w2-off-wallet-1"));
         assertEq(_spentPd(safe), POLYDASH_CAP, "pull was double-charged");
@@ -435,8 +464,10 @@ contract WardenPhase2Test is Test {
     function testW2_H01_IncreaseDecreaseAllowance() public {
         address safe = _createWallet(6);
         _agentExec(
-            safe, address(polydash), 0,
-            abi.encodeWithSignature("increaseAllowance(address,uint256)", address(registry), 1_000 ether)
+            safe,
+            address(polydash),
+            0,
+            abi.encodeWithSignature("increaseAllowance(address,uint256)", address(registry), 1000 ether)
         );
         assertEq(_spentPd(safe), POLYDASH_CAP);
         _agentRegister(safe, "w2-inc-one", makeAddr("w2-inc-wallet-1"));
@@ -444,11 +475,15 @@ contract WardenPhase2Test is Test {
 
         address safe2 = _createWallet(7);
         _agentExec(
-            safe2, address(polydash), 0,
-            abi.encodeWithSignature("approve(address,uint256)", address(pullVault), 1_000 ether)
+            safe2,
+            address(polydash),
+            0,
+            abi.encodeWithSignature("approve(address,uint256)", address(pullVault), 1000 ether)
         );
         _agentExec(
-            safe2, address(polydash), 0,
+            safe2,
+            address(polydash),
+            0,
             abi.encodeWithSignature("decreaseAllowance(address,uint256)", address(pullVault), 400 ether)
         );
         assertEq(_spentPd(safe2), POLYDASH_CAP, "decreaseAllowance was charged");
@@ -471,9 +506,9 @@ contract WardenPhase2Test is Test {
         // `uncapped` is in no policyTokens list: no cap, no delta tracking.
         uint256 uncappedDaily = module.getTokenCaps(safe, agentKey, address(uncapped)).daily;
         assertEq(uncappedDaily, 0);
-        _agentExec(safe, address(uncappedVault), 0, abi.encodeWithSignature("deposit(uint256)", 1_000 ether));
-        assertEq(uncappedVault.totalDeposited(), 1_000 ether, "residual pull did not go through");
-        assertEq(uncapped.balanceOf(safe), 50_000 ether - 1_000 ether);
+        _agentExec(safe, address(uncappedVault), 0, abi.encodeWithSignature("deposit(uint256)", 1000 ether));
+        assertEq(uncappedVault.totalDeposited(), 1000 ether, "residual pull did not go through");
+        assertEq(uncapped.balanceOf(safe), 50_000 ether - 1000 ether);
         (uint256 spentUncapped,) = module.getSpent(safe, agentKey, address(uncapped));
         assertEq(spentUncapped, 0, "uncapped pull was charged (residual would be closed)");
         assertEq(_spentPd(safe), 0, "unrelated cap moved");
@@ -491,16 +526,20 @@ contract WardenPhase2Test is Test {
         address safe = _createWallet(9);
         _ownerApprove(safe, address(polydash), address(registry), type(uint256).max);
         PackedUserOperation[] memory ops0 = new PackedUserOperation[](1);
-        ops0[0] = _agentOpSelfFunded(safe, entryPoint.getNonce(safe, 0), _registerInner(safe, "w2-4337-one", makeAddr("w2-4337-w1")));
+        ops0[0] = _agentOpSelfFunded(
+            safe, entryPoint.getNonce(safe, 0), _registerInner(safe, "w2-4337-one", makeAddr("w2-4337-w1"))
+        );
         _handleOps(ops0);
-        assertEq(polydash.balanceOf(address(registry)), 1_000 ether, "first registration did not land");
+        assertEq(polydash.balanceOf(address(registry)), 1000 ether, "first registration did not land");
         assertEq(_spentPd(safe), POLYDASH_CAP, "4337 pull was not charged");
         assertGt(registry.agentIdByWallet(makeAddr("w2-4337-w1")), 0, "first registration did not land");
 
         PackedUserOperation[] memory ops1 = new PackedUserOperation[](1);
-        ops1[0] = _agentOpSelfFunded(safe, entryPoint.getNonce(safe, 0), _registerInner(safe, "w2-4337-two", makeAddr("w2-4337-w2")));
+        ops1[0] = _agentOpSelfFunded(
+            safe, entryPoint.getNonce(safe, 0), _registerInner(safe, "w2-4337-two", makeAddr("w2-4337-w2"))
+        );
         _handleOps(ops1);
-        assertEq(polydash.balanceOf(address(registry)), 1_000 ether, "more than one bond landed via 4337");
+        assertEq(polydash.balanceOf(address(registry)), 1000 ether, "more than one bond landed via 4337");
         assertEq(_spentPd(safe), POLYDASH_CAP, "cap moved after the first bond");
         assertEq(registry.agentIdByWallet(makeAddr("w2-4337-w2")), 0, "second registration landed");
     }
@@ -547,19 +586,16 @@ contract WardenPhase2Test is Test {
         address safe = _createWallet(11);
         // keyB already has a polydash cap but no policy (owner Safe tx).
         _ownerSafeCall(
-            safe, address(module),
+            safe,
+            address(module),
             abi.encodeCall(
-                module.setTokenCaps,
-                (safe, keyB, address(polydash), PolypadSessionKeyModuleV2.DailyCap(POLYDASH_CAP))
+                module.setTokenCaps, (safe, keyB, address(polydash), PolypadSessionKeyModuleV2.DailyCap(POLYDASH_CAP))
             )
         );
         address[] memory toks = module.getPolicyTokens(safe, keyB);
         assertEq(toks.length, 1, "keyB setup did not create one entry");
         // Rotate agentKey -> keyB: polydash must NOT be pushed again.
-        _ownerSafeCall(
-            safe, address(module),
-            abi.encodeCall(module.rotateKey, (safe, agentKey, keyB))
-        );
+        _ownerSafeCall(safe, address(module), abi.encodeCall(module.rotateKey, (safe, agentKey, keyB)));
         address[] memory toksAfter = module.getPolicyTokens(safe, keyB);
         assertEq(toksAfter.length, 4, "rotation duplicated a token entry");
         uint256 dupCount;
@@ -704,19 +740,19 @@ contract WardenPhase2Test is Test {
         address ep = address(entryPoint);
         // Refund branch: reserve 0.00048, settle at actual 0.0002.
         vm.prank(ep);
-        paymaster.validatePaymasterUserOp(op, bytes32(0), 0.00048 ether);
-        assertEq(paymaster.spentDaily(safe, _day()), 0.00048 ether);
+        paymaster.validatePaymasterUserOp(op, bytes32(0), 0.000_48 ether);
+        assertEq(paymaster.spentDaily(safe, _day()), 0.000_48 ether);
         vm.prank(ep);
-        paymaster.postOp(IPaymaster.PostOpMode.opSucceeded, abi.encode(safe, 0.00048 ether), 0.0002 ether, 0);
+        paymaster.postOp(IPaymaster.PostOpMode.opSucceeded, abi.encode(safe, 0.000_48 ether), 0.0002 ether, 0);
         assertEq(paymaster.spentDaily(safe, _day()), 0.0002 ether, "refund branch wrong");
         assertEq(paymaster.spentGlobalDaily(_day()), 0.0002 ether);
 
         // Top-up branch, next day: reserve 0.00048, actual 0.0006.
         vm.warp(block.timestamp + 1 days);
         vm.prank(ep);
-        paymaster.validatePaymasterUserOp(op, bytes32(0), 0.00048 ether);
+        paymaster.validatePaymasterUserOp(op, bytes32(0), 0.000_48 ether);
         vm.prank(ep);
-        paymaster.postOp(IPaymaster.PostOpMode.opSucceeded, abi.encode(safe, 0.00048 ether), 0.0006 ether, 0);
+        paymaster.postOp(IPaymaster.PostOpMode.opSucceeded, abi.encode(safe, 0.000_48 ether), 0.0006 ether, 0);
         assertEq(paymaster.spentDaily(safe, _day()), 0.0006 ether, "top-up branch wrong");
     }
 
@@ -739,7 +775,7 @@ contract WardenPhase2Test is Test {
 
         uint256 g0 = gasleft();
         vm.prank(ep);
-        paymaster.validatePaymasterUserOp(op, bytes32(0), 0.00048 ether);
+        paymaster.validatePaymasterUserOp(op, bytes32(0), 0.000_48 ether);
         uint256 directColdGas = g0 - gasleft();
         console.log("direct-call cold validation gas (overstates live):", directColdGas);
         assertLt(directColdGas, 120_000, "direct cold validation unexpectedly large");
@@ -751,7 +787,7 @@ contract WardenPhase2Test is Test {
         PackedUserOperation memory opB = _agentOp(safeB, 0, _transferInner(safeB), 80_000);
         uint256 g1 = gasleft();
         vm.prank(ep);
-        paymaster.validatePaymasterUserOp(opB, bytes32(0), 0.00048 ether);
+        paymaster.validatePaymasterUserOp(opB, bytes32(0), 0.000_48 ether);
         uint256 directWarmGlobalGas = g1 - gasleft();
         console.log("direct-call warm-global validation gas:", directWarmGlobalGas);
         assertLt(directWarmGlobalGas, 120_000, "direct warm-global validation unexpectedly large");

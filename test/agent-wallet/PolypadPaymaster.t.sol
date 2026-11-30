@@ -164,9 +164,7 @@ contract PolypadPaymasterTest is Test {
         // Context carries reserved == 0 here (direct postOp, no prior
         // validation), so postOp charges the full actual cost.
         vm.prank(entryPointAddr);
-        paymaster.postOp(
-            IPaymaster.PostOpMode.opSucceeded, abi.encode(safe, 0), 0.0005 ether, 0
-        );
+        paymaster.postOp(IPaymaster.PostOpMode.opSucceeded, abi.encode(safe, 0), 0.0005 ether, 0);
         vm.expectRevert(PolypadPaymaster.CapExceeded.selector);
         _validate(safe, 1);
     }
@@ -176,9 +174,7 @@ contract PolypadPaymasterTest is Test {
         // Spend the full global daily cap, then any wallet fails.
         // (reserved == 0: direct postOp, no prior validation.)
         vm.prank(entryPointAddr);
-        paymaster.postOp(
-            IPaymaster.PostOpMode.opSucceeded, abi.encode(safe, 0), 0.002 ether, 0
-        );
+        paymaster.postOp(IPaymaster.PostOpMode.opSucceeded, abi.encode(safe, 0), 0.002 ether, 0);
         vm.expectRevert(PolypadPaymaster.CapExceeded.selector);
         _validate(safe, 1);
     }
@@ -195,9 +191,7 @@ contract PolypadPaymasterTest is Test {
     function testPostOpChargesActualCostEvenOnRevert() public {
         paymaster.setActive(true);
         vm.prank(entryPointAddr);
-        paymaster.postOp(
-            IPaymaster.PostOpMode.opReverted, abi.encode(safe, 0), 0.0002 ether, 0
-        );
+        paymaster.postOp(IPaymaster.PostOpMode.opReverted, abi.encode(safe, 0), 0.0002 ether, 0);
         uint256 day = block.timestamp / 1 days;
         assertEq(paymaster.spentDaily(safe, day), 0.0002 ether);
         assertEq(paymaster.spentGlobalDaily(day), 0.0002 ether);
@@ -206,9 +200,7 @@ contract PolypadPaymasterTest is Test {
     function testCapsResetNextDay() public {
         paymaster.setActive(true);
         vm.prank(entryPointAddr);
-        paymaster.postOp(
-            IPaymaster.PostOpMode.opSucceeded, abi.encode(safe, 0), 0.0005 ether, 0
-        );
+        paymaster.postOp(IPaymaster.PostOpMode.opSucceeded, abi.encode(safe, 0), 0.0005 ether, 0);
         vm.warp(block.timestamp + 1 days);
         (bytes memory context, uint256 validationData) = _validate(safe, 0.0001 ether);
         assertEq(validationData, 0);

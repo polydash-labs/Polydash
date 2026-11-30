@@ -94,7 +94,7 @@ contract AuditV2PaymasterBundleForkTest is Test {
         vm.prank(owner); // factory is owner-only (M-01 fix)
         safe = factory.createWalletCustom(owner, backup, agentKey, policy, saltNonce);
         deal(safe, 10 ether);
-        token.mint(safe, 1_000 ether);
+        token.mint(safe, 1000 ether);
     }
 
     function _packGas(uint128 verificationGasLimit, uint128 callGasLimit) internal pure returns (bytes32) {
@@ -127,9 +127,14 @@ contract AuditV2PaymasterBundleForkTest is Test {
         op.paymasterAndData = abi.encodePacked(address(paymaster), uint128(80_000), uint128(50_000));
         bytes memory inner = abi.encodeCall(
             module.executeVia4337,
-            (safe, agentKey, address(token), 0,
-             abi.encodeWithSignature("transfer(address,uint256)", recipient, 1 ether),
-             EnumOperationV2.Call)
+            (
+                safe,
+                agentKey,
+                address(token),
+                0,
+                abi.encodeWithSignature("transfer(address,uint256)", recipient, 1 ether),
+                EnumOperationV2.Call
+            )
         );
         op.callData = abi.encodeCall(agent4337.executeUserOp, (address(module), 0, inner, 0));
         op.signature = _signSafeOp(op, agentPk);
@@ -172,7 +177,9 @@ contract AuditV2PaymasterBundleForkTest is Test {
         assertLe(k, 12, "probe implies too many ops");
         PackedUserOperation[] memory ops = new PackedUserOperation[](k);
         uint256 nonce = IEntryPoint(ENTRYPOINT).getNonce(safe, 0);
-        for (uint256 i = 0; i < k; i++) ops[i] = _sponsoredAgentOp(safe, nonce + i);
+        for (uint256 i = 0; i < k; i++) {
+            ops[i] = _sponsoredAgentOp(safe, nonce + i);
+        }
         vm.expectRevert(); // M-02 fix: validation fails once reservations cross the cap
         _handleOps(ops);
         uint256 spent = paymaster.spentDaily(safe, _day());

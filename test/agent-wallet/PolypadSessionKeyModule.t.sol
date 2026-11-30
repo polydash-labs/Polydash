@@ -61,7 +61,7 @@ contract PolypadSessionKeyModuleTest is Test {
         target = new MockTarget();
         safe = _createWallet(1);
         deal(safe, 10 ether);
-        token.mint(safe, 1_000 ether);
+        token.mint(safe, 1000 ether);
     }
 
     // ---- Helpers ----
@@ -95,14 +95,11 @@ contract PolypadSessionKeyModuleTest is Test {
     function _safeExec(address _safe, address to, bytes memory data) internal {
         Safe s = Safe(payable(_safe));
         uint256 nonce = s.nonce();
-        bytes32 txHash = s.getTransactionHash(
-            to, 0, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), nonce
-        );
+        bytes32 txHash =
+            s.getTransactionHash(to, 0, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), nonce);
         (uint8 v, bytes32 r, bytes32 sigS) = vm.sign(ownerPk, txHash);
         bytes memory sigs = abi.encodePacked(r, sigS, v);
-        bool ok = s.execTransaction(
-            to, 0, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), sigs
-        );
+        bool ok = s.execTransaction(to, 0, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), sigs);
         require(ok, "owner safe exec failed");
     }
 
@@ -110,14 +107,11 @@ contract PolypadSessionKeyModuleTest is Test {
     function _safeExecAs(address _safe, uint256 pk, address to, bytes memory data) internal {
         Safe s = Safe(payable(_safe));
         uint256 nonce = s.nonce();
-        bytes32 txHash = s.getTransactionHash(
-            to, 0, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), nonce
-        );
+        bytes32 txHash =
+            s.getTransactionHash(to, 0, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), nonce);
         (uint8 v, bytes32 r, bytes32 sigS) = vm.sign(pk, txHash);
         bytes memory sigs = abi.encodePacked(r, sigS, v);
-        bool ok = s.execTransaction(
-            to, 0, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), sigs
-        );
+        bool ok = s.execTransaction(to, 0, data, Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)), sigs);
         require(ok, "owner safe exec failed");
     }
 
@@ -211,9 +205,7 @@ contract PolypadSessionKeyModuleTest is Test {
     function testEthPerPaymentCapReverts() public {
         vm.prank(agentKey);
         vm.expectRevert(PolypadSessionKeyModule.CapExceeded.selector);
-        module.execute(
-            safe, recipient, 1.5 ether, "", EnumOperation.Call
-        );
+        module.execute(safe, recipient, 1.5 ether, "", EnumOperation.Call);
     }
 
     function testEthDailyCapAndRollover() public {
@@ -253,10 +245,7 @@ contract PolypadSessionKeyModuleTest is Test {
     function testTokenPerPaymentCapReverts() public {
         vm.prank(agentKey);
         vm.expectRevert(PolypadSessionKeyModule.CapExceeded.selector);
-        module.execute(
-            safe, address(token), 0, _tokenTransferData(recipient, 11 ether),
-            EnumOperation.Call
-        );
+        module.execute(safe, address(token), 0, _tokenTransferData(recipient, 11 ether), EnumOperation.Call);
     }
 
     function testTokenDailyCapAndRollover() public {
@@ -264,10 +253,7 @@ contract PolypadSessionKeyModuleTest is Test {
         _agentExecute(address(token), 0, _tokenTransferData(recipient, 10 ether));
         vm.prank(agentKey);
         vm.expectRevert(PolypadSessionKeyModule.CapExceeded.selector);
-        module.execute(
-            safe, address(token), 0, _tokenTransferData(recipient, 1 ether),
-            EnumOperation.Call
-        );
+        module.execute(safe, address(token), 0, _tokenTransferData(recipient, 1 ether), EnumOperation.Call);
         vm.warp(block.timestamp + 1 days);
         _agentExecute(address(token), 0, _tokenTransferData(recipient, 10 ether));
     }
@@ -282,10 +268,7 @@ contract PolypadSessionKeyModuleTest is Test {
         _agentExecute(address(token), 0, _tokenTransferData(recipient, 10 ether)); // weekly 50
         vm.prank(agentKey);
         vm.expectRevert(PolypadSessionKeyModule.CapExceeded.selector);
-        module.execute(
-            safe, address(token), 0, _tokenTransferData(recipient, 1 ether),
-            EnumOperation.Call
-        );
+        module.execute(safe, address(token), 0, _tokenTransferData(recipient, 1 ether), EnumOperation.Call);
         vm.warp(block.timestamp + 7 days);
         _agentExecute(address(token), 0, _tokenTransferData(recipient, 10 ether));
     }
@@ -295,7 +278,9 @@ contract PolypadSessionKeyModuleTest is Test {
         // (standard ERC20 allowance check); the owner does that once.
         _safeExec(safe, address(token), abi.encodeWithSignature("approve(address,uint256)", safe, type(uint256).max));
         _agentExecute(
-            address(token), 0, abi.encodeWithSignature("transferFrom(address,address,uint256)", safe, recipient, 5 ether)
+            address(token),
+            0,
+            abi.encodeWithSignature("transferFrom(address,address,uint256)", safe, recipient, 5 ether)
         );
         assertEq(token.balanceOf(recipient), 5 ether);
         // transferFrom of someone else's funds is forbidden even if the
@@ -313,15 +298,11 @@ contract PolypadSessionKeyModuleTest is Test {
 
     function testApproveRequiresAllowlistedSpenderAndCountsAsSpent() public {
         // Approve to an allowlisted spender within the cap works...
-        _agentExecute(
-            address(token), 0, abi.encodeWithSignature("approve(address,uint256)", address(target), 5 ether)
-        );
+        _agentExecute(address(token), 0, abi.encodeWithSignature("approve(address,uint256)", address(target), 5 ether));
         assertEq(token.allowance(safe, address(target)), 5 ether);
         // ...but the approved amount counts as spent immediately, so a
         // second approve that would breach the daily cap reverts.
-        _agentExecute(
-            address(token), 0, abi.encodeWithSignature("approve(address,uint256)", address(target), 10 ether)
-        );
+        _agentExecute(address(token), 0, abi.encodeWithSignature("approve(address,uint256)", address(target), 10 ether));
         assertEq(token.allowance(safe, address(target)), 10 ether); // 5 + 10 = 15 spent
         vm.prank(agentKey);
         vm.expectRevert(PolypadSessionKeyModule.CapExceeded.selector);
@@ -353,8 +334,7 @@ contract PolypadSessionKeyModuleTest is Test {
         vm.prank(agentKey);
         vm.expectRevert(PolypadSessionKeyModule.CapExceeded.selector);
         module.execute(
-            safe, address(target), 1.5 ether, abi.encodeWithSignature("ping(uint256)", 1),
-            EnumOperation.Call
+            safe, address(target), 1.5 ether, abi.encodeWithSignature("ping(uint256)", 1), EnumOperation.Call
         );
     }
 
@@ -389,8 +369,7 @@ contract PolypadSessionKeyModuleTest is Test {
         vm.prank(agentKey);
         vm.expectRevert(PolypadSessionKeyModule.DelegateCallForbidden.selector);
         module.execute(
-            safe, address(target), 0, abi.encodeWithSignature("ping(uint256)", 1),
-            EnumOperation.DelegateCall
+            safe, address(target), 0, abi.encodeWithSignature("ping(uint256)", 1), EnumOperation.DelegateCall
         );
     }
 
@@ -447,7 +426,10 @@ contract PolypadSessionKeyModuleTest is Test {
         vm.prank(agentKey);
         vm.expectRevert(PolypadSessionKeyModule.NotSafe.selector);
         module.setTokenCaps(
-            safe, agentKey, address(token), PolypadSessionKeyModule.TokenCaps(type(uint256).max, type(uint256).max, type(uint256).max)
+            safe,
+            agentKey,
+            address(token),
+            PolypadSessionKeyModule.TokenCaps(type(uint256).max, type(uint256).max, type(uint256).max)
         );
         vm.prank(agentKey);
         vm.expectRevert(PolypadSessionKeyModule.NotSafe.selector);
@@ -463,7 +445,10 @@ contract PolypadSessionKeyModuleTest is Test {
         vm.prank(agentKey);
         vm.expectRevert(PolypadSessionKeyModule.NotSafe.selector);
         module.setTokenCaps(
-            safe, agentKey, address(token), PolypadSessionKeyModule.TokenCaps(1_000_000 ether, 1_000_000 ether, 1_000_000 ether)
+            safe,
+            agentKey,
+            address(token),
+            PolypadSessionKeyModule.TokenCaps(1_000_000 ether, 1_000_000 ether, 1_000_000 ether)
         );
         assertEq(module.getTokenCaps(safe, agentKey, address(token)).perPayment, TOKEN_PER_PAYMENT);
     }
@@ -498,7 +483,15 @@ contract PolypadSessionKeyModuleTest is Test {
         );
         (uint8 v, bytes32 r, bytes32 sigS) = vm.sign(ownerPk, txHash);
         bool ok = s.execTransaction(
-            recipient, 5 ether, "", Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)),
+            recipient,
+            5 ether,
+            "",
+            Enum.Operation.Call,
+            0,
+            0,
+            0,
+            address(0),
+            payable(address(0)),
             abi.encodePacked(r, sigS, v)
         );
         assertTrue(ok);
@@ -529,7 +522,9 @@ contract PolypadSessionKeyModuleTest is Test {
     function testRotateKeyKeepsWalletAndPolicy() public {
         _agentExecute(address(token), 0, _tokenTransferData(recipient, 2 ether));
         _safeExec(
-            safe, address(module), abi.encodeWithSignature("rotateKey(address,address,address)", safe, agentKey, agentKey2)
+            safe,
+            address(module),
+            abi.encodeWithSignature("rotateKey(address,address,address)", safe, agentKey, agentKey2)
         );
         vm.prank(agentKey);
         vm.expectRevert(PolypadSessionKeyModule.NoPolicy.selector);
@@ -538,10 +533,7 @@ contract PolypadSessionKeyModuleTest is Test {
         assertEq(module.getTokenCaps(safe, agentKey2, address(token)).perPayment, TOKEN_PER_PAYMENT);
         assertEq(module.getPolicy(safe, agentKey2).expiry, block.timestamp + 90 days);
         vm.prank(agentKey2);
-        module.execute(
-            safe, address(token), 0, _tokenTransferData(recipient, 10 ether),
-            EnumOperation.Call
-        );
+        module.execute(safe, address(token), 0, _tokenTransferData(recipient, 10 ether), EnumOperation.Call);
         assertEq(token.balanceOf(recipient), 12 ether);
         // Wallet, owner and module unchanged.
         assertEq(Safe(payable(safe)).getOwners()[0], owner);
@@ -592,7 +584,15 @@ contract PolypadSessionKeyModuleTest is Test {
         (uint8 v, bytes32 r, bytes32 sigS) = vm.sign(ownerPk, txHash);
         vm.expectRevert();
         s.execTransaction(
-            recipient, 0, "", Enum.Operation.Call, 0, 0, 0, address(0), payable(address(0)),
+            recipient,
+            0,
+            "",
+            Enum.Operation.Call,
+            0,
+            0,
+            0,
+            address(0),
+            payable(address(0)),
             abi.encodePacked(r, sigS, v)
         );
     }

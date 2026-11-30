@@ -70,13 +70,23 @@ contract AuditV2PaymasterBundleTest is Test {
         identity = new MockIdentityRegistryPM2();
         PolypadPaymaster placeholder = new PolypadPaymaster(address(entryPoint), address(this));
         factory = new PolypadWalletFactoryV2(
-            address(singleton), address(proxyFactory), address(module), address(agent4337),
-            address(identity), USDG, address(placeholder)
+            address(singleton),
+            address(proxyFactory),
+            address(module),
+            address(agent4337),
+            address(identity),
+            USDG,
+            address(placeholder)
         );
         paymaster = new PolypadPaymaster(address(entryPoint), address(factory));
         factory = new PolypadWalletFactoryV2(
-            address(singleton), address(proxyFactory), address(module), address(agent4337),
-            address(identity), USDG, address(paymaster)
+            address(singleton),
+            address(proxyFactory),
+            address(module),
+            address(agent4337),
+            address(identity),
+            USDG,
+            address(paymaster)
         );
         paymaster.setFactory(address(factory));
         token = new MockERC20("Token", "TKN", 0);
@@ -111,7 +121,7 @@ contract AuditV2PaymasterBundleTest is Test {
         vm.prank(owner); // factory is owner-only (M-01 fix)
         safe = factory.createWalletCustom(owner, backup, agentKey, policy, saltNonce);
         deal(safe, 10 ether);
-        token.mint(safe, 1_000 ether);
+        token.mint(safe, 1000 ether);
     }
 
     function _packGas(uint128 verificationGasLimit, uint128 callGasLimit) internal pure returns (bytes32) {
@@ -148,9 +158,14 @@ contract AuditV2PaymasterBundleTest is Test {
         op.paymasterAndData = abi.encodePacked(address(paymaster), uint128(80_000), uint128(50_000));
         bytes memory inner = abi.encodeCall(
             module.executeVia4337,
-            (safe, agentKey, address(token), 0,
-             abi.encodeWithSignature("transfer(address,uint256)", recipient, 1 ether),
-             EnumOperationV2.Call)
+            (
+                safe,
+                agentKey,
+                address(token),
+                0,
+                abi.encodeWithSignature("transfer(address,uint256)", recipient, 1 ether),
+                EnumOperationV2.Call
+            )
         );
         op.callData = abi.encodeCall(agent4337.executeUserOp, (address(module), 0, inner, 0));
         op.signature = _signSafeOp(op, agentPk);
@@ -297,7 +312,9 @@ contract AuditV2PaymasterBundleTest is Test {
         // Nothing executed and no reservation survived the revert.
         assertEq(globalSpent, 0, "FIX FAILED: reverted bundle left global spend behind");
         for (uint256 i = 0; i < n; i++) {
-            assertEq(paymaster.spentDaily(wallets[i], _day()), 0, "FIX FAILED: reverted bundle left wallet spend behind");
+            assertEq(
+                paymaster.spentDaily(wallets[i], _day()), 0, "FIX FAILED: reverted bundle left wallet spend behind"
+            );
         }
         assertLe(globalSpent, globalCap, "FIX FAILED: global cap breached in one bundle");
     }
