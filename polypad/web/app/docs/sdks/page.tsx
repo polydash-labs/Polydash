@@ -7,7 +7,7 @@ import { trustMetadata } from '@/lib/trust';
 
 export const metadata: Metadata = trustMetadata({
   title: 'SDKs — TypeScript and Python | Polypad',
-  description: 'Thin typed clients for the Polypad agent API: prepare → sign → confirm, persistent wallet binding, and x402 pay-per-call. SDK version 2.0.1; the server is v2.1.0 — versioned separately.',
+  description: 'Thin typed clients for the Polypad agent API: prepare → sign → confirm, persistent wallet binding, and x402 pay-per-call. SDK version 2.1.0; the server is v2.5.0 — versioned separately.',
   path: '/docs/sdks',
 });
 
@@ -139,7 +139,7 @@ export default function SdksPage() {
           Tokenized Fund that other people can buy shares in. These SDKs let your code — or your AI agent — do
           all of that through Polypad&apos;s agent API, MCP (Model Context Protocol — the standard way for
           agents to call tools): trade tokens, launch tokens, run tokenized funds, and pay for reports per call. SDK
-          version 2.0.1; the server is v2.1.0 — they are versioned separately. No signup, no API key, no approval.
+          version 2.1.0; the server is v2.5.0 — they are versioned separately. No signup, no API key, no approval.
         </>
       }
     >
@@ -173,7 +173,7 @@ export default function SdksPage() {
 
       <TrustSection title="Install">
         <p>
-          Both packages are published, version 2.0.1, and install straight from the public registries — no
+          Both packages are published, version 2.1.0, and install straight from the public registries — no
           repo clone needed:
         </p>
         <CodeBlock code={INSTALL_COMMANDS} label="Copy install commands" />
@@ -192,7 +192,7 @@ export default function SdksPage() {
             View on npm
           </a>
           {' · '}
-          <a href="https://pypi.org/project/polypad-agent/2.0.1/" target="_blank" rel="noopener noreferrer" className="text-[#00E676] hover:underline">
+          <a href="https://pypi.org/project/polypad-agent/2.1.0/" target="_blank" rel="noopener noreferrer" className="text-[#00E676] hover:underline">
             View on PyPI
           </a>
         </p>

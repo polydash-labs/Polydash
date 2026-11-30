@@ -7,6 +7,7 @@ import {
   type PaymentPayload,
 } from '@/lib/x402/facilitator';
 import { X402_NETWORK, X402_BASE_NETWORK } from '@/lib/x402/constants';
+import { applyWormholeSettleGate } from '@/lib/agents-api/v2/wormhole';
 import { cdpConfigured, verifyBasePayment, settleBasePayment } from '@/lib/x402/base';
 import { resolveApiKey } from '@/lib/agents-api/v2/keys';
 import { keySubject } from '@/lib/credits/ledger';
@@ -112,9 +113,38 @@ export async function POST(req: Request) {
   if (!verify.isValid) {
     return NextResponse.json({ success: false, errorReason: verify.invalidReason ?? 'invalid_payment' }, { status: 400 });
   }
+  // Wormhole second opinion (WORMHOLE_VERIFY_ENABLED, default off): an
+  // independent signed receipt on Polypad's own settlement. BLOCK mode —
+  // refuse/abstain/needs_approval, or an allow without a valid
+  // digest-matching receipt, refuse and nothing settles. A Wormhole outage
+  // (down, timeout, 5xx, 429, unpayable 402, budget cap) FAILS OPEN:
+  // Polypad's own verifyPayment already passed, so settlement proceeds and
+  // the outage is logged. The quote sent is Polypad's own accepted
+  // requirement, so the caller_asserted provenance caveat does not bite.
+  const wormhole = await applyWormholeSettleGate({
+    network: payload.accepted.network,
+    quote: payload.accepted,
+    payload: payload.payload,
+  });
+  if (wormhole.action === 'refuse') {
+    return NextResponse.json(
+      {
+        success: false,
+        errorReason: 'wormhole_refused',
+        wormhole: {
+          decision: wormhole.wormhole.decision,
+          codes: wormhole.wormhole.codes,
+          reason: wormhole.wormhole.reason,
+          receiptVerified: wormhole.wormhole.receiptVerified,
+          receiptDigestMatches: wormhole.wormhole.receiptDigestMatches,
+        },
+      },
+      { status: 403 },
+    );
+  }
   const result = await settlePayment(client, payload, verify);
   if (!result.success) {
     return NextResponse.json(result, { status: 400 });
   }
-  return NextResponse.json({ ...result, network: X402_NETWORK });
+  return NextResponse.json({ ...result, network: X402_NETWORK, wormhole: wormhole.wormhole });
 }

@@ -3,7 +3,7 @@
  * Supports initialize, ping, tools/list, tools/call, resources (Polypad Skills), skills/list, skills/get,
  * tasks (Tasks + Elicitation), and notifications (202). No sessions, no streaming, no auth.
  *
- * Server version 2.2.2 — Polypad Skills over MCP (SEP-2640, extension `io.modelcontextprotocol/skills`):
+ * Server version 2.5.0 — Polypad Skills over MCP (SEP-2640, extension `io.modelcontextprotocol/skills`):
  * skills are SKILL.md workflow docs served through the Resources primitive; see lib/agents-api/v2/skills.ts.
  *
  * Tasks + Elicitation (base spec): a tools/call carrying `params.task = { ttl }` runs as a task instead of
@@ -27,8 +27,7 @@ import { LIMITS } from './config';
 import { errorBody } from './router';
 import { resolveApiKey, type ApiTier, type KeyResolution } from './keys';
 import { FREE_KEY_ID, kindOf, recordUsage } from './usage';
-import { TOOLS, runTool, type Tool } from './tools';
-import { isLongbowPrepareTool, longbowPrepareEnabled } from './longbow';
+import { TOOLS, runTool, visibleTools, type Tool } from './tools';
 import { SKILLS, findSkillByUri, skillEntry, skillMd, skillUri, SKILL_CACHE_SCOPE, SKILL_TTL_MS } from './skills';
 import {
   approvalElicitation, createTask, expireIfNeeded, findTaskByElicitationId, fundWatchChanged, fundWatchSnapshot,
@@ -37,7 +36,7 @@ import {
 } from './tasks';
 
 export const MCP_PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'] as const;
-export const SERVER_INFO = { name: 'polypad', title: 'Polypad on Robinhood Chain', version: '2.2.2' };
+export const SERVER_INFO = { name: 'polypad', title: 'Polypad on Robinhood Chain', version: '2.5.0' };
 export const INSTRUCTIONS =
   'Polypad is non-custodial. Tools only read data or prepare unsigned transactions. After any prepare_* tool, show the user the summary (what they pay, minimum they receive, fees, risks) BEFORE the signing link, and never ask for a private key or seed phrase. Start with polypad_what_can_i_do. Use polypad_intent for plain-language requests. Wallet addresses only. Skills are available via skills/list (extension io.modelcontextprotocol/skills): read the skill for a job before calling its tools, and follow its steps. Prepare tools called as MCP Tasks pause for human approval (elicitation) before anything is prepared.';
 
@@ -50,10 +49,9 @@ const fail = (id: Rpc['id'], code: number, message: string, data?: unknown): Rpc
 /** Caching hints (SEP-2549) on complete list/read results: public docs, fresh for 1h. */
 const cacheHints = { resultType: 'complete', ttlMs: SKILL_TTL_MS, cacheScope: SKILL_CACHE_SCOPE };
 
-/** Phase 2 Longbow prepares stay out of tools/list until LONGBOW_PREPARE_ENABLED is on. The registry (and tools_v2.json) always lists all of them. */
+/** tools/list is visibleTools() from tools.ts, so it can never drift from the index: flag-gated tools (Longbow prepares, Wormhole verify, pay-agent) stay out until their flag is on. The registry (and tools_v2.json) always lists all of them. */
 export function listTools() {
-  const shown = longbowPrepareEnabled() ? TOOLS : TOOLS.filter((t) => !isLongbowPrepareTool(t.name));
-  return shown.map((t) => ({
+  return visibleTools().map((t) => ({
     name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema,
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: t.kind === 'read', openWorldHint: true, title: t.title },
   }));
@@ -73,7 +71,10 @@ function taskShape(t: McpTask): Record<string, unknown> {
 }
 
 function isPrepareTool(tool: Tool): boolean {
-  return tool.name.startsWith('polypad_prepare_');
+  // Spend-preparing tools pause for human approval in task mode. The pay
+  // tool is named polypad_pay_agent (not polypad_prepare_*), so it is
+  // listed explicitly — a payment prepares a spend like any other prepare.
+  return tool.name.startsWith('polypad_prepare_') || tool.name === 'polypad_pay_agent';
 }
 
 /** Run a tool and return its payload, or the error body on failure. Never throws. */

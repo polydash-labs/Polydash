@@ -4,6 +4,7 @@ import path from 'node:path';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
 import { BusinessContent } from './_components/business-content';
+import { visibleToolCount } from '@/lib/agents-api/v2/tools';
 import { pageMetadata } from '@/lib/seo';
 
 export const metadata: Metadata = pageMetadata({
@@ -34,7 +35,7 @@ export default async function BusinessPage() {
     <div className="min-h-screen flex flex-col bg-background">
       <Header />
       <main className="flex-1">
-        <BusinessContent receiptCount={count} />
+        <BusinessContent receiptCount={count} mcpToolCount={visibleToolCount()} />
       </main>
       <Footer />
     </div>

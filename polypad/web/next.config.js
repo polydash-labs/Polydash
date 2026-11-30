@@ -11,6 +11,17 @@ const nextConfig = {
     ignoreBuildErrors: true,
   },
   images: { unoptimized: true },
+  // The Partnerships page moved to the company site — keep the old URL
+  // working as a permanent redirect so no link breaks.
+  async redirects() {
+    return [
+      {
+        source: '/build/partnerships',
+        destination: 'https://dasheco.xyz/partnerships',
+        permanent: true,
+      },
+    ];
+  },
   // Dev chunk URLs are not content-hashed, so a cached copy outlives an edit.
   async headers() {
     if (process.env.NODE_ENV !== 'development') return [];

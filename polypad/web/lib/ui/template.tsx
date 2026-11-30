@@ -1,8 +1,9 @@
 // Shared design primitives extracted from the Partnerships page
-// (app/build/partnerships/_components/partnerships-content.tsx).
+// (formerly app/build/partnerships — the page now lives at
+// dasheco.xyz/partnerships).
 // Every primary page redesign imports from here so the whole site shares
-// one visual system. Do NOT edit the Partnerships page itself to use this
-// file — it keeps its own local copies; this file only mirrors them.
+// one visual system. The Partnerships page kept its own local copies;
+// this file only mirrors them.
 import type { ReactNode } from 'react';
 import { ArrowDown } from 'lucide-react';
 

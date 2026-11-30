@@ -18,6 +18,8 @@ type Tool = {
   title: string;
   description: string;
   group: string;
+  /** True when tools/list returns this tool right now (false for flag-gated tools while their flag is off). */
+  visible: boolean;
   /** 'read' or 'prepare' — kept as string because the JSON is generated, not hand-typed. */
   kind: string;
   method: string;
@@ -29,7 +31,7 @@ type Tool = {
   errors: ToolError[];
 };
 
-const GROUP_ORDER = ['Read', 'Trade', 'Launch', 'Tokenized Funds', 'NFTs'];
+const GROUP_ORDER = ['Read', 'Research', 'Commerce', 'Trade', 'Launch', 'Tokenized Funds', 'NFTs', 'x402', 'Pay', 'Business', 'Longbow', 'Verify'];
 
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);

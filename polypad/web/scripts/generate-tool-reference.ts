@@ -14,7 +14,7 @@
 import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { TOOLS } from '../lib/agents-api/v2/tools';
+import { TOOLS, visibleTools } from '../lib/agents-api/v2/tools';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(ROOT, 'lib/agents-api/v2/tools-reference.json');
@@ -51,6 +51,40 @@ const GROUPS: Record<string, string> = {
   x402_cross_chain_quote: 'x402',
   x402_cross_chain_pay: 'x402',
   polypad_agent_chat: 'Business',
+  polypad_longbow_markets: 'Longbow',
+  polypad_longbow_market: 'Longbow',
+  polypad_longbow_position: 'Longbow',
+  polypad_longbow_vaults: 'Longbow',
+  polypad_longbow_plan_multiply: 'Longbow',
+  polypad_prepare_longbow_supply: 'Longbow',
+  polypad_prepare_longbow_borrow: 'Longbow',
+  polypad_prepare_longbow_repay: 'Longbow',
+  polypad_prepare_longbow_add_collateral: 'Longbow',
+  polypad_prepare_longbow_withdraw_collateral: 'Longbow',
+  polypad_prepare_longbow_close: 'Longbow',
+  polypad_prepare_longbow_multiply: 'Longbow',
+  polypad_prepare_longbow_stake_bow: 'Longbow',
+  polypad_prepare_longbow_claim_rebate: 'Longbow',
+  polypad_verify_payment: 'Verify',
+  polypad_verify_delivery: 'Verify',
+  polypad_pay_agent: 'Pay',
+  polypad_token_research: 'Research',
+  polypad_defi_yields: 'Research',
+  polypad_market_prices: 'Research',
+  polypad_market_signals: 'Research',
+  polypad_prediction_markets: 'Research',
+  polypad_web_research: 'Research',
+  polypad_kraken_markets: 'Research',
+  polypad_kraken_paper_trade: 'Research',
+  polypad_gemini_markets: 'Research',
+  polypad_chainlink_prices: 'Research',
+  polypad_hood_analytics: 'Research',
+  polypad_model_ask: 'Research',
+  polypad_stripe_reads: 'Commerce',
+  polypad_shop_search: 'Commerce',
+  polypad_meta_ads: 'Commerce',
+  polypad_slack_search: 'Business',
+  polypad_notion_search: 'Business',
 };
 
 /**
@@ -105,10 +139,37 @@ const KNOWN_ERRORS: Record<string, { status: number; meaning: string }> = {
   rate_limited_wallet: { status: 429, meaning: 'Too many prepared actions for this wallet. Wait a minute.' },
   quota: { status: 429, meaning: 'The chat service is out of credits. Try again later.' },
   tool_not_available: { status: 403, meaning: 'This tool is only available to allowlisted business API keys.' },
+  wormhole_verify_disabled: { status: 409, meaning: 'Wormhole verify tools are built but not enabled yet. They stay off until WORMHOLE_VERIFY_ENABLED is on.' },
+  wormhole_budget_exceeded: { status: 409, meaning: 'The Wormhole verify budget (monthly $50, daily count, or per-wallet daily cap) is reached. Verification is off until the cap resets.' },
+  wormhole_rate_limited: { status: 429, meaning: 'Wormhole rate-limited the verify call. Wait and retry.' },
+  wormhole_unavailable: { status: 503, meaning: 'Wormhole did not answer, or the verify could not be completed. The x402 settle path fails open on this; the standalone tools return it as an error.' },
+  pay_agent_disabled: { status: 409, meaning: 'The pay-agent tool is built but not enabled yet. It stays off until PAY_AGENT_ENABLED is on.' },
+  agent_not_found: { status: 404, meaning: 'No registered agent matches the name or id. Use the agent id or wallet address, or check the spelling.' },
+  ambiguous_agent: { status: 409, meaning: 'More than one registered agent matches the name. Use the full name, the agent id, or the wallet address.' },
   agent_chat_unavailable: { status: 503, meaning: 'Agent chat is not configured yet, or the chat service did not answer.' },
   internal_error: { status: 500, meaning: 'Unexpected error. Nothing was signed or sent.' },
   unsupported_collection_type: { status: 501, meaning: 'Buys from bonding-curve collections are not prepared by the API yet. Open the collection page.' },
   rpc_unavailable: { status: 503, meaning: 'The chain data source could not be reached. Retry shortly.' },
+  research_unavailable: { status: 503, meaning: 'The research data source did not answer, or answered in a format this server could not read. Try again shortly — if it keeps failing, the source may need an API key.' },
+  exa_not_configured: { status: 503, meaning: 'Web research is not configured yet — Polypad needs an Exa API key (free Starter tier).' },
+  markets_unavailable: { status: 503, meaning: 'The market data source (Kraken or Chainlink) did not answer, or answered in a format this server could not read. Try again shortly.' },
+  dune_not_configured: { status: 503, meaning: 'Hood analytics is not configured yet — Polypad needs a Dune API key (free tier).' },
+  dune_unavailable: { status: 503, meaning: 'Dune did not answer, or the query failed. Try again shortly.' },
+  stripe_not_configured: { status: 503, meaning: 'Stripe reads are not configured yet — Polypad needs a scoped read-only agent API key (STRIPE_AGENT_KEY).' },
+  stripe_unavailable: { status: 503, meaning: 'Stripe did not answer. Try again shortly.' },
+  shop_unavailable: { status: 503, meaning: 'Shop MCP did not answer, or answered in a format this server could not read. Try again shortly.' },
+  meta_ads_not_configured: { status: 503, meaning: 'Meta Ads is not configured yet — Polypad needs an Employee system-user token (META_ADS_SYSTEM_USER_TOKEN).' },
+  meta_ads_unavailable: { status: 503, meaning: 'Meta Ads did not answer. Try again shortly.' },
+  model_not_configured: { status: 503, meaning: 'No model backend is configured yet — Polypad needs at least one of GEMINI_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY.' },
+  model_unavailable: { status: 503, meaning: 'The model provider did not answer. Try again shortly.' },
+  gemini_not_configured: { status: 503, meaning: 'The Gemini model backend is not configured yet — Polypad needs GEMINI_API_KEY.' },
+  openai_not_configured: { status: 503, meaning: 'The OpenAI model backend is not configured yet — Polypad needs OPENAI_API_KEY.' },
+  anthropic_not_configured: { status: 503, meaning: 'The Anthropic model backend is not configured yet — Polypad needs ANTHROPIC_API_KEY.' },
+  slack_not_configured: { status: 503, meaning: 'Slack search is not configured yet — Polypad needs an internal Slack app token (SLACK_API_KEY).' },
+  slack_unavailable: { status: 503, meaning: 'Slack did not answer. Try again shortly.' },
+  notion_not_configured: { status: 503, meaning: 'Notion search is not configured yet — Polypad needs a Notion integration token (NOTION_API_KEY).' },
+  notion_unavailable: { status: 503, meaning: 'Notion did not answer. Try again shortly.' },
+  ambiguous_project: { status: 409, meaning: 'More than one project matches. Use the project slug.' },
 };
 
 /** Errors every tool can return, whatever it does. */
@@ -135,6 +196,26 @@ const TOOL_ERRORS: Record<string, string[]> = {
   x402_cross_chain_quote: ['not_a_402', 'no_stable_requirement', 'invalid_amount', 'resource_unreachable', 'timeout'],
   x402_cross_chain_pay: ['not_a_402', 'no_stable_requirement', 'invalid_amount', 'resource_unreachable', 'timeout'],
   polypad_agent_chat: ['tool_not_available', 'quota', 'agent_chat_unavailable'],
+  polypad_verify_payment: ['wormhole_verify_disabled', 'wormhole_budget_exceeded', 'wormhole_rate_limited', 'wormhole_unavailable'],
+  polypad_verify_delivery: ['wormhole_verify_disabled'],
+  polypad_pay_agent: ['pay_agent_disabled', 'agent_not_found', 'ambiguous_agent', 'amount_too_large', 'confirm_large_required', 'insufficient_balance', 'simulation_reverted', 'payload_too_large', 'key_material_rejected'],
+  polypad_token_research: ['research_unavailable', 'not_found', 'ambiguous_project'],
+  polypad_defi_yields: ['research_unavailable'],
+  polypad_market_prices: ['research_unavailable'],
+  polypad_market_signals: ['research_unavailable', 'not_found'],
+  polypad_prediction_markets: ['research_unavailable', 'not_found'],
+  polypad_web_research: ['research_unavailable', 'exa_not_configured'],
+  polypad_kraken_markets: ['markets_unavailable'],
+  polypad_kraken_paper_trade: ['markets_unavailable'],
+  polypad_gemini_markets: ['markets_unavailable'],
+  polypad_chainlink_prices: ['markets_unavailable'],
+  polypad_hood_analytics: ['dune_not_configured', 'dune_unavailable'],
+  polypad_stripe_reads: ['stripe_not_configured', 'stripe_unavailable'],
+  polypad_shop_search: ['shop_unavailable'],
+  polypad_meta_ads: ['meta_ads_not_configured', 'meta_ads_unavailable'],
+  polypad_model_ask: ['model_not_configured', 'model_unavailable', 'gemini_not_configured', 'openai_not_configured', 'anthropic_not_configured'],
+  polypad_slack_search: ['slack_not_configured', 'slack_unavailable'],
+  polypad_notion_search: ['notion_not_configured', 'notion_unavailable'],
 };
 
 /** Example values for the fields the tools take. Public addresses only. */
@@ -187,11 +268,35 @@ const SAMPLES: Record<string, unknown> = {
   percentOfBalance: 50,
   agentMark: true,
   ref: 'grok',
+  recipient: 'Quant Trader',
+  amountUsd: '10',
+  note: 'Thanks for the report',
   url: 'https://polypad.family/api/x402/products/token-report?address=0x319525528f42167eF7fC18b77b889958080568e4',
   systemPrompt: 'You are a helpful youth baseball sports agent.',
   messages: [{ role: 'user', content: 'What should I work on to get recruited?' }],
   temperature: 0.7,
   maxTokens: 600,
+  pair: 'BTC',
+  feed: 'ETH',
+  sql: "SELECT token_bought_symbol AS symbol, SUM(amount_usd) AS volume_usd FROM dex.trades WHERE blockchain = 'robinhood' AND block_time >= NOW() - INTERVAL '24' HOUR GROUP BY 1 ORDER BY 2 DESC LIMIT 10",
+  executionId: '00000000-0000-0000-0000-000000000000',
+  email: 'investor@example.com',
+  status: 'open',
+  shop: 'example.myshopify.com',
+  productId: 'gid://shopify/Product/123456789',
+  cartId: 'gid://shopify/Cart/abcdef',
+  adAccountId: '123456789012345',
+  objective: 'OUTCOME_TRAFFIC',
+  campaignId: '123456789012345',
+  adsetId: '123456789012345',
+  creativeId: '123456789012345',
+  targetingJson: '{"geo_locations":{"countries":["US"]}}',
+  prompt: 'Summarize the Polyfund in one sentence.',
+  model: 'gemini-3.8-flash',
+  channel: 'C0123456789',
+  pageId: '12345678-1234-1234-1234-123456789012',
+  interval: 60,
+  entryPriceUsd: 60000,
 };
 
 function sampleFor(field: string, schema: Record<string, unknown>): unknown {
@@ -205,6 +310,10 @@ function sampleFor(field: string, schema: Record<string, unknown>): unknown {
 }
 
 function main() {
+  // Which tools tools/list returns right now — flag-gated tools are hidden
+  // while their flag is off. Written per tool so the /docs/tools page (and
+  // /build's tool list) can show exactly what a client can call today.
+  const visibleNames = new Set(visibleTools().map((t) => t.name));
   const tools = TOOLS.map((t) => {
     if (!t.description) throw new Error(`Tool ${t.name} has no description`);
     const group = GROUPS[t.name];
@@ -244,6 +353,8 @@ function main() {
       title: t.title,
       description: t.description,
       group,
+      /** True when tools/list returns this tool right now (false for flag-gated tools while their flag is off). */
+      visible: visibleNames.has(t.name),
       kind: t.kind,
       method: t.method,
       path: t.path,
@@ -267,6 +378,8 @@ function main() {
       source: 'lib/agents-api/v2/tools.ts',
       note: 'Do not edit by hand. Edit the tool definitions (or the sample/error maps in the script) and re-run: npx tsx scripts/generate-tool-reference.ts',
       toolCount: tools.length,
+      /** Tools tools/list returns right now (flag-gated tools hidden while off). Same number the site's "N MCP tools" stats show. */
+      visibleToolCount: visibleNames.size,
     },
     /** Full error-code table, sorted by HTTP status then code. */
     errors: Object.entries(KNOWN_ERRORS)

@@ -24,7 +24,7 @@ import {
   StatTiles,
 } from '@/lib/ui/template';
 
-export function AgentsContent({ initialAgent, initialToken, initialStake }: { initialAgent?: AgentId; initialToken?: string; initialStake?: string }) {
+export function AgentsContent({ initialAgent, initialToken, initialStake, mcpToolCount }: { initialAgent?: AgentId; initialToken?: string; initialStake?: string; mcpToolCount: number }) {
   const [open, setOpen] = useState<AgentId | null>(initialAgent ?? null);
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -65,7 +65,7 @@ export function AgentsContent({ initialAgent, initialToken, initialStake }: { in
           </div>
           <StatTiles
             items={[
-              { value: '27', label: 'MCP tools', note: 'Trade, launch, funds, staking, NFTs' },
+              { value: String(mcpToolCount), label: 'MCP tools', note: 'Trade, launch, funds, staking, NFTs' },
               { value: '5', label: 'Agent skills', note: 'Guided workflows over MCP' },
               { value: '300–850', label: 'Agent credit score', note: 'From on-chain behavior only' },
               { value: 'Safe', label: 'Agent wallets', note: 'Per-payment and daily caps, with expiry' },
@@ -97,8 +97,8 @@ export function AgentsContent({ initialAgent, initialToken, initialStake }: { in
             },
             {
               title: 'It acts on-chain inside its limits',
-              body: 'Trade, launch, and run tokenized funds through 27 MCP tools — no signup, no API key.',
-              pills: ['27 MCP tools', '5 skills'],
+              body: `Trade, launch, and run tokenized funds through ${mcpToolCount} MCP tools — no signup, no API key.`,
+              pills: [`${mcpToolCount} MCP tools`, '5 skills'],
               icon: <Zap className="mx-auto h-6 w-6 text-emerald-400" />,
             },
             {

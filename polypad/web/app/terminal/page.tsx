@@ -3,6 +3,7 @@ import { Footer } from '@/components/footer';
 import { TerminalContent } from './_components/terminal-content';
 import { pageMetadata } from '@/lib/seo';
 import { getInitialTerminal } from '@/lib/first-paint';
+import { visibleToolCount } from '@/lib/agents-api/v2/tools';
 
 export const metadata = pageMetadata({
   title: 'Terminal | Polypad',
@@ -32,6 +33,7 @@ export default async function TerminalPage() {
           initialWire={initial?.wire}
           initialActivity={initial?.activity ?? undefined}
           initialNavs={initial?.navs ?? undefined}
+          mcpToolCount={visibleToolCount()}
         />
       </main>
       <Footer />

@@ -896,6 +896,153 @@
       "documentedIn": [
         "broadcast/DeployLPDividend.s.sol/4663/run-latest.json"
       ]
+    },
+    {
+      "name": "GenericV4TwapFeed (HOOKR)",
+      "group": "fund-phase6",
+      "role": "twap-feed",
+      "address": "0x0D502c9D4a097Bcb3A43bBB12617F1948933a7bF",
+      "sourcify": "https://sourcify.dev/server/v2/contract/4663/0x0D502c9D4a097Bcb3A43bBB12617F1948933a7bF",
+      "verification": "not checked",
+      "source": "src/fund/growth/GenericV4TwapFeed.sol",
+      "deployTx": "0x4dafdd39eb7e938465a88e56fc74515389395c6553cafd880cec0323656991de",
+      "notes": "Generic V4 TWAP feed for HOOKR (ETH-quoted V4 pool, fee 2500, tickSpacing 25, hookless). twapWindow 1800, maxObservationAge 1800. Allowlist proposal 16 queued 2026-11-17 (tx 0xc70de3e8b807f3178e9bb690e50710fd7a0bb7e2ea5fe1b4bebf8349da314e60), band 3,394,000,000,000-13,578,000,000,000 priceX18, maxStale 3600, executable 2026-11-19 15:39 PST. Poked at deploy (tx 0x20f237e43639a7afeae05d32000283def615c358ecc13da0f0eacff3c4c0b47c); keeper pokes every 15 min. Deployed by 0x9a21c75aC263cC43125E70200636f6397f8776d0 via script/DeployAllowlistBatch2.s.sol.",
+      "documentedIn": [
+        "docs/DEPLOYMENTS.md"
+      ]
+    },
+    {
+      "name": "PolypadSessionKeyModule",
+      "group": "agent-wallets",
+      "role": "session-key-module",
+      "address": "0xEf35250C21308e7d8D57FF1c5a7A5cA5802fB20e",
+      "source": "src/agent-wallet/PolypadSessionKeyModule.sol",
+      "notes": "DEPLOYED Nov 20, 2026 by 0x9a21c75aC263cC43125E70200636f6397f8776d0 (Jon's one-run deployer key). Phase 1 agent-wallet session-key module (Safe module: allowlist, per-token per-payment/daily/weekly caps, expiry, active-hours window, freeze, backup-key owner rotation with 2-day timelock). Sourcify exact_match. Contracts unaudited (Slither only).",
+      "documentedIn": [
+        "src/agent-wallet/README.md",
+        "script/DeployAgentWallets.s.sol"
+      ]
+    },
+    {
+      "name": "PolypadWalletFactory",
+      "group": "agent-wallets",
+      "role": "wallet-factory",
+      "address": "0xf564A62EA3553f777E6a415E14D9CBe871F5b868",
+      "source": "src/agent-wallet/PolypadWalletFactory.sol",
+      "notes": "DEPLOYED Nov 20, 2026 by 0x9a21c75aC263cC43125E70200636f6397f8776d0 (Jon's one-run deployer key). Phase 1 agent-wallet factory (one-call Safe proxy deployment; transient owner, removes itself; final owners == [user], threshold == 1). Constructor args: Safe singleton v1.3.0 0xd9Db270c1B5E3Bd161E8c8503c55cEABeE709552, SafeProxyFactory v1.4.1 0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67, PolypadSessionKeyModule 0xEf35250C21308e7d8D57FF1c5a7A5cA5802fB20e. Sourcify exact_match. Contracts unaudited (Slither only).",
+      "documentedIn": [
+        "src/agent-wallet/README.md",
+        "script/DeployAgentWallets.s.sol"
+      ]
+    },
+    {
+      "name": "PolypadSessionKeyModuleV2",
+      "group": "agent-wallets",
+      "role": "session-key-module-v2-superseded-2026-11-22",
+      "address": "0xA8eEa6e2EB81ae31d95566dC28F7e4BC1bb7Aec9",
+      "source": "src/agent-wallet/PolypadSessionKeyModuleV2.sol",
+      "notes": "SUPERSEDED Nov 22, 2026 by 0xB8A927dfd18D87f5a041706b14424CBBA59Db270 (Warden fix rounds 1-3, commit 9f43140). DEPLOYED Nov 21, 2026 by 0x9a21c75aC263cC43125E70200636f6397f8776d0 (deployer key, tx 0xd4be42cd7fb5dfa742dac222a558ef0e69f4cfca79599324e13a73e7c4a4ad33). Agent-wallet v2 session-key module: decision-5 daily-cap-only enforcement (no per-payment cap, no co-sign gate; the user-picked $1-$5000 daily cap is the only bound) + allowlist + expiry + active-hours + freeze + backup-key owner rotation with the same 2-day timelock as v1. Adds executeVia4337 (agent-key UserOp path) and agentKeyOf. The v1 module stays live for the 3 existing v1 wallets. Sourcify exact_match (solc 0.8.30, optimizer 200, cancun, no-ir profile). Contracts unaudited (Slither only; Jon chose no audit Nov 21, 2026).",
+      "documentedIn": [
+        "src/agent-wallet/README.md",
+        "script/DeployAgentWalletsV2.s.sol"
+      ]
+    },
+    {
+      "name": "PolypadAgent4337Module",
+      "group": "agent-wallets",
+      "role": "erc4337-module-superseded-2026-11-22",
+      "address": "0x987bBCBcD83b023361DB96967D74A32672FfdaF7",
+      "source": "src/agent-wallet/PolypadAgent4337Module.sol",
+      "notes": "SUPERSEDED Nov 22, 2026 by 0x49F49C72FE7B3A7EE418c5936Bd84af2dB57c8E5 (Warden fix rounds 1-3, commit 9f43140). DEPLOYED Nov 21, 2026 by 0x9a21c75aC263cC43125E70200636f6397f8776d0 (deployer key, tx 0x7e40c346f124c2cd6324eb10815201e59eed44e0e8ebf69cf38a9c4b875d699b). Fork of Safe's canonical Safe4337Module v0.3.0 (LGPL-3.0-only) with ONE addition: an agent-key validation path (a UserOp running the v2 module's executeVia4337 is validated by recovering the registered agent key's signature over the SafeOp hash; the v2 module re-enforces the full policy at execution). Both fallback handler and enabled module on v2 wallets; owner path unchanged. Constructor args: EntryPoint v0.7 0x0000000071727De22E5E9d8BAf0edAc6f37da032, PolypadSessionKeyModuleV2 0xA8eEa6e2EB81ae31d95566dC28F7e4BC1bb7Aec9. Sourcify exact_match (solc 0.8.30, optimizer 200, cancun, no-ir profile). Contracts unaudited (Slither only).",
+      "documentedIn": [
+        "src/agent-wallet/README.md",
+        "script/DeployAgentWalletsV2.s.sol"
+      ]
+    },
+    {
+      "name": "PolypadPaymaster",
+      "group": "agent-wallets",
+      "role": "erc4337-paymaster-superseded-2026-11-22",
+      "address": "0xaD8ac233C8307D18dc2136ACF16502a0b856911F",
+      "source": "src/agent-wallet/PolypadPaymaster.sol",
+      "notes": "SUPERSEDED Nov 22, 2026 by 0x03db6aaf03CAb9B4DA5fc27BF3C20fAC333e86EA (Warden fix rounds 1-3, commit 9f43140). DEPLOYED Nov 21, 2026 by 0x9a21c75aC263cC43125E70200636f6397f8776d0 (deployer key, tx 0xd70ce3746a2d65a439a6199b48bb2af36f6196b84b2cdc25c0aeed2adfcd17db). ERC-4337 paymaster (EntryPoint v0.7) sponsoring gas in NATIVE ETH ONLY (no ERC-20 gas path) for v2 wallets. Deployed UNFUNDED and INACTIVE (active=false, EntryPoint deposit 0). Caps: 0.0005 ETH per wallet per day, 0.002 ETH global per day (owner-configurable). Recommended initial funding 0.01 ETH per chain \u2014 needs Jon's approval. Constructor args: EntryPoint v0.7 0x0000000071727De22E5E9d8BAf0edAc6f37da032, factory placeholder = deployer (re-pointed to the v2 factory via setFactory, tx 0x3ee4f150c2043a870f46fa25a14a13b1494c22eb9b2a7c873d880830c93df68f). Sourcify exact_match (solc 0.8.30, optimizer 200, cancun, no-ir profile). Contracts unaudited (Slither only).",
+      "documentedIn": [
+        "src/agent-wallet/README.md",
+        "script/DeployAgentWalletsV2.s.sol"
+      ]
+    },
+    {
+      "name": "PolypadWalletFactoryV2",
+      "group": "agent-wallets",
+      "role": "wallet-factory-v2-superseded-2026-11-22",
+      "address": "0x1e32825c6Dc7C14b72ae2bbC6e6a4Fe4De50e6Ae",
+      "source": "src/agent-wallet/PolypadWalletFactoryV2.sol",
+      "notes": "SUPERSEDED Nov 22, 2026 by 0x944E225D5f53c25aa4C019CFD9B42f0a40b9AC22 (Warden fix rounds 1-3, commit 9f43140). DEPLOYED Nov 21, 2026 by 0x9a21c75aC263cC43125E70200636f6397f8776d0 (deployer key, tx 0xf3b05313792c6a895aa51697eb01d544a4f6e9ca702e5ed44086bfcfc9b5551d). Agent-wallet v2 factory: one-call Safe proxy deployment with the v2 module + 4337 module (fallback handler + enabled module), $1-$5000 daily-cap enforcement, and best-effort ERC-8004 identity registration at creation (agentURI https://polypad.family/agents/wallets/<safe>). The v1 factory stays live; existing v1 wallets are NOT migrated. Constructor args: Safe singleton v1.3.0 0xd9Db270c1B5E3Bd161E8c8503c55cEABeE709552, SafeProxyFactory v1.4.1 0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67, module v2 0xA8eEa6e2EB81ae31d95566dC28F7e4BC1bb7Aec9, 4337 module 0x987bBCBcD83b023361DB96967D74A32672FfdaF7, 8004 Identity 0x8004A169FB4a3325136EB29fA0ceB6D2e539a432, USDG 0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168, paymaster 0xaD8ac233C8307D18dc2136ACF16502a0b856911F. Sourcify exact_match (solc 0.8.30, optimizer 200, cancun, no-ir profile). Contracts unaudited (Slither only). Test wallet 0x6eC36d89B0a195357371787124c46ffC6ad3E359 created Nov 21 (tx 0x014a07e1c12315e448d6781a16d8e96b4d8319ed0f073d3eab1b15a89d44e07c): 8004 agentId 26298, owner = deployer, throwaway agent key.",
+      "documentedIn": [
+        "src/agent-wallet/README.md",
+        "script/DeployAgentWalletsV2.s.sol",
+        "script/CreateTestWalletV2.s.sol"
+      ]
+    },
+    {
+      "name": "PolypadSessionKeyModuleV2",
+      "group": "agent-wallets",
+      "role": "session-key-module-v2",
+      "address": "0xB8A927dfd18D87f5a041706b14424CBBA59Db270",
+      "source": "src/agent-wallet/PolypadSessionKeyModuleV2.sol",
+      "deployTx": "0x88d8e9ed7f5837ae704da7def826ea7ebfc74c4ed4981ba7c1e60be41d212e0e",
+      "deployBlock": 121006488,
+      "sourceCommit": "9f43140",
+      "notes": "DEPLOYED Nov 22, 2026 by 0x9a21c75aC263cC43125E70200636f6397f8776d0 (deployer key, tx 0x88d8e9ed7f5837ae704da7def826ea7ebfc74c4ed4981ba7c1e60be41d212e0e, block 121006488). Redeploy of the v2 session-key module from commit 9f43140 (Warden fix rounds 1-3: H-01 pull-pattern cap bypass, L-06 rotate dedupe, I-04 DeltaCharged event, I-06 rotation cap preservation). Warden Phase 4 re-review GREEN HOLDS (174/174 suite, 11/11 fork, Slither zero material). Supersedes 0xA8eEa6e2EB81ae31d95566dC28F7e4BC1bb7Aec9 (Nov 21, commit 639529b). Sourcify exact_match (solc 0.8.30, optimizer 200, cancun, no-ir profile). Contracts unaudited (Slither only; Warden internal review Nov 22, 2026).",
+      "documentedIn": [
+        "src/agent-wallet/README.md",
+        "script/DeployAgentWalletsV2.s.sol"
+      ]
+    },
+    {
+      "name": "PolypadAgent4337Module",
+      "group": "agent-wallets",
+      "role": "erc4337-module",
+      "address": "0x49F49C72FE7B3A7EE418c5936Bd84af2dB57c8E5",
+      "source": "src/agent-wallet/PolypadAgent4337Module.sol",
+      "deployTx": "0xcca31ab612e2ec98d37e60ee90324a1dc4924e116d379c1a941dbdf304d506d1",
+      "deployBlock": 121006517,
+      "sourceCommit": "9f43140",
+      "notes": "DEPLOYED Nov 22, 2026 by 0x9a21c75aC263cC43125E70200636f6397f8776d0 (deployer key, tx 0xcca31ab612e2ec98d37e60ee90324a1dc4924e116d379c1a941dbdf304d506d1, block 121006517). Redeploy from commit 9f43140 (no source change vs 639529b; redeployed so the 4337 module points at the fixed session-key module). Constructor args: EntryPoint v0.7 0x0000000071727De22E5E9d8BAf0edAc6f37da032, PolypadSessionKeyModuleV2 0xB8A927dfd18D87f5a041706b14424CBBA59Db270. Sourcify exact_match (solc 0.8.30, optimizer 200, cancun, via_ir default profile -- the one v2 contract NOT built no-ir, same as Nov 21). Contracts unaudited (Slither only; Warden internal review Nov 22, 2026).",
+      "documentedIn": [
+        "src/agent-wallet/README.md",
+        "script/DeployAgentWalletsV2.s.sol"
+      ]
+    },
+    {
+      "name": "PolypadPaymaster",
+      "group": "agent-wallets",
+      "role": "erc4337-paymaster",
+      "address": "0x03db6aaf03CAb9B4DA5fc27BF3C20fAC333e86EA",
+      "source": "src/agent-wallet/PolypadPaymaster.sol",
+      "deployTx": "0xcfa0620ac15ed2f7d8bd8eaace46f3c8aa603ded5f93681cd9f7039b0e2ef876",
+      "deployBlock": 121006545,
+      "sourceCommit": "9f43140",
+      "notes": "DEPLOYED Nov 22, 2026 by 0x9a21c75aC263cC43125E70200636f6397f8776d0 (deployer key, tx 0xcfa0620ac15ed2f7d8bd8eaace46f3c8aa603ded5f93681cd9f7039b0e2ef876, block 121006545). Redeploy from commit 9f43140 (M-02 paymaster reservation fix, I-05 NatSpec cold/warm correction). Deployed UNFUNDED and INACTIVE (active=false, EntryPoint deposit 0). Caps: 0.0005 ETH per wallet per day, 0.002 ETH global per day (owner-configurable). Constructor args: EntryPoint v0.7 0x0000000071727De22E5E9d8BAf0edAc6f37da032, factory placeholder = deployer (re-pointed to the v2 factory via setFactory, tx 0x56d48d8777110476ce0db8eb44375bcd90594b41f1a1b92e78bc68581a7c78de, block 121006602). Sourcify exact_match (solc 0.8.30, optimizer 200, cancun, no-ir profile). Contracts unaudited (Slither only; Warden internal review Nov 22, 2026).",
+      "documentedIn": [
+        "src/agent-wallet/README.md",
+        "script/DeployAgentWalletsV2.s.sol"
+      ]
+    },
+    {
+      "name": "PolypadWalletFactoryV2",
+      "group": "agent-wallets",
+      "role": "wallet-factory-v2",
+      "address": "0x944E225D5f53c25aa4C019CFD9B42f0a40b9AC22",
+      "source": "src/agent-wallet/PolypadWalletFactoryV2.sol",
+      "deployTx": "0xf7bb495c75f1051f55e4b9140fe2cca2a0928b238444ad4435333cf2b29f320f",
+      "deployBlock": 121006574,
+      "sourceCommit": "9f43140",
+      "notes": "DEPLOYED Nov 22, 2026 by 0x9a21c75aC263cC43125E70200636f6397f8776d0 (deployer key, tx 0xf7bb495c75f1051f55e4b9140fe2cca2a0928b238444ad4435333cf2b29f320f, block 121006574). Redeploy from commit 9f43140 (M-01 factory owner-only creation fix). Constructor args: Safe singleton v1.3.0 0xd9Db270c1B5E3Bd161E8c8503c55cEABeE709552, SafeProxyFactory v1.4.1 0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67, module v2 0xB8A927dfd18D87f5a041706b14424CBBA59Db270, 4337 module 0x49F49C72FE7B3A7EE418c5936Bd84af2dB57c8E5, 8004 Identity 0x8004A169FB4a3325136EB29fA0ceB6D2e539a432, USDG 0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168, paymaster 0x03db6aaf03CAb9B4DA5fc27BF3C20fAC333e86EA. Sourcify exact_match (solc 0.8.30, optimizer 200, cancun, no-ir profile). Contracts unaudited (Slither only; Warden internal review Nov 22, 2026).",
+      "documentedIn": [
+        "src/agent-wallet/README.md",
+        "script/DeployAgentWalletsV2.s.sol"
+      ]
     }
   ],
   "referenced": [

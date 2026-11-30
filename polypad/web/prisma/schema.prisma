@@ -726,3 +726,30 @@ model BaseAgentWalletPayment {
 
   @@index([walletId, createdAt])
 }
+
+/// Wormhole verify audit log (Nov 28, 2026). One row per fresh /v1/verify
+/// call (settle-path second opinion + polypad_verify_payment tool) and per
+/// fail-open settle outcome. Writes are fire-and-forget (see
+/// logWormholeVerify in lib/agents-api/v2/wormhole.ts) — logging never
+/// breaks a call. requestDigest is Wormhole's own digest of the exact
+/// request, so it doubles as the verdict-cache key: `receipt` carries the
+/// full signed receipt, letting a later identical request be served from
+/// this row without re-billing. costUsd6 is micro-USD (6dp): the 402 amount
+/// actually paid, $0.003 (3000) when a billable call rode on existing
+/// credit, 0 when the call was not billable.
+model WormholeVerifyLog {
+  id               Int      @id @default(autoincrement())
+  requestDigest    String   @unique
+  decision         String
+  codes            Json     @default("[]")
+  costUsd6         Int      @default(0)
+  keyId            String?
+  wallet           String?
+  tool             String?
+  receiptSignature String?
+  receipt          Json?
+  createdAt        DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([tool, createdAt])
+}

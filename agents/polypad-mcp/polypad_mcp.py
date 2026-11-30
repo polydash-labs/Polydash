@@ -242,6 +242,14 @@ def call_v2(name: str, arguments: dict[str, Any], *, post: HttpPost, get: HttpGe
     if not isinstance(arguments, dict) or contains_key_material(arguments):
         return {"ok": False, "error": {"code": "key_material_rejected", "message": "Do not send private keys or seed phrases. Polypad never needs them."}}, True
     headers = {"content-type": "application/json", "x-polypad-client": "polypad-mcp"}
+    # Key-gated tools (Stripe, Meta Ads, model, Slack, Notion) require a valid
+    # Polypad API key; the API enforces that upstream and refuses the call
+    # with api_key_required when no key is sent. Forward the operator's key
+    # when one is configured, so those tools work for key holders instead of
+    # always failing closed. This is an API key, never a wallet private key.
+    api_key = os.environ.get("POLYPAD_API_KEY", "").strip()
+    if api_key:
+        headers["x-api-key"] = api_key
     url = f"{api_base.rstrip('/')}/api/agents/v2/{tool['x-path']}"
     if tool["x-method"] == "GET":
         query = urllib.parse.urlencode({k: ("true" if v is True else "false" if v is False else v) for k, v in arguments.items() if v is not None and not isinstance(v, (dict, list))})

@@ -28,6 +28,17 @@ import {
   prepareLongbowClaimRebate, prepareLongbowClose, prepareLongbowMultiply, prepareLongbowRepay,
   prepareLongbowStakeBow, prepareLongbowSupply, prepareLongbowWithdrawCollateral,
 } from './longbow';
+import {
+  WormholeError, isWormholeTool, verifyDeliveryWormhole, verifyPaymentWormhole,
+  wormholeEnabled,
+} from './wormhole';
+import { isPayAgentTool, payAgentEnabled, preparePayAgent } from './pay-agent';
+import {
+  marketPrices, marketSignals, predictionMarkets, researchToken, researchYields, webResearch,
+} from './research';
+import { chainlinkPrices, duneAnalytics, geminiMarkets, krakenMarkets, krakenPaperTrade } from './markets';
+import { metaAds, shopSearch, stripeReads } from './commerce';
+import { modelAsk, notionSearch, slackSearch } from './ops';
 import { SKILLS } from './skills';
 
 /** Key ids allowed to call the business agent-chat tool, from AGENT_CHAT_KEY_IDS (comma-separated). Empty = nobody. These are key *ids*, not key material. */
@@ -58,6 +69,7 @@ export type Tool = {
 
 const str = (description: string, extra: Json = {}) => ({ type: 'string', description, ...extra });
 const int = (description: string, extra: Json = {}) => ({ type: 'integer', description, ...extra });
+const num = (description: string, extra: Json = {}) => ({ type: 'number', description, ...extra });
 const bool = (description: string) => ({ type: 'boolean', description });
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object' as const, properties, required, additionalProperties: false as const });
 
@@ -489,7 +501,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_prepare_longbow_supply',
     title: 'Prepare a Longbow vault deposit',
-    description: 'Prepares depositing USDG (Core / Frontier vault) or WETH (ETH vault) into a Longbow ERC-4626 vault. Adds the exact-amount approval step if needed, simulates step 1, and returns unsigned transactions, a summary, and a signing link. Never signs. Built but gated: it refuses until LONGBOW_PREPARE_ENABLED is on.',
+    description: 'Prepares depositing USDG (Core / Frontier vault) or WETH (ETH vault) into a Longbow ERC-4626 vault. Adds the exact-amount approval step if needed, simulates step 1, and returns unsigned transactions, a summary, and a signing link. Never signs.',
     kind: 'prepare', method: 'POST', path: 'prepare/longbow-supply',
     inputSchema: obj({ from: FROM, vault: str('Vault key: core, frontier, or eth (or the vault address).'), amountUsdg: str('USDG to supply, as a decimal such as 100. USDG vaults only.'), amountEth: str('WETH to supply, as a decimal such as 0.1. ETH vault only.'), amount: str('Same in base units (6 decimals for USDG, 18 for WETH). Use instead of amountUsdg / amountEth.'), confirmLarge: CONFIRM, ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN }, ['from', 'vault']),
     handler: async (ctx, i, m) => prepareLongbowSupply(ctx, i, m),
@@ -497,7 +509,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_prepare_longbow_borrow',
     title: 'Prepare a Longbow borrow',
-    description: 'Prepares borrowing USDG against collateral in a Longbow market, optionally posting new collateral in the same action. Refuses when the market fails the screen (Chainlink-priced, LLTV within the limit) or the resulting health factor would fall below 1.15. Returns unsigned transactions, the resulting health factor and liquidation price, and a signing link. Never signs. Built but gated: it refuses until LONGBOW_PREPARE_ENABLED is on.',
+    description: 'Prepares borrowing USDG against collateral in a Longbow market, optionally posting new collateral in the same action. Refuses when the market fails the screen (Chainlink-priced, LLTV within the limit) or the resulting health factor would fall below 1.15. Returns unsigned transactions, the resulting health factor and liquidation price, and a signing link. Never signs.',
     kind: 'prepare', method: 'POST', path: 'prepare/longbow-borrow',
     inputSchema: obj({ from: FROM, market: str('Market key (ETH, NVDA, SPY), symbol, name, or marketId.'), amountUsdg: str('USDG to borrow, as a decimal such as 100.'), amount: str('Same in USDG base units (6 decimals). Use instead of amountUsdg.'), collateralAmountEth: str('New WETH collateral to post, as a decimal such as 0.1. WETH-collateral markets only.'), collateralAmount: str('New collateral in base units. Use instead of collateralAmountEth.'), confirmLarge: CONFIRM, ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN }, ['from', 'market']),
     handler: async (ctx, i, m) => prepareLongbowBorrow(ctx, i, m),
@@ -505,7 +517,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_prepare_longbow_repay',
     title: 'Prepare a Longbow repayment',
-    description: 'Prepares repaying USDG debt in a Longbow market, in part or in full (all: true burns the borrow shares, so it stays correct as interest accrues). Returns unsigned transactions, the debt left after, and a signing link. Never signs. Built but gated: it refuses until LONGBOW_PREPARE_ENABLED is on.',
+    description: 'Prepares repaying USDG debt in a Longbow market, in part or in full (all: true burns the borrow shares, so it stays correct as interest accrues). Returns unsigned transactions, the debt left after, and a signing link. Never signs.',
     kind: 'prepare', method: 'POST', path: 'prepare/longbow-repay',
     inputSchema: obj({ from: FROM, market: str('Market key (ETH, NVDA, SPY), symbol, name, or marketId.'), amountUsdg: str('USDG to repay, as a decimal such as 100.'), amount: str('Same in USDG base units (6 decimals). Use instead of amountUsdg.'), all: bool('Repay the whole debt. Use instead of an amount.'), confirmLarge: CONFIRM, ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN }, ['from', 'market']),
     handler: async (ctx, i, m) => prepareLongbowRepay(ctx, i, m),
@@ -513,7 +525,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_prepare_longbow_add_collateral',
     title: 'Prepare adding Longbow collateral',
-    description: 'Prepares posting more collateral in a Longbow market. Adds the exact-amount approval step if needed, simulates step 1, and returns unsigned transactions, the health factor after, and a signing link. Never signs. Built but gated: it refuses until LONGBOW_PREPARE_ENABLED is on.',
+    description: 'Prepares posting more collateral in a Longbow market. Adds the exact-amount approval step if needed, simulates step 1, and returns unsigned transactions, the health factor after, and a signing link. Never signs.',
     kind: 'prepare', method: 'POST', path: 'prepare/longbow-add-collateral',
     inputSchema: obj({ from: FROM, market: str('Market key (ETH, NVDA, SPY), symbol, name, or marketId.'), amountEth: str('Collateral to post, as a decimal such as 0.1. WETH-collateral markets only.'), amount: str('Same in base units. Use instead of amountEth.'), confirmLarge: CONFIRM, ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN }, ['from', 'market']),
     handler: async (ctx, i, m) => prepareLongbowAddCollateral(ctx, i, m),
@@ -521,7 +533,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_prepare_longbow_withdraw_collateral',
     title: 'Prepare withdrawing Longbow collateral',
-    description: 'Prepares withdrawing collateral from a Longbow market, in part or in full (all: true). Refuses when the health factor after would fall below 1.15. Returns the unsigned transaction, the health factor after, and a signing link. Never signs. Built but gated: it refuses until LONGBOW_PREPARE_ENABLED is on.',
+    description: 'Prepares withdrawing collateral from a Longbow market, in part or in full (all: true). Refuses when the health factor after would fall below 1.15. Returns the unsigned transaction, the health factor after, and a signing link. Never signs.',
     kind: 'prepare', method: 'POST', path: 'prepare/longbow-withdraw-collateral',
     inputSchema: obj({ from: FROM, market: str('Market key (ETH, NVDA, SPY), symbol, name, or marketId.'), amountEth: str('Collateral to withdraw, as a decimal such as 0.1. WETH-collateral markets only.'), amount: str('Same in base units. Use instead of amountEth.'), all: bool('Withdraw all posted collateral. Use instead of an amount.'), ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN }, ['from', 'market']),
     handler: async (ctx, i, m) => prepareLongbowWithdrawCollateral(ctx, i, m),
@@ -529,7 +541,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_prepare_longbow_close',
     title: 'Prepare closing a Longbow position',
-    description: 'Prepares closing a Longbow position: repays the whole debt (by burning the borrow shares) and withdraws all posted collateral. Returns unsigned transactions and a signing link. Never signs. Built but gated: it refuses until LONGBOW_PREPARE_ENABLED is on.',
+    description: 'Prepares closing a Longbow position: repays the whole debt (by burning the borrow shares) and withdraws all posted collateral. Returns unsigned transactions and a signing link. Never signs.',
     kind: 'prepare', method: 'POST', path: 'prepare/longbow-close',
     inputSchema: obj({ from: FROM, market: str('Market key (ETH, NVDA, SPY), symbol, name, or marketId.'), ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN }, ['from', 'market']),
     handler: async (ctx, i, m) => prepareLongbowClose(ctx, i, m),
@@ -537,7 +549,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_prepare_longbow_multiply',
     title: 'Prepare a Longbow multiply',
-    description: 'Prepares a Longbow multiply in one atomic Bundler3 bundle: borrow USDG against WETH collateral, swap it for more WETH on Uniswap V4, post the WETH as more collateral. No flash loan — the borrow is sized so the position stays above the 1.15 health-factor floor before the swap. WETH-collateral markets only. Returns unsigned transactions, the resulting health factor, liquidation price, and leverage, and a signing link. Never signs. Built but gated: it refuses until LONGBOW_PREPARE_ENABLED is on.',
+    description: 'Prepares a Longbow multiply in one atomic Bundler3 bundle: borrow USDG against WETH collateral, swap it for more WETH on Uniswap V4, post the WETH as more collateral. No flash loan — the borrow is sized so the position stays above the 1.15 health-factor floor before the swap. WETH-collateral markets only. Returns unsigned transactions, the resulting health factor, liquidation price, and leverage, and a signing link. Never signs.',
     kind: 'prepare', method: 'POST', path: 'prepare/longbow-multiply',
     inputSchema: obj({ from: FROM, market: str('Market key (ETH, NVDA, SPY), symbol, name, or marketId. WETH-collateral markets only.'), borrowAmountUsdg: str('USDG to borrow, as a decimal such as 100.'), amount: str('Same in USDG base units (6 decimals). Use instead of borrowAmountUsdg.'), collateralAmountEth: str('New WETH collateral to post, as a decimal such as 0.1. Omit it to borrow against collateral already posted.'), collateralAmount: str('Same in WETH base units (18 decimals). Use instead of collateralAmountEth.'), slippageBps: SLIP, confirmLarge: CONFIRM, ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN }, ['from', 'market']),
     handler: async (ctx, i, m) => prepareLongbowMultiply(ctx, i, m),
@@ -545,7 +557,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_prepare_longbow_stake_bow',
     title: 'Prepare staking BOW',
-    description: 'Prepares staking BOW in Longbow\u2019s staking contract to earn USDG (borrower interest and a share of BOW trading fees, streamed per second). No lock, no cooldown. Adds the exact-amount approval step if needed, simulates step 1, and returns unsigned transactions, a summary, and a signing link. Never signs. Built but gated: it refuses until LONGBOW_PREPARE_ENABLED is on.',
+    description: 'Prepares staking BOW in Longbow\u2019s staking contract to earn USDG (borrower interest and a share of BOW trading fees, streamed per second). No lock, no cooldown. Adds the exact-amount approval step if needed, simulates step 1, and returns unsigned transactions, a summary, and a signing link. Never signs.',
     kind: 'prepare', method: 'POST', path: 'prepare/longbow-stake-bow',
     inputSchema: obj({ from: FROM, amountBow: str('BOW to stake, as a decimal such as 100.'), amount: str('Same in BOW base units (18 decimals). Use instead of amountBow.'), confirmLarge: CONFIRM, ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN }, ['from']),
     handler: async (ctx, i, m) => prepareLongbowStakeBow(ctx, i, m),
@@ -553,16 +565,356 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_prepare_longbow_claim_rebate',
     title: 'Prepare claiming a Longbow borrow rebate',
-    description: 'Claims a Longbow borrow rebate for one epoch from the Merkle distributor. Currently refuses: the distributor is verified on-chain, but the exact claim function and the per-epoch Merkle proof source are not, so no claim transaction can be built correctly yet. Claim from Longbow\u2019s staking page until this tool is completed. Built but gated: it refuses until LONGBOW_PREPARE_ENABLED is on.',
+    description: 'Claims a Longbow borrow rebate for one epoch from the Merkle distributor. Currently refuses: the distributor is verified on-chain, but the exact claim function and the per-epoch Merkle proof source are not, so no claim transaction can be built correctly yet. Claim from Longbow\u2019s staking page until this tool is completed.',
     kind: 'prepare', method: 'POST', path: 'prepare/longbow-claim-rebate',
     inputSchema: obj({ from: FROM, epoch: int('The rebate epoch to claim.', { minimum: 1 }), ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN }, ['from', 'epoch']),
     handler: async (ctx, i, m) => prepareLongbowClaimRebate(ctx, i, m),
   },
+  {
+    name: 'polypad_verify_payment',
+    title: 'Verify an x402 payment with Wormhole',
+    description: 'Sends an x402 payment + quote to Wormhole\'s hosted verifier (POST /v1/verify) and returns the decision (allow / refuse / abstain / needs_approval), findings, and the Wormhole-signed receipt. An allow means the payment conforms to the quote you supplied (caller_asserted provenance) — it checks conformance to that quote only and does not authenticate the merchant. Polypad absorbs the $0.003/verify cost; the tool itself moves no funds.',
+    kind: 'read', method: 'POST', path: 'wormhole/verify-payment',
+    inputSchema: obj({
+      network: str('The x402 network string from the merchant\'s 402 response, e.g. "eip155:4663".'),
+      quote: { type: 'object', description: 'The merchant quote: a 402 accepts[] entry ({scheme, network, amount, asset, payTo, ...}).' },
+      payload: { type: 'object', description: 'The payment about to be signed: the EIP-3009 {signature, authorization} object (or a Permit2 payload).' },
+      expectedPayer: str('Optional: the agent wallet address that must have signed the payment. A payment moving anyone else\'s funds is refused.'),
+    }, ['network', 'quote', 'payload']),
+    handler: async (_ctx, i, m) => {
+      if (typeof i.network !== 'string' || !i.network) throw new ApiError(400, 'invalid_params', 'network is required: the x402 network string from the merchant\'s 402 response.', { field: 'network' });
+      if (!i.quote || typeof i.quote !== 'object' || Array.isArray(i.quote)) throw new ApiError(400, 'invalid_params', 'quote is required: the merchant quote object (a 402 accepts[] entry).', { field: 'quote' });
+      if (!i.payload || typeof i.payload !== 'object' || Array.isArray(i.payload)) throw new ApiError(400, 'invalid_params', 'payload is required: the EIP-3009 {signature, authorization} payment object.', { field: 'payload' });
+      const expectedPayer = typeof i.expectedPayer === 'string' && i.expectedPayer !== '' ? i.expectedPayer : undefined;
+      if (expectedPayer && !isAddress(expectedPayer, { strict: false })) throw new ApiError(400, 'invalid_params', 'expectedPayer must be a wallet address.', { field: 'expectedPayer' });
+      try {
+        const v = await verifyPaymentWormhole({
+          network: i.network,
+          quote: i.quote,
+          payload: i.payload,
+          ...(expectedPayer ? { options: { expectedPayer } } : {}),
+          keyId: m.keyId ?? null,
+          tool: 'polypad_verify_payment',
+        });
+        return {
+          ok: true,
+          decision: v.decision,
+          findings: v.findings,
+          ...(v.reason ? { reason: v.reason } : {}),
+          ...(v.policy ? { policy: v.policy } : {}),
+          ...(v.receipt ? { receipt: v.receipt } : {}),
+          ...(v.signature ? { signature: v.signature } : {}),
+          receiptVerified: v.receiptVerified,
+          receiptDigestMatches: v.receiptDigestMatches,
+          ...(v.decision === 'allow' && (!v.receiptVerified || !v.receiptDigestMatches) ? { receipt_unverified: true } : {}),
+          requestDigest: v.requestDigest,
+          cached: v.cached,
+          costUsd: v.costUsd6 / 1e6,
+          provenance: 'caller_asserted — the verdict checks conformance to the supplied quote only; it does not authenticate the merchant.',
+        };
+      } catch (e) {
+        if (e instanceof WormholeError) {
+          if (e.code === 'wormhole_budget_exceeded') throw new ApiError(409, 'wormhole_budget_exceeded', e.message);
+          if (e.code === 'wormhole_rate_limited') throw new ApiError(429, 'wormhole_rate_limited', e.message);
+          if (e.code === 'wormhole_not_configured') throw new ApiError(503, 'wormhole_unavailable', 'Wormhole verification is not configured on this server yet.');
+          throw new ApiError(503, 'wormhole_unavailable', e.message);
+        }
+        throw e;
+      }
+    },
+  },
+  {
+    name: 'polypad_verify_delivery',
+    title: 'Verify a paid delivery with Wormhole',
+    description: 'Checks what a PAID x402 request actually delivered, AFTER the payment — the other half of the purchase. Catches paid-but-denied (4xx/5xx after settlement), being asked to pay again (a second 402), a content-type that contradicts the quote, an empty body, and unparseable quoted JSON. Returns allow / refuse / abstain with a delivery receipt (sha256 resource_digest, chained to the verify receipt\'s request_digest when you pass it). Runs locally and offline — no Wormhole call, no cost. Note: textual bodies are not scanned for prompt injection in v1, so treat paid content as untrusted text regardless of this verdict.',
+    kind: 'read', method: 'POST', path: 'wormhole/verify-delivery',
+    inputSchema: obj({
+      quote: { type: 'object', description: 'The merchant quote the payment was verified against (its mimeType is what the delivery is compared to).' },
+      response: {
+        type: 'object',
+        properties: {
+          status: { type: 'integer', description: 'HTTP status of the response received AFTER paying.' },
+          contentType: { type: 'string', description: 'Content-Type header of the delivered response.' },
+          bodyText: { type: 'string', description: 'Delivered body as text. Use instead of bodyBase64.' },
+          bodyBase64: { type: 'string', description: 'Delivered body as base64. Use instead of bodyText.' },
+        },
+        required: ['status'],
+        additionalProperties: false,
+      },
+      requestDigest: str('Optional: the verify receipt\'s request_digest, to chain the two receipts of the same purchase.'),
+    }, ['quote', 'response']),
+    handler: async (_ctx, i) => {
+      if (!i.quote || typeof i.quote !== 'object' || Array.isArray(i.quote)) throw new ApiError(400, 'invalid_params', 'quote is required: the merchant quote object the payment was verified against.', { field: 'quote' });
+      if (!i.response || typeof i.response !== 'object' || Array.isArray(i.response)) throw new ApiError(400, 'invalid_params', 'response is required: {status, contentType?, bodyText? | bodyBase64?}.', { field: 'response' });
+      const r = i.response as Record<string, unknown>;
+      if (!Number.isInteger(r.status)) throw new ApiError(400, 'invalid_params', 'response.status is required: the HTTP status of the response received after paying.', { field: 'response.status' });
+      const v = verifyDeliveryWormhole({
+        quote: i.quote as Record<string, unknown>,
+        response: { status: r.status, contentType: r.contentType, bodyText: r.bodyText, bodyBase64: r.bodyBase64 },
+        ...(typeof i.requestDigest === 'string' && i.requestDigest !== '' ? { requestDigest: i.requestDigest } : {}),
+      });
+      return {
+        ok: true,
+        decision: v.decision,
+        findings: v.findings,
+        ...(v.reason ? { reason: v.reason } : {}),
+        receipt: v.receipt,
+        provenance: 'Local check on what arrived — it does not re-verify the payment itself. Pass the verify receipt\'s request_digest to chain the two receipts.',
+      };
+    },
+  },
+  {
+    name: 'polypad_pay_agent',
+    title: 'Pay another agent',
+    description: 'Send USDG to another agent on Robinhood Chain — the Venmo for agents. Give an agent name, an agent id, or a wallet address and it resolves the recipient (names and ids come from the AgentRegistry; a plain address pays any wallet), checks the wallet holds enough, and returns the unsigned ERC-20 transfer, a summary, a signing link, and a digest to verify after submission. Never signs. USDG only, one payment per call: at most 25,000 USDG, and above 1,000 USDG needs confirmLarge. No Polypad fee — the signing wallet still needs a little ETH for gas, since gasless sends are not built yet. After it confirms, follow it with polypad_get_tx_status — and with polypad_verify_payment when it was an x402 payment.',
+    kind: 'prepare', method: 'POST', path: 'prepare/pay-agent',
+    inputSchema: obj({
+      from: FROM,
+      recipient: str('Who gets paid: an agent name ("Quant Trader"), an agent id ("1"), or a wallet address (0x...).'),
+      amountUsd: str('USDG to send, as a decimal such as 10. Use instead of amount.'),
+      amount: str('Same in USDG base units (6 decimals). Use instead of amountUsd.'),
+      note: str('Optional short note shown on the receipt, up to 140 characters. It is not stored on-chain.'),
+      confirmLarge: bool('Set true only after the user confirmed an amount above 1,000 USDG.'),
+      ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
+    }, ['from', 'recipient']),
+    handler: async (ctx, i, m) => preparePayAgent(ctx, i, m),
+  },
+  {
+    name: 'polypad_token_research',
+    title: 'Research a token or project',
+    description: 'Research a crypto project from public data (AlphaGrowth, free, no key): TVL and its history, funding rounds and investors, upcoming token unlocks, and the DAO treasury. Give a name, symbol, or slug. A reading from public data — never a price prediction or a recommendation.',
+    kind: 'read', method: 'GET', path: 'research/token',
+    inputSchema: obj({
+      project: str('Project name, symbol, or slug (e.g. Uniswap, UNI, uniswap).', {}),
+      days: int('TVL history window in days, 7 to 365. Default 30.', { minimum: 7, maximum: 365 }),
+    }, ['project']),
+    handler: async (ctx, i) => researchToken(ctx, i),
+  },
+  {
+    name: 'polypad_defi_yields',
+    title: 'DeFi yields and stablecoins',
+    description: 'Top yield pools by APY (AlphaGrowth, free, no key), plus the largest stablecoins and, when a chain is given, that chain\u2019s top fee earners. APYs are a 30-day mean reading — they move daily and are not a promise of future yield.',
+    kind: 'read', method: 'GET', path: 'research/yields',
+    inputSchema: obj({
+      chain: str('Chain slug to filter by (e.g. ethereum, base, arbitrum). Omit it for all chains.'),
+      minTvlUsd: int('Only pools with at least this much TVL in USD.'),
+      limit: int('How many pools to return, 1 to 50. Default 20.', { minimum: 1, maximum: 50 }),
+    }),
+    handler: async (ctx, i) => researchYields(ctx, i),
+  },
+  {
+    name: 'polypad_market_prices',
+    title: 'Crypto market prices',
+    description: 'Live crypto prices by market cap (CoinMarketCap keyless web API, no key): price, market cap, 24h volume, 24h and 7d change, plus global totals and BTC/ETH dominance. Quotes for named symbols, or the top coins by market cap, volume, gainers, or losers. A reading at one moment — prices move constantly.',
+    kind: 'read', method: 'GET', path: 'research/prices',
+    inputSchema: obj({
+      symbols: str('Comma-separated symbols to quote (e.g. BTC,ETH). Resolves against the top 200 by market cap; symbols outside it are listed as unresolved.'),
+      top: int('How many of the top coins to return, 1 to 100. Default 20.', { minimum: 1, maximum: 100 }),
+      sort: str('How to order the top coins: market_cap, volume, gainers, or losers. Default market_cap.', { enum: ['market_cap', 'volume', 'gainers', 'losers'] }),
+    }),
+    handler: async (ctx, i) => marketPrices(ctx, i),
+  },
+  {
+    name: 'polypad_market_signals',
+    title: 'Market signals for a coin',
+    description: 'Momentum signals for one coin from about 3 months of daily closes (CoinMarketCap keyless chart data, no key): RSI-14, EMA-12/26, MACD, 30-day change, and the 100-day high and low, in plain words. The indicators are computed here — CoinMarketCap\u2019s own precomputed signals need an API key, and its keyless news endpoint does not serve, so news is reported as unavailable. A reading of the past, not a recommendation.',
+    kind: 'read', method: 'GET', path: 'research/signals',
+    inputSchema: obj({
+      symbol: str('Coin symbol (e.g. BTC). Resolves against the top 200 by market cap.'),
+      id: int('CoinMarketCap id instead of a symbol (1 is Bitcoin). Use it for coins outside the top 200.', { minimum: 1 }),
+    }),
+    handler: async (ctx, i) => marketSignals(ctx, i),
+  },
+  {
+    name: 'polypad_prediction_markets',
+    title: 'Prediction markets',
+    description: 'Prediction markets on Polymarket (free keyless reads): discover live events by topic or search, or open one market for its outcomes, prices, and order book. Prices are what traders will pay for an outcome — a crowd read, not a fact about the future. Reads only: no trading, since Polymarket does not serve US persons.',
+    kind: 'read', method: 'GET', path: 'research/prediction-markets',
+    inputSchema: obj({
+      q: str('Search text (e.g. election, bitcoin, nba).'),
+      tag: str('Topic tag (e.g. crypto, politics, sports).'),
+      limit: int('How many events to return, 1 to 50. Default 10.', { minimum: 1, maximum: 50 }),
+      market: str('One event slug to open (with outcomes, prices, and the order book).'),
+    }),
+    handler: async (ctx, i) => predictionMarkets(ctx, i),
+  },
+  {
+    name: 'polypad_web_research',
+    title: 'Web research with citations',
+    description: 'Cited web search for research reports (Exa): returns pages with titles, URLs, dates, and text snippets, so a report can link its sources. Not configured yet — it returns exa_not_configured until Polypad adds an Exa API key (free Starter tier). Never returns a fake result.',
+    kind: 'read', method: 'GET', path: 'research/web',
+    inputSchema: obj({
+      query: str('What to search for, in plain words.'),
+      numResults: int('How many pages to return, 1 to 10. Default 5.', { minimum: 1, maximum: 10 }),
+      contents: bool('Also fetch the full page text for each result. Default false (snippets only).'),
+    }, ['query']),
+    handler: async (ctx, i) => webResearch(ctx, i),
+  },
+  {
+    name: 'polypad_kraken_markets',
+    title: 'Kraken market data',
+    description: 'Live Kraken market data (keyless public REST, no key): ticker, top of book, OHLC candles, recent trades, and perps/futures tickers. Kraken\'s official MCP is a local process, so this tool wraps the REST API server-side instead. A reading at one moment — prices move constantly.',
+    kind: 'read', method: 'GET', path: 'markets/kraken',
+    inputSchema: obj({
+      pair: str('Trading pair: BTC, ETH, SOL, or a full pair like XBTUSD.'),
+      what: str('ticker, book, ohlc, trades, or futures. Default ticker.', { enum: ['ticker', 'book', 'ohlc', 'trades', 'futures'] }),
+      limit: int('How many rows to return, 1 to 100. Default 20.', { minimum: 1, maximum: 100 }),
+      interval: int('OHLC candle size in minutes, 1 to 1440. Default 60.', { minimum: 1, maximum: 1440 }),
+    }, ['pair']),
+    handler: async (ctx, i) => krakenMarkets(ctx, i),
+  },
+  {
+    name: 'polypad_kraken_paper_trade',
+    title: 'Kraken paper trading (simulated)',
+    description: 'Paper-trade simulation only — never a live order, never real money. Fills at the live Kraken public price with the paper engine\'s 0.26% taker fee, and values a paper position against an entry price when one is given. Kraken\'s own paper engine runs inside their local CLI, so this tool simulates the fill here; no position is stored, so keep the paper position yourself and re-call to value it. No Kraken account or key is used.',
+    kind: 'read', method: 'GET', path: 'markets/kraken-paper',
+    inputSchema: obj({
+      pair: str('Trading pair: BTC, ETH, SOL, or a full pair like XBTUSD.'),
+      side: str('buy or sell. Default buy.', { enum: ['buy', 'sell'] }),
+      amountUsd: num('Paper notional in USD, 1 to 1,000,000.'),
+      entryPriceUsd: num('Price of an existing paper position, to value its paper P&L against the live price. Omit it for a fresh fill only.'),
+    }, ['pair', 'side', 'amountUsd']),
+    handler: async (ctx, i) => krakenPaperTrade(ctx, i),
+  },
+  {
+    name: 'polypad_gemini_markets',
+    title: 'Gemini exchange market data',
+    description: 'Live Gemini exchange market data (keyless public REST, no key): ticker, top of book, recent trades, and OHLC candles. Reads only — no trading, no orders, no account. Gemini has no paper-trade simulation endpoint, so there is no paper-trade tool for it. A reading at one moment — prices move constantly.',
+    kind: 'read', method: 'GET', path: 'markets/gemini',
+    inputSchema: obj({
+      pair: str('Trading pair: BTC, ETH, SOL, or a full pair like BTCUSD.'),
+      what: str('ticker, book, trades, or candles. Default ticker.', { enum: ['ticker', 'book', 'trades', 'candles'] }),
+      limit: int('How many rows to return, 1 to 100. Default 20.', { minimum: 1, maximum: 100 }),
+      interval: str('Candle size for candles: 1m, 5m, 15m, 30m, 1h, 6h, or 1day. Default 1day.', { enum: ['1m', '5m', '15m', '30m', '1h', '6h', '1day'] }),
+    }, ['pair']),
+    handler: async (ctx, i) => geminiMarkets(ctx, i),
+  },
+  {
+    name: 'polypad_chainlink_prices',
+    title: 'Chainlink prices on Robinhood Chain',
+    description: 'Chainlink Data Feed prices on Robinhood Chain, read on-chain via latestRoundData() — keyless and free. Crypto feeds (ETH, BTC, LINK, USDG) plus stock-token feeds (AAPL, NVDA, TSLA, SPY, with 24/7 variants). Stock feeds return the total-return token price and update 24/5, so a reading hours old outside US market hours is expected, not stale — the tool reports the reading\'s age. There is no official Chainlink MCP. Omit feed to list the served feeds.',
+    kind: 'read', method: 'GET', path: 'markets/chainlink',
+    inputSchema: obj({
+      feed: str('Feed symbol: ETH, BTC, LINK, USDG, AAPL, NVDA, TSLA, SPY, and more. Omit it to list all served feeds.'),
+    }),
+    handler: async (ctx, i) => chainlinkPrices(ctx, i),
+  },
+  {
+    name: 'polypad_hood_analytics',
+    title: 'Hood analytics (Dune SQL)',
+    description: 'SQL analytics over decoded Robinhood Chain data (Dune): most-traded tokens, top DEX pairs, and recent trades — or any read-only SQL you write against dex.trades (blockchain = \'robinhood\'). Not configured yet — it returns dune_not_configured until Polypad adds a Dune API key (free tier). Dune queries take 15-60s; if one is still running, the tool returns its execution id so you can re-call to fetch the results. Reads only.',
+    kind: 'read', method: 'GET', path: 'markets/hood-analytics',
+    inputSchema: obj({
+      question: str('Canned question: top_tokens, top_pools, or recent_trades. Default top_tokens.', { enum: ['top_tokens', 'top_pools', 'recent_trades'] }),
+      sql: str('A custom read-only query (SELECT or WITH, one statement, at most 4,000 characters). Use it instead of question.'),
+      limit: int('How many rows to return, 1 to 100. Default 20.', { minimum: 1, maximum: 100 }),
+      executionId: str('A running query\'s execution id, to fetch its results.'),
+    }),
+    handler: async (ctx, i) => duneAnalytics(ctx, i),
+  },
+  {
+    name: 'polypad_stripe_reads',
+    title: 'Stripe reads',
+    description: 'Read-only Stripe data: balance, balance transactions, invoices, customers, and PaymentIntents. Not configured yet — it returns stripe_not_configured until Polypad adds a scoped read-only agent API key (STRIPE_AGENT_KEY). There are no write tools here: no invoice or payment-link creation, no Treasury moves — money movement is out of scope. Full-access secret keys stop working with Stripe MCP on Jan 11, 2027; the scoped agent key is the fix.',
+    kind: 'read', method: 'GET', path: 'commerce/stripe',
+    inputSchema: obj({
+      what: str('balance, balance_transactions, invoices, customers, or payment_intents. Default balance.', { enum: ['balance', 'balance_transactions', 'invoices', 'customers', 'payment_intents'] }),
+      limit: int('How many rows to return, 1 to 100. Default 10.', { minimum: 1, maximum: 100 }),
+      email: str('Customer email to filter by (customers only).'),
+      status: str('Invoice status to filter by, e.g. open or paid (invoices only).'),
+    }),
+    handler: async (ctx, i) => stripeReads(ctx, i),
+  },
+  {
+    name: 'polypad_shop_search',
+    title: 'Shop search (Shopify)',
+    description: 'Search Shopify\'s Global Catalog across stores (keyless — no key, no account): find products, open one, build a cart at the selling store, and get a checkout URL. Checkout is a buyer-confirmed handoff only: the buyer opens the checkout URL and finishes and pays on the merchant\'s checkout page. This tool never completes a checkout and never holds buyer payment credentials.',
+    kind: 'read', method: 'GET', path: 'commerce/shop',
+    inputSchema: obj({
+      action: str('search, product, cart, or checkout. Default search.', { enum: ['search', 'product', 'cart', 'checkout'] }),
+      q: str('What to search for, in plain words (search only).'),
+      limit: int('How many products to return, 1 to 50. Default 10.', { minimum: 1, maximum: 50 }),
+      productId: str('Product id from a search result (product).'),
+      variantId: str('Variant id (gid://shopify/ProductVariant/...) from a search result — this is the purchasable item the cart takes (cart).'),
+      shop: str('Selling store\'s domain from the search result, e.g. example.myshopify.com (cart and checkout).'),
+      quantity: int('How many to put in the cart, 1 to 99. Default 1.', { minimum: 1, maximum: 99 }),
+      cartId: str('Cart id from a cart result (checkout).'),
+    }),
+    handler: async (ctx, i) => shopSearch(ctx, i),
+  },
+  {
+    name: 'polypad_meta_ads',
+    title: 'Meta Ads reads + drafts',
+    description: 'Meta Ads performance reads (insights, campaigns, ad sets, ads) plus DRAFT campaigns, ad sets, and creatives only — drafts are always created paused, spend-capped at $100/day (default $10), and need confirmDraft=true; a human activates them in Ads Manager. Not configured yet — it returns meta_ads_not_configured until Polypad adds an Employee system-user token (META_ADS_SYSTEM_USER_TOKEN). No organic Page or Instagram posting.',
+    kind: 'prepare', method: 'POST', path: 'commerce/meta-ads',
+    inputSchema: obj({
+      action: str('insights, campaigns, adsets, ads, draft_campaign, draft_adset, or draft_ad. Default insights.', { enum: ['insights', 'campaigns', 'adsets', 'ads', 'draft_campaign', 'draft_adset', 'draft_ad'] }),
+      adAccountId: str('Meta ad account id, digits with or without the act_ prefix.'),
+      limit: int('How many rows to return, 1 to 100. Default 20.', { minimum: 1, maximum: 100 }),
+      datePreset: str('Insights window, e.g. last_30d. Default last_30d.'),
+      name: str('Name for the draft (draft_campaign, draft_adset, draft_ad).'),
+      objective: str('Campaign objective, e.g. OUTCOME_TRAFFIC (draft_campaign).'),
+      campaignId: str('Draft campaign id (draft_adset).'),
+      adsetId: str('Draft ad set id (draft_ad).'),
+      creativeId: str('Existing ad creative id (draft_ad).'),
+      dailyBudgetUsd: int('Daily budget cap in USD, 1 to 100. Default 10.', { minimum: 1, maximum: 100 }),
+      targetingJson: str('Targeting as JSON (draft_adset). Defaults to US only.'),
+      confirmDraft: bool('Set true only after the human approved the draft. Required for any draft action.'),
+    }, ['adAccountId']),
+    handler: async (ctx, i) => metaAds(ctx, i),
+  },
+  {
+    name: 'polypad_model_ask',
+    title: 'Ask a model (cost-routed)',
+    description: 'One cost-routed inference call across Gemini, OpenAI, and Anthropic — they expose no MCP servers, so this tool wraps their REST APIs directly. Auto routing picks the cheapest configured provider first (Gemini free tier, then OpenAI, then Anthropic); a provider with no key is simply unavailable, never an error for the whole tool. Capped at 2,000 tokens per call. Not configured yet — it returns model_not_configured until Polypad adds at least one of GEMINI_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY. Do not route user PII or confidential data through the Gemini free tier.',
+    kind: 'read', method: 'GET', path: 'ops/model',
+    inputSchema: obj({
+      prompt: str('What to ask the model, in plain words. At most 4,000 characters.'),
+      provider: str('auto, gemini, openai, or anthropic. Default auto (cheapest configured first).', { enum: ['auto', 'gemini', 'openai', 'anthropic'] }),
+      model: str('Model within the provider\'s cheap tier (e.g. gemini-3.8-flash, gpt-4o-mini, claude-haiku-4-5). Defaults to the cheapest.'),
+      maxTokens: int('Max output tokens, 1 to 2,000. Default 512.', { minimum: 1, maximum: 2000 }),
+    }, ['prompt']),
+    handler: async (ctx, i) => modelAsk(ctx, i),
+  },
+  {
+    name: 'polypad_slack_search',
+    title: 'Slack search (own workspace)',
+    description: 'Search and read Polypad\'s OWN Slack workspace (messages by text, or a channel\'s recent history). Not configured yet — it returns slack_not_configured until Polypad adds an internal Slack app token (SLACK_API_KEY). Reads only: sends and drafts are behind approval and there is no open chat:write here.',
+    kind: 'read', method: 'GET', path: 'ops/slack',
+    inputSchema: obj({
+      q: str('What to search for in the workspace.'),
+      channel: str('Channel id to read recent history from, instead of searching.'),
+      limit: int('How many messages to return, 1 to 20. Default 10.', { minimum: 1, maximum: 20 }),
+    }),
+    handler: async (ctx, i) => slackSearch(ctx, i),
+  },
+  {
+    name: 'polypad_notion_search',
+    title: 'Notion search (own workspace)',
+    description: 'Search and read Polypad\'s OWN Notion workspace (search pages by text, or read one page\'s blocks). Not configured yet — it returns notion_not_configured until Polypad adds a Notion integration token (NOTION_API_KEY). The hosted Notion MCP needs user OAuth and does not support bearer tokens, so this tool uses the REST API. Reads only: writes are behind approval and there is no write call here.',
+    kind: 'read', method: 'GET', path: 'ops/notion',
+    inputSchema: obj({
+      q: str('What to search for in the workspace.'),
+      pageId: str('Page id to read, instead of searching.'),
+      limit: int('How many results to return, 1 to 20. Default 10.', { minimum: 1, maximum: 20 }),
+    }),
+    handler: async (ctx, i) => notionSearch(ctx, i),
+  },
 ];
 
-/** Tools visible in the index and in tools/list. Phase 2 Longbow prepares stay hidden until LONGBOW_PREPARE_ENABLED is on. The registry itself (and tools_v2.json) always lists all of them. */
-function visibleTools(): Tool[] {
-  return longbowPrepareEnabled() ? TOOLS : TOOLS.filter((t) => !isLongbowPrepareTool(t.name));
+/** Tools visible in the index and in tools/list. Phase 2 Longbow prepares stay hidden until LONGBOW_PREPARE_ENABLED is on. Wormhole tools stay hidden until WORMHOLE_VERIFY_ENABLED is on. The pay-agent tool stays hidden until PAY_AGENT_ENABLED is on. The registry itself (and tools_v2.json) always lists all of them. Exported: the site's "N MCP tools" number everywhere is this list's length (see visibleToolCount), so the UI can never drift from what tools/list actually returns. */
+export function visibleTools(): Tool[] {
+  return TOOLS.filter((t) => {
+    if (isLongbowPrepareTool(t.name) && !longbowPrepareEnabled()) return false;
+    if (isWormholeTool(t.name) && !wormholeEnabled()) return false;
+    if (isPayAgentTool(t.name) && !payAgentEnabled()) return false;
+    return true;
+  });
+}
+
+/** How many MCP tools tools/list returns right now — the single source of truth for every "N MCP tools" number on the site. Flag-gated tools are hidden while their flag is off, so this moves on its own when a tool is added or a flag flips. Never hardcode the number. */
+export function visibleToolCount(): number {
+  return visibleTools().length;
 }
 
 export function indexBody(): Json {
@@ -604,7 +956,19 @@ export async function runTool(ctx: Ctx, tool: Tool, input: Json, meta: Meta, lim
   // and nested intent calls all go through here) until the legal memo clears
   // LONGBOW_PREPARE_ENABLED. The read tools are unaffected.
   if (isLongbowPrepareTool(tool.name) && !longbowPrepareEnabled()) {
-    throw new ApiError(409, 'longbow_prepare_disabled', 'Longbow prepare tools are built but not enabled yet. They stay off until the legal review is complete (LONGBOW_PREPARE_ENABLED). The Longbow read tools work now.');
+    throw new ApiError(409, 'longbow_prepare_disabled', 'Longbow prepare tools are built but not enabled yet. They stay off until LONGBOW_PREPARE_ENABLED is set. The Longbow read tools work now.');
+  }
+  // Wormhole verify tools are built but gated the same way: they refuse
+  // (MCP, REST, and nested intent calls all go through here) until
+  // WORMHOLE_VERIFY_ENABLED is on.
+  if (isWormholeTool(tool.name) && !wormholeEnabled()) {
+    throw new ApiError(409, 'wormhole_verify_disabled', 'Wormhole verify tools are built but not enabled yet. They stay off until WORMHOLE_VERIFY_ENABLED is on.');
+  }
+  // The pay-agent tool is built but gated the same way: it refuses
+  // (MCP, REST, and nested intent calls all go through here) until
+  // PAY_AGENT_ENABLED is on.
+  if (isPayAgentTool(tool.name) && !payAgentEnabled()) {
+    throw new ApiError(409, 'pay_agent_disabled', 'The pay-agent tool is built but not enabled yet. It stays off until PAY_AGENT_ENABLED is on.');
   }
   if (tool.kind === 'prepare' || tool.name === 'polypad_intent') bodyGuard(input);
   // A wallet token resolves `from` before the per-wallet limit is counted, so the bound wallet —

@@ -1,5 +1,5 @@
 // Tiny in-memory per-IP rate limit for the agent-earn API (same shape as
-// the partnerships inquiry route): 1 request per 10 seconds, 20 per UTC day.
+// the former partnerships inquiry route): 1 request per 10 seconds, 20 per UTC day.
 const GAP_MS = 10_000;
 const DAILY_LIMIT = 20;
 const hits = new Map<string, { last: number; day: string; count: number }>();

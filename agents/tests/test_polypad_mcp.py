@@ -150,7 +150,9 @@ def test_stdio_framing_lists_tools():
 
 def test_v2_tool_names_match_the_typescript_registry():
     source = (ROOT / "polypad/web/lib/agents-api/v2/tools.ts").read_text()
-    ts_names = re.findall(r"^    name: '(polypad_[a-z_]+)',", source, flags=re.M)
+    # The registry includes two x402_ tools alongside the polypad_ tools; the
+    # pattern must cover both prefixes so the comparison is the full registry.
+    ts_names = re.findall(r"^    name: '((?:polypad|x402)_[a-z_0-9]+)',", source, flags=re.M)
     assert ts_names, "no tools found in tools.ts"
     assert [t["name"] for t in polypad_mcp.V2_TOOLS] == ts_names
     assert all("x-path" not in t for t in polypad_mcp.V2_TOOLS)
@@ -174,6 +176,43 @@ def test_v2_read_tool_forwards_a_get_with_query_and_client_header():
     )
     assert seen["url"] == "https://polypad.family/api/agents/v2/tokens?sort=new&agentLaunched=true"
     assert seen["headers"]["x-polypad-client"] == "polypad-mcp"
+    assert reply["result"]["isError"] is False
+
+
+def test_v2_keyed_tool_forwards_api_key_when_configured(monkeypatch):
+    seen = {}
+
+    def fake_get(url, headers):
+        seen["url"], seen["headers"] = url, headers
+        return 200, {"ok": True, "answer": "hi"}
+
+    monkeypatch.setenv("POLYPAD_API_KEY", "pp_test_key")
+    reply = polypad_mcp.handle_rpc(
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "polypad_model_ask", "arguments": {"prompt": "hi"}}},
+        post=lambda *a: (500, {}),
+        get=fake_get,
+        api_base="https://polypad.family",
+    )
+    assert seen["headers"]["x-api-key"] == "pp_test_key"
+    assert seen["headers"]["x-polypad-client"] == "polypad-mcp"
+    assert reply["result"]["isError"] is False
+
+
+def test_v2_keyed_tool_sends_no_api_key_header_when_unconfigured(monkeypatch):
+    seen = {}
+
+    def fake_get(url, headers):
+        seen["url"], seen["headers"] = url, headers
+        return 200, {"ok": True, "answer": "hi"}
+
+    monkeypatch.delenv("POLYPAD_API_KEY", raising=False)
+    reply = polypad_mcp.handle_rpc(
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "polypad_model_ask", "arguments": {"prompt": "hi"}}},
+        post=lambda *a: (500, {}),
+        get=fake_get,
+        api_base="https://polypad.family",
+    )
+    assert "x-api-key" not in seen["headers"]
     assert reply["result"]["isError"] is False
 
 
