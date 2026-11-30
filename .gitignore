@@ -43,3 +43,5 @@ __pycache__/
 # Local secrets
 *.secret
 secrets/
+.wormhole-api-key
+.wormhole-payer-key
