@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: MIT
-pragma solidity 0.8.24;
+pragma solidity ^0.8.24;
+
+// NOTE: pragma widened from exact 0.8.24 (Nov 21, 2026) so the v2
+// agent-wallet tests can compile this mock alongside the
+// @account-abstraction contracts (^0.8.28). Test-only file; the v1
+// tests are unaffected (they still compile it with 0.8.24).
 
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 
