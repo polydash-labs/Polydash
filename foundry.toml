@@ -13,11 +13,16 @@ remappings = [
     "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
     "forge-std/=lib/forge-std/src/",
     "@uniswap/v4-core/=lib/v4-core/",
+    "@safe-global/safe-contracts/=lib/safe-contracts/",
+    "@account-abstraction/contracts/=lib/account-abstraction/contracts/",
 ]
 # The floor vault and buyback modules were deployed with solc 0.8.26 (exact pragma) and evm cancun, and they
 # integrate with Uniswap V4 (transient storage), so tests execute on cancun. The pre-existing modules keep the
 # paris target they have always been compiled with. The compiler version follows each file's exact pragma.
-additional_compiler_profiles = [{name = "paris", evm_version = "paris"}]
+additional_compiler_profiles = [
+    {name = "paris", evm_version = "paris"},
+    {name = "no-ir", via_ir = false},
+]
 compilation_restrictions = [
     {paths = "src/PolydashStakingFactory.sol", evm_version = "paris"},
     {paths = "src/PolydashStakingPool.sol", evm_version = "paris"},
@@ -50,6 +55,12 @@ compilation_restrictions = [
     {paths = "src/buyback/**", min_evm_version = "cancun"},
     {paths = "src/fund/growth/**", min_evm_version = "cancun"},
     {paths = "lib/v4-core/**", min_evm_version = "cancun"},
+    # safe-contracts v1.4.1 (agent wallets): Safe.sol's execTransaction hits a
+    # Yul stack-too-deep error under via_ir. The live Safe contracts on 4663
+    # were compiled by Safe, not by this repo; only the interfaces/ABIs
+    # matter here, so the lib compiles without IR. Our agent-wallet contracts
+    # (src/agent-wallet/**) keep the default via_ir build.
+    {paths = "lib/safe-contracts/**", via_ir = false},
 ]
 
 [profile.default.fuzz]
