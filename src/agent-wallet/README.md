@@ -141,3 +141,22 @@ forge verify-contract --verifier sourcify --chain-id 4663 \
 Note: `--via-ir` + optimizer 200 + cancun must match the build
 (`foundry.toml`: `optimizer = true`, `optimizer_runs = 200`,
 `via_ir = true`, `evm_version = "cancun"`).
+
+## Deployed addresses (Robinhood Chain, chain 4663)
+
+The live contract addresses, kept here so `deployments/robinhood-chain.json`
+never cites an address that appears in no file. "Current" is the version
+the live wallets use; "superseded" is the earlier deployment it replaced.
+
+| Contract | Address | Status |
+| --- | --- | --- |
+| PolypadSessionKeyModule | 0xEf35250C21308e7d8D57FF1c5a7A5cA5802fB20e | current (v1) |
+| PolypadWalletFactory | 0xf564A62EA3553f777E6a415E14D9CBe871F5b868 | current (v1) |
+| PolypadSessionKeyModuleV2 | 0xA8eEa6e2EB81ae31d95566dC28F7e4BC1bb7Aec9 | superseded |
+| PolypadSessionKeyModuleV2 | 0xB8A927dfd18D87f5a041706b14424CBBA59Db270 | current (v2) |
+| PolypadAgent4337Module | 0x987bBCBcD83b023361DB96967D74A32672FfdaF7 | superseded |
+| PolypadAgent4337Module | 0x49F49C72FE7B3A7EE418c5936Bd84af2dB57c8E5 | current (v2) |
+| PolypadPaymaster | 0xaD8ac233C8307D18dc2136ACF16502a0b856911F | superseded |
+| PolypadPaymaster | 0x03db6aaf03CAb9B4DA5fc27BF3C20fAC333e86EA | current (v2, unfunded — do not fund) |
+| PolypadWalletFactoryV2 | 0x1e32825c6Dc7C14b72ae2bbC6e6a4Fe4De50e6Ae | superseded |
+| PolypadWalletFactoryV2 | 0x944E225D5f53c25aa4C019CFD9B42f0a40b9AC22 | current (v2) |
