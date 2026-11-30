@@ -7,6 +7,8 @@ import { ConnectButton } from '@rainbow-me/rainbowkit';
 import { ChevronDown, Menu, PanelLeft, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
+import { ChainSwitcher } from './chain-switcher';
+import { ConnectChainPicker } from '@/lib/chain-choice';
 import { HeaderMore } from './header-more';
 import { HeaderMoreDrawer } from './header-more-drawer';
 
@@ -283,38 +285,36 @@ const pill = 'inline-flex h-11 shrink-0 items-center whitespace-nowrap gap-1.5 r
 function WalletButton() {
   return (
     <ConnectButton.Custom>
-      {({ account, chain, mounted, openConnectModal, openAccountModal, openChainModal }) => {
+      {({ account, chain, mounted, openConnectModal, openAccountModal }) => {
         if (!mounted) return <div className="h-11 w-[76px]" aria-hidden />;
         if (!account || !chain) {
           return (
-            <button onClick={openConnectModal} className={cn(pill, 'bg-polydash-green text-black hover:bg-polydash-green-light')}>
-              <span className="sm:hidden">Connect</span>
-              <span className="hidden sm:inline">Connect wallet</span>
-            </button>
+            <span className="flex items-center gap-2">
+              {/* Chain choice, at connect time: pick the network first, then connect. */}
+              <ConnectChainPicker />
+              <button onClick={openConnectModal} className={cn(pill, 'bg-polydash-green text-black hover:bg-polydash-green-light')}>
+                <span className="sm:hidden">Connect</span>
+                <span className="hidden sm:inline">Connect wallet</span>
+              </button>
+            </span>
           );
         }
         if (chain.unsupported) {
           return (
             <span className="flex items-center gap-2">
               <span className="hidden max-w-[230px] text-[11px] leading-tight text-white/60 xl:block">
-                Polypad runs on Robinhood Chain. Your wallet will ask you to switch to it — that&apos;s free and takes one tap.
+                Polypad runs on Robinhood Chain and Arbitrum. Your wallet will ask you to switch to one of them — that&apos;s free and takes one tap.
               </span>
-              <button
-                onClick={openChainModal}
-                title="Polypad runs on Robinhood Chain. Your wallet will ask you to switch to it — that's free and takes one tap."
-                className={cn(pill, 'border border-red-500/40 bg-red-500/10 text-red-300 hover:bg-red-500/20')}
-              >
-                Wrong network
-              </button>
+              <ChainSwitcher />
               <details className="relative">
                 <summary
-                  title="How to add Robinhood Chain manually"
+                  title="How to add Polypad's networks manually"
                   className="flex h-11 w-11 cursor-pointer list-none items-center justify-center rounded-full text-[13px] font-medium text-white/60 transition-colors hover:bg-white/10 hover:text-white [&::-webkit-details-marker]:hidden"
                 >
                   ?
                 </summary>
                 <div className="absolute right-0 top-full z-50 mt-2 w-72 rounded-xl border border-white/10 bg-[#0A0A0A] p-4 text-[12px] leading-relaxed text-white/70 shadow-2xl shadow-black/60">
-                  <p className="font-semibold text-white">How to add Robinhood Chain manually</p>
+                  <p className="font-semibold text-white">How to add a network manually</p>
                   <p className="mt-1">In your wallet, add a network with these details, then switch to it:</p>
                   <p className="mt-2 font-mono text-[11px] leading-relaxed text-white/80">
                     Network name: Robinhood Chain<br />
@@ -323,16 +323,26 @@ function WalletButton() {
                     Currency: ETH<br />
                     Explorer: https://robinhoodchain.blockscout.com
                   </p>
+                  <p className="mt-3 font-mono text-[11px] leading-relaxed text-white/80">
+                    Network name: Arbitrum One<br />
+                    Chain ID: 42161<br />
+                    RPC URL: https://arbitrum-one.publicnode.com<br />
+                    Currency: ETH<br />
+                    Explorer: https://arbiscan.io
+                  </p>
                 </div>
               </details>
             </span>
           );
         }
         return (
-          <button onClick={openAccountModal} className={cn(pill, 'max-w-[132px] border border-white/15 bg-white/[0.04] font-mono text-white hover:bg-white/10 sm:max-w-none')}>
-            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-polydash-green" />
-            <span className="min-w-0 truncate">{account.displayName}</span>
-          </button>
+          <span className="flex items-center gap-2">
+            <ChainSwitcher />
+            <button onClick={openAccountModal} className={cn(pill, 'max-w-[132px] border border-white/15 bg-white/[0.04] font-mono text-white hover:bg-white/10 sm:max-w-none')}>
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-polydash-green" />
+              <span className="min-w-0 truncate">{account.displayName}</span>
+            </button>
+          </span>
         );
       }}
     </ConnectButton.Custom>

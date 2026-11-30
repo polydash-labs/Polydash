@@ -1,4 +1,4 @@
-// Markets read tools (v2.5.0) — unit tests.
+// Markets read tools (v2.6.0) — unit tests.
 // Run from the repo root:  npx tsx lib/agents-api/v2/markets.test.ts
 // No network, no DB: global fetch is stubbed in every test, and the
 // Chainlink reads use a fake viem client. The live vectors are in

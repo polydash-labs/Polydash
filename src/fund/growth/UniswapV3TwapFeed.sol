@@ -74,8 +74,11 @@ interface IUniswapV3Pool {
 ///           fresh TWAP. The newest observation's timestamp is read from the pool's
 ///           observation ring via `slot0`'s `observationIndex`.
 ///         - A flash spike in the current block contributes nothing until the pool's
-///           oracle records it, and then only for the time the moved tick actually
-///           persists — the same manipulation analysis as the V4 feeds applies.
+///           oracle records it. Once recorded, the moved tick accrues in the pool's
+///           cumulative until the next pool interaction, whatever the pool does
+///           afterwards — the same cadence-weighted analysis as the V4 feeds applies
+///           (see `PolydashTwapFeed`), with the pool's own activity cadence in place
+///           of the keeper's poke cadence.
 ///
 ///         Liveness depends on pool activity, not on a keeper: every swap, mint, and
 ///         burn writes an observation, so an active pool stays fresh on its own. A

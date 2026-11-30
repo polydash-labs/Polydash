@@ -41,7 +41,7 @@ contract FundFactoryInvest is ReentrancyGuard {
         ///         not let LPs read the mandate. Emitted in `MandatePublished` and stored on the vault.
         string mandateUri;
         /// @notice Swap policy, in BPS of NAV. 0 means "use the default" (75% position / 75% trade /
-        ///         50% deviation). Non-zero values must be 1..10000. Set once at creation; no setter.
+        ///         5% deviation). Non-zero values must be 1..10000. Set once at creation; no setter.
         uint256 maxPositionBps;
         uint256 maxTradeBps;
         uint256 maxDeviationBps;

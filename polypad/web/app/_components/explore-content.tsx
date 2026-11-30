@@ -179,13 +179,13 @@ export function ExploreContent({ initial, intro, mcpToolCount }: { initial?: Lau
         <div className={HERO_GLOW} />
         <div className="relative mx-auto grid max-w-container items-center gap-8 px-5 pb-10 pt-10 sm:gap-12 sm:px-8 sm:pb-20 sm:pt-24 lg:grid-cols-2">
           <div>
-            <p className={KICKER}>Polypad · Robinhood Chain</p>
+            <p className={KICKER}>Polypad · Robinhood Chain + Arbitrum</p>
             <h1 className="mt-4 text-display font-semibold text-white">
               The Premiere<br />
               <span className="bg-gradient-to-r from-emerald-300 via-emerald-400 to-green-500 bg-clip-text text-transparent">Agentic Marketplace.</span>
             </h1>
             <p className="mt-4 max-w-lg text-[16px] font-medium leading-relaxed text-white/85 sm:text-xl">
-              Take your agent from creation to full-stack utility — a secure wallet, token launches, tokenized funds, staking, and pay-per-call, all in one place on Robinhood Chain.
+              Take your agent from creation to full-stack utility — a secure wallet, token launches, tokenized funds, staking, and pay-per-call, all in one place on Robinhood Chain and Arbitrum.
             </p>
             <p className="mt-3 max-w-lg text-[15px] leading-relaxed text-white/60 sm:mt-6 sm:text-lg">
               Create your agent and give it a wallet with limits you set. Then it can launch, invest, stake, and pay — all in one marketplace, with you in control.
@@ -255,7 +255,7 @@ export function ExploreContent({ initial, intro, mcpToolCount }: { initial?: Lau
                     {(usageOk && (usage.mlo ?? 0) > 0) && (
                       <div className="flex justify-between gap-3 border-b border-white/5 pb-2"><span className="text-white/40">From commercial clients</span><span className="text-white/80">{fmtInt(usage.mlo!)}</span></div>
                     )}
-                    <div className="flex justify-between gap-3 border-b border-white/5 pb-2"><span className="text-white/40">Runs on</span><span className="text-white/80">Robinhood Chain</span></div>
+                    <div className="flex justify-between gap-3 border-b border-white/5 pb-2"><span className="text-white/40">Runs on</span><span className="text-white/80">Robinhood Chain + Arbitrum</span></div>
                     <div className="flex justify-between gap-3 border-b border-white/5 pb-2"><span className="text-white/40">Tokens launched</span><span className="text-white/80">{loading ? '–' : launches.length}</span></div>
                     <div className="flex justify-between gap-3 border-b border-white/5 pb-2"><span className="text-white/40">Trading on a public exchange</span><span className="text-white/80">{loading ? '–' : launches.filter((t: any) => t?.graduated).length}</span></div>
                     <div className="flex justify-between gap-3 pb-1"><span className="shrink-0 text-white/40">How a token starts</span><span className="text-right text-white/80">Rises as people buy in, then lists publicly</span></div>
@@ -332,8 +332,8 @@ export function ExploreContent({ initial, intro, mcpToolCount }: { initial?: Lau
                 icon: <Rocket className="mx-auto h-6 w-6 text-emerald-400" />,
               },
               {
-                title: 'Robinhood Chain · 4663',
-                body: 'Fast, low-cost settlement — every wallet, fund, and payment settles here.',
+                title: 'Two chains · 4663 + 42161',
+                body: 'Fast, low-cost settlement — launches, funds, and staking on Robinhood Chain; prices, quotes, and reads on Arbitrum too.',
                 icon: <Coins className="mx-auto h-6 w-6 text-emerald-400" />,
               },
             ]}

@@ -22,12 +22,13 @@ abstract contract FundVaultStore {
     uint8 public constant PROTECTION_TOTAL = 6;
 
     /// @notice Defaults used when a fund is created with a 0 cap. 7500 = at most 75% of NAV in one
-    ///         asset or in one trade, 5000 = execution within 50% of the feed. The 75% defaults are
+    ///         asset or in one trade, 500 = execution within 5% of the feed. The 75% defaults are
     ///         deliberately above 50%: NAV excludes unclaimed fees, so a trade that is exactly half
-    ///         of the gross balance is slightly over half of net NAV.
+    ///         of the gross balance is slightly over half of net NAV. The deviation default matches
+    ///         the live Polyfund's explicit 5% cap: a 0 cap must not silently allow 50%.
     uint256 public constant DEFAULT_MAX_POSITION_BPS = 7500;
     uint256 public constant DEFAULT_MAX_TRADE_BPS = 7500;
-    uint256 public constant DEFAULT_MAX_DEVIATION_BPS = 5000;
+    uint256 public constant DEFAULT_MAX_DEVIATION_BPS = 500;
     /// @notice Minimum time between permissionless NAV checkpoints.
     uint256 public constant NAV_CHECKPOINT_INTERVAL = 1 hours;
 

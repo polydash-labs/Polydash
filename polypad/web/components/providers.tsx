@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { PrivyProvider } from '@privy-io/react-auth';
 import { wagmiConfig } from '@/lib/wagmi-config';
 import { PRIVY_APP_ID, privyClientConfig, privyEnabled } from '@/lib/privy-config';
+import { ApplyChainChoice, ChainChoiceProvider } from '@/lib/chain-choice';
 import { PrivyWagmiBridge } from '@/components/privy/privy-auth';
 import '@rainbow-me/rainbowkit/styles.css';
 import { useState, type ReactNode } from 'react';
@@ -21,6 +22,7 @@ export function Web3Providers({ children }: { children: ReactNode }) {
   }));
 
   const tree = (
+    <ChainChoiceProvider>
     <WagmiProvider config={wagmiConfig}>
       <QueryClientProvider client={queryClient}>
         <RainbowKitProvider
@@ -33,10 +35,13 @@ export function Web3Providers({ children }: { children: ReactNode }) {
           })}
         >
           <PrivyWagmiBridge />
+          {/* After a wallet connects, move it to the chain picked at connect time. */}
+          <ApplyChainChoice />
           {children}
         </RainbowKitProvider>
       </QueryClientProvider>
     </WagmiProvider>
+    </ChainChoiceProvider>
   );
 
   // Email sign-in is off until a Privy app ID is configured — the tree above

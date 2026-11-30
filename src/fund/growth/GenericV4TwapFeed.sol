@@ -219,8 +219,10 @@ contract GenericV4TwapFeed is IFundPriceFeed {
     /// @notice Record the pool's current tick and cumulative. Permissionless; call at
     ///         least every `maxObservationAge` (a keeper poking every 5-15 minutes is
     ///         ample). A second poke in the same block is a no-op. The cumulative
-    ///         between pokes accrues at the previously recorded tick, which is the tick
-    ///         that was actually in effect for that interval.
+    ///         between pokes accrues at the previously recorded tick — the tick recorded
+    ///         at the last poke, whatever the pool does afterwards. A tick recorded by a
+    ///         poke therefore weighs on the TWAP for the full interval until the next
+    ///         poke; see `PolydashTwapFeed` for the manipulation analysis.
     function poke() external returns (uint64 timestamp, int256 tickCumulative, int24 tick) {
         (uint160 sqrtPriceX96, int24 currentTick,,) = poolManager.getSlot0(poolKey().toId());
         if (sqrtPriceX96 == 0) revert PriceUnavailable();

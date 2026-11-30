@@ -1,5 +1,5 @@
 /**
- * Commerce read/draft tools (v2.5.0) — Stripe reads, Shopify shop search,
+ * Commerce read/draft tools (v2.6.0) — Stripe reads, Shopify shop search,
  * Meta Ads reads + drafts. No money movement anywhere in this module.
  *
  * Sources:

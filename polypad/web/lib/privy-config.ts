@@ -12,10 +12,29 @@
 // renders, and no Privy code runs.
 
 import type { PrivyClientConfig } from '@privy-io/react-auth';
-import { robinhoodChain } from './chain';
+import { arbitrumChain, CHAIN_CHOICE_STORAGE_KEY, robinhoodChain } from './chain';
 
 export const PRIVY_APP_ID = process.env.NEXT_PUBLIC_PRIVY_APP_ID ?? '';
 export const privyEnabled = PRIVY_APP_ID.length > 0;
+
+/**
+ * The chain a fresh embedded wallet is created on. It follows the chain the
+ * user picked at connect time (lib/chain-choice.tsx): the stored choice is
+ * read here at page load, so a returning Arbitrum user gets an Arbitrum
+ * wallet straight from the email sign-in, with no switch after. If the
+ * choice changes mid-session, the bridge switches the wallet after login
+ * (ApplyChainChoice), so the outcome is the same either way.
+ */
+function storedDefaultChain() {
+  if (typeof window === 'undefined') return robinhoodChain;
+  try {
+    return window.localStorage.getItem(CHAIN_CHOICE_STORAGE_KEY) === String(arbitrumChain.id)
+      ? arbitrumChain
+      : robinhoodChain;
+  } catch {
+    return robinhoodChain;
+  }
+}
 
 export const privyClientConfig: PrivyClientConfig = {
   // Email first, then the social login most newcomers already have.
@@ -33,6 +52,6 @@ export const privyClientConfig: PrivyClientConfig = {
   embeddedWallets: {
     ethereum: { createOnLogin: 'users-without-wallets' },
   },
-  supportedChains: [robinhoodChain],
-  defaultChain: robinhoodChain,
+  supportedChains: [robinhoodChain, arbitrumChain],
+  defaultChain: storedDefaultChain(),
 };

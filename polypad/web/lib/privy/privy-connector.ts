@@ -17,7 +17,7 @@
 
 import { createConnector } from 'wagmi';
 import type { EIP1193Provider } from 'viem';
-import { robinhoodChain } from '@/lib/chain';
+import { arbitrumChain, robinhoodChain } from '@/lib/chain';
 
 const ROBINHOOD_CHAIN_PARAMS = {
   chainId: `0x${robinhoodChain.id.toString(16)}`,
@@ -25,6 +25,14 @@ const ROBINHOOD_CHAIN_PARAMS = {
   nativeCurrency: robinhoodChain.nativeCurrency,
   rpcUrls: robinhoodChain.rpcUrls.default.http,
   blockExplorerUrls: [robinhoodChain.blockExplorers.default.url],
+};
+
+const ARBITRUM_CHAIN_PARAMS = {
+  chainId: `0x${arbitrumChain.id.toString(16)}`,
+  chainName: arbitrumChain.name,
+  nativeCurrency: arbitrumChain.nativeCurrency,
+  rpcUrls: arbitrumChain.rpcUrls.default.http,
+  blockExplorerUrls: [arbitrumChain.blockExplorers.default.url],
 };
 
 type PrivyProvider = EIP1193Provider;
@@ -125,23 +133,27 @@ export const privyWalletConnector = createConnector<PrivyProvider>((config) => {
     },
     async switchChain({ chainId }) {
       const provider = requireProvider();
-      if (chainId !== robinhoodChain.id) {
-        throw new Error('Polypad runs on Robinhood Chain.');
+      // Polypad runs on Robinhood Chain and Arbitrum (Phase 0, Nov 30, 2026).
+      // An embedded wallet switches to either; anything else is refused.
+      if (chainId !== robinhoodChain.id && chainId !== arbitrumChain.id) {
+        throw new Error('Polypad runs on Robinhood Chain and Arbitrum.');
       }
+      const target = chainId === arbitrumChain.id ? arbitrumChain : robinhoodChain;
+      const params = chainId === arbitrumChain.id ? ARBITRUM_CHAIN_PARAMS : ROBINHOOD_CHAIN_PARAMS;
       try {
         await provider.request({
           method: 'wallet_switchEthereumChain',
-          params: [{ chainId: ROBINHOOD_CHAIN_PARAMS.chainId }],
+          params: [{ chainId: params.chainId }],
         });
       } catch (e) {
         const err = e as { code?: number };
         if (err?.code !== 4902) throw e;
         await provider.request({
           method: 'wallet_addEthereumChain',
-          params: [ROBINHOOD_CHAIN_PARAMS],
+          params: [params],
         });
       }
-      return robinhoodChain;
+      return target;
     },
     onAccountsChanged(accounts: string[]) {
       onAccountsChanged(accounts);

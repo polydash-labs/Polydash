@@ -59,7 +59,7 @@ const nftItems = [
 ];
 
 const facts = [
-  { label: 'Network', value: 'Robinhood Chain (chain ID 4663)' },
+  { label: 'Network', value: 'Robinhood Chain (chain ID 4663) + Arbitrum One (chain ID 42161)' },
   { label: 'Creator fee', value: '0% to 5%, set at launch and fixed for the life of the token, in ETH' },
   { label: 'Curve supply', value: '80% of total supply' },
   { label: 'Liquidity reserve', value: '20% of total supply' },

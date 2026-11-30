@@ -84,7 +84,7 @@ contract FundInvestTest is Test {
         p.raiseDuration = 7 days;
         p.mandateHash = mandate;
         p.mandateUri = "ipfs://example-mandate";
-        p.maxPositionBps = 0; // 0 = defaults (75% position / 75% trade / 50% deviation)
+        p.maxPositionBps = 0; // 0 = defaults (75% position / 75% trade / 5% deviation)
         p.maxTradeBps = 0;
         p.maxDeviationBps = 0;
         p.assets = _assets();
@@ -139,7 +139,7 @@ contract FundInvestTest is Test {
         assertEq(vault.mandateUri(), "ipfs://example-mandate");
         assertEq(vault.maxPositionBps(), 7500);
         assertEq(vault.maxTradeBps(), 7500);
-        assertEq(vault.maxDeviationBps(), 5000);
+        assertEq(vault.maxDeviationBps(), 500);
         // NAV excludes unclaimed fees: the 0.2% protocol fee on the 2 ETH mint is not LP value.
         assertEq(nft.navPerNft(), (address(vault).balance - vault.claimableFees()) / 2);
         assertEq(nft.navPerNft(), vault.navPerNft());

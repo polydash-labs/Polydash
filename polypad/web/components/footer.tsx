@@ -97,14 +97,14 @@ export function Footer() {
             </a>
             <div className="mt-4 flex flex-wrap items-center gap-2">
               <a
-                href="https://x.com/Polydash_"
+                href="https://x.com/polydasheco"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex h-9 items-center gap-2 rounded-xl border border-white/10 px-3 text-[13px] text-white/80 transition-colors hover:border-white/25 hover:text-white"
-                aria-label="Polypad on X (@Polydash_)"
+                aria-label="Polypad on X (@polydasheco)"
               >
                 <XIcon className="h-3.5 w-3.5" />
-                @Polydash_
+                @polydasheco
               </a>
               <a
                 href="https://www.instagram.com/polydash_/"
