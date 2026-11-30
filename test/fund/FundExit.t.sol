@@ -234,6 +234,10 @@ contract FundExitTest is Test {
 
         FundFactoryInvest.Params memory p = _params(1, 0);
         p.assets[0] = address(tax);
+        // The 10% tax haircut exceeds the 5% default deviation cap (Nov 30,
+        // 2026: DEFAULT_MAX_DEVIATION_BPS 5000 -> 500), so this test sets the
+        // old 50% cap explicitly: it exercises short delivery, not the default.
+        p.maxDeviationBps = 5000;
         p.raiseDuration = 2 hours;
         vm.prank(manager);
         FundNFTInvest nft = FundNFTInvest(factory.createFund(p));
