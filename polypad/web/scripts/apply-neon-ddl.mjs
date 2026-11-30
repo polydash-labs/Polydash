@@ -59,6 +59,27 @@ const DDL = {
     ALTER TABLE "AgentEarnJob" ADD COLUMN IF NOT EXISTS "assignedAgentId" INTEGER;
     CREATE INDEX IF NOT EXISTS "AgentEarnJob_assignedAgentWallet_idx" ON "AgentEarnJob"("assignedAgentWallet");
   `,
+  // Wormhole verify audit log (Nov 28, 2026): one row per fresh /v1/verify
+  // call (settle-path second opinion + polypad_verify_payment) and per
+  // fail-open settle outcome. Exact DDL from
+  // prisma/migrations/20261128210000_wormhole_verify_log/migration.sql.
+  wormholeVerifyLog: `
+    CREATE TABLE IF NOT EXISTS "WormholeVerifyLog" (
+      "id"               SERIAL PRIMARY KEY,
+      "requestDigest"    TEXT NOT NULL UNIQUE,
+      "decision"         TEXT NOT NULL,
+      "codes"            JSONB NOT NULL DEFAULT '[]'::jsonb,
+      "costUsd6"         INTEGER NOT NULL DEFAULT 0,
+      "keyId"            TEXT,
+      "wallet"           TEXT,
+      "tool"             TEXT,
+      "receiptSignature" TEXT,
+      "receipt"          JSONB,
+      "createdAt"        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS "WormholeVerifyLog_createdAt_idx" ON "WormholeVerifyLog"("createdAt");
+    CREATE INDEX IF NOT EXISTS "WormholeVerifyLog_tool_createdAt_idx" ON "WormholeVerifyLog"("tool", "createdAt");
+  `,
 };
 
 const name = process.argv[2];
@@ -88,7 +109,9 @@ const table = DDL[name].includes('"WardenAuditRequest"')
     ? 'NewsletterSubscriber'
     : DDL[name].includes('"AgentEarnJob"')
       ? 'AgentEarnJob'
-      : 'ApiKeyUsage';
+      : DDL[name].includes('"WormholeVerifyLog"')
+        ? 'WormholeVerifyLog'
+        : 'ApiKeyUsage';
 const cols = await sql.query(
   `SELECT column_name, data_type, column_default FROM information_schema.columns
    WHERE table_name = '${table}' ORDER BY ordinal_position`,

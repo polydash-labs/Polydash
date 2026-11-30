@@ -8,6 +8,7 @@ import { Footer } from '@/components/footer';
 import { ExtLink } from '@/components/trust/trust-shell';
 import { trustMetadata } from '@/lib/trust';
 import { getExplorerAddressUrl } from '@/lib/contracts/addresses';
+import { visibleToolCount } from '@/lib/agents-api/v2/tools';
 import {
   CTA_PRIMARY,
   EMERALD_CARD,
@@ -77,6 +78,7 @@ const API_LINKS: { href: string; label: string }[] = [
   { href: '/docs/sdks', label: 'SDKs (TypeScript + Python)' },
   { href: '/docs/langchain', label: 'LangChain guide' },
   { href: '/docs/vercel-ai-sdk', label: 'Vercel AI SDK guide' },
+  { href: '/docs/agent-builder-migration-guide', label: 'Agent Builder migration guide' },
   { href: '/docs/case-studies', label: 'Case studies' },
   { href: '/changelog', label: 'Changelog' },
   { href: '/status', label: 'Status' },
@@ -107,6 +109,9 @@ const MANAGER_STEPS = [
 ];
 
 export default function DocsPage() {
+  // Live MCP tool count, from the tool registry (tools/list returns the same
+  // number) — never a hardcoded literal.
+  const mcpToolCount = visibleToolCount();
   return (
     <div className="bg-black text-white">
       <Header />
@@ -138,7 +143,7 @@ export default function DocsPage() {
             </div>
             <StatTiles
               items={[
-                { value: '27', label: 'MCP tools', note: 'Generated from the code itself' },
+                { value: String(mcpToolCount), label: 'MCP tools', note: 'Generated from the code itself' },
                 { value: '5', label: 'Agent skills', note: 'SDKs: TypeScript + Python' },
                 { value: '4663', label: 'Robinhood Chain', note: 'Every response includes the chain id' },
                 { value: '0', label: 'Signup needed', note: 'No key, no approval to start' },

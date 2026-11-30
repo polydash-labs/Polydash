@@ -2,7 +2,7 @@
  * Parses a /sign link. The link carries intent only (an action and its parameters), never calldata.
  * Every value is validated again by the API; this only rejects links that are clearly malformed.
  */
-export const SIGN_ACTIONS = ['buy', 'sell', 'swap', 'nft-buy', 'nft-mint', 'nft-create', 'fund-create', 'fund-mint', 'fund-redeem', 'token-launch', 'longbow-supply', 'longbow-borrow', 'longbow-repay', 'longbow-add-collateral', 'longbow-withdraw-collateral', 'longbow-close', 'longbow-multiply', 'longbow-stake-bow', 'longbow-claim-rebate'] as const;
+export const SIGN_ACTIONS = ['buy', 'sell', 'swap', 'nft-buy', 'nft-mint', 'nft-create', 'fund-create', 'fund-mint', 'fund-redeem', 'token-launch', 'longbow-supply', 'longbow-borrow', 'longbow-repay', 'longbow-add-collateral', 'longbow-withdraw-collateral', 'longbow-close', 'longbow-multiply', 'longbow-stake-bow', 'longbow-claim-rebate', 'pay-agent'] as const;
 export type SignAction = (typeof SIGN_ACTIONS)[number];
 
 const COMMON = ['v', 'a', 'f', 'ref', 'c', 'h', 'r'];
@@ -26,6 +26,7 @@ const PARAMS: Record<SignAction, string[]> = {
   'longbow-multiply': ['m', 'amt', 'col', 'sl'],
   'longbow-stake-bow': ['amt'],
   'longbow-claim-rebate': ['ep'],
+  'pay-agent': ['to', 'amt', 'n'],
 };
 
 export type ParsedLink =
@@ -423,6 +424,17 @@ export function parseSignLink(sp: URLSearchParams): ParsedLink {
       const ep = intIn(get('ep') ?? '', 1, 1_000_000);
       if (ep === null) return bad('ep');
       body.epoch = ep;
+      break;
+    }
+    case 'pay-agent': {
+      // path stays 'pay-agent' -> POST /api/agents/v2/prepare/pay-agent.
+      const to = addr('to');
+      if (!to) return bad('to');
+      const amt = get('amt');
+      if (!amt || !UINT.test(amt) || BigInt(amt) === 0n) return bad('amt');
+      const n = get('n');
+      if (n !== undefined && (n.length === 0 || n.length > 140)) return bad('n');
+      Object.assign(body, { recipient: to, amount: amt }, n !== undefined ? { note: n } : {});
       break;
     }
   }

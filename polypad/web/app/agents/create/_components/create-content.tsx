@@ -91,7 +91,7 @@ function usePolydashBalance(owner: string | undefined) {
   });
 }
 
-export function CreateContent() {
+export function CreateContent({ mcpToolCount }: { mcpToolCount: number }) {
   const { address, chainId } = useAccount();
   const [step, setStep] = useState<Step>(1);
 
@@ -541,7 +541,7 @@ export function CreateContent() {
           </div>
 
           <div className="mt-5 border-t border-white/10 pt-4">
-            <ApiKeysStep />
+            <ApiKeysStep mcpToolCount={mcpToolCount} />
           </div>
 
           <div className="mt-5 border-t border-white/10 pt-4">

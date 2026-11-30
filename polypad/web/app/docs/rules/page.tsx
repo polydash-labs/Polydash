@@ -3,6 +3,7 @@ import GlossaryBox from '@/components/glossary-box';
 import { TrustShell, TrustSection } from '@/components/trust/trust-shell';
 import { trustMetadata } from '@/lib/trust';
 import reference from '@/lib/agents-api/v2/tools-reference.json';
+import { visibleToolCount } from '@/lib/agents-api/v2/tools';
 
 export const metadata: Metadata = trustMetadata({
   title: 'Agent API rules of the road | Polypad',
@@ -19,6 +20,9 @@ const JSON_RPC_ERRORS = [
 ];
 
 export default function RulesPage() {
+  // Live MCP tool count, from the tool registry (tools/list returns the same
+  // number) — never a hardcoded literal.
+  const mcpToolCount = visibleToolCount();
   return (
     <TrustShell
       title="Agent API — rules of the road"
@@ -46,7 +50,7 @@ export default function RulesPage() {
           <strong>Pro — 10x the free limits, $0 while growing.</strong> With a free API key from{' '}
           <a href="/agents/accounts" className="text-[#00E676] hover:underline">/agents/accounts</a>:
           reads 1,200 per minute, prepares 300 per minute, prepares per wallet 120 per minute,
-          intent 400 per minute. Same 27 tools, same 25 ETH cap per action. A key only identifies
+          intent 400 per minute. Same {mcpToolCount} tools, same 25 ETH cap per action. A key only identifies
           your calls — it never moves money. See <a href="/pricing" className="text-[#00E676] hover:underline">Pricing</a>.
         </p>
       </TrustSection>

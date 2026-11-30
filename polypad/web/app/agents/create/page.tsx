@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
 import { CreateContent } from './_components/create-content';
+import { visibleToolCount } from '@/lib/agents-api/v2/tools';
 import { pageMetadata } from '@/lib/seo';
 
 export const metadata: Metadata = pageMetadata({
@@ -16,7 +17,7 @@ export default function CreateAgentPage() {
     <div className="min-h-screen flex flex-col bg-background">
       <Header />
       <main className="flex-1">
-        <CreateContent />
+        <CreateContent mcpToolCount={visibleToolCount()} />
       </main>
       <Footer />
     </div>

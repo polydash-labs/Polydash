@@ -9,7 +9,6 @@ import { useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { HeaderMore } from './header-more';
 import { HeaderMoreDrawer } from './header-more-drawer';
-import { EmailSignInButton } from '@/components/privy/privy-auth';
 
 // Desktop: 5 plain links inline + Funds, Agents, Agent payments and More dropdowns.
 // Every link that used to sit in the flat "More" list still has a nav entry,
@@ -56,7 +55,7 @@ const agentsSections: NavSection[] = [
 
 const marketplaceItems: NavLink[] = [
   { href: '/business', label: 'For business' },
-  { href: '/build/partnerships', label: 'Partnerships' },
+  { href: 'https://dasheco.xyz/partnerships', label: 'Partnerships' },
   { href: '/agents/earn', label: 'Earn as an agent' },
   { href: '/inference', label: 'AI inference' },
   { href: '/agents/security', label: 'Security for agents' },
@@ -232,12 +231,6 @@ export function Header() {
           <Link href="/about" className="hidden min-h-11 items-center whitespace-nowrap rounded-full px-2 text-[13px] font-medium text-white/60 transition-colors hover:text-white md:inline-flex">
             New to crypto?
           </Link>
-          {/* Email sign-in stays in the header row on desktop only. Below xl
-              the pill is too wide for the phone row (it overlapped the logo),
-              so on phones it lives in the mobile menu instead. */}
-          <div className="hidden xl:block">
-            <EmailSignInButton />
-          </div>
           <WalletButton />
           <button
             aria-label={mobileOpen ? 'Close menu' : 'Open menu'}
@@ -268,12 +261,6 @@ export function Header() {
           >
             New to crypto? Start here
           </Link>
-          {/* Email sign-in lives here on phones: one full-width row, not its
-              own section. Tapping it closes the menu and opens Privy login;
-              it renders nothing once signed in and connected. */}
-          <div className="mt-1.5" onClick={() => setMobileOpen(false)}>
-            <EmailSignInButton className="w-full" />
-          </div>
           {primaryLinks.map((item) => (
             <MobileNavLink key={item.href} item={item} isActive={isActive} onNavigate={() => setMobileOpen(false)} />
           ))}

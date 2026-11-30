@@ -10,7 +10,7 @@ import { netPayout, feeOn, formatUsdg, usdToUsdgUnits, validatePanelSplit, forma
 import { deriveJobId, newJobNonce, isValidJobId } from '../lib/earn/job-id';
 import { drawPanel } from '../lib/earn/eligibility';
 import { buildJobReceipt, briefHash, type JobBallot } from '../lib/earn/receipt';
-import { AGENT_EARN_FEE_BPS } from '../lib/earn/constants';
+import { AGENT_EARN_FEE_BPS, AGENT_EARN_ESCROW_ADDRESS } from '../lib/earn/constants';
 import type { AgentEarnJob } from '@prisma/client';
 import type { EscrowLock } from '../lib/earn/abi';
 
@@ -159,7 +159,7 @@ check('Receipt shows fee $0.25 from feeBpsAtLock', receipt.settlement.fee === '$
 check('Receipt shows outcome PayFull', receipt.settlement.outcome === 'PayFull');
 check('Receipt publishes all 3 ballots', receipt.action.panel?.ballots.length === 3);
 check('Receipt carries the deliverable hash', receipt.action.deliverableHash === '0x' + '44'.repeat(32));
-check('Receipt links the escrow', receipt.escrow === '0xb0A3fE7240a0b1a10177651FE985c3FDbB9dda7c');
+check('Receipt links the escrow', receipt.escrow === AGENT_EARN_ESCROW_ADDRESS);
 check('Receipt timeline preserved', receipt.timeline.length === 4);
 
 // Open job: expected net shown, no settlement yet.

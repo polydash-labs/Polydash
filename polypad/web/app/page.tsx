@@ -7,6 +7,7 @@ import { HowItWorksSteps, NftLaunchSection } from '@/components/how-it-works';
 import { ExploreContent } from './_components/explore-content';
 import { PlatformUsageStrip } from './_components/platform-usage-strip';
 import { getLaunchesSnapshot } from '@/lib/launches-server';
+import { visibleToolCount } from '@/lib/agents-api/v2/tools';
 import { SITE_SHARE, pageMetadata } from '@/lib/seo';
 import { EMERALD_CARD, KICKER, H2, SUB, CTA_PRIMARY } from '@/lib/ui/template';
 
@@ -29,7 +30,7 @@ export default async function HomePage() {
     <div className="min-h-screen flex flex-col bg-background">
       <Header />
       <main className="flex-1">
-        <ExploreContent initial={initial} intro={<HowItWorksSteps compact />} />
+        <ExploreContent initial={initial} intro={<HowItWorksSteps compact />} mcpToolCount={visibleToolCount()} />
         <PlatformUsageStrip />
         <section className="mx-auto max-w-container bg-black px-5 py-10 text-white sm:px-8">
           <p className={KICKER}>Tokenized Funds</p>

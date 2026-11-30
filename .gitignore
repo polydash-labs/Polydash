@@ -43,3 +43,7 @@ __pycache__/
 # Local secrets
 *.secret
 secrets/
+
+# Wormhole keys — live API/payer keys, never commit (Sentinel L11, Nov 29)
+.wormhole-api-key
+.wormhole-payer-key

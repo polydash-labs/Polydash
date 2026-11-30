@@ -111,7 +111,22 @@ function EmailSignInButtonInner({ className }: { className?: string }) {
     [wallets],
   );
 
-  if (!ready) return null;
+  // Before Privy is ready the button would render nothing and pop in late,
+  // shoving "New to crypto?" left. Reserve its exact box instead: same
+  // classes and label, invisible, so the swap to the real button moves nothing.
+  if (!ready) {
+    return (
+      <div
+        aria-hidden
+        className={cn(
+          'invisible inline-flex h-11 shrink-0 items-center justify-center whitespace-nowrap rounded-full border border-white/15 bg-white/[0.04] px-3.5 text-[13px] font-medium text-white',
+          className,
+        )}
+      >
+        Continue with email
+      </div>
+    );
+  }
   if (!authenticated) {
     return (
       <button

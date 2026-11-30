@@ -114,64 +114,6 @@ const FIRST_PROMPTS = [
   },
 ];
 
-const MCP_TOOLS: { group: string; tools: { name: string; what: string }[] }[] = [
-  {
-    group: 'Trade',
-    tools: [
-      { name: 'polypad_quote_trade', what: 'Price a buy or sell before you sign it.' },
-      { name: 'polypad_prepare_buy', what: 'Build the unsigned buy transaction.' },
-      { name: 'polypad_prepare_sell', what: 'Build the unsigned sell transaction.' },
-    ],
-  },
-  {
-    group: 'Launch',
-    tools: [
-      { name: 'polypad_list_tokens', what: 'List tokens launched on Polypad.' },
-      { name: 'polypad_get_token', what: 'Full details for one token.' },
-      { name: 'polypad_prepare_token_launch', what: 'Build the unsigned launch transaction.' },
-    ],
-  },
-  {
-    group: 'Tokenized Funds',
-    tools: [
-      { name: 'polypad_list_fund_templates', what: 'List the tokenized-fund strategies (Strategy #1–#9) — the tool name still says “templates” for now.' },
-      { name: 'polypad_list_funds', what: 'List live tokenized funds.' },
-      { name: 'polypad_get_fund', what: 'Full details for one tokenized fund.' },
-      { name: 'polypad_prepare_fund_create', what: 'Build the unsigned tokenized-fund-creation transaction.' },
-      { name: 'polypad_prepare_fund_mint', what: 'Build the unsigned mint-a-share transaction.' },
-      { name: 'polypad_prepare_fund_redeem', what: 'Build the unsigned redeem-a-share transaction.' },
-    ],
-  },
-  {
-    group: 'NFTs',
-    tools: [
-      { name: 'polypad_list_nfts', what: 'List NFT collections on Polypad.' },
-      { name: 'polypad_list_nft_listings', what: 'List NFTs for sale.' },
-      { name: 'polypad_prepare_nft_buy', what: 'Build the unsigned NFT-buy transaction.' },
-      { name: 'polypad_prepare_nft_create', what: 'Build the unsigned create-a-collection transaction.' },
-    ],
-  },
-  {
-    group: 'Read',
-    tools: [
-      { name: 'polypad_what_can_i_do', what: 'What this API can do, in plain words.' },
-      { name: 'polypad_intent', what: 'Turn a sentence into the matching action.' },
-      { name: 'polypad_token_protections', what: 'A token’s holder protections and checks.' },
-      { name: 'polypad_portfolio', what: 'A wallet’s tokens, funds, and stakes.' },
-      { name: 'polypad_get_tx_status', what: 'Check whether a transaction confirmed.' },
-      { name: 'polypad_stats', what: 'Polypad totals: tokens, funds, volume.' },
-      { name: 'polypad_agent_chat', what: 'Send a system prompt and messages to a business agent, get the reply.' },
-    ],
-  },
-  {
-    group: 'Pay across chains',
-    tools: [
-      { name: 'x402_cross_chain_quote', what: 'Plan paying an x402 endpoint from the other chain — read-only, nothing moves.' },
-      { name: 'x402_cross_chain_pay', what: 'Build the unsigned bridge + settlement package to pay across chains.' },
-    ],
-  },
-];
-
 const X402_PRODUCTS = [
   {
     id: 'token-report',
@@ -661,7 +603,7 @@ function McpStatusDot() {
   );
 }
 
-function McpPlayground() {
+function McpPlayground({ mcpToolCount }: { mcpToolCount: number }) {
   const [choice, setChoice] = useState<'list' | 'stats'>('list');
   const [result, setResult] = useState<string | null>(null);
   const [status, setStatus] = useState<number | null>(null);
@@ -708,7 +650,7 @@ function McpPlayground() {
       </p>
       <div className="mt-4 flex flex-wrap gap-2">
         <Button variant={choice === 'list' ? 'default' : 'outline'} size="sm" onClick={() => { setChoice('list'); void run('list'); }}>
-          List the 27 tools
+          List the {mcpToolCount} tools
         </Button>
         <Button variant={choice === 'stats' ? 'default' : 'outline'} size="sm" onClick={() => { setChoice('stats'); void run('stats'); }}>
           Get live stats
@@ -750,7 +692,9 @@ function McpPlayground() {
   );
 }
 
-export function BuildContent() {
+export type McpToolGroup = { group: string; tools: { name: string; what: string }[] };
+
+export function BuildContent({ mcpToolCount, mcpTools }: { mcpToolCount: number; mcpTools: McpToolGroup[] }) {
   const [host, setHost] = useState<(typeof CONNECT_HOSTS)[number]['label']>('Claude Code');
   const selectedHost = CONNECT_HOSTS.find((h) => h.label === host) ?? CONNECT_HOSTS[0];
   const hostSlug = selectedHost.command.trim().split(' ').pop() ?? 'claude';
@@ -787,7 +731,7 @@ export function BuildContent() {
           <McpStatusDot />
           <StatTiles
             items={[
-              { value: '27', label: 'MCP tools', note: 'Trade, launch, funds, NFTs, read & pay' },
+              { value: String(mcpToolCount), label: 'MCP tools', note: 'Trade, launch, funds, NFTs, read & pay' },
               { value: '5', label: 'Agent skills', note: 'Installable skills for Claude Code' },
               { value: '~2 min', label: 'To connect', note: 'One command, no signup' },
               { value: '4663', label: 'Robinhood Chain', note: 'Fast, low-cost settlement' },
@@ -919,10 +863,10 @@ export function BuildContent() {
           </div>
           <pre className="mt-2 overflow-x-auto rounded-xl bg-black/40 p-3 font-mono text-[12px] leading-relaxed text-white/80">{MCP_CONFIG}</pre>
           <p className="mt-2 text-[12px] text-white/50">
-            Endpoint: <span className="font-mono text-emerald-400">https://polypad.family/api/mcp</span> · 27 tools · your agent signs in its own wallet
+            Endpoint: <span className="font-mono text-emerald-400">https://polypad.family/api/mcp</span> · {mcpToolCount} tools · your agent signs in its own wallet
           </p>
           <p className="mt-2 text-[12px] leading-relaxed text-white/60">
-            What success looks like: your client lists 27 tools starting with <span className="font-mono">polypad_</span> — ask it “What tokens launched today?” and it answers from live data.
+            What success looks like: your client lists {mcpToolCount} tools starting with <span className="font-mono">polypad_</span> — ask it “What tokens launched today?” and it answers from live data.
           </p>
           <p className="mt-2 text-[12px] text-white/50">
             Works in: Grok (live) · Muse connector (live) · Server v2.0.0
@@ -949,7 +893,7 @@ export function BuildContent() {
           <p className="mt-3 text-[13px] font-medium text-white">Claude Code — install the plugin</p>
           <p className="mt-1 text-[13px] leading-relaxed text-white/60">
             In a Claude Code session, add the marketplace once, then install the plugin. It connects the
-            Polypad server and adds a skill that explains the 27 tools.
+            Polypad server and adds a skill that explains the {mcpToolCount} tools.
           </p>
           <div className="mt-2 space-y-2">
             <div className="flex items-center justify-between gap-2">
@@ -965,7 +909,7 @@ export function BuildContent() {
             Plugin live — add the marketplace once, then install.
           </p>
           <p className="mt-1 text-[12px] leading-relaxed text-white/60">
-            What success looks like: <span className="font-mono">/plugin</span> lists polypad, and your agent can call the 27 tools.
+            What success looks like: <span className="font-mono">/plugin</span> lists polypad, and your agent can call the {mcpToolCount} tools.
           </p>
           <p className="mt-3 text-[13px] font-medium text-white">Prefer the terminal?</p>
           <div className="mt-2 space-y-2">
@@ -1006,9 +950,9 @@ export function BuildContent() {
           </div>
         </div>
         <details className="mt-5 rounded-xl border border-white/10 bg-black/40 p-4">
-          <summary className="cursor-pointer text-[13px] font-medium text-white">See all 27 tools — what each one does</summary>
+          <summary className="cursor-pointer text-[13px] font-medium text-white\">See all {mcpToolCount} tools — what each one does</summary>
           <div className="mt-3 space-y-4">
-          {MCP_TOOLS.map((g) => (
+          {mcpTools.map((g) => (
             <div key={g.group}>
               <h3 className="text-[13px] font-semibold text-white/85">{g.group}</h3>
               <div className="mt-1 space-y-1">
@@ -1062,7 +1006,7 @@ export function BuildContent() {
         </p>
       </section>
 
-      <McpPlayground />
+      <McpPlayground mcpToolCount={mcpToolCount} />
 
       <Playground />
 
@@ -1120,7 +1064,7 @@ export function BuildContent() {
             <p className="text-[14px] font-medium text-white">Terminal →</p>
             <p className="mt-1 text-[13px] leading-relaxed text-white/60">Every live tokenized fund ranked by NAV per share, plus live activity.</p>
           </Link>
-          <Link href="/build/partnerships" className="rounded-xl border border-white/10 bg-black/40 p-4 hover:border-emerald-500/30 hover:bg-emerald-500/[0.06]">
+          <Link href="https://dasheco.xyz/partnerships" className="rounded-xl border border-white/10 bg-black/40 p-4 hover:border-emerald-500/30 hover:bg-emerald-500/[0.06]">
             <p className="text-[14px] font-medium text-white">Partnerships →</p>
             <p className="mt-1 text-[13px] leading-relaxed text-white/60">Build on Polypad: integrations, staking, NFT launches, growth funds — plus free compute for strategic partners.</p>
           </Link>

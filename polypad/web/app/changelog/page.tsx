@@ -17,7 +17,7 @@ const ENTRIES: { date: string; items: string[] }[] = [
       'Per-key metering and usage dashboard live at /agents/usage: paste a Pro key once to see total calls, reads and prepares, last-minute usage against Pro limits, a 14-day chart, most-used tools, and launches prepared. Free unkeyed calls are not counted.',
       'Sourcify verification finished: the Agent Credit Score contracts (AgentRegistry, AgentScore), the generic V4 router adapter, and the allowlist feeds for HMM, DELTA, BOW, HOOKR, and FRONG are all verified exact_match. The one accepted exception remains the V2 FundShareRenderer.',
       'Glama listing claimed: ownership verified for the Polypad MCP connector, status Healthy.',
-      'SDK polypad-agent 2.0.1 published to npm and PyPI (Nov 18 evening): TypeScript and Python, 21 tools, live-verified by clean installs.',
+      'SDK polypad-agent 2.1.0 published to npm and PyPI (Nov 18 evening): TypeScript and Python, 21 tools, live-verified by clean installs.',
     ],
   },
   {

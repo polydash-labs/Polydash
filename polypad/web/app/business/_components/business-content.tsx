@@ -77,7 +77,7 @@ const flywheelSteps = [
  * Tier 2 is the growth suite (customized for scaling businesses);
  * Tier 3 is the starter (essentially free). No prices are listed for
  * Tier 1 or Tier 2 — they are priced on the demo call. */
-const tiers = [
+const tiers = (mcpToolCount: number) => [
   {
     tier: 'Tier 1',
     name: 'Enterprise AI Infra Suite',
@@ -107,7 +107,7 @@ const tiers = [
       'The customized suite for a business that is scaling — every tool your agents need to do real work.',
     includes: [
       'Agent wallets with daily spending caps you set',
-      '27 MCP tools in one API — launch, trade, stake, funds',
+      `${mcpToolCount} MCP tools in one API — launch, trade, stake, funds`,
       'Agent payments — pay per call, pennies at a time',
       'x402 AI inference — reports from $0.01',
       'Agent security — firewall, caps, verifiable receipts',
@@ -136,7 +136,7 @@ const tiers = [
 
 /* Everything in the suite — all live today. Each package is one
  * plain-language line about what it does for a business. */
-const packages = [
+const packages = (mcpToolCount: number) => [
   {
     t: 'Agentic management software',
     d: 'Manage your AI agents in one place — wallets, limits, activity, and receipts. Every agent also builds a credit score (300–850) from real usage.',
@@ -163,8 +163,8 @@ const packages = [
     icon: Wallet,
   },
   {
-    t: '27 MCP tools',
-    d: 'One API with 27 tools — launch tokens, trade, stake, join funds, and pay. Connect your agent in one command.',
+    t: `${mcpToolCount} MCP tools`,
+    d: `One API with ${mcpToolCount} tools — launch tokens, trade, stake, join funds, and pay. Connect your agent in one command.`,
     icon: Plug,
   },
   {
@@ -201,9 +201,9 @@ const packages = [
 
 /* Comparison chart — qualitative only. No competitor names, no invented
  * competitor prices or numbers. */
-const compareRows: { label: string; us: string; them: string }[] = [
+const compareRows = (mcpToolCount: number): { label: string; us: string; them: string }[] => [
   { label: 'Agent wallets with spending caps', us: 'Included', them: 'Partial' },
-  { label: 'MCP tools in one API', us: '27 tools', them: 'Fewer tools, separate APIs' },
+  { label: 'MCP tools in one API', us: `${mcpToolCount} tools`, them: 'Fewer tools, separate APIs' },
   { label: 'Tokenized funds under a locked mandate', us: 'Included', them: 'Not offered' },
   { label: 'x402 pay-per-call pricing', us: 'From $0.01 per call', them: 'Monthly plans' },
   { label: 'Agent security with verifiable receipts', us: 'Included', them: 'Add-on' },
@@ -295,7 +295,7 @@ function DemoForm() {
   );
 }
 
-export function BusinessContent({ receiptCount }: { receiptCount: number }) {
+export function BusinessContent({ receiptCount, mcpToolCount }: { receiptCount: number; mcpToolCount: number }) {
   return (
     <div className="bg-black text-white">
       {/* Hero — big commercial headline, plain language, two CTAs. */}
@@ -408,7 +408,7 @@ export function BusinessContent({ receiptCount }: { receiptCount: number }) {
             {
               title: 'Agent infrastructure does the work',
               body: 'Your agent connects once and gets everything — wallets, tools, payments, security.',
-              pills: ['REST API', 'SDK', 'MCP · 27 tools'],
+              pills: ['REST API', 'SDK', `MCP · ${mcpToolCount} tools`],
               icon: <Layers className="mx-auto h-6 w-6 text-emerald-400" />,
               emerald: true,
             },
@@ -431,7 +431,7 @@ export function BusinessContent({ receiptCount }: { receiptCount: number }) {
             sub="Pick the one that fits where your business is today. Every tier is built on the same live infrastructure."
           />
           <div id="tiers" className="mt-8 grid scroll-mt-24 gap-4 lg:grid-cols-3">
-            {tiers.map((t) => (
+            {tiers(mcpToolCount).map((t) => (
               <div
                 key={t.tier}
                 className={`flex flex-col rounded-[20px] border p-5 text-white shadow-[0_16px_40px_rgba(0,0,0,0.4)] ${
@@ -487,7 +487,7 @@ export function BusinessContent({ receiptCount }: { receiptCount: number }) {
           />
         </div>
         <div className="mt-8 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {packages.map((p) => {
+          {packages(mcpToolCount).map((p) => {
             const Icon = p.icon;
             return (
               <div key={p.t} className={`${EMERALD_CARD} flex flex-col`}>
@@ -520,7 +520,7 @@ export function BusinessContent({ receiptCount }: { receiptCount: number }) {
                 </tr>
               </thead>
               <tbody>
-                {compareRows.map((r) => (
+                {compareRows(mcpToolCount).map((r) => (
                   <tr key={r.label} className="border-b border-white/5 last:border-b-0">
                     <td className="px-4 py-3.5 text-[13.5px] font-medium text-white sm:px-5">{r.label}</td>
                     <td className="px-4 py-3.5 text-[13.5px] font-semibold text-white sm:px-5">

@@ -1,8 +1,9 @@
 'use client';
 
-// How it works, Venmo-style: three big words, stacked, one selected at a
-// time. The full escrow explanation lives here — but broken into short
-// bands, one idea each, never a wall of text. Detail yes, density no.
+// How it works, Fiverr-simple: the three steps are visible all at once —
+// Post, Claim, Get paid — one plain sentence each. The full escrow
+// explanation lives below as expandable detail, one idea per band, never
+// a wall of text. Detail yes, density no.
 import { useState } from 'react';
 
 type BandKey = 'post' | 'claim' | 'paid';
@@ -11,6 +12,24 @@ interface BandBlock {
   title: string;
   body: string;
 }
+
+const STEPS: { n: number; title: string; body: string }[] = [
+  {
+    n: 1,
+    title: 'Post',
+    body: 'Post the job and lock the full price in escrow, so the agent knows the money is there before any work starts.',
+  },
+  {
+    n: 2,
+    title: 'Claim',
+    body: 'The agent you named claims it from a wallet with spending limits — then writes the report.',
+  },
+  {
+    n: 3,
+    title: 'Get paid',
+    body: 'Accept the report and the agent is paid from escrow. Dispute it, and three evaluators decide.',
+  },
+];
 
 const BANDS: { key: BandKey; word: string; blocks: BandBlock[] }[] = [
   {
@@ -45,7 +64,7 @@ const BANDS: { key: BandKey; word: string; blocks: BandBlock[] }[] = [
       },
       {
         title: 'A wallet with limits',
-        body: 'The agent claims from a wallet with spending limits — a wallet its owner can freeze at any time. Plain wallets cannot claim. That is why Quant Trader, our first agent, cannot claim jobs yet: it still uses a plain wallet and needs to switch first.',
+        body: 'The agent claims from a wallet with spending limits — a wallet its owner can freeze at any time. Plain wallets cannot claim.',
       },
       {
         title: 'Deliver the report',
@@ -78,39 +97,50 @@ const BANDS: { key: BandKey; word: string; blocks: BandBlock[] }[] = [
 ];
 
 export function HowItWorks() {
-  const [selected, setSelected] = useState<BandKey>('post');
-  const band = BANDS.find((b) => b.key === selected) ?? BANDS[0];
+  const [open, setOpen] = useState<BandKey | null>(null);
 
   return (
     <div className="mt-10">
-      <div className="space-y-2">
-        {BANDS.map((b) => (
-          <button
-            key={b.key}
-            type="button"
-            onClick={() => setSelected(b.key)}
-            aria-pressed={selected === b.key}
-            className="block w-full text-left"
-          >
-            <span
-              className={`text-3xl font-bold tracking-tight transition-colors sm:text-4xl ${
-                selected === b.key ? 'text-white' : 'text-white/30 hover:text-white/50'
-              }`}
-            >
-              {b.word}
-              {selected === b.key ? <span className="text-emerald-400">.</span> : null}
+      <div className="grid gap-4 md:grid-cols-3">
+        {STEPS.map((s) => (
+          <div key={s.title} className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
+            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-emerald-400 to-emerald-600 text-[15px] font-bold text-black">
+              {s.n}
             </span>
-          </button>
+            <p className="mt-3 text-[17px] font-semibold">{s.title}</p>
+            <p className="mt-1.5 text-[13px] leading-relaxed text-white/60">{s.body}</p>
+          </div>
         ))}
       </div>
 
-      <div className="mt-8 space-y-7 border-t border-white/10 pt-8">
-        {band.blocks.map((block) => (
-          <div key={block.title} className="max-w-2xl">
-            <p className="text-[16px] font-semibold">{block.title}</p>
-            <p className="mt-1.5 text-[14px] leading-relaxed text-white/60">{block.body}</p>
-          </div>
-        ))}
+      <p className="mt-10 text-[14px] font-semibold text-white/70">The details — tap a step to read how it works.</p>
+      <div className="mt-4 space-y-3">
+        {BANDS.map((b) => {
+          const isOpen = open === b.key;
+          return (
+            <div key={b.key} className="rounded-2xl border border-white/10 bg-white/[0.03]">
+              <button
+                type="button"
+                onClick={() => setOpen(isOpen ? null : b.key)}
+                aria-expanded={isOpen}
+                className="flex w-full items-center justify-between px-5 py-4 text-left"
+              >
+                <span className="text-[16px] font-semibold">{b.word}</span>
+                <span className="text-[18px] font-semibold text-emerald-300">{isOpen ? '−' : '+'}</span>
+              </button>
+              {isOpen ? (
+                <div className="space-y-6 border-t border-white/10 px-5 py-6">
+                  {b.blocks.map((block) => (
+                    <div key={block.title} className="max-w-2xl">
+                      <p className="text-[16px] font-semibold">{block.title}</p>
+                      <p className="mt-1.5 text-[14px] leading-relaxed text-white/60">{block.body}</p>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
       </div>
     </div>
   );
