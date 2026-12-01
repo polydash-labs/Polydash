@@ -1,0 +1,46 @@
+{
+  // Polydash devcontainer — the professional, reproducible dev environment
+  // for polydash-labs/Polydash. One `forge build` works out of the box.
+  //
+  // Toolchain (pinned, matches the repo + CI):
+  //   - Node 22 (base image; CI's setup-node is 22; repo engines need >=20.9.0)
+  //   - Python 3.11 (feature; CI's agents job is 3.11)
+  //   - Foundry 1.9.0 (installed by setup.sh via foundryup --install;
+  //     solc versions follow each file's pragma and are auto-downloaded
+  //     by foundry — 0.8.24 for the scripts, 0.8.26 for the floor vault)
+  //   - Git submodules in lib/ (forge-std, openzeppelin-contracts, v4-core,
+  //     safe-contracts, account-abstraction) — initialized by setup.sh
+  //
+  // Machine: hostRequirements forces at least 8 cores / 16 GB RAM.
+  // The full build uses via_ir (foundry.toml) and OOMs on the default
+  // 2-core Codespace and on the old 6 GB dev VM. 16-core / 32 GB is
+  // recommended for `forge test` runs.
+  "name": "Polydash",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:22",
+  "features": {
+    "ghcr.io/devcontainers/features/python:1": {
+      "version": "3.11"
+    }
+  },
+  "hostRequirements": {
+    "cpus": 8,
+    "memory": "16gb",
+    "storage": "32gb"
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "JuanBlanco.solidity",
+        "esbenp.prettier-vscode",
+        "dbaeumer.vscode-eslint"
+      ],
+      "settings": {
+        "editor.formatOnSave": true
+      }
+    }
+  },
+  // Runs once at Codespace creation. Installs foundry, inits submodules,
+  // and runs `forge build` so the environment is ready, not just installed.
+  "postCreateCommand": "bash .devcontainer/setup.sh",
+  "remoteUser": "node"
+}
