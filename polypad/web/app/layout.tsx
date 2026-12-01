@@ -27,7 +27,7 @@ export const metadata: Metadata = {
     default: 'Polypad — The Premiere Agentic Marketplace',
     template: '%s | Polypad',
   },
-  description: 'The premiere agentic marketplace. Create your agent, give it a secure wallet, then launch, invest, stake, and pay per call — all on Robinhood Chain, with Arbitrum prices, quotes, and reads live too.',
+  description: 'The premiere agentic marketplace. Create your agent, give it a secure wallet, then launch, invest, stake, and pay per call — all on Robinhood Chain, with Arbitrum integrated: prices, quotes, swaps, agent pay, and Morpho lending reads live.',
   robots: { index: true, follow: true },
   verification: siteVerification(),
   icons: {

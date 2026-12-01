@@ -178,10 +178,10 @@ function payInput(over: Record<string, unknown> = {}) {
 
 // --- flag gating ------------------------------------------------------------
 
-test('flag: tool is registered (66 total) but hidden and refused while the flag is off', async () => {
+test('flag: tool is registered (75 total) but hidden and refused while the flag is off', async () => {
   resetMock();
   process.env.PAY_AGENT_ENABLED = 'false';
-  assert.equal(TOOLS.length, 66);
+  assert.equal(TOOLS.length, 75);
   assert.equal(TOOLS.some((t) => t.name === 'polypad_pay_agent'), true);
   assert.equal(payTool.path, 'prepare/pay-agent');
   assert.equal(payTool.kind, 'prepare');
@@ -357,13 +357,15 @@ test('arbitrum: prepare by name returns an Arbitrum USDG transfer, chain 42161, 
   assert.match(summary.headline, /Pay 10 USDG to Quant Trader/);
   assert.match(summary.lines.join('\n'), /on Arbitrum One/);
   assert.match(summary.lines.join('\n'), /Arbitrum ETH for gas/);
-  assert.match(summary.lines.join('\n'), /do not exist on Arbitrum yet/);
+  assert.match(summary.lines.join('\n'), /plain wallets have no daily cap/);
+  assert.match(summary.lines.join('\n'), /agent wallets enforce theirs/);
   assert.match(summary.lines.join('\n'), /pass chain "arbitrum"/);
   const recipient = out.recipient as { agentId: number; name: string; score: number };
   assert.equal(recipient.agentId, 1);
   assert.equal(recipient.name, 'Quant Trader');
   assert.equal(recipient.score, 432);
-  // No session-key module on Arbitrum yet: caps read is skipped, not failed.
+  // The Arbitrum module is live now (Phase 6 deployed Nov 30): the caps read
+  // runs, but a plain wallet has no session key, so caps are null.
   assert.equal(out.senderCaps, null);
   assert.equal((out.token as { address: string }).address.toLowerCase(), ARB_USDG.toLowerCase());
   assert.equal(out.amount, (10n * 10n ** 6n).toString());

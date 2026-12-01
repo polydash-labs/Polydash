@@ -23,6 +23,7 @@ import {
   FUNDING_AMOUNTS, RELAY_ONRAMP_URL, WALLET_PRESETS, ZERO_ADDRESS,
   type Addr, type WalletPolicy, type WalletPreset,
 } from '@/lib/agent-wallet/client';
+import { isFactoryV2LiveOnChain } from '@/lib/agent-wallet/chains';
 import { POLYDASH_TOKEN_ADDRESS, USDG_TOKEN_ADDRESS } from '@/lib/agent-wallet/client';
 import { erc20Abi } from '@/lib/staking/shared';
 import { robinhoodChain } from '@/lib/chain';
@@ -108,12 +109,18 @@ export function WizardContent() {
   // only bound (decision 5). Default $10/day matches the old Medium preset.
   const [dailyCapUsd, setDailyCapUsd] = useState('10');
   const [showAdvanced, setShowAdvanced] = useState(false);
-  // Chain picker: Robinhood Chain is live; Base deploys once its paymaster
-  // + factory are funded (see the v2 design doc). Base is shown disabled
-  // until then — picking it must not silently deploy on Hood.
-  const [chain, setChain] = useState<'hood' | 'base'>('hood');
+  // Chain picker (Phase 6, Nov 30, 2026): Robinhood Chain is live; Arbitrum
+  // deploys with the Phase 6 factory — the button stays disabled until the
+  // Arbitrum factory + module exist (isFactoryV2LiveOnChain(42161)), so
+  // picking it can never silently deploy on Hood. Base deploys once its
+  // paymaster + factory are funded (see the v2 design doc). Registration
+  // for a credit score stays Hood-only in every case: the AgentRegistry is
+  // the single source of agent identity (one registry, one id, one score),
+  // and POLYDASH itself stays Hood-only.
+  const [chain, setChain] = useState<'hood' | 'arbitrum' | 'base'>('hood');
+  const arbitrumLive = isFactoryV2LiveOnChain(42161);
 
-  const { createWalletV2 } = useCreateWalletV2();
+  const { createWalletV2 } = useCreateWalletV2(chain === 'arbitrum' ? 42161 : 4663);
   const [perPayment, setPerPayment] = useState('');
   const [daily, setDaily] = useState('');
   const [weekly, setWeekly] = useState('');
@@ -204,6 +211,7 @@ export function WizardContent() {
     if (!isAddress(backupKey, { strict: false })) { setError('That backup address is not valid.'); return; }
     if (!isFactoryLive && !isFactoryV2Live) { setError('The wallet factory is not live yet — deployment opens once it is.'); return; }
     if (isFactoryV2Live && chain === 'base') { setError('Base is not live yet — the Base factory and paymaster deploy once they are funded. Robinhood Chain works now.'); return; }
+    if (isFactoryV2Live && chain === 'arbitrum' && !arbitrumLive) { setError('Arbitrum wallets are not live yet — the Phase 6 factory has not deployed. Robinhood Chain works now.'); return; }
     if (isFactoryV2Live && !dailyCapValidUsd(Number(dailyCapUsd))) { setError(`Pick a daily limit between $${DAILY_CAP_MIN_USD} and $${DAILY_CAP_MAX_USD}.`); return; }
     setBusy('deploy');
     try {
@@ -246,6 +254,9 @@ export function WizardContent() {
 
   async function fund() {
     setError('');
+    // The SpendVault is Robinhood Chain-only: an Arbitrum wallet is funded
+    // by sending USDG straight to its address, never through this step.
+    if (chain === 'arbitrum') { setError('The SpendVault is Robinhood Chain-only — fund an Arbitrum wallet by sending USDG straight to its address.'); return; }
     if (!address) { setError('Connect your wallet first.'); return; }
     if ((usdgBalance ?? 0n) < parseUnits(String(fundAmount), 6)) {
       setError(`You hold less than $${fundAmount} USDG. Get USDG from the Relay on-ramp first, or pick a smaller amount.`);
@@ -306,7 +317,7 @@ export function WizardContent() {
       <div>
         <h1 className="text-[22px] font-semibold tracking-tight sm:text-[28px]">Create an agent wallet</h1>
         <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-white/60">
-          Three steps, about two minutes. Your agent gets its own wallet on Robinhood Chain, with
+          Three steps, about two minutes. Your agent gets its own wallet on your chosen chain, with
           limits you set. Each step costs a few cents of network fees (gas), paid in ETH.
         </p>
       </div>
@@ -337,9 +348,12 @@ export function WizardContent() {
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
               <label className="block text-xs text-muted-foreground">
                 Chain — where the wallet lives
-                <span className="mt-1 flex gap-2">
+                <span className="mt-1 flex flex-wrap gap-2">
                   <button type="button" onClick={() => setChain('hood')} className={cn('rounded-lg border px-3 py-2 text-[13px] font-medium', chain === 'hood' ? 'border-polydash-green bg-polydash-green/[0.07] text-white' : 'border-white/10 bg-white/[0.02] text-white/60')}>
                     Robinhood Chain
+                  </button>
+                  <button type="button" onClick={() => setChain('arbitrum')} disabled={!arbitrumLive} title={arbitrumLive ? 'Deploy the wallet on Arbitrum One' : 'Arbitrum deploys with Phase 6 — the factory is not live yet'} className={cn('rounded-lg border px-3 py-2 text-[13px] font-medium', chain === 'arbitrum' ? 'border-polydash-green bg-polydash-green/[0.07] text-white' : 'border-white/10 bg-white/[0.02] text-white/60', !arbitrumLive && 'cursor-not-allowed text-white/35')}>
+                    {arbitrumLive ? 'Arbitrum' : 'Arbitrum — coming soon'}
                   </button>
                   <button type="button" disabled title="Base deploys once its factory and paymaster are funded" className="cursor-not-allowed rounded-lg border border-white/10 bg-white/[0.02] px-3 py-2 text-[13px] font-medium text-white/35">
                     Base — coming soon
@@ -470,6 +484,13 @@ export function WizardContent() {
             your agent can spend it inside the limits you set in step 3. This is still your money.
             Take it back any time. One button does the approve + deposit behind the scenes.
           </p>
+          {chain === 'arbitrum' && (
+            <p className="mt-2 max-w-2xl rounded-xl border border-amber-400/20 bg-amber-400/[0.05] p-3 text-[13px] leading-relaxed text-amber-100/90">
+              The SpendVault is Robinhood Chain-only — an Arbitrum wallet is funded by sending USDG
+              straight to its address, not through this step. The deposit button below stays off for
+              Arbitrum wallets.
+            </p>
+          )}
           <div className="mt-4 flex flex-wrap gap-2">
             {FUNDING_AMOUNTS.map((a) => (
               <Button key={a} variant={fundAmount === a ? 'default' : 'outline'} onClick={() => setFundAmount(a)}>
@@ -485,7 +506,7 @@ export function WizardContent() {
               <Check className="h-4 w-4 text-polydash-green" />${fundAmount} USDG is in the vault.
             </p>
           ) : (
-            <Button className="mt-3" onClick={fund} disabled={busy !== null}>
+            <Button className="mt-3" onClick={fund} disabled={busy !== null || chain === 'arbitrum'}>
               {busy === 'fund' && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               {busy === 'fund' ? 'Waiting for your wallet…' : `Deposit $${fundAmount} USDG`}
             </Button>

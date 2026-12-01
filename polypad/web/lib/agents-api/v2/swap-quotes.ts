@@ -175,6 +175,16 @@ async function quoteKyberSwap(tokenIn: SwapToken, tokenOut: SwapToken, amountIn:
   }
 }
 
+/** Bitget's token-info service wants "" for the native token, not the 0xEeee… placeholder the other aggregators take (else 80009 "failed to get token info"). */
+export function bitgetContract(t: SwapToken): string {
+  return t.address.toLowerCase() === NATIVE.toLowerCase() ? '' : t.apiAddress;
+}
+
+/** Partner code for fee/rebate attribution, from the portal (BITGET_WALLET_PARTNER_CODE). Omitted when unset. */
+export function bitgetPartnerCode(): string | undefined {
+  return process.env.BITGET_WALLET_PARTNER_CODE?.trim() || undefined;
+}
+
 /** Bitget Wallet Trading API, Instruction Mode. Dormant until the API key is set. Hood-only: its chain wiring is Robinhood Chain. */
 async function quoteBitget(tokenIn: SwapToken, tokenOut: SwapToken, amountIn: bigint, chainId: number): Promise<RouteQuote> {
   if (chainId !== CHAIN_ID) {
@@ -198,10 +208,11 @@ async function quoteBitget(tokenIn: SwapToken, tokenOut: SwapToken, amountIn: bi
     const bodyObj = {
       fromChain: 'robinhood',
       toChain: 'robinhood',
-      fromContract: tokenIn.apiAddress,
-      toContract: tokenOut.apiAddress,
+      fromContract: bitgetContract(tokenIn),
+      toContract: bitgetContract(tokenOut),
       fromAmount: amountIn.toString(),
       amountUnit: 'wei',
+      partnerCode: bitgetPartnerCode(),
     };
     const body = JSON.stringify(bodyObj);
     const timestamp = String(Date.now());

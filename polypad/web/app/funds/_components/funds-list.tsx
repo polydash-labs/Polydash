@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { ArrowRight, Coins, Gift, Layers, Loader2, Search, TrendingUp } from 'lucide-react';
-import { useAccount } from 'wagmi';
+import { useAccount, useChainId } from 'wagmi';
 import { TokenAvatar } from '@/components/token-avatar';
 import { Input } from '@/components/ui/input';
 import { Progress } from '@/components/ui/progress';
@@ -108,6 +108,12 @@ const chip = 'inline-flex min-h-[44px] shrink-0 items-center rounded-full px-3.5
 
 export function FundsList({ initialWire, initialTvl }: { initialWire?: FundsListWire; initialTvl?: TotalTvl }) {
   const { address } = useAccount();
+  // Arbitrum One has no fund factory yet (Phase 4 deploy pending): a wallet
+  // connected to Arbitrum sees an honest coming-soon state instead of the
+  // Robinhood Chain funds listed as if they were Arbitrum's. Disconnected
+  // wallets and Robinhood Chain see today's view.
+  const chainId = useChainId();
+  const isArbitrum = chainId === 42161;
   const { data, isError, refetch } = useFunds(initialWire);
   const { data: v3Funds, isError: v3Error } = useV3Funds(initialWire);
   const { data: v2Funds, isError: v2Error } = useV2Funds(initialWire);
@@ -221,8 +227,22 @@ export function FundsList({ initialWire, initialTvl }: { initialWire?: FundsList
         </div>
       </section>
 
+      {/* 2 · Arbitrum coming soon — replaces the live-funds sections when the
+          connected wallet is on Arbitrum One (no factory there yet). */}
+      {isArbitrum && (
+        <section className="mx-auto max-w-6xl px-4 sm:px-6 pt-14 sm:pt-20">
+          <div className={EMERALD_CARD_STRONG}>
+            <p className={KICKER}>Arbitrum One — coming soon</p>
+            <h2 className="mt-2 text-[18px] font-semibold text-white">No tokenized funds on Arbitrum One yet</h2>
+            <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-white/60">
+              The Arbitrum fund factory hasn&rsquo;t deployed. The funds on this page live on Robinhood Chain — switch your wallet to Robinhood Chain to see them, or check back after the Phase 4 deploy. The first Arbitrum fund will hold ARB, USDC, WBTC, LINK, and USDT0 — never POLYDASH, which stays on Robinhood Chain.
+            </p>
+          </div>
+        </section>
+      )}
+
       {/* 2 · Featured — the live Polyfund raise */}
-      {!isFiltering && (polyfund || v3Funds === undefined) && (
+      {!isArbitrum && !isFiltering && (polyfund || v3Funds === undefined) && (
         <section className="mx-auto max-w-6xl px-4 sm:px-6 pt-14 sm:pt-20">
           <div className={EMERALD_CARD_STRONG}>
             <p className={KICKER}>Featured — the live raise</p>
@@ -299,7 +319,7 @@ export function FundsList({ initialWire, initialTvl }: { initialWire?: FundsList
       </section>
 
       {/* 5 · Per-factory sections */}
-      {!isFiltering && (
+      {!isArbitrum && !isFiltering && (
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
           <V3FundsSection />
           <V2FundsSection />
@@ -308,7 +328,7 @@ export function FundsList({ initialWire, initialTvl }: { initialWire?: FundsList
       )}
 
       {/* 6 · Directory */}
-      {showMore && (
+      {!isArbitrum && showMore && (
         <section className={SECTION}>
           <SectionHead kicker="Directory" title="All tokenized funds" />
 

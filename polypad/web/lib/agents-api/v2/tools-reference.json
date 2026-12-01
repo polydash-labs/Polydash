@@ -3,8 +3,8 @@
     "by": "scripts/generate-tool-reference.ts",
     "source": "lib/agents-api/v2/tools.ts",
     "note": "Do not edit by hand. Edit the tool definitions (or the sample/error maps in the script) and re-run: npx tsx scripts/generate-tool-reference.ts",
-    "toolCount": 66,
-    "visibleToolCount": 66
+    "toolCount": 75,
+    "visibleToolCount": 69
   },
   "errors": [
     {
@@ -113,6 +113,11 @@
       "meaning": "More than one tokenized fund matches. Use the fund address."
     },
     {
+      "code": "ambiguous_market",
+      "status": 409,
+      "meaning": "More than one Morpho market matches. Use the marketId."
+    },
+    {
       "code": "ambiguous_project",
       "status": 409,
       "meaning": "More than one project matches. Use the project slug."
@@ -138,6 +143,11 @@
       "meaning": "The collection is still in its commitment window. Commit from the collection page."
     },
     {
+      "code": "health_factor_too_low",
+      "status": 409,
+      "meaning": "The action would leave the health factor below the 1.15 floor. Add more collateral or borrow less."
+    },
+    {
       "code": "insufficient_balance",
       "status": 409,
       "meaning": "The wallet holds less than the amount requested."
@@ -146,6 +156,41 @@
       "code": "listing_not_valid",
       "status": 409,
       "meaning": "The listing is sold, cancelled, expired, or no longer backed by the seller."
+    },
+    {
+      "code": "market_illiquid",
+      "status": 409,
+      "meaning": "The market does not have enough available to borrow right now. Try a smaller amount."
+    },
+    {
+      "code": "market_not_approved",
+      "status": 409,
+      "meaning": "The market fails the prepare screen (not Chainlink-priced, or LLTV above the limit). Jon can allowlist the market."
+    },
+    {
+      "code": "morpho_prepare_disabled",
+      "status": 409,
+      "meaning": "Morpho (Arbitrum) prepare tools are built but not enabled yet. They stay off until MORPHO_PREPARE_ENABLED is set after Warden review. The Morpho read tools work now."
+    },
+    {
+      "code": "morpho_price_unavailable",
+      "status": 409,
+      "meaning": "No USD price is available for a token in this market right now, so the per-action cap or the health factor cannot be checked. Try again shortly."
+    },
+    {
+      "code": "no_collateral",
+      "status": 409,
+      "meaning": "The wallet has no collateral posted in this market."
+    },
+    {
+      "code": "no_debt",
+      "status": 409,
+      "meaning": "The wallet has no debt in this market. Nothing to repay."
+    },
+    {
+      "code": "no_position",
+      "status": 409,
+      "meaning": "The wallet has no position in this market. Nothing to close."
     },
     {
       "code": "no_shares",
@@ -188,6 +233,11 @@
       "meaning": "The tokenized fund is still raising. Exit opens after the raise closes; a refund opens only if the raise fails."
     },
     {
+      "code": "repay_exceeds_debt",
+      "status": 409,
+      "meaning": "The repayment is larger than the debt. Pass all: true to repay everything."
+    },
+    {
       "code": "skin_required",
       "status": 409,
       "meaning": "Public minting is not open yet — the manager must mint their required shares first."
@@ -216,6 +266,11 @@
       "code": "wallet_cap",
       "status": 409,
       "meaning": "The collection’s per-wallet mint limit is reached."
+    },
+    {
+      "code": "withdraw_exceeds_collateral",
+      "status": 409,
+      "meaning": "The withdrawal is larger than the posted collateral. Pass all: true to withdraw everything."
     },
     {
       "code": "wormhole_budget_exceeded",
@@ -346,6 +401,11 @@
       "code": "model_unavailable",
       "status": 503,
       "meaning": "The model provider did not answer. Try again shortly."
+    },
+    {
+      "code": "morpho_unavailable",
+      "status": 503,
+      "meaning": "Morpho did not answer, or answered in a format this server could not read. Try again shortly."
     },
     {
       "code": "notion_not_configured",
@@ -1853,14 +1913,21 @@
     {
       "name": "polypad_list_fund_templates",
       "title": "Fund templates",
-      "description": "The published strategy templates a fund can be created from: allowed assets, position and trade caps, performance fee, drawdown brake, and manager lock.",
+      "description": "The published strategy templates a fund can be created from: allowed assets, position and trade caps, performance fee, drawdown brake, and manager lock. On Arbitrum One there are no templates yet — the factory has not deployed (Phase 4) — so it returns an empty list there.",
       "group": "Tokenized Funds",
       "visible": true,
       "kind": "read",
       "requiresApiKey": false,
       "method": "GET",
       "path": "fund-templates",
-      "inputs": [],
+      "inputs": [
+        {
+          "field": "chain",
+          "type": "string",
+          "required": false,
+          "description": "Chain: \"hood\" (Robinhood Chain, default) or \"arbitrum\" (Arbitrum One)."
+        }
+      ],
       "exampleArgs": {},
       "exampleCurl": "curl \"https://polypad.family/api/agents/v2/fund-templates\"",
       "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_list_fund_templates\",\"arguments\":{}}}'",
@@ -1895,7 +1962,7 @@
     {
       "name": "polypad_list_funds",
       "title": "Discover funds",
-      "description": "Polypad Funds with filters: open for minting, status, template, asset held, manager, factory, search, and sort by newest, raise progress, deadline, or shares.",
+      "description": "Polypad Funds with filters: open for minting, status, template, asset held, manager, factory, search, and sort by newest, raise progress, deadline, or shares. On Arbitrum One there are no funds yet — the factory has not deployed (Phase 4) — so it returns an empty list there.",
       "group": "Tokenized Funds",
       "visible": true,
       "kind": "read",
@@ -1903,6 +1970,12 @@
       "method": "GET",
       "path": "funds",
       "inputs": [
+        {
+          "field": "chain",
+          "type": "string",
+          "required": false,
+          "description": "Chain: \"hood\" (Robinhood Chain, default) or \"arbitrum\" (Arbitrum One)."
+        },
         {
           "field": "open",
           "type": "boolean",
@@ -2011,7 +2084,7 @@
     {
       "name": "polypad_get_fund",
       "title": "Fund details",
-      "description": "One fund: status, raise progress, price per share, fees, assets, template rules, and whether public minting is open.",
+      "description": "One fund: status, raise progress, price per share, fees, assets, template rules, and whether public minting is open. On Arbitrum One there are no funds yet — the factory has not deployed (Phase 4).",
       "group": "Tokenized Funds",
       "visible": true,
       "kind": "read",
@@ -2024,6 +2097,12 @@
           "type": "string",
           "required": true,
           "description": "Fund name, symbol, or address."
+        },
+        {
+          "field": "chain",
+          "type": "string",
+          "required": false,
+          "description": "Chain: \"hood\" (Robinhood Chain, default) or \"arbitrum\" (Arbitrum One)."
         }
       ],
       "exampleArgs": {
@@ -2072,7 +2151,7 @@
     {
       "name": "polypad_prepare_fund_create",
       "title": "Prepare a fund launch",
-      "description": "Prepares creating a fund from a published template (Phase 6 factory by default). Give templateId, or list the assets wanted and it matches a template, or tells you honestly that none can hold them. Returns the unsigned createFund transaction, what the manager must mint next, and a signing link.",
+      "description": "Prepares creating a fund from a published template (Phase 6 factory by default). Give templateId, or list the assets wanted and it matches a template, or tells you honestly that none can hold them. Returns the unsigned createFund transaction, what the manager must mint next, and a signing link. On Arbitrum One the factory has not deployed yet (Phase 4), so creating a fund there is refused with a clear error until the deploy lands.",
       "group": "Tokenized Funds",
       "visible": true,
       "kind": "prepare",
@@ -2085,6 +2164,12 @@
           "type": "string",
           "required": true,
           "description": "The wallet address that will sign (0x...). Never a private key. Omit it when a walletToken is passed — the wallet is resolved from the token instead."
+        },
+        {
+          "field": "chain",
+          "type": "string",
+          "required": false,
+          "description": "Chain: \"hood\" (Robinhood Chain, default) or \"arbitrum\" (Arbitrum One)."
         },
         {
           "field": "templateId",
@@ -2266,7 +2351,7 @@
     {
       "name": "polypad_prepare_fund_mint",
       "title": "Prepare a fund investment",
-      "description": "Prepares minting shares of an open fund. Checks the raise is open, that public minting is open (the manager has to mint the required shares before anyone else), supply, and balance. Simulates, then returns unsigned transactions, a summary, and a signing link.",
+      "description": "Prepares minting shares of an open fund. Checks the raise is open, that public minting is open (the manager has to mint the required shares before anyone else), supply, and balance. Simulates, then returns unsigned transactions, a summary, and a signing link. On Arbitrum One there are no funds yet — the factory has not deployed (Phase 4).",
       "group": "Tokenized Funds",
       "visible": true,
       "kind": "prepare",
@@ -2285,6 +2370,12 @@
           "type": "string",
           "required": true,
           "description": "Fund address."
+        },
+        {
+          "field": "chain",
+          "type": "string",
+          "required": false,
+          "description": "Chain: \"hood\" (Robinhood Chain, default) or \"arbitrum\" (Arbitrum One)."
         },
         {
           "field": "quantity",
@@ -2409,7 +2500,7 @@
     {
       "name": "polypad_prepare_fund_redeem",
       "title": "Prepare a fund exit or refund",
-      "description": "Prepares exiting a fund after its raise closes (pro-rata share of the vault) or a refund if the raise failed. Finds the wallet's shares on-chain, or takes a quantity or specific ids.",
+      "description": "Prepares exiting a fund after its raise closes (pro-rata share of the vault) or a refund if the raise failed. Finds the wallet's shares on-chain, or takes a quantity or specific ids. On Arbitrum One there are no funds yet — the factory has not deployed (Phase 4).",
       "group": "Tokenized Funds",
       "visible": true,
       "kind": "prepare",
@@ -2428,6 +2519,12 @@
           "type": "string",
           "required": true,
           "description": "Fund address."
+        },
+        {
+          "field": "chain",
+          "type": "string",
+          "required": false,
+          "description": "Chain: \"hood\" (Robinhood Chain, default) or \"arbitrum\" (Arbitrum One)."
         },
         {
           "field": "quantity",
@@ -4288,6 +4385,1179 @@
           "code": "internal_error",
           "status": 500,
           "meaning": "Unexpected error. Nothing was signed or sent."
+        }
+      ]
+    },
+    {
+      "name": "polypad_morpho_markets",
+      "title": "Morpho lending markets on Arbitrum",
+      "description": "Plain Morpho Blue markets on Arbitrum One: loan and collateral tokens, LLTV, oracle, and whether Morpho lists the market. Read-only. This is NOT Longbow — Longbow does not exist on Arbitrum; these are uncurated Morpho markets. Market configuration comes from Morpho’s Read API; totals and rates come from the Morpho Blue contract per market. 271 markets are indexed on Arbitrum, 30 of them listed.",
+      "group": "Morpho (Arbitrum)",
+      "visible": true,
+      "kind": "read",
+      "requiresApiKey": false,
+      "method": "GET",
+      "path": "morpho/markets",
+      "inputs": [
+        {
+          "field": "listedOnly",
+          "type": "boolean",
+          "required": false,
+          "description": "Only markets in Morpho’s public listed registry (30). Default true; false lists all 271 indexed markets."
+        },
+        {
+          "field": "includeDead",
+          "type": "boolean",
+          "required": false,
+          "description": "Include dead markets (LLTV 0 or no collateral — 16 of the 271). Default false; they are counted, not silently dropped."
+        },
+        {
+          "field": "loan",
+          "type": "string",
+          "required": false,
+          "description": "Filter by loan token symbol (USDC) or address."
+        },
+        {
+          "field": "collateral",
+          "type": "string",
+          "required": false,
+          "description": "Filter by collateral token symbol (WETH) or address."
+        },
+        {
+          "field": "maxLltv",
+          "type": "number",
+          "required": false,
+          "description": "Only markets with LLTV at or below this fraction (e.g. 0.625)."
+        },
+        {
+          "field": "limit",
+          "type": "integer",
+          "required": false,
+          "description": "How many to return, 1 to 100. Default 20."
+        }
+      ],
+      "exampleArgs": {},
+      "exampleCurl": "curl \"https://polypad.family/api/agents/v2/morpho/markets\"",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_morpho_markets\",\"arguments\":{}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "morpho_unavailable",
+          "status": 503,
+          "meaning": "Morpho did not answer, or answered in a format this server could not read. Try again shortly."
+        }
+      ]
+    },
+    {
+      "name": "polypad_morpho_market",
+      "title": "Morpho market details on Arbitrum",
+      "description": "One Morpho Blue market on Arbitrum One: loan and collateral tokens, LLTV, oracle, on-chain Morpho totals (supply, borrow, utilization, USD values), prices, and whether it passes the prepare screen (Chainlink-priced, LLTV within the limit). Read-only. Totals come from the Morpho Blue contract, not the API.",
+      "group": "Morpho (Arbitrum)",
+      "visible": true,
+      "kind": "read",
+      "requiresApiKey": false,
+      "method": "GET",
+      "path": "morpho/market",
+      "inputs": [
+        {
+          "field": "market",
+          "type": "string",
+          "required": true,
+          "description": "MarketId (0x…), a \"COLLATERAL/LOAN\" pair such as WETH/USDC, or one token symbol."
+        }
+      ],
+      "exampleArgs": {
+        "market": "example"
+      },
+      "exampleCurl": "curl \"https://polypad.family/api/agents/v2/morpho/market?market=example\"",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_morpho_market\",\"arguments\":{\"market\":\"example\"}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "not_found",
+          "status": 404,
+          "meaning": "No token, tokenized fund, collection, listing, or endpoint matched."
+        },
+        {
+          "code": "ambiguous_market",
+          "status": 409,
+          "meaning": "More than one Morpho market matches. Use the marketId."
+        },
+        {
+          "code": "morpho_unavailable",
+          "status": 503,
+          "meaning": "Morpho did not answer, or answered in a format this server could not read. Try again shortly."
+        }
+      ]
+    },
+    {
+      "name": "polypad_morpho_position",
+      "title": "Morpho position on Arbitrum",
+      "description": "A wallet’s position in one Morpho Blue market on Arbitrum One: collateral posted, debt, supply and borrow shares, health factor, and liquidation price. Read-only. The health factor uses Morpho’s token prices and Morpho’s stored totals, which are stale since the market’s last interaction.",
+      "group": "Morpho (Arbitrum)",
+      "visible": true,
+      "kind": "read",
+      "requiresApiKey": false,
+      "method": "GET",
+      "path": "morpho/position",
+      "inputs": [
+        {
+          "field": "market",
+          "type": "string",
+          "required": true,
+          "description": "MarketId (0x…), a \"COLLATERAL/LOAN\" pair such as WETH/USDC, or one token symbol."
+        },
+        {
+          "field": "address",
+          "type": "string",
+          "required": true,
+          "description": "Wallet address (0x...)."
+        }
+      ],
+      "exampleArgs": {
+        "market": "example",
+        "address": "0x1111111111111111111111111111111111111111"
+      },
+      "exampleCurl": "curl \"https://polypad.family/api/agents/v2/morpho/position?market=example&address=0x1111111111111111111111111111111111111111\"",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_morpho_position\",\"arguments\":{\"market\":\"example\",\"address\":\"0x1111111111111111111111111111111111111111\"}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "not_found",
+          "status": 404,
+          "meaning": "No token, tokenized fund, collection, listing, or endpoint matched."
+        },
+        {
+          "code": "ambiguous_market",
+          "status": 409,
+          "meaning": "More than one Morpho market matches. Use the marketId."
+        },
+        {
+          "code": "morpho_unavailable",
+          "status": 503,
+          "meaning": "Morpho did not answer, or answered in a format this server could not read. Try again shortly."
+        }
+      ]
+    },
+    {
+      "name": "polypad_prepare_morpho_supply",
+      "title": "Prepare a Morpho supply on Arbitrum",
+      "description": "Prepares supplying loan assets to a plain Morpho Blue market on Arbitrum One. Built but NOT enabled yet: it refuses until MORPHO_PREPARE_ENABLED is set after Warden review. Adds the exact-amount approval step, simulates step 1, and returns unsigned transactions, a summary, and a signing link. Never signs.",
+      "group": "Morpho (Arbitrum)",
+      "visible": false,
+      "kind": "prepare",
+      "requiresApiKey": false,
+      "method": "POST",
+      "path": "prepare/morpho-supply",
+      "inputs": [
+        {
+          "field": "from",
+          "type": "string",
+          "required": true,
+          "description": "The wallet address that will sign (0x...). Never a private key. Omit it when a walletToken is passed — the wallet is resolved from the token instead."
+        },
+        {
+          "field": "market",
+          "type": "string",
+          "required": true,
+          "description": "MarketId (0x…), a \"COLLATERAL/LOAN\" pair such as WETH/USDC, or one token symbol."
+        },
+        {
+          "field": "amount",
+          "type": "string",
+          "required": false,
+          "description": "Loan assets to supply, as a decimal such as 100."
+        },
+        {
+          "field": "amountBase",
+          "type": "string",
+          "required": false,
+          "description": "Same in base units. Use instead of amount."
+        },
+        {
+          "field": "confirmLarge",
+          "type": "boolean",
+          "required": false,
+          "description": "Set true only after the user confirmed an amount above 1 ETH."
+        },
+        {
+          "field": "ref",
+          "type": "string",
+          "required": false,
+          "description": "Attribution tag for traffic measurement. Default \"grok\"."
+        },
+        {
+          "field": "returnUrl",
+          "type": "string",
+          "required": false,
+          "description": "Optional https:// link back to your agent flow. The signing page shows it as a button after the transaction confirms, with ?tx=<hash>&status=confirmed added. Anything that is not an https:// URL is ignored."
+        },
+        {
+          "field": "walletToken",
+          "type": "string",
+          "required": false,
+          "description": "A wallet token from /sign?connect=1: connect once, store the token, and pass it instead of from on every prepare call. The wallet is resolved from the token (signature-checked, 90-day expiry). When both are passed they must name the same wallet."
+        }
+      ],
+      "exampleArgs": {
+        "from": "0x1111111111111111111111111111111111111111",
+        "market": "example"
+      },
+      "exampleCurl": "curl -X POST \"https://polypad.family/api/agents/v2/prepare/morpho-supply\" -H \"content-type: application/json\" -d '{\"from\":\"0x1111111111111111111111111111111111111111\",\"market\":\"example\"}'",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_prepare_morpho_supply\",\"arguments\":{\"from\":\"0x1111111111111111111111111111111111111111\",\"market\":\"example\"}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "morpho_prepare_disabled",
+          "status": 409,
+          "meaning": "Morpho (Arbitrum) prepare tools are built but not enabled yet. They stay off until MORPHO_PREPARE_ENABLED is set after Warden review. The Morpho read tools work now."
+        },
+        {
+          "code": "morpho_unavailable",
+          "status": 503,
+          "meaning": "Morpho did not answer, or answered in a format this server could not read. Try again shortly."
+        },
+        {
+          "code": "morpho_price_unavailable",
+          "status": 409,
+          "meaning": "No USD price is available for a token in this market right now, so the per-action cap or the health factor cannot be checked. Try again shortly."
+        },
+        {
+          "code": "not_found",
+          "status": 404,
+          "meaning": "No token, tokenized fund, collection, listing, or endpoint matched."
+        },
+        {
+          "code": "ambiguous_market",
+          "status": 409,
+          "meaning": "More than one Morpho market matches. Use the marketId."
+        },
+        {
+          "code": "market_not_approved",
+          "status": 409,
+          "meaning": "The market fails the prepare screen (not Chainlink-priced, or LLTV above the limit). Jon can allowlist the market."
+        },
+        {
+          "code": "amount_too_large",
+          "status": 400,
+          "meaning": "One action is above the 25 ETH cap. Split it into smaller actions."
+        },
+        {
+          "code": "confirm_large_required",
+          "status": 400,
+          "meaning": "The amount is above 1 ETH. Confirm it with the user first, then resend with \"confirmLarge\": true."
+        },
+        {
+          "code": "insufficient_balance",
+          "status": 409,
+          "meaning": "The wallet holds less than the amount requested."
+        },
+        {
+          "code": "simulation_reverted",
+          "status": 422,
+          "meaning": "The on-chain simulation reverted — the transaction as built would fail. Nothing was sent."
+        },
+        {
+          "code": "payload_too_large",
+          "status": 413,
+          "meaning": "Request body over 16 KB."
+        },
+        {
+          "code": "key_material_rejected",
+          "status": 400,
+          "meaning": "The request contained a private key or seed phrase. Never send one — Polypad never needs it. Nothing was processed."
+        }
+      ]
+    },
+    {
+      "name": "polypad_prepare_morpho_borrow",
+      "title": "Prepare a Morpho borrow on Arbitrum",
+      "description": "Prepares borrowing against collateral in a plain Morpho Blue market on Arbitrum One, optionally posting new collateral in the same action. Built but NOT enabled yet: it refuses until MORPHO_PREPARE_ENABLED is set after Warden review. Refuses when the market fails the screen (Chainlink-priced, LLTV within the limit) or the resulting health factor would fall below 1.15. Returns unsigned transactions, the resulting health factor and liquidation price, and a signing link. Never signs.",
+      "group": "Morpho (Arbitrum)",
+      "visible": false,
+      "kind": "prepare",
+      "requiresApiKey": false,
+      "method": "POST",
+      "path": "prepare/morpho-borrow",
+      "inputs": [
+        {
+          "field": "from",
+          "type": "string",
+          "required": true,
+          "description": "The wallet address that will sign (0x...). Never a private key. Omit it when a walletToken is passed — the wallet is resolved from the token instead."
+        },
+        {
+          "field": "market",
+          "type": "string",
+          "required": true,
+          "description": "MarketId (0x…), a \"COLLATERAL/LOAN\" pair such as WETH/USDC, or one token symbol."
+        },
+        {
+          "field": "amount",
+          "type": "string",
+          "required": false,
+          "description": "Loan assets to borrow, as a decimal such as 100."
+        },
+        {
+          "field": "amountBase",
+          "type": "string",
+          "required": false,
+          "description": "Same in base units. Use instead of amount."
+        },
+        {
+          "field": "collateralAmount",
+          "type": "string",
+          "required": false,
+          "description": "New collateral to post, as a decimal such as 0.1."
+        },
+        {
+          "field": "collateralAmountBase",
+          "type": "string",
+          "required": false,
+          "description": "Same in base units. Use instead of collateralAmount."
+        },
+        {
+          "field": "confirmLarge",
+          "type": "boolean",
+          "required": false,
+          "description": "Set true only after the user confirmed an amount above 1 ETH."
+        },
+        {
+          "field": "ref",
+          "type": "string",
+          "required": false,
+          "description": "Attribution tag for traffic measurement. Default \"grok\"."
+        },
+        {
+          "field": "returnUrl",
+          "type": "string",
+          "required": false,
+          "description": "Optional https:// link back to your agent flow. The signing page shows it as a button after the transaction confirms, with ?tx=<hash>&status=confirmed added. Anything that is not an https:// URL is ignored."
+        },
+        {
+          "field": "walletToken",
+          "type": "string",
+          "required": false,
+          "description": "A wallet token from /sign?connect=1: connect once, store the token, and pass it instead of from on every prepare call. The wallet is resolved from the token (signature-checked, 90-day expiry). When both are passed they must name the same wallet."
+        }
+      ],
+      "exampleArgs": {
+        "from": "0x1111111111111111111111111111111111111111",
+        "market": "example"
+      },
+      "exampleCurl": "curl -X POST \"https://polypad.family/api/agents/v2/prepare/morpho-borrow\" -H \"content-type: application/json\" -d '{\"from\":\"0x1111111111111111111111111111111111111111\",\"market\":\"example\"}'",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_prepare_morpho_borrow\",\"arguments\":{\"from\":\"0x1111111111111111111111111111111111111111\",\"market\":\"example\"}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "morpho_prepare_disabled",
+          "status": 409,
+          "meaning": "Morpho (Arbitrum) prepare tools are built but not enabled yet. They stay off until MORPHO_PREPARE_ENABLED is set after Warden review. The Morpho read tools work now."
+        },
+        {
+          "code": "morpho_unavailable",
+          "status": 503,
+          "meaning": "Morpho did not answer, or answered in a format this server could not read. Try again shortly."
+        },
+        {
+          "code": "morpho_price_unavailable",
+          "status": 409,
+          "meaning": "No USD price is available for a token in this market right now, so the per-action cap or the health factor cannot be checked. Try again shortly."
+        },
+        {
+          "code": "not_found",
+          "status": 404,
+          "meaning": "No token, tokenized fund, collection, listing, or endpoint matched."
+        },
+        {
+          "code": "ambiguous_market",
+          "status": 409,
+          "meaning": "More than one Morpho market matches. Use the marketId."
+        },
+        {
+          "code": "market_not_approved",
+          "status": 409,
+          "meaning": "The market fails the prepare screen (not Chainlink-priced, or LLTV above the limit). Jon can allowlist the market."
+        },
+        {
+          "code": "health_factor_too_low",
+          "status": 409,
+          "meaning": "The action would leave the health factor below the 1.15 floor. Add more collateral or borrow less."
+        },
+        {
+          "code": "no_collateral",
+          "status": 409,
+          "meaning": "The wallet has no collateral posted in this market."
+        },
+        {
+          "code": "market_illiquid",
+          "status": 409,
+          "meaning": "The market does not have enough available to borrow right now. Try a smaller amount."
+        },
+        {
+          "code": "amount_too_large",
+          "status": 400,
+          "meaning": "One action is above the 25 ETH cap. Split it into smaller actions."
+        },
+        {
+          "code": "confirm_large_required",
+          "status": 400,
+          "meaning": "The amount is above 1 ETH. Confirm it with the user first, then resend with \"confirmLarge\": true."
+        },
+        {
+          "code": "insufficient_balance",
+          "status": 409,
+          "meaning": "The wallet holds less than the amount requested."
+        },
+        {
+          "code": "simulation_reverted",
+          "status": 422,
+          "meaning": "The on-chain simulation reverted — the transaction as built would fail. Nothing was sent."
+        },
+        {
+          "code": "payload_too_large",
+          "status": 413,
+          "meaning": "Request body over 16 KB."
+        },
+        {
+          "code": "key_material_rejected",
+          "status": 400,
+          "meaning": "The request contained a private key or seed phrase. Never send one — Polypad never needs it. Nothing was processed."
+        }
+      ]
+    },
+    {
+      "name": "polypad_prepare_morpho_repay",
+      "title": "Prepare a Morpho repayment on Arbitrum",
+      "description": "Prepares repaying debt in a plain Morpho Blue market on Arbitrum One, in part or in full (all: true burns the borrow shares, so it stays correct as interest accrues). Built but NOT enabled yet: it refuses until MORPHO_PREPARE_ENABLED is set after Warden review. Returns unsigned transactions, the debt left after, and a signing link. Never signs.",
+      "group": "Morpho (Arbitrum)",
+      "visible": false,
+      "kind": "prepare",
+      "requiresApiKey": false,
+      "method": "POST",
+      "path": "prepare/morpho-repay",
+      "inputs": [
+        {
+          "field": "from",
+          "type": "string",
+          "required": true,
+          "description": "The wallet address that will sign (0x...). Never a private key. Omit it when a walletToken is passed — the wallet is resolved from the token instead."
+        },
+        {
+          "field": "market",
+          "type": "string",
+          "required": true,
+          "description": "MarketId (0x…), a \"COLLATERAL/LOAN\" pair such as WETH/USDC, or one token symbol."
+        },
+        {
+          "field": "amount",
+          "type": "string",
+          "required": false,
+          "description": "Loan assets to repay, as a decimal such as 100."
+        },
+        {
+          "field": "amountBase",
+          "type": "string",
+          "required": false,
+          "description": "Same in base units. Use instead of amount."
+        },
+        {
+          "field": "all",
+          "type": "boolean",
+          "required": false,
+          "description": "Repay the whole debt. Use instead of an amount."
+        },
+        {
+          "field": "confirmLarge",
+          "type": "boolean",
+          "required": false,
+          "description": "Set true only after the user confirmed an amount above 1 ETH."
+        },
+        {
+          "field": "ref",
+          "type": "string",
+          "required": false,
+          "description": "Attribution tag for traffic measurement. Default \"grok\"."
+        },
+        {
+          "field": "returnUrl",
+          "type": "string",
+          "required": false,
+          "description": "Optional https:// link back to your agent flow. The signing page shows it as a button after the transaction confirms, with ?tx=<hash>&status=confirmed added. Anything that is not an https:// URL is ignored."
+        },
+        {
+          "field": "walletToken",
+          "type": "string",
+          "required": false,
+          "description": "A wallet token from /sign?connect=1: connect once, store the token, and pass it instead of from on every prepare call. The wallet is resolved from the token (signature-checked, 90-day expiry). When both are passed they must name the same wallet."
+        }
+      ],
+      "exampleArgs": {
+        "from": "0x1111111111111111111111111111111111111111",
+        "market": "example"
+      },
+      "exampleCurl": "curl -X POST \"https://polypad.family/api/agents/v2/prepare/morpho-repay\" -H \"content-type: application/json\" -d '{\"from\":\"0x1111111111111111111111111111111111111111\",\"market\":\"example\"}'",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_prepare_morpho_repay\",\"arguments\":{\"from\":\"0x1111111111111111111111111111111111111111\",\"market\":\"example\"}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "morpho_prepare_disabled",
+          "status": 409,
+          "meaning": "Morpho (Arbitrum) prepare tools are built but not enabled yet. They stay off until MORPHO_PREPARE_ENABLED is set after Warden review. The Morpho read tools work now."
+        },
+        {
+          "code": "morpho_unavailable",
+          "status": 503,
+          "meaning": "Morpho did not answer, or answered in a format this server could not read. Try again shortly."
+        },
+        {
+          "code": "morpho_price_unavailable",
+          "status": 409,
+          "meaning": "No USD price is available for a token in this market right now, so the per-action cap or the health factor cannot be checked. Try again shortly."
+        },
+        {
+          "code": "not_found",
+          "status": 404,
+          "meaning": "No token, tokenized fund, collection, listing, or endpoint matched."
+        },
+        {
+          "code": "ambiguous_market",
+          "status": 409,
+          "meaning": "More than one Morpho market matches. Use the marketId."
+        },
+        {
+          "code": "market_not_approved",
+          "status": 409,
+          "meaning": "The market fails the prepare screen (not Chainlink-priced, or LLTV above the limit). Jon can allowlist the market."
+        },
+        {
+          "code": "no_debt",
+          "status": 409,
+          "meaning": "The wallet has no debt in this market. Nothing to repay."
+        },
+        {
+          "code": "repay_exceeds_debt",
+          "status": 409,
+          "meaning": "The repayment is larger than the debt. Pass all: true to repay everything."
+        },
+        {
+          "code": "amount_too_large",
+          "status": 400,
+          "meaning": "One action is above the 25 ETH cap. Split it into smaller actions."
+        },
+        {
+          "code": "confirm_large_required",
+          "status": 400,
+          "meaning": "The amount is above 1 ETH. Confirm it with the user first, then resend with \"confirmLarge\": true."
+        },
+        {
+          "code": "insufficient_balance",
+          "status": 409,
+          "meaning": "The wallet holds less than the amount requested."
+        },
+        {
+          "code": "simulation_reverted",
+          "status": 422,
+          "meaning": "The on-chain simulation reverted — the transaction as built would fail. Nothing was sent."
+        },
+        {
+          "code": "payload_too_large",
+          "status": 413,
+          "meaning": "Request body over 16 KB."
+        },
+        {
+          "code": "key_material_rejected",
+          "status": 400,
+          "meaning": "The request contained a private key or seed phrase. Never send one — Polypad never needs it. Nothing was processed."
+        }
+      ]
+    },
+    {
+      "name": "polypad_prepare_morpho_add_collateral",
+      "title": "Prepare adding Morpho collateral on Arbitrum",
+      "description": "Prepares posting more collateral in a plain Morpho Blue market on Arbitrum One. Built but NOT enabled yet: it refuses until MORPHO_PREPARE_ENABLED is set after Warden review. Adds the exact-amount approval step, simulates step 1, and returns unsigned transactions, the health factor after, and a signing link. Never signs.",
+      "group": "Morpho (Arbitrum)",
+      "visible": false,
+      "kind": "prepare",
+      "requiresApiKey": false,
+      "method": "POST",
+      "path": "prepare/morpho-add-collateral",
+      "inputs": [
+        {
+          "field": "from",
+          "type": "string",
+          "required": true,
+          "description": "The wallet address that will sign (0x...). Never a private key. Omit it when a walletToken is passed — the wallet is resolved from the token instead."
+        },
+        {
+          "field": "market",
+          "type": "string",
+          "required": true,
+          "description": "MarketId (0x…), a \"COLLATERAL/LOAN\" pair such as WETH/USDC, or one token symbol."
+        },
+        {
+          "field": "amount",
+          "type": "string",
+          "required": false,
+          "description": "Collateral to post, as a decimal such as 0.1."
+        },
+        {
+          "field": "amountBase",
+          "type": "string",
+          "required": false,
+          "description": "Same in base units. Use instead of amount."
+        },
+        {
+          "field": "confirmLarge",
+          "type": "boolean",
+          "required": false,
+          "description": "Set true only after the user confirmed an amount above 1 ETH."
+        },
+        {
+          "field": "ref",
+          "type": "string",
+          "required": false,
+          "description": "Attribution tag for traffic measurement. Default \"grok\"."
+        },
+        {
+          "field": "returnUrl",
+          "type": "string",
+          "required": false,
+          "description": "Optional https:// link back to your agent flow. The signing page shows it as a button after the transaction confirms, with ?tx=<hash>&status=confirmed added. Anything that is not an https:// URL is ignored."
+        },
+        {
+          "field": "walletToken",
+          "type": "string",
+          "required": false,
+          "description": "A wallet token from /sign?connect=1: connect once, store the token, and pass it instead of from on every prepare call. The wallet is resolved from the token (signature-checked, 90-day expiry). When both are passed they must name the same wallet."
+        }
+      ],
+      "exampleArgs": {
+        "from": "0x1111111111111111111111111111111111111111",
+        "market": "example"
+      },
+      "exampleCurl": "curl -X POST \"https://polypad.family/api/agents/v2/prepare/morpho-add-collateral\" -H \"content-type: application/json\" -d '{\"from\":\"0x1111111111111111111111111111111111111111\",\"market\":\"example\"}'",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_prepare_morpho_add_collateral\",\"arguments\":{\"from\":\"0x1111111111111111111111111111111111111111\",\"market\":\"example\"}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "morpho_prepare_disabled",
+          "status": 409,
+          "meaning": "Morpho (Arbitrum) prepare tools are built but not enabled yet. They stay off until MORPHO_PREPARE_ENABLED is set after Warden review. The Morpho read tools work now."
+        },
+        {
+          "code": "morpho_unavailable",
+          "status": 503,
+          "meaning": "Morpho did not answer, or answered in a format this server could not read. Try again shortly."
+        },
+        {
+          "code": "morpho_price_unavailable",
+          "status": 409,
+          "meaning": "No USD price is available for a token in this market right now, so the per-action cap or the health factor cannot be checked. Try again shortly."
+        },
+        {
+          "code": "not_found",
+          "status": 404,
+          "meaning": "No token, tokenized fund, collection, listing, or endpoint matched."
+        },
+        {
+          "code": "ambiguous_market",
+          "status": 409,
+          "meaning": "More than one Morpho market matches. Use the marketId."
+        },
+        {
+          "code": "market_not_approved",
+          "status": 409,
+          "meaning": "The market fails the prepare screen (not Chainlink-priced, or LLTV above the limit). Jon can allowlist the market."
+        },
+        {
+          "code": "amount_too_large",
+          "status": 400,
+          "meaning": "One action is above the 25 ETH cap. Split it into smaller actions."
+        },
+        {
+          "code": "confirm_large_required",
+          "status": 400,
+          "meaning": "The amount is above 1 ETH. Confirm it with the user first, then resend with \"confirmLarge\": true."
+        },
+        {
+          "code": "insufficient_balance",
+          "status": 409,
+          "meaning": "The wallet holds less than the amount requested."
+        },
+        {
+          "code": "simulation_reverted",
+          "status": 422,
+          "meaning": "The on-chain simulation reverted — the transaction as built would fail. Nothing was sent."
+        },
+        {
+          "code": "payload_too_large",
+          "status": 413,
+          "meaning": "Request body over 16 KB."
+        },
+        {
+          "code": "key_material_rejected",
+          "status": 400,
+          "meaning": "The request contained a private key or seed phrase. Never send one — Polypad never needs it. Nothing was processed."
+        }
+      ]
+    },
+    {
+      "name": "polypad_prepare_morpho_withdraw_collateral",
+      "title": "Prepare withdrawing Morpho collateral on Arbitrum",
+      "description": "Prepares withdrawing collateral from a plain Morpho Blue market on Arbitrum One, in part or in full (all: true). Built but NOT enabled yet: it refuses until MORPHO_PREPARE_ENABLED is set after Warden review. Refuses when the health factor after would fall below 1.15. Returns the unsigned transaction, the health factor after, and a signing link. Never signs.",
+      "group": "Morpho (Arbitrum)",
+      "visible": false,
+      "kind": "prepare",
+      "requiresApiKey": false,
+      "method": "POST",
+      "path": "prepare/morpho-withdraw-collateral",
+      "inputs": [
+        {
+          "field": "from",
+          "type": "string",
+          "required": true,
+          "description": "The wallet address that will sign (0x...). Never a private key. Omit it when a walletToken is passed — the wallet is resolved from the token instead."
+        },
+        {
+          "field": "market",
+          "type": "string",
+          "required": true,
+          "description": "MarketId (0x…), a \"COLLATERAL/LOAN\" pair such as WETH/USDC, or one token symbol."
+        },
+        {
+          "field": "amount",
+          "type": "string",
+          "required": false,
+          "description": "Collateral to withdraw, as a decimal such as 0.1."
+        },
+        {
+          "field": "amountBase",
+          "type": "string",
+          "required": false,
+          "description": "Same in base units. Use instead of amount."
+        },
+        {
+          "field": "all",
+          "type": "boolean",
+          "required": false,
+          "description": "Withdraw all posted collateral. Use instead of an amount."
+        },
+        {
+          "field": "confirmLarge",
+          "type": "boolean",
+          "required": false,
+          "description": "Set true only after the user confirmed an amount above 1 ETH."
+        },
+        {
+          "field": "ref",
+          "type": "string",
+          "required": false,
+          "description": "Attribution tag for traffic measurement. Default \"grok\"."
+        },
+        {
+          "field": "returnUrl",
+          "type": "string",
+          "required": false,
+          "description": "Optional https:// link back to your agent flow. The signing page shows it as a button after the transaction confirms, with ?tx=<hash>&status=confirmed added. Anything that is not an https:// URL is ignored."
+        },
+        {
+          "field": "walletToken",
+          "type": "string",
+          "required": false,
+          "description": "A wallet token from /sign?connect=1: connect once, store the token, and pass it instead of from on every prepare call. The wallet is resolved from the token (signature-checked, 90-day expiry). When both are passed they must name the same wallet."
+        }
+      ],
+      "exampleArgs": {
+        "from": "0x1111111111111111111111111111111111111111",
+        "market": "example"
+      },
+      "exampleCurl": "curl -X POST \"https://polypad.family/api/agents/v2/prepare/morpho-withdraw-collateral\" -H \"content-type: application/json\" -d '{\"from\":\"0x1111111111111111111111111111111111111111\",\"market\":\"example\"}'",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_prepare_morpho_withdraw_collateral\",\"arguments\":{\"from\":\"0x1111111111111111111111111111111111111111\",\"market\":\"example\"}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "morpho_prepare_disabled",
+          "status": 409,
+          "meaning": "Morpho (Arbitrum) prepare tools are built but not enabled yet. They stay off until MORPHO_PREPARE_ENABLED is set after Warden review. The Morpho read tools work now."
+        },
+        {
+          "code": "morpho_unavailable",
+          "status": 503,
+          "meaning": "Morpho did not answer, or answered in a format this server could not read. Try again shortly."
+        },
+        {
+          "code": "morpho_price_unavailable",
+          "status": 409,
+          "meaning": "No USD price is available for a token in this market right now, so the per-action cap or the health factor cannot be checked. Try again shortly."
+        },
+        {
+          "code": "not_found",
+          "status": 404,
+          "meaning": "No token, tokenized fund, collection, listing, or endpoint matched."
+        },
+        {
+          "code": "ambiguous_market",
+          "status": 409,
+          "meaning": "More than one Morpho market matches. Use the marketId."
+        },
+        {
+          "code": "market_not_approved",
+          "status": 409,
+          "meaning": "The market fails the prepare screen (not Chainlink-priced, or LLTV above the limit). Jon can allowlist the market."
+        },
+        {
+          "code": "health_factor_too_low",
+          "status": 409,
+          "meaning": "The action would leave the health factor below the 1.15 floor. Add more collateral or borrow less."
+        },
+        {
+          "code": "no_collateral",
+          "status": 409,
+          "meaning": "The wallet has no collateral posted in this market."
+        },
+        {
+          "code": "withdraw_exceeds_collateral",
+          "status": 409,
+          "meaning": "The withdrawal is larger than the posted collateral. Pass all: true to withdraw everything."
+        },
+        {
+          "code": "simulation_reverted",
+          "status": 422,
+          "meaning": "The on-chain simulation reverted — the transaction as built would fail. Nothing was sent."
+        },
+        {
+          "code": "payload_too_large",
+          "status": 413,
+          "meaning": "Request body over 16 KB."
+        },
+        {
+          "code": "key_material_rejected",
+          "status": 400,
+          "meaning": "The request contained a private key or seed phrase. Never send one — Polypad never needs it. Nothing was processed."
+        }
+      ]
+    },
+    {
+      "name": "polypad_prepare_morpho_close",
+      "title": "Prepare closing a Morpho position on Arbitrum",
+      "description": "Prepares closing a plain Morpho Blue position on Arbitrum One: repays the whole debt (by burning the borrow shares) and withdraws all posted collateral. Built but NOT enabled yet: it refuses until MORPHO_PREPARE_ENABLED is set after Warden review. Returns unsigned transactions and a signing link. Never signs.",
+      "group": "Morpho (Arbitrum)",
+      "visible": false,
+      "kind": "prepare",
+      "requiresApiKey": false,
+      "method": "POST",
+      "path": "prepare/morpho-close",
+      "inputs": [
+        {
+          "field": "from",
+          "type": "string",
+          "required": true,
+          "description": "The wallet address that will sign (0x...). Never a private key. Omit it when a walletToken is passed — the wallet is resolved from the token instead."
+        },
+        {
+          "field": "market",
+          "type": "string",
+          "required": true,
+          "description": "MarketId (0x…), a \"COLLATERAL/LOAN\" pair such as WETH/USDC, or one token symbol."
+        },
+        {
+          "field": "ref",
+          "type": "string",
+          "required": false,
+          "description": "Attribution tag for traffic measurement. Default \"grok\"."
+        },
+        {
+          "field": "returnUrl",
+          "type": "string",
+          "required": false,
+          "description": "Optional https:// link back to your agent flow. The signing page shows it as a button after the transaction confirms, with ?tx=<hash>&status=confirmed added. Anything that is not an https:// URL is ignored."
+        },
+        {
+          "field": "walletToken",
+          "type": "string",
+          "required": false,
+          "description": "A wallet token from /sign?connect=1: connect once, store the token, and pass it instead of from on every prepare call. The wallet is resolved from the token (signature-checked, 90-day expiry). When both are passed they must name the same wallet."
+        }
+      ],
+      "exampleArgs": {
+        "from": "0x1111111111111111111111111111111111111111",
+        "market": "example"
+      },
+      "exampleCurl": "curl -X POST \"https://polypad.family/api/agents/v2/prepare/morpho-close\" -H \"content-type: application/json\" -d '{\"from\":\"0x1111111111111111111111111111111111111111\",\"market\":\"example\"}'",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_prepare_morpho_close\",\"arguments\":{\"from\":\"0x1111111111111111111111111111111111111111\",\"market\":\"example\"}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "morpho_prepare_disabled",
+          "status": 409,
+          "meaning": "Morpho (Arbitrum) prepare tools are built but not enabled yet. They stay off until MORPHO_PREPARE_ENABLED is set after Warden review. The Morpho read tools work now."
+        },
+        {
+          "code": "morpho_unavailable",
+          "status": 503,
+          "meaning": "Morpho did not answer, or answered in a format this server could not read. Try again shortly."
+        },
+        {
+          "code": "morpho_price_unavailable",
+          "status": 409,
+          "meaning": "No USD price is available for a token in this market right now, so the per-action cap or the health factor cannot be checked. Try again shortly."
+        },
+        {
+          "code": "not_found",
+          "status": 404,
+          "meaning": "No token, tokenized fund, collection, listing, or endpoint matched."
+        },
+        {
+          "code": "ambiguous_market",
+          "status": 409,
+          "meaning": "More than one Morpho market matches. Use the marketId."
+        },
+        {
+          "code": "market_not_approved",
+          "status": 409,
+          "meaning": "The market fails the prepare screen (not Chainlink-priced, or LLTV above the limit). Jon can allowlist the market."
+        },
+        {
+          "code": "no_position",
+          "status": 409,
+          "meaning": "The wallet has no position in this market. Nothing to close."
+        },
+        {
+          "code": "insufficient_balance",
+          "status": 409,
+          "meaning": "The wallet holds less than the amount requested."
+        },
+        {
+          "code": "simulation_reverted",
+          "status": 422,
+          "meaning": "The on-chain simulation reverted — the transaction as built would fail. Nothing was sent."
+        },
+        {
+          "code": "payload_too_large",
+          "status": 413,
+          "meaning": "Request body over 16 KB."
+        },
+        {
+          "code": "key_material_rejected",
+          "status": 400,
+          "meaning": "The request contained a private key or seed phrase. Never send one — Polypad never needs it. Nothing was processed."
         }
       ]
     },

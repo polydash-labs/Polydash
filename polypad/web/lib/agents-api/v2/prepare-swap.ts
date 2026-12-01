@@ -51,7 +51,7 @@ import {
   type Addr, type Ctx, type Meta,
 } from './core';
 import { finishPrepared, validReturnUrl, type StepInput } from './prepared';
-import { findUniswapPool, kyberSlug, quoteSwap, resolveSwapToken, type AggregatorName, type SwapToken, type UniswapPoolProbe } from './swap-quotes';
+import { bitgetContract, bitgetPartnerCode, findUniswapPool, kyberSlug, quoteSwap, resolveSwapToken, type AggregatorName, type SwapToken, type UniswapPoolProbe } from './swap-quotes';
 import { RISKS } from './trade';
 
 const FETCH_TIMEOUT_MS = 8_000;
@@ -238,10 +238,11 @@ async function buildBitget(tokenIn: SwapToken, tokenOut: SwapToken, amountIn: bi
     const q = (await bitgetSignedPost('/bgw-pro/swapx/pro/quote', {
       fromChain: 'robinhood',
       toChain: 'robinhood',
-      fromContract: tokenIn.apiAddress,
-      toContract: tokenOut.apiAddress,
+      fromContract: bitgetContract(tokenIn),
+      toContract: bitgetContract(tokenOut),
       fromAmount: amountIn.toString(),
       amountUnit: 'wei',
+      partnerCode: bitgetPartnerCode(),
       fromAddress: from,
       toAddress: from,
     })) as { status?: number; msg?: string; data?: { toAmount?: string; market?: string } };
@@ -251,10 +252,11 @@ async function buildBitget(tokenIn: SwapToken, tokenOut: SwapToken, amountIn: bi
     const s = (await bitgetSignedPost('/bgw-pro/swapx/pro/swap', {
       fromChain: 'robinhood',
       toChain: 'robinhood',
-      fromContract: tokenIn.apiAddress,
-      toContract: tokenOut.apiAddress,
+      fromContract: bitgetContract(tokenIn),
+      toContract: bitgetContract(tokenOut),
       fromAmount: amountIn.toString(),
       amountUnit: 'wei',
+      partnerCode: bitgetPartnerCode(),
       fromAddress: from,
       toAddress: from,
       market: q.data.market,

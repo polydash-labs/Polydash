@@ -45,7 +45,7 @@
  * into the calldata.
  */
 import { encodeFunctionData, formatUnits, getAddress, isAddress, parseAbiItem, type Address } from 'viem';
-import { ARBITRUM_CHAIN_ID, CHAIN_ADDRESSES, CHAIN_ID, ADDR } from './config';
+import { ARBITRUM_AGENT_WALLET_DEPLOY, ARBITRUM_CHAIN_ID, CHAIN_ADDRESSES, CHAIN_ID, ADDR } from './config';
 import { HOOD, ctxForChain, resolveChain, type ChainRecord } from './chains';
 import {
   ApiError, assertNotFeeWallet, bodyGuard, cached, parseUnits10, reqAddress, unitsDisplay,
@@ -87,13 +87,17 @@ const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000' as Address;
  * client module that also holds it is 'use client' and cannot be imported
  * from server code. */
 const SESSION_KEY_MODULE_V2 = '0xB8A927dfd18D87f5a041706b14424CBBA59Db270' as Address;
-/** Session-key module per payment chain. Arbitrum has none until Phase 6
- * deploys it — a null module means the cap read is skipped, not failed:
- * every Arbitrum sender today is a plain wallet, and plain wallets have
- * no daily cap. */
+/** Session-key module per payment chain. Arbitrum has none until the
+ * Phase 6 deploy lands — a null module means the cap read is skipped, not
+ * failed: every Arbitrum sender today is a plain wallet, and plain wallets
+ * have no daily cap. The module address comes from
+ * ARBITRUM_AGENT_WALLET_DEPLOY (config.ts): fill it in after the deploy
+ * and caps start surfacing on Arbitrum with no other code change. The
+ * deploy package is ready (see arbitrum-phase6-agent-wallets-build-
+ * 2026-11-30.md); the no-cap line below says so honestly until then. */
 const SESSION_KEY_MODULE_BY_CHAIN: Record<number, Address | null> = {
   [CHAIN_ID]: SESSION_KEY_MODULE_V2,
-  [ARBITRUM_CHAIN_ID]: null,
+  [ARBITRUM_CHAIN_ID]: ARBITRUM_AGENT_WALLET_DEPLOY.moduleV2,
 };
 /** ERC-8004 Identity registry (same value as lib/agents/identity.ts). */
 const IDENTITY_REGISTRY_ADDRESS = '0x8004A169FB4a3325136EB29fA0ceB6D2e539a432' as Address;
@@ -365,7 +369,7 @@ export async function preparePayAgent(ctx: Ctx, rawInput: unknown, meta: Meta): 
       : 'Your wallet still needs a little ETH for gas — this payment moves USDG only, and gasless sends are not built yet.';
   const noCapLine =
     chain.id === ARBITRUM_CHAIN_ID
-      ? 'No session-key cap found for the sending wallet — session-key caps do not exist on Arbitrum yet (they arrive with agent wallets in Phase 6); plain wallets have no daily cap.'
+      ? 'No session-key cap found for the sending wallet — plain wallets have no daily cap; agent wallets enforce theirs when you sign.'
       : 'No session-key cap found for the sending wallet — plain wallets have no daily cap; agent wallets enforce theirs when you sign.';
   const checkLine =
     chain.id === ARBITRUM_CHAIN_ID

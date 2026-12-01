@@ -48,6 +48,9 @@ export default async function CreateFundPage({ searchParams }: { searchParams: P
           {isPhase2 && <p className="mt-2 text-[11px] font-medium text-polydash-green">Selected</p>}
         </Link>
       </div>
+      <p className="mt-4 text-[13px] leading-relaxed text-white/50">
+        Fund creation runs on Robinhood Chain today. Arbitrum One is coming soon — the Arbitrum factory hasn&rsquo;t deployed yet, so funds can&rsquo;t be created there until the Phase 4 deploy.
+      </p>
       {isPhase2 ? <CreateFundWizard /> : <CreatePhase3Wizard />}
     </div>
   );

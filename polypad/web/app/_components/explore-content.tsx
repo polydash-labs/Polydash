@@ -180,12 +180,19 @@ export function ExploreContent({ initial, intro, mcpToolCount }: { initial?: Lau
         <div className="relative mx-auto grid max-w-container items-center gap-8 px-5 pb-10 pt-10 sm:gap-12 sm:px-8 sm:pb-20 sm:pt-24 lg:grid-cols-2">
           <div>
             <p className={KICKER}>Polypad · Robinhood Chain + Arbitrum</p>
+            <a
+              href="/build"
+              className="mt-4 inline-flex items-center gap-2 rounded-full border border-emerald-500/50 bg-emerald-500/10 px-3.5 py-1.5 text-[13px] font-semibold text-emerald-300 transition-colors hover:bg-emerald-500/20"
+            >
+              <img src="/integrations/bitget.svg" alt="Bitget logo" className="h-3.5 w-auto" />
+              Bitget Wallet Partner — swaps live
+            </a>
             <h1 className="mt-4 text-display font-semibold text-white">
               The Premiere<br />
               <span className="bg-gradient-to-r from-emerald-300 via-emerald-400 to-green-500 bg-clip-text text-transparent">Agentic Marketplace.</span>
             </h1>
             <p className="mt-4 max-w-lg text-[16px] font-medium leading-relaxed text-white/85 sm:text-xl">
-              Take your agent from creation to full-stack utility — a secure wallet, token launches, tokenized funds, staking, and pay-per-call, all in one place on Robinhood Chain and Arbitrum.
+              Take your agent from creation to full-stack utility — a secure wallet, token launches, tokenized funds, staking, and pay-per-call, all in one place. Live on Robinhood Chain, with Arbitrum integrated for prices, quotes, swaps, agent pay, and Morpho lending reads. Bitget Wallet swaps are live too — agents quote and prepare swaps through Bitget, non-custodial, and Polypad is a Bitget partner, so agent volume attributes back to the ecosystem.
             </p>
             <p className="mt-3 max-w-lg text-[15px] leading-relaxed text-white/60 sm:mt-6 sm:text-lg">
               Create your agent and give it a wallet with limits you set. Then it can launch, invest, stake, and pay — all in one marketplace, with you in control.
@@ -333,7 +340,7 @@ export function ExploreContent({ initial, intro, mcpToolCount }: { initial?: Lau
               },
               {
                 title: 'Two chains · 4663 + 42161',
-                body: 'Fast, low-cost settlement — launches, funds, and staking on Robinhood Chain; prices, quotes, and reads on Arbitrum too.',
+                body: 'Fast, low-cost settlement — launches, funds, and staking on Robinhood Chain; prices, quotes, swaps, agent pay, and Morpho lending reads live on Arbitrum too. Tokenized funds and agent wallets on Arbitrum are coming soon.',
                 icon: <Coins className="mx-auto h-6 w-6 text-emerald-400" />,
               },
             ]}

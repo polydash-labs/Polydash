@@ -23,6 +23,8 @@ import { getExplorerAddressUrl, getExplorerTxUrl } from '@/lib/contracts/address
 import { shortenAddress } from '@/lib/format';
 import { AgentWalletFactoryABI, AgentWalletModuleABI, SafeABI } from './abi';
 import { AgentWallet4337ModuleABI, AgentWalletFactoryV2ABI, AgentWalletModuleV2ABI, AgentWalletPaymasterABI, IdentityRegistryABI } from './abi-v2';
+import { agentWalletV2ForChain, isFactoryV2LiveOnChain } from './chains';
+import { ARBITRUM_AGENT_WALLET_FIRST_BLOCK } from '@/lib/agents-api/v2/config';
 import { REGISTRY_ADDRESS, SCORE_ADDRESS, useAgentScoreByWallet, type WalletScore } from '@/lib/agents/credit-score';
 import { SPEND_VAULT_ADDRESS } from '@/lib/agents/spend-vault';
 import { USDG_ADDRESS, POLYDASH_ADDRESS } from '@/lib/x402/constants';
@@ -232,21 +234,65 @@ export function useWalletState(safe: string | undefined) {
   });
 }
 
-/** v2 wallets read their frozen flag from the v2 module, not the v1 one. */
-export function useWalletStateV2(safe: string | undefined) {
-  const client = usePublicClient({ chainId: robinhoodChain.id });
-  const valid = !!safe && isAddress(safe, { strict: false });
+/** v2 wallets the connected owner created, on one chain (Hood by default).
+ * Scans the chain's v2 factory for WalletCreatedV2 events — the v2
+ * equivalent of useAgentWallets (v1 factory). On Arbitrum the factory does
+ * not exist yet (Phase 6), so the query stays disabled there until it does. */
+export function useAgentWalletsV2(owner: string | undefined, chainId: number = robinhoodChain.id) {
+  const client = usePublicClient({ chainId });
+  const valid = !!owner && isAddress(owner, { strict: false });
+  const deploy = agentWalletV2ForChain(chainId);
+  const live = isFactoryV2LiveOnChain(chainId);
+  const fromBlock = chainId === 42161 ? ARBITRUM_AGENT_WALLET_FIRST_BLOCK : FACTORY_V2_DEPLOY_BLOCK;
   return useQuery({
-    queryKey: ['agent-wallets', 'state-v2', safe?.toLowerCase()],
-    enabled: !!client && valid && isFactoryV2Live,
+    queryKey: ['agent-wallets', 'fleet-v2', chainId, owner?.toLowerCase()],
+    enabled: !!client && valid && live,
+    refetchInterval: 60_000,
+    queryFn: async (): Promise<AgentWalletRow[]> => {
+      if (!client || !valid || !deploy.factoryV2) return [];
+      const latest = await client.getBlockNumber();
+      const logs: { args: { safe: string; owner: string; agentKey: string }; blockNumber: bigint; transactionHash: string }[] = [];
+      for (let s = fromBlock; s <= latest; s += LOG_CHUNK) {
+        const e = s + LOG_CHUNK - 1n;
+        const part = await client.getLogs({
+          address: deploy.factoryV2, event: WalletCreatedV2Event,
+          args: { owner: owner as Addr },
+          fromBlock: s, toBlock: e > latest ? latest : e,
+        });
+        logs.push(...(part as typeof logs));
+      }
+      return logs
+        .map((l) => ({
+          safe: l.args.safe as Addr,
+          owner: l.args.owner as Addr,
+          agentKey: l.args.agentKey as Addr,
+          createdBlock: l.blockNumber,
+          txHash: l.transactionHash,
+        }))
+        .reverse();
+    },
+  });
+}
+
+/** v2 wallets read their frozen flag from the v2 module, not the v1 one.
+ * Chain-aware: the cap token and module come from the chain's v2 deploy
+ * (USDG on both chains; the Arbitrum module is null until Phase 6). */
+export function useWalletStateV2(safe: string | undefined, chainId: number = robinhoodChain.id) {
+  const client = usePublicClient({ chainId });
+  const valid = !!safe && isAddress(safe, { strict: false });
+  const deploy = agentWalletV2ForChain(chainId);
+  const live = isFactoryV2LiveOnChain(chainId);
+  return useQuery({
+    queryKey: ['agent-wallets', 'state-v2', chainId, safe?.toLowerCase()],
+    enabled: !!client && valid && live,
     refetchInterval: 30_000,
     queryFn: async () => {
       if (!client || !valid) return null;
       const [eth, usdgBal, frozen] = await Promise.all([
         client.getBalance({ address: safe as Addr }),
-        client.readContract({ address: USDG_ADDRESS as Addr, abi: erc20Abi, functionName: 'balanceOf', args: [safe as Addr] }) as Promise<bigint>,
-        AGENT_WALLET_MODULE_V2_ADDRESS
-          ? (client.readContract({ address: AGENT_WALLET_MODULE_V2_ADDRESS, abi: AgentWalletModuleV2ABI, functionName: 'frozen', args: [safe as Addr] }) as Promise<boolean>).catch(() => false)
+        client.readContract({ address: deploy.capToken, abi: erc20Abi, functionName: 'balanceOf', args: [safe as Addr] }) as Promise<bigint>,
+        deploy.moduleV2
+          ? (client.readContract({ address: deploy.moduleV2, abi: AgentWalletModuleV2ABI, functionName: 'frozen', args: [safe as Addr] }) as Promise<boolean>).catch(() => false)
           : Promise.resolve(false),
       ]);
       return { eth, usdg: usdgBal, frozen };
@@ -1198,28 +1244,32 @@ export interface WalletPolicyV2 {
 }
 
 /** v2 policy: daily cap only (no per-payment, no weekly). getSpent returns
- * (dailySpent, day) — NOT (today, week) like v1. */
-export function useWalletPolicyV2(safe: string | undefined, agentKey: string | undefined) {
-  const client = usePublicClient({ chainId: robinhoodChain.id });
+ * (dailySpent, day) — NOT (today, week) like v1. Chain-aware: the module
+ * and cap token come from the chain's v2 deploy (Arbitrum reads stay
+ * disabled until the Phase 6 factory deploys). */
+export function useWalletPolicyV2(safe: string | undefined, agentKey: string | undefined, chainId: number = robinhoodChain.id) {
+  const client = usePublicClient({ chainId });
   const valid = !!agentKey && isAddress(agentKey, { strict: false });
+  const deploy = agentWalletV2ForChain(chainId);
+  const live = isFactoryV2LiveOnChain(chainId);
   return useQuery({
-    queryKey: ['agent-wallets', 'policy-v2', safe?.toLowerCase(), agentKey?.toLowerCase()],
-    enabled: !!client && valid && isFactoryV2Live,
+    queryKey: ['agent-wallets', 'policy-v2', chainId, safe?.toLowerCase(), agentKey?.toLowerCase()],
+    enabled: !!client && valid && live,
     refetchInterval: 30_000,
     queryFn: async (): Promise<WalletPolicyV2 | null> => {
-      if (!client || !valid || !AGENT_WALLET_MODULE_V2_ADDRESS) return null;
+      if (!client || !valid || !deploy.moduleV2) return null;
       const [policy, caps, spent, active] = await Promise.all([
         client.readContract({
-          address: AGENT_WALLET_MODULE_V2_ADDRESS, abi: AgentWalletModuleV2ABI, functionName: 'getPolicy', args: [safe as Addr, agentKey as Addr],
+          address: deploy.moduleV2, abi: AgentWalletModuleV2ABI, functionName: 'getPolicy', args: [safe as Addr, agentKey as Addr],
         }) as Promise<{ key: string; expiry: bigint; startHour: number; endHour: number; exists: boolean }>,
         client.readContract({
-          address: AGENT_WALLET_MODULE_V2_ADDRESS, abi: AgentWalletModuleV2ABI, functionName: 'getTokenCaps', args: [safe as Addr, agentKey as Addr, USDG_TOKEN_ADDRESS as Addr],
+          address: deploy.moduleV2, abi: AgentWalletModuleV2ABI, functionName: 'getTokenCaps', args: [safe as Addr, agentKey as Addr, deploy.capToken],
         }) as Promise<{ daily: bigint }>,
         client.readContract({
-          address: AGENT_WALLET_MODULE_V2_ADDRESS, abi: AgentWalletModuleV2ABI, functionName: 'getSpent', args: [safe as Addr, agentKey as Addr, USDG_TOKEN_ADDRESS as Addr],
+          address: deploy.moduleV2, abi: AgentWalletModuleV2ABI, functionName: 'getSpent', args: [safe as Addr, agentKey as Addr, deploy.capToken],
         }) as Promise<[bigint, bigint]>,
         client.readContract({
-          address: AGENT_WALLET_MODULE_V2_ADDRESS, abi: AgentWalletModuleV2ABI, functionName: 'isKeyActive', args: [safe as Addr, agentKey as Addr],
+          address: deploy.moduleV2, abi: AgentWalletModuleV2ABI, functionName: 'isKeyActive', args: [safe as Addr, agentKey as Addr],
         }) as Promise<boolean>,
       ]);
       if (!policy.exists) return null;
@@ -1242,16 +1292,17 @@ export function useWalletPolicyV2(safe: string | undefined, agentKey: string | u
  * + the allowlist, registers the ERC-8004 identity for the Safe
  * (best-effort — creation succeeds even if registration fails), and removes
  * itself as owner. The daily cap is a free pick, $1–$5,000 (Jon, Nov 21). */
-export function useCreateWalletV2() {
+export function useCreateWalletV2(chainId: number = robinhoodChain.id) {
   const { address } = useAccount();
-  const client = usePublicClient({ chainId: robinhoodChain.id });
+  const client = usePublicClient({ chainId });
   const queryClient = useQueryClient();
   const { writeContractAsync } = useWriteContract();
+  const deploy = agentWalletV2ForChain(chainId);
 
   async function createWalletV2(
     owner: Addr, backupKey: Addr, agentKey: Addr, dailyCapUsd: number, allowedTargets?: Addr[],
   ): Promise<{ safe: Addr; txHash: string }> {
-    if (!client || !address || !AGENT_WALLET_FACTORY_V2_ADDRESS) throw new Error('Connect your wallet first — and the v2 wallet factory is not live yet.');
+    if (!client || !address || !deploy.factoryV2) throw new Error('Connect your wallet first — and the v2 wallet factory is not live yet.');
     if (!isAddress(backupKey, { strict: false })) throw new Error('That backup address is not valid.');
     if (backupKey.toLowerCase() === owner.toLowerCase()) throw new Error('The backup key must be a different address from your owner wallet — a spare wallet or hardware wallet.');
     if (backupKey.toLowerCase() === agentKey.toLowerCase()) throw new Error('The backup key must be different from the agent key.');
@@ -1259,12 +1310,12 @@ export function useCreateWalletV2() {
     const dailyCap = parseUnits(String(dailyCapUsd), 6);
     const targets = allowedTargets?.length ? allowedTargets : (DEFAULT_ALLOWED_TARGETS as Addr[]);
     const hash = await writeContractAsync({
-      address: AGENT_WALLET_FACTORY_V2_ADDRESS, abi: AgentWalletFactoryV2ABI, functionName: 'createWallet',
+      address: deploy.factoryV2, abi: AgentWalletFactoryV2ABI, functionName: 'createWallet',
       args: [owner, backupKey, agentKey, dailyCap, targets, randomSaltNonce()],
-      chainId: robinhoodChain.id,
+      chainId,
     });
     const receipt = await client.waitForTransactionReceipt({ hash });
-    const log = receipt.logs.find((l) => l.address.toLowerCase() === AGENT_WALLET_FACTORY_V2_ADDRESS!.toLowerCase());
+    const log = receipt.logs.find((l) => l.address.toLowerCase() === deploy.factoryV2!.toLowerCase());
     // WalletCreatedV2 topics: [sig, safe, owner, agentKey] — address is topic[1].
     const safe = log && log.topics[1] ? (`0x${log.topics[1].slice(26)}` as Addr) : null;
     await queryClient.invalidateQueries({ queryKey: ['agent-wallets'] });

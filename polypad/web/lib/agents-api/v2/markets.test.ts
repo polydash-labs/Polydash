@@ -399,7 +399,7 @@ test('registry: all five markets tools exist, are visible reads with GET paths',
     assert.match(t?.path ?? '', /^markets\//);
     assert.equal(visibleTools().some((x) => x.name === name), true, `${name} must be visible`);
   }
-  assert.equal(visibleToolCount(), 52);
+  assert.equal(visibleToolCount(), 55);
 });
 
 test('runTool: polypad_kraken_markets answers through the registry with a stubbed upstream', async () => {

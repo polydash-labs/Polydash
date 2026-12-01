@@ -734,7 +734,7 @@ export function BuildContent({ mcpToolCount, mcpTools }: { mcpToolCount: number;
               { value: String(mcpToolCount), label: 'MCP tools', note: 'Trade, launch, funds, NFTs, read & pay' },
               { value: '5', label: 'Agent skills', note: 'Installable skills for Claude Code' },
               { value: '~2 min', label: 'To connect', note: 'One command, no signup' },
-              { value: '4663 + 42161', label: 'Robinhood Chain + Arbitrum', note: 'Fast, low-cost settlement — reads + quotes live on both' },
+              { value: '4663 + 42161', label: 'Robinhood Chain + Arbitrum', note: 'Swaps, pay, prices, quotes, and Morpho lending reads live on both — funds and agent wallets coming soon on Arbitrum' },
             ]}
           />
         </div>

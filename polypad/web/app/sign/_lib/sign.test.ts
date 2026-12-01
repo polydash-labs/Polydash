@@ -188,3 +188,97 @@ test('allowedTargets includes the API targets list', () => {
   assert.ok(allowed.has(ARB_ROUTER.toLowerCase()), 'the Arbitrum Universal Router is a fixed allowed target');
   assert.ok(allowed.has(WETH_ARB.toLowerCase()));
 });
+
+// --- fund links with ch (Arbitrum Phase 4) ----------------------------------
+
+const FUND = '0x7c1d31629ac68aebe83f230edbc7eacfc26285ef';
+
+test('fund-create link with ch=arbitrum parses: chain arbitrum, body carries chain', () => {
+  const l = swapLink(
+    `v=1&a=fund-create&fx=phase6&tpl=1&n=Test+Fund&s=TEST&mp=10000000000000000&rc=2000000000000000000&ef=0&sk=0&rd=604800&ch=arbitrum&f=${WALLET}&ref=grok&h=abcdef012345`,
+  );
+  assert.equal(l.ok, true);
+  if (!l.ok) return;
+  assert.equal(l.chain, 'arbitrum');
+  assert.equal(l.body.chain, 'arbitrum');
+  assert.equal(l.path, 'fund-create');
+  assert.equal(l.body.templateId, 1);
+});
+
+test('fund-create link without ch parses as hood', () => {
+  const l = swapLink(
+    `v=1&a=fund-create&fx=phase6&tpl=1&n=Test+Fund&s=TEST&mp=10000000000000000&rc=2000000000000000000&f=${WALLET}&ref=grok&h=abcdef012345`,
+  );
+  assert.equal(l.ok, true);
+  if (!l.ok) return;
+  assert.equal(l.chain, 'hood');
+  assert.equal(l.body.chain, undefined);
+});
+
+test('fund-mint link with ch=arbitrum parses, ch=solana is rejected', () => {
+  const l = swapLink(`v=1&a=fund-mint&fund=${FUND}&q=2&ch=arbitrum&f=${WALLET}&ref=grok&h=abcdef012345`);
+  assert.equal(l.ok, true);
+  if (!l.ok) return;
+  assert.equal(l.chain, 'arbitrum');
+  assert.equal(l.body.chain, 'arbitrum');
+  assert.equal(l.body.fund, FUND);
+  assert.equal(l.body.quantity, 2);
+  const bad = swapLink(`v=1&a=fund-mint&fund=${FUND}&q=2&ch=solana&f=${WALLET}&ref=grok&h=abcdef012345`);
+  assert.equal(bad.ok, false);
+});
+
+test('fund-redeem link with ch=arbitrum parses: chain arbitrum, ids carried', () => {
+  const l = swapLink(`v=1&a=fund-redeem&fund=${FUND}&ids=1,2,3&ch=arbitrum&f=${WALLET}&ref=grok&h=abcdef012345`);
+  assert.equal(l.ok, true);
+  if (!l.ok) return;
+  assert.equal(l.chain, 'arbitrum');
+  assert.equal(l.body.chain, 'arbitrum');
+  assert.deepEqual(l.body.ids, ['1', '2', '3']);
+});
+
+// --- Morpho (Arbitrum) links ------------------------------------------------
+
+const MORPHO_MID = `0x${'aa'.repeat(32)}`;
+
+test('morpho-supply link parses: chain arbitrum, marketId + amountBase carried', () => {
+  const l = swapLink(`v=1&a=morpho-supply&mid=${MORPHO_MID}&amt=100000000&ch=arbitrum&f=${WALLET}&ref=grok&h=abcdef012345`);
+  assert.equal(l.ok, true);
+  if (!l.ok) return;
+  assert.equal(l.chain, 'arbitrum');
+  assert.equal(l.path, 'morpho-supply');
+  assert.equal(l.body.market, MORPHO_MID);
+  assert.equal(l.body.amountBase, '100000000');
+  assert.equal(l.body.chain, 'arbitrum');
+});
+
+test('morpho-borrow link parses with optional collateral; morpho-close carries only mid', () => {
+  const b = swapLink(`v=1&a=morpho-borrow&mid=${MORPHO_MID}&amt=100000000&col=100000000000000000&ch=arbitrum&f=${WALLET}&ref=grok&h=abcdef012345`);
+  assert.equal(b.ok, true);
+  if (!b.ok) return;
+  assert.equal(b.body.collateralAmountBase, '100000000000000000');
+  const c = swapLink(`v=1&a=morpho-close&mid=${MORPHO_MID}&ch=arbitrum&f=${WALLET}&ref=grok&h=abcdef012345`);
+  assert.equal(c.ok, true);
+  if (!c.ok) return;
+  assert.equal(c.path, 'morpho-close');
+  assert.equal(c.body.market, MORPHO_MID);
+});
+
+test('morpho-repay link takes amt or all, exactly one; withdraw the same', () => {
+  const r = swapLink(`v=1&a=morpho-repay&mid=${MORPHO_MID}&all=1&ch=arbitrum&f=${WALLET}&ref=grok&h=abcdef012345`);
+  assert.equal(r.ok, true);
+  if (!r.ok) return;
+  assert.equal(r.body.all, true);
+  const both = swapLink(`v=1&a=morpho-repay&mid=${MORPHO_MID}&amt=100&all=1&ch=arbitrum&f=${WALLET}&ref=grok&h=abcdef012345`);
+  assert.equal(both.ok, false);
+  const neither = swapLink(`v=1&a=morpho-withdraw-collateral&mid=${MORPHO_MID}&ch=arbitrum&f=${WALLET}&ref=grok&h=abcdef012345`);
+  assert.equal(neither.ok, false);
+});
+
+test('morpho links require ch=arbitrum and a 64-hex marketId', () => {
+  const noCh = swapLink(`v=1&a=morpho-supply&mid=${MORPHO_MID}&amt=100000000&f=${WALLET}&ref=grok&h=abcdef012345`);
+  assert.equal(noCh.ok, false);
+  const hood = swapLink(`v=1&a=morpho-supply&mid=${MORPHO_MID}&amt=100000000&ch=hood&f=${WALLET}&ref=grok&h=abcdef012345`);
+  assert.equal(hood.ok, false);
+  const badMid = swapLink(`v=1&a=morpho-supply&mid=0x1234&amt=100000000&ch=arbitrum&f=${WALLET}&ref=grok&h=abcdef012345`);
+  assert.equal(badMid.ok, false);
+});
