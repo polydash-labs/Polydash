@@ -6,7 +6,7 @@ import { SignFlow } from './_components/sign-flow';
 
 export const metadata: Metadata = {
   title: 'Sign with your wallet',
-  description: 'Review an action prepared by a chat agent and sign it in your own wallet on Robinhood Chain.',
+  description: 'Review an action prepared by a chat agent and sign it in your own wallet on Robinhood Chain or Arbitrum One.',
   robots: { index: false, follow: false, nocache: true, googleBot: { index: false, follow: false } },
 };
 

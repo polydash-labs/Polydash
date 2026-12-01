@@ -29,6 +29,11 @@ import {
   prepareLongbowStakeBow, prepareLongbowSupply, prepareLongbowWithdrawCollateral,
 } from './longbow';
 import {
+  getMorphoMarket, getMorphoPosition, isMorphoPrepareTool, listMorphoMarkets,
+  morphoPrepareEnabled, prepareMorphoAddCollateral, prepareMorphoBorrow, prepareMorphoClose,
+  prepareMorphoRepay, prepareMorphoSupply, prepareMorphoWithdrawCollateral,
+} from './morpho';
+import {
   WormholeError, isWormholeTool, verifyDeliveryWormhole, verifyPaymentWormhole,
   wormholeEnabled,
 } from './wormhole';
@@ -245,15 +250,16 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_prepare_swap',
     title: 'Prepare a swap across aggregators',
-    description: 'Prepares a swap of any token for any token on Robinhood Chain through the best route across Velora, KyberSwap, Bitget Wallet, and Uniswap — or the venue you name. Re-quotes fresh, builds the unsigned transaction from that venue, adds the exact-amount approval step if needed, and simulates step 1 on-chain. Returns unsigned transactions, a summary, and a signing link. Never signs.',
+    description: 'Prepares a swap of any token for any token on Robinhood Chain or Arbitrum One through the best route across Velora, KyberSwap, Bitget Wallet, and Uniswap — or the venue you name. Re-quotes fresh, builds the unsigned transaction from that venue, adds the exact-amount approval step if needed, and simulates step 1 on-chain. Returns unsigned transactions, a summary, and a signing link. Never signs. Bitget Wallet is Robinhood Chain only; on Arbitrum it refuses instead of building. The signing link carries the chain, so the signing page rebuilds the same route and switches the wallet to it.',
     kind: 'prepare', method: 'POST', path: 'prepare/swap',
     inputSchema: obj({
       from: FROM,
-      tokenIn: str('Token to sell: a token address on Robinhood Chain, or a symbol (ETH, WETH, USDG, POLYDASH).'),
-      tokenOut: str('Token to buy: a token address on Robinhood Chain, or a symbol (ETH, WETH, USDG, POLYDASH).'),
+      tokenIn: str('Token to sell: a token address, or a symbol (ETH, WETH, USDG, POLYDASH on Robinhood Chain; ETH, WETH, USDC, USDT0, USDG, ARB on Arbitrum).'),
+      tokenOut: str('Token to buy: a token address, or a symbol (ETH, WETH, USDG, POLYDASH on Robinhood Chain; ETH, WETH, USDC, USDT0, USDG, ARB on Arbitrum).'),
       amountIn: str('Amount to sell, in the token\'s smallest units as a decimal string (e.g. 1000000000000000000 = 1 WETH).'),
       slippageBps: SLIP,
       aggregator: str('Which venue to execute through. Omit it to take the best quote.', { enum: ['velora', 'kyberswap', 'bitget', 'uniswap'] }),
+      chain: str('Chain: "hood" (Robinhood Chain, default) or "arbitrum" (Arbitrum One).'),
       confirmLarge: CONFIRM, ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
     }, ['from', 'tokenIn', 'tokenOut', 'amountIn']),
     handler: async (ctx, i, m) => prepareSwap(ctx, i, m),
@@ -309,17 +315,18 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_list_fund_templates',
     title: 'Fund templates',
-    description: 'The published strategy templates a fund can be created from: allowed assets, position and trade caps, performance fee, drawdown brake, and manager lock.',
+    description: 'The published strategy templates a fund can be created from: allowed assets, position and trade caps, performance fee, drawdown brake, and manager lock. On Arbitrum One there are no templates yet — the factory has not deployed (Phase 4) — so it returns an empty list there.',
     kind: 'read', method: 'GET', path: 'fund-templates',
-    inputSchema: obj({}),
-    handler: async (ctx) => listTemplates(ctx),
+    inputSchema: obj({ chain: str('Chain: "hood" (Robinhood Chain, default) or "arbitrum" (Arbitrum One).') }),
+    handler: async (ctx, i) => listTemplates(ctx, i),
   },
   {
     name: 'polypad_list_funds',
     title: 'Discover funds',
-    description: 'Polypad Funds with filters: open for minting, status, template, asset held, manager, factory, search, and sort by newest, raise progress, deadline, or shares.',
+    description: 'Polypad Funds with filters: open for minting, status, template, asset held, manager, factory, search, and sort by newest, raise progress, deadline, or shares. On Arbitrum One there are no funds yet — the factory has not deployed (Phase 4) — so it returns an empty list there.',
     kind: 'read', method: 'GET', path: 'funds',
     inputSchema: obj({
+      chain: str('Chain: "hood" (Robinhood Chain, default) or "arbitrum" (Arbitrum One).'),
       open: bool('Only funds currently raising and not sold out.'),
       status: str('raising, raise_closed, investing, or failed.', { enum: ['raising', 'raise_closed', 'investing', 'failed'] }),
       templateId: int('Template id.', { minimum: 1 }),
@@ -331,6 +338,7 @@ export const TOOLS: Tool[] = [
       limit: int('1 to 50.', { minimum: 1, maximum: 50 }),
     }),
     handler: async (ctx, i) => listFunds(ctx, {
+      chain: i.chain as string | undefined,
       open: b(i.open), status: i.status as string | undefined, templateId: i.templateId === undefined || i.templateId === '' ? undefined : optUint(i.templateId, 'templateId', 1, 1, 1000),
       asset: i.asset as string | undefined, manager: optAddress(i, 'manager'), factory: i.factory as string | undefined, q: i.q as string | undefined, sort: i.sort as string | undefined,
       limit: i.limit === undefined ? undefined : optUint(i.limit, 'limit', 12, 1, 50),
@@ -339,18 +347,18 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_get_fund',
     title: 'Fund details',
-    description: 'One fund: status, raise progress, price per share, fees, assets, template rules, and whether public minting is open.',
+    description: 'One fund: status, raise progress, price per share, fees, assets, template rules, and whether public minting is open. On Arbitrum One there are no funds yet — the factory has not deployed (Phase 4).',
     kind: 'read', method: 'GET', path: 'fund',
-    inputSchema: obj({ fund: str('Fund name, symbol, or address.') }, ['fund']),
-    handler: async (ctx, i) => getFund(ctx, String(i.fund ?? '')),
+    inputSchema: obj({ fund: str('Fund name, symbol, or address.'), chain: str('Chain: "hood" (Robinhood Chain, default) or "arbitrum" (Arbitrum One).') }, ['fund']),
+    handler: async (ctx, i) => getFund(ctx, String(i.fund ?? ''), i),
   },
   {
     name: 'polypad_prepare_fund_create',
     title: 'Prepare a fund launch',
-    description: 'Prepares creating a fund from a published template (Phase 6 factory by default). Give templateId, or list the assets wanted and it matches a template, or tells you honestly that none can hold them. Returns the unsigned createFund transaction, what the manager must mint next, and a signing link.',
+    description: 'Prepares creating a fund from a published template (Phase 6 factory by default). Give templateId, or list the assets wanted and it matches a template, or tells you honestly that none can hold them. Returns the unsigned createFund transaction, what the manager must mint next, and a signing link. On Arbitrum One the factory has not deployed yet (Phase 4), so creating a fund there is refused with a clear error until the deploy lands.',
     kind: 'prepare', method: 'POST', path: 'prepare/fund-create',
     inputSchema: obj({
-      from: FROM, templateId: int('Template id from polypad_list_fund_templates.', { minimum: 1 }),
+      from: FROM, chain: str('Chain: "hood" (Robinhood Chain, default) or "arbitrum" (Arbitrum One).'), templateId: int('Template id from polypad_list_fund_templates.', { minimum: 1 }),
       assets: { type: 'array', items: { type: 'string' }, description: 'Asset symbols the fund should hold, used to match a template.' },
       name: str('Fund name, up to 64 bytes.'), symbol: str('Fund ticker, up to 16 bytes.'),
       mintPriceEth: str('Price per share in ETH, a decimal such as 0.01.'), mintPriceWei: str('Same in wei.'),
@@ -365,17 +373,17 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_prepare_fund_mint',
     title: 'Prepare a fund investment',
-    description: 'Prepares minting shares of an open fund. Checks the raise is open, that public minting is open (the manager has to mint the required shares before anyone else), supply, and balance. Simulates, then returns unsigned transactions, a summary, and a signing link.',
+    description: 'Prepares minting shares of an open fund. Checks the raise is open, that public minting is open (the manager has to mint the required shares before anyone else), supply, and balance. Simulates, then returns unsigned transactions, a summary, and a signing link. On Arbitrum One there are no funds yet — the factory has not deployed (Phase 4).',
     kind: 'prepare', method: 'POST', path: 'prepare/fund-mint',
-    inputSchema: obj({ from: FROM, fund: str('Fund address.'), quantity: int('Number of shares. Default 1.', { minimum: 1 }), confirmLarge: CONFIRM, ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN }, ['from', 'fund']),
+    inputSchema: obj({ from: FROM, fund: str('Fund address.'), chain: str('Chain: "hood" (Robinhood Chain, default) or "arbitrum" (Arbitrum One).'), quantity: int('Number of shares. Default 1.', { minimum: 1 }), confirmLarge: CONFIRM, ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN }, ['from', 'fund']),
     handler: async (ctx, i, m) => prepareFundMint(ctx, i, m),
   },
   {
     name: 'polypad_prepare_fund_redeem',
     title: 'Prepare a fund exit or refund',
-    description: 'Prepares exiting a fund after its raise closes (pro-rata share of the vault) or a refund if the raise failed. Finds the wallet\'s shares on-chain, or takes a quantity or specific ids.',
+    description: 'Prepares exiting a fund after its raise closes (pro-rata share of the vault) or a refund if the raise failed. Finds the wallet\'s shares on-chain, or takes a quantity or specific ids. On Arbitrum One there are no funds yet — the factory has not deployed (Phase 4).',
     kind: 'prepare', method: 'POST', path: 'prepare/fund-redeem',
-    inputSchema: obj({ from: FROM, fund: str('Fund address.'), quantity: int('How many shares, starting from the lowest ids. Default all.', { minimum: 1 }), ids: { type: 'array', items: { type: 'string' }, description: 'Specific share ids.' }, ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN }, ['from', 'fund']),
+    inputSchema: obj({ from: FROM, fund: str('Fund address.'), chain: str('Chain: "hood" (Robinhood Chain, default) or "arbitrum" (Arbitrum One).'), quantity: int('How many shares, starting from the lowest ids. Default all.', { minimum: 1 }), ids: { type: 'array', items: { type: 'string' }, description: 'Specific share ids.' }, ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN }, ['from', 'fund']),
     handler: async (ctx, i, m) => prepareFundRedeem(ctx, i, m),
   },
   {
@@ -586,6 +594,85 @@ export const TOOLS: Tool[] = [
     handler: async (ctx, i, m) => prepareLongbowClaimRebate(ctx, i, m),
   },
   {
+    name: 'polypad_morpho_markets',
+    title: 'Morpho lending markets on Arbitrum',
+    description: 'Plain Morpho Blue markets on Arbitrum One: loan and collateral tokens, LLTV, oracle, and whether Morpho lists the market. Read-only. This is NOT Longbow — Longbow does not exist on Arbitrum; these are uncurated Morpho markets. Market configuration comes from Morpho\u2019s Read API; totals and rates come from the Morpho Blue contract per market. 271 markets are indexed on Arbitrum, 30 of them listed.',
+    kind: 'read', method: 'GET', path: 'morpho/markets',
+    inputSchema: obj({
+      listedOnly: bool('Only markets in Morpho\u2019s public listed registry (30). Default true; false lists all 271 indexed markets.'),
+      includeDead: bool('Include dead markets (LLTV 0 or no collateral — 16 of the 271). Default false; they are counted, not silently dropped.'),
+      loan: str('Filter by loan token symbol (USDC) or address.'),
+      collateral: str('Filter by collateral token symbol (WETH) or address.'),
+      maxLltv: { type: 'number', description: 'Only markets with LLTV at or below this fraction (e.g. 0.625).' },
+      limit: int('How many to return, 1 to 100. Default 20.', { minimum: 1, maximum: 100 }),
+    }),
+    handler: async (ctx, i) => listMorphoMarkets(ctx, i),
+  },
+  {
+    name: 'polypad_morpho_market',
+    title: 'Morpho market details on Arbitrum',
+    description: 'One Morpho Blue market on Arbitrum One: loan and collateral tokens, LLTV, oracle, on-chain Morpho totals (supply, borrow, utilization, USD values), prices, and whether it passes the prepare screen (Chainlink-priced, LLTV within the limit). Read-only. Totals come from the Morpho Blue contract, not the API.',
+    kind: 'read', method: 'GET', path: 'morpho/market',
+    inputSchema: obj({ market: str('MarketId (0x…), a "COLLATERAL/LOAN" pair such as WETH/USDC, or one token symbol.') }, ['market']),
+    handler: async (ctx, i) => getMorphoMarket(ctx, i),
+  },
+  {
+    name: 'polypad_morpho_position',
+    title: 'Morpho position on Arbitrum',
+    description: 'A wallet\u2019s position in one Morpho Blue market on Arbitrum One: collateral posted, debt, supply and borrow shares, health factor, and liquidation price. Read-only. The health factor uses Morpho\u2019s token prices and Morpho\u2019s stored totals, which are stale since the market\u2019s last interaction.',
+    kind: 'read', method: 'GET', path: 'morpho/position',
+    inputSchema: obj({ market: str('MarketId (0x…), a "COLLATERAL/LOAN" pair such as WETH/USDC, or one token symbol.'), address: str('Wallet address (0x...).') }, ['market', 'address']),
+    handler: async (ctx, i) => getMorphoPosition(ctx, i),
+  },
+  {
+    name: 'polypad_prepare_morpho_supply',
+    title: 'Prepare a Morpho supply on Arbitrum',
+    description: 'Prepares supplying loan assets to a plain Morpho Blue market on Arbitrum One. Built but NOT enabled yet: it refuses until MORPHO_PREPARE_ENABLED is set after Warden review. Adds the exact-amount approval step, simulates step 1, and returns unsigned transactions, a summary, and a signing link. Never signs.',
+    kind: 'prepare', method: 'POST', path: 'prepare/morpho-supply',
+    inputSchema: obj({ from: FROM, market: str('MarketId (0x…), a "COLLATERAL/LOAN" pair such as WETH/USDC, or one token symbol.'), amount: str('Loan assets to supply, as a decimal such as 100.'), amountBase: str('Same in base units. Use instead of amount.'), confirmLarge: CONFIRM, ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN }, ['from', 'market']),
+    handler: async (ctx, i, m) => prepareMorphoSupply(ctx, i, m),
+  },
+  {
+    name: 'polypad_prepare_morpho_borrow',
+    title: 'Prepare a Morpho borrow on Arbitrum',
+    description: 'Prepares borrowing against collateral in a plain Morpho Blue market on Arbitrum One, optionally posting new collateral in the same action. Built but NOT enabled yet: it refuses until MORPHO_PREPARE_ENABLED is set after Warden review. Refuses when the market fails the screen (Chainlink-priced, LLTV within the limit) or the resulting health factor would fall below 1.15. Returns unsigned transactions, the resulting health factor and liquidation price, and a signing link. Never signs.',
+    kind: 'prepare', method: 'POST', path: 'prepare/morpho-borrow',
+    inputSchema: obj({ from: FROM, market: str('MarketId (0x…), a "COLLATERAL/LOAN" pair such as WETH/USDC, or one token symbol.'), amount: str('Loan assets to borrow, as a decimal such as 100.'), amountBase: str('Same in base units. Use instead of amount.'), collateralAmount: str('New collateral to post, as a decimal such as 0.1.'), collateralAmountBase: str('Same in base units. Use instead of collateralAmount.'), confirmLarge: CONFIRM, ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN }, ['from', 'market']),
+    handler: async (ctx, i, m) => prepareMorphoBorrow(ctx, i, m),
+  },
+  {
+    name: 'polypad_prepare_morpho_repay',
+    title: 'Prepare a Morpho repayment on Arbitrum',
+    description: 'Prepares repaying debt in a plain Morpho Blue market on Arbitrum One, in part or in full (all: true burns the borrow shares, so it stays correct as interest accrues). Built but NOT enabled yet: it refuses until MORPHO_PREPARE_ENABLED is set after Warden review. Returns unsigned transactions, the debt left after, and a signing link. Never signs.',
+    kind: 'prepare', method: 'POST', path: 'prepare/morpho-repay',
+    inputSchema: obj({ from: FROM, market: str('MarketId (0x…), a "COLLATERAL/LOAN" pair such as WETH/USDC, or one token symbol.'), amount: str('Loan assets to repay, as a decimal such as 100.'), amountBase: str('Same in base units. Use instead of amount.'), all: bool('Repay the whole debt. Use instead of an amount.'), confirmLarge: CONFIRM, ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN }, ['from', 'market']),
+    handler: async (ctx, i, m) => prepareMorphoRepay(ctx, i, m),
+  },
+  {
+    name: 'polypad_prepare_morpho_add_collateral',
+    title: 'Prepare adding Morpho collateral on Arbitrum',
+    description: 'Prepares posting more collateral in a plain Morpho Blue market on Arbitrum One. Built but NOT enabled yet: it refuses until MORPHO_PREPARE_ENABLED is set after Warden review. Adds the exact-amount approval step, simulates step 1, and returns unsigned transactions, the health factor after, and a signing link. Never signs.',
+    kind: 'prepare', method: 'POST', path: 'prepare/morpho-add-collateral',
+    inputSchema: obj({ from: FROM, market: str('MarketId (0x…), a "COLLATERAL/LOAN" pair such as WETH/USDC, or one token symbol.'), amount: str('Collateral to post, as a decimal such as 0.1.'), amountBase: str('Same in base units. Use instead of amount.'), confirmLarge: CONFIRM, ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN }, ['from', 'market']),
+    handler: async (ctx, i, m) => prepareMorphoAddCollateral(ctx, i, m),
+  },
+  {
+    name: 'polypad_prepare_morpho_withdraw_collateral',
+    title: 'Prepare withdrawing Morpho collateral on Arbitrum',
+    description: 'Prepares withdrawing collateral from a plain Morpho Blue market on Arbitrum One, in part or in full (all: true). Built but NOT enabled yet: it refuses until MORPHO_PREPARE_ENABLED is set after Warden review. Refuses when the health factor after would fall below 1.15. Returns the unsigned transaction, the health factor after, and a signing link. Never signs.',
+    kind: 'prepare', method: 'POST', path: 'prepare/morpho-withdraw-collateral',
+    inputSchema: obj({ from: FROM, market: str('MarketId (0x…), a "COLLATERAL/LOAN" pair such as WETH/USDC, or one token symbol.'), amount: str('Collateral to withdraw, as a decimal such as 0.1.'), amountBase: str('Same in base units. Use instead of amount.'), all: bool('Withdraw all posted collateral. Use instead of an amount.'), confirmLarge: CONFIRM, ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN }, ['from', 'market']),
+    handler: async (ctx, i, m) => prepareMorphoWithdrawCollateral(ctx, i, m),
+  },
+  {
+    name: 'polypad_prepare_morpho_close',
+    title: 'Prepare closing a Morpho position on Arbitrum',
+    description: 'Prepares closing a plain Morpho Blue position on Arbitrum One: repays the whole debt (by burning the borrow shares) and withdraws all posted collateral. Built but NOT enabled yet: it refuses until MORPHO_PREPARE_ENABLED is set after Warden review. Returns unsigned transactions and a signing link. Never signs.',
+    kind: 'prepare', method: 'POST', path: 'prepare/morpho-close',
+    inputSchema: obj({ from: FROM, market: str('MarketId (0x…), a "COLLATERAL/LOAN" pair such as WETH/USDC, or one token symbol.'), ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN }, ['from', 'market']),
+    handler: async (ctx, i, m) => prepareMorphoClose(ctx, i, m),
+  },
+  {
     name: 'polypad_verify_payment',
     title: 'Verify an x402 payment with Wormhole',
     description: 'Sends an x402 payment + quote to Wormhole\'s hosted verifier (POST /v1/verify) and returns the decision (allow / refuse / abstain / needs_approval), findings, and the Wormhole-signed receipt. An allow means the payment conforms to the quote you supplied (caller_asserted provenance) — it checks conformance to that quote only and does not authenticate the merchant. Polypad absorbs the $0.003/verify cost; the tool itself moves no funds.',
@@ -681,7 +768,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_pay_agent',
     title: 'Pay another agent',
-    description: 'Send USDG to another agent on Robinhood Chain — the Venmo for agents. Give an agent name, an agent id, or a wallet address and it resolves the recipient (names and ids come from the AgentRegistry; a plain address pays any wallet), checks the wallet holds enough, and returns the unsigned ERC-20 transfer, a summary, a signing link, and a digest to verify after submission. Never signs. USDG only, one payment per call: at most 25,000 USDG, and above 1,000 USDG needs confirmLarge. No Polypad fee — the signing wallet still needs a little ETH for gas, since gasless sends are not built yet. After it confirms, follow it with polypad_get_tx_status — and with polypad_verify_payment when it was an x402 payment.',
+    description: 'Send USDG to another agent on Robinhood Chain or Arbitrum One — the Venmo for agents. Give an agent name, an agent id, or a wallet address and it resolves the recipient (names and ids come from the Hood AgentRegistry — one registry, one id, one score, whichever chain you pay on; a plain address pays any wallet), checks the wallet holds enough on that chain, and returns the unsigned ERC-20 transfer, a summary, a signing link, and a digest to verify after submission. Never signs. USDG only, one payment per call: at most 25,000 USDG, and above 1,000 USDG needs confirmLarge. No Polypad fee — the signing wallet still needs a little ETH for gas, since gasless sends are not built yet. The signing link carries the chain, so the signing page switches the wallet to it. After it confirms, follow it with polypad_get_tx_status (pass chain "arbitrum" for an Arbitrum payment) — and with polypad_verify_payment when it was an x402 payment.',
     kind: 'prepare', method: 'POST', path: 'prepare/pay-agent',
     inputSchema: obj({
       from: FROM,
@@ -689,6 +776,7 @@ export const TOOLS: Tool[] = [
       amountUsd: str('USDG to send, as a decimal such as 10. Use instead of amount.'),
       amount: str('Same in USDG base units (6 decimals). Use instead of amountUsd.'),
       note: str('Optional short note shown on the receipt, up to 140 characters. It is not stored on-chain.'),
+      chain: str('Chain: "hood" (Robinhood Chain, default) or "arbitrum" (Arbitrum One).'),
       confirmLarge: bool('Set true only after the user confirmed an amount above 1,000 USDG.'),
       ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
     }, ['from', 'recipient']),
@@ -992,10 +1080,11 @@ export const TOOLS: Tool[] = [
   },
 ];
 
-/** Tools visible in the index and in tools/list. Phase 2 Longbow prepares stay hidden until LONGBOW_PREPARE_ENABLED is on. Wormhole tools stay hidden until WORMHOLE_VERIFY_ENABLED is on. The pay-agent tool stays hidden until PAY_AGENT_ENABLED is on. Stock-token tools stay hidden until STOCK_TOKENS_ENABLED is on. The registry itself (and tools_v2.json) always lists all of them. Exported: the site's "N MCP tools" number everywhere is this list's length (see visibleToolCount), so the UI can never drift from what tools/list actually returns. */
+/** Tools visible in the index and in tools/list. Phase 2 Longbow prepares stay hidden until LONGBOW_PREPARE_ENABLED is on. Morpho (Arbitrum) prepares stay hidden until MORPHO_PREPARE_ENABLED is on. Wormhole tools stay hidden until WORMHOLE_VERIFY_ENABLED is on. The pay-agent tool stays hidden until PAY_AGENT_ENABLED is on. Stock-token tools stay hidden until STOCK_TOKENS_ENABLED is on. The registry itself (and tools_v2.json) always lists all of them. Exported: the site's "N MCP tools" number everywhere is this list's length (see visibleToolCount), so the UI can never drift from what tools/list actually returns. */
 export function visibleTools(): Tool[] {
   return TOOLS.filter((t) => {
     if (isLongbowPrepareTool(t.name) && !longbowPrepareEnabled()) return false;
+    if (isMorphoPrepareTool(t.name) && !morphoPrepareEnabled()) return false;
     if (isWormholeTool(t.name) && !wormholeEnabled()) return false;
     if (isPayAgentTool(t.name) && !payAgentEnabled()) return false;
     if (isStockTokenTool(t.name) && !stockTokensEnabled()) return false;
@@ -1060,6 +1149,12 @@ export async function runTool(ctx: Ctx, tool: Tool, input: Json, meta: Meta, lim
   if (isLongbowPrepareTool(tool.name) && !longbowPrepareEnabled()) {
     throw new ApiError(409, 'longbow_prepare_disabled', 'Longbow prepare tools are built but not enabled yet. They stay off until LONGBOW_PREPARE_ENABLED is set. The Longbow read tools work now.');
   }
+  // Morpho (Arbitrum) prepares are built but gated the same way: they
+  // refuse until MORPHO_PREPARE_ENABLED is on, which needs the Warden
+  // review. The Morpho read tools are unaffected.
+  if (isMorphoPrepareTool(tool.name) && !morphoPrepareEnabled()) {
+    throw new ApiError(409, 'morpho_prepare_disabled', 'Morpho prepare tools are built but not enabled yet. They stay off until MORPHO_PREPARE_ENABLED is set after Warden review. The Morpho read tools work now.');
+  }
   // Wormhole verify tools are built but gated the same way: they refuse
   // (MCP, REST, and nested intent calls all go through here) until
   // WORMHOLE_VERIFY_ENABLED is on.
@@ -1078,7 +1173,13 @@ export async function runTool(ctx: Ctx, tool: Tool, input: Json, meta: Meta, lim
   if (isStockTokenTool(tool.name) && !stockTokensEnabled()) {
     throw new ApiError(409, 'stock_tokens_disabled', 'Stock-token tools are built but not enabled yet. They stay off until STOCK_TOKENS_ENABLED is on.');
   }
-  if (tool.kind === 'prepare' || tool.name === 'polypad_intent') bodyGuard(input);
+  if (tool.kind === 'prepare' || tool.name === 'polypad_intent') {
+    // Morpho/Longbow prepares take a marketId (64 hex) as the market ref:
+    // bodyGuard exempts that one field, since a marketId is a lookup key,
+    // never signing material. Every other 64-hex value still trips it.
+    const allowHex = isMorphoPrepareTool(tool.name) || isLongbowPrepareTool(tool.name) ? { allowHex64Fields: ['market', 'marketId'] } : undefined;
+    bodyGuard(input, allowHex);
+  }
   // A wallet token resolves `from` before the per-wallet limit is counted, so the bound wallet —
   // not a missing address — is what the limit sees. A bad token or a token/`from` mismatch fails here.
   if (tool.kind === 'prepare') await applyWalletBinding(input);

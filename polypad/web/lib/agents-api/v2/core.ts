@@ -117,6 +117,11 @@ export type Ctx = {
   /** Seconds since epoch, overridable in tests. */
   nowSec: () => number;
   cache: Map<string, { at: number; value: unknown }>;
+  /** Test seam: per-chain clients a test injects so ctxForChain never opens
+   * a real RPC. Production never sets this. A handler that reads two chains
+   * in one call (pay-agent: Hood registry + Arbitrum money) needs both
+   * clients faked at once, which a single ctx.client cannot express. */
+  chainClients?: Map<number, PublicClient>;
 };
 
 /** Small TTL cache for chain reads that are the same for every caller (listings, templates). */
@@ -206,20 +211,28 @@ export function takeLimit(ctx: Ctx, bucket: keyof RateBuckets, meta: Meta, walle
 
 // ---------------------------------------------------------------- input parsing
 
-export function bodyGuard(input: unknown): Record<string, unknown> {
+export function bodyGuard(input: unknown, opts: { allowHex64Fields?: string[] } = {}): Record<string, unknown> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new ApiError(400, 'invalid_json', 'Expected a JSON object.');
   }
-  if (containsKeyMaterial(input) || hasKeyLookalike(input)) {
+  if (containsKeyMaterial(input) || hasKeyLookalike(input, new Set(opts.allowHex64Fields ?? []))) {
     throw new ApiError(400, 'key_material_rejected', 'Do not send private keys or seed phrases. Polypad never needs them. Nothing was processed.');
   }
   return input as Record<string, unknown>;
 }
 
-function hasKeyLookalike(value: unknown): boolean {
+function hasKeyLookalike(value: unknown, allowHex64Fields: Set<string> = new Set()): boolean {
   if (typeof value === 'string') return /^(0x)?[0-9a-fA-F]{64}$/.test(value.trim());
-  if (Array.isArray(value)) return value.some(hasKeyLookalike);
-  if (value && typeof value === 'object') return Object.values(value as Record<string, unknown>).some(hasKeyLookalike);
+  if (Array.isArray(value)) return value.some((v) => hasKeyLookalike(v, allowHex64Fields));
+  // A 64-hex value under an allowlisted field is an expected identifier
+  // (a Morpho/Longbow marketId), not key material: the field is only ever
+  // used as a market lookup key, never as a signing key. Any other field
+  // still trips the guard.
+  if (value && typeof value === 'object') {
+    return Object.entries(value as Record<string, unknown>).some(([k, v]) =>
+      allowHex64Fields.has(k) ? false : hasKeyLookalike(v, allowHex64Fields),
+    );
+  }
   return false;
 }
 

@@ -4,7 +4,8 @@
  */
 import { encodeFunctionData, decodeFunctionResult, getAddress, isAddress, parseAbi } from 'viem';
 import { createFundAbi, erc20Abi, fundFactoryAbi, fundNftAbi, fundVaultAbi, templatesAbi } from './abis';
-import { ADDR, CHAIN_FIRST_BLOCK, EXPLORER, FUND_STATUS, LIMITS, SITE_ORIGIN, WORDING } from './config';
+import { ADDR, ARBITRUM_CHAIN_ID, ARBITRUM_FIRST_BLOCK, ARBITRUM_FUND_DEPLOY, CHAIN_ADDRESSES, CHAIN_FIRST_BLOCK, FUND_STATUS, LIMITS, SITE_ORIGIN, WORDING } from './config';
+import { HOOD, ctxForChain, explorerForChain, resolveChain, type ChainRecord } from './chains';
 import {
   ApiError, assertNotFeeWallet, bodyGuard, cached, ethDisplay, guardAmountWei, optUint, parseUnits10, reqAddress,
   type Addr, type Ctx, type Meta,
@@ -13,6 +14,63 @@ import { getLogsChunked } from './logs';
 import { finishPrepared, validReturnUrl } from './prepared';
 
 const BPS = 10_000n;
+
+/**
+ * Per-chain fund addresses (Phase 4, Nov 30, 2026). Hood is the live chain:
+ * its factories, templates registry, and allowlist come from ADDR. Arbitrum
+ * has no fund deployment yet — `deployed` is false and every address is
+ * null until the Phase 4 deploy package runs. Handlers key off `deployed`:
+ * reads return an honest empty state, prepares refuse. `chainInput` is the
+ * tool input record (or a bare "arbitrum" / 42161 string); omitting it means
+ * Hood, exactly like every other chain-aware tool.
+ */
+export type FundChainAddrs = {
+  chain: ChainRecord;
+  deployed: boolean;
+  factories: readonly { id: string; label: string; factory: Addr; creatable: boolean }[];
+  strategyTemplates: Addr | null;
+  fundAllowlist: Addr | null;
+  weth: Addr;
+  firstBlock: bigint;
+};
+
+export function fundChainAddrs(chainInput: unknown): FundChainAddrs {
+  const rec =
+    typeof chainInput === 'string' || typeof chainInput === 'number'
+      ? { chain: chainInput }
+      : ((chainInput ?? {}) as Record<string, unknown>);
+  const chain = resolveChain(rec);
+  if (chain.id === ARBITRUM_CHAIN_ID) {
+    return {
+      chain,
+      deployed: false,
+      factories: [],
+      strategyTemplates: ARBITRUM_FUND_DEPLOY.strategyTemplates,
+      fundAllowlist: ARBITRUM_FUND_DEPLOY.fundAllowlist,
+      weth: CHAIN_ADDRESSES[ARBITRUM_CHAIN_ID].weth,
+      firstBlock: ARBITRUM_FIRST_BLOCK,
+    };
+  }
+  return {
+    chain: HOOD,
+    deployed: true,
+    factories: ADDR.fundFactories,
+    strategyTemplates: ADDR.strategyTemplates,
+    fundAllowlist: ADDR.fundAllowlist,
+    weth: ADDR.weth,
+    firstBlock: CHAIN_FIRST_BLOCK,
+  };
+}
+
+/** The "not deployed yet" refusal for Arbitrum fund prepares. Never build a transaction to an address that does not exist. */
+function notDeployedError(): ApiError {
+  return new ApiError(
+    409,
+    'arbitrum_funds_not_deployed',
+    'Tokenized funds are not live on Arbitrum One yet — the Arbitrum factory has not deployed. Create the fund on Robinhood Chain, or wait for the Phase 4 deploy.',
+    { chain: 'arbitrum', chainId: ARBITRUM_CHAIN_ID },
+  );
+}
 
 export type Template = {
   id: number;
@@ -30,16 +88,22 @@ export type Template = {
 /** Only template 2 has a published name (Polypad Funds docs, Phase 6 page). Others are described by their rules. */
 const TEMPLATE_NAMES: Record<number, string> = { 2: 'Polydash Growth Fund' };
 
-export async function loadTemplates(ctx: Ctx): Promise<Template[]> {
-  return cached(ctx, 'fund-templates', 600_000, async () => {
-    const count = Number((await ctx.client.readContract({ address: ADDR.strategyTemplates, abi: templatesAbi, functionName: 'templateCount' })) as bigint);
+export async function loadTemplates(ctx: Ctx, input: unknown = {}): Promise<Template[]> {
+  const addrs = fundChainAddrs(input);
+  // No templates registry on Arbitrum until the Phase 4 deploy: an empty
+  // list, not a read against a null address.
+  if (!addrs.strategyTemplates) return [];
+  const cctx = ctxForChain(ctx, addrs.chain);
+  const templatesAddr = addrs.strategyTemplates;
+  return cached(cctx, `fund-templates:${addrs.chain.slug}`, 600_000, async () => {
+    const count = Number((await cctx.client.readContract({ address: templatesAddr, abi: templatesAbi, functionName: 'templateCount' })) as bigint);
     const out: Template[] = [];
     for (let id = 1; id <= count; id += 1) {
       const [t, assets] = await Promise.all([
-        ctx.client.readContract({ address: ADDR.strategyTemplates, abi: templatesAbi, functionName: 'getTemplate', args: [BigInt(id)] }),
-        ctx.client.readContract({ address: ADDR.strategyTemplates, abi: templatesAbi, functionName: 'assetsOf', args: [BigInt(id)] }),
+        cctx.client.readContract({ address: templatesAddr, abi: templatesAbi, functionName: 'getTemplate', args: [BigInt(id)] }),
+        cctx.client.readContract({ address: templatesAddr, abi: templatesAbi, functionName: 'assetsOf', args: [BigInt(id)] }),
       ]);
-      const syms = await ctx.client.multicall({
+      const syms = await cctx.client.multicall({
         contracts: (assets as Addr[]).map((a) => ({ address: a, abi: erc20Abi, functionName: 'symbol' as const })),
         allowFailure: true,
       });
@@ -77,13 +141,19 @@ export function templateView(t: Template) {
   };
 }
 
-export async function listTemplates(ctx: Ctx) {
-  const t = await loadTemplates(ctx);
+export async function listTemplates(ctx: Ctx, input: unknown = {}) {
+  const addrs = fundChainAddrs(input);
+  const t = await loadTemplates(ctx, input);
   return {
     ok: true,
+    chain: addrs.chain.slug,
+    chainId: addrs.chain.id,
+    deployed: addrs.deployed,
     count: t.length,
     templates: t.map(templateView),
-    note: 'Templates are published and locked. A fund copies one at creation. Stock tokens and similar regulated instruments are not part of the shipped funds.',
+    note: addrs.deployed
+      ? 'Templates are published and locked. A fund copies one at creation. Stock tokens and similar regulated instruments are not part of the shipped funds.'
+      : 'No fund factory is deployed on Arbitrum One yet, so there are no Arbitrum templates. The Phase 4 deploy (factory + templates + allowlist) comes first; until then, funds can only be created on Robinhood Chain.',
     disclaimer: WORDING.notAudited,
   };
 }
@@ -121,13 +191,13 @@ const NFT_FIELDS = ['name', 'symbol', 'manager', 'vault', 'mintPrice', 'maxSuppl
 const VAULT_FIELDS = ['status', 'raiseDeadline', 'templateId', 'navPerNft', 'protectionBits', 'mandateAssetCount'] as const;
 
 /** One retry for a single factory's fund count: a dropped RPC call used to silently drop the whole factory from the fund list. */
-async function readAllFundsLength(ctx: Ctx, factory: Addr): Promise<bigint> {
+async function readAllFundsLength(cctx: Ctx, factory: Addr): Promise<bigint> {
   try {
-    return (await ctx.client.readContract({ address: factory, abi: fundFactoryAbi, functionName: 'allFundsLength' })) as bigint;
+    return (await cctx.client.readContract({ address: factory, abi: fundFactoryAbi, functionName: 'allFundsLength' })) as bigint;
   } catch {
     await new Promise((resolve) => setTimeout(resolve, 300));
     try {
-      return (await ctx.client.readContract({ address: factory, abi: fundFactoryAbi, functionName: 'allFundsLength' })) as bigint;
+      return (await cctx.client.readContract({ address: factory, abi: fundFactoryAbi, functionName: 'allFundsLength' })) as bigint;
     } catch (err) {
       console.warn(`agents v2 fund list: allFundsLength failed for factory ${factory} after retry; skipping factory`, err);
       return 0n;
@@ -135,13 +205,15 @@ async function readAllFundsLength(ctx: Ctx, factory: Addr): Promise<bigint> {
   }
 }
 
-async function fundAddresses(ctx: Ctx): Promise<{ address: Addr; factoryId: string; factoryLabel: string }[]> {
-  return cached(ctx, 'fund-addrs', 20_000, async () => {
+async function fundAddresses(ctx: Ctx, addrs: FundChainAddrs): Promise<{ address: Addr; factoryId: string; factoryLabel: string }[]> {
+  if (!addrs.deployed) return [];
+  const cctx = ctxForChain(ctx, addrs.chain);
+  return cached(cctx, `fund-addrs:${addrs.chain.slug}`, 20_000, async () => {
     const out: { address: Addr; factoryId: string; factoryLabel: string }[] = [];
-    for (const f of ADDR.fundFactories) {
-      const n = Number(await readAllFundsLength(ctx, f.factory));
+    for (const f of addrs.factories) {
+      const n = Number(await readAllFundsLength(cctx, f.factory));
       if (!n) continue;
-      const res = await ctx.client.multicall({
+      const res = await cctx.client.multicall({
         contracts: Array.from({ length: n }, (_, i) => ({ address: f.factory, abi: fundFactoryAbi, functionName: 'allFunds' as const, args: [BigInt(i)] as const })),
         allowFailure: true,
       });
@@ -151,9 +223,10 @@ async function fundAddresses(ctx: Ctx): Promise<{ address: Addr; factoryId: stri
   });
 }
 
-async function loadFunds(ctx: Ctx, items: { address: Addr; factoryId: string; factoryLabel: string }[]): Promise<Fund[]> {
+async function loadFunds(ctx: Ctx, items: { address: Addr; factoryId: string; factoryLabel: string }[], addrs: FundChainAddrs): Promise<Fund[]> {
   if (!items.length) return [];
-  const nres = await ctx.client.multicall({
+  const cctx = ctxForChain(ctx, addrs.chain);
+  const nres = await cctx.client.multicall({
     contracts: items.flatMap((it) => NFT_FIELDS.map((f) => ({ address: it.address, abi: fundNftAbi, functionName: f }) as never)),
     allowFailure: true,
   });
@@ -165,8 +238,8 @@ async function loadFunds(ctx: Ctx, items: { address: Addr; factoryId: string; fa
     });
     return o;
   });
-  const vres = await ctx.client.multicall({
-    contracts: nft.flatMap((n) => VAULT_FIELDS.map((f) => ({ address: (n.vault as Addr) ?? ADDR.weth, abi: fundVaultAbi, functionName: f }) as never)),
+  const vres = await cctx.client.multicall({
+    contracts: nft.flatMap((n) => VAULT_FIELDS.map((f) => ({ address: (n.vault as Addr) ?? addrs.weth, abi: fundVaultAbi, functionName: f }) as never)),
     allowFailure: true,
   });
   const vault = nft.map((_, i) => {
@@ -184,12 +257,12 @@ async function loadFunds(ctx: Ctx, items: { address: Addr; factoryId: string; fa
     const count = Number((v.mandateAssetCount as bigint) ?? 0n);
     let assets: { address: Addr; symbol: string }[] = [];
     if (count > 0 && n.vault) {
-      const addrs = await ctx.client.multicall({
+      const addrRes = await cctx.client.multicall({
         contracts: Array.from({ length: Math.min(count, 16) }, (_, k) => ({ address: n.vault as Addr, abi: fundVaultAbi, functionName: 'mandateAssets' as const, args: [BigInt(k)] as const })),
         allowFailure: true,
       });
-      const list = addrs.filter((r) => r.status === 'success').map((r) => r.result as Addr);
-      const syms = await ctx.client.multicall({ contracts: list.map((a) => ({ address: a, abi: erc20Abi, functionName: 'symbol' as const })), allowFailure: true });
+      const list = addrRes.filter((r) => r.status === 'success').map((r) => r.result as Addr);
+      const syms = await cctx.client.multicall({ contracts: list.map((a) => ({ address: a, abi: erc20Abi, functionName: 'symbol' as const })), allowFailure: true });
       assets = list.map((a, k) => ({ address: a, symbol: syms[k].status === 'success' ? String(syms[k].result) : 'token' }));
     }
     const status = v.status === undefined ? null : Number(v.status);
@@ -224,11 +297,14 @@ async function loadFunds(ctx: Ctx, items: { address: Addr; factoryId: string; fa
   return out;
 }
 
-export async function allFunds(ctx: Ctx): Promise<Fund[]> {
-  return cached(ctx, 'fund-all', 15_000, async () => loadFunds(ctx, await fundAddresses(ctx)));
+export async function allFunds(ctx: Ctx, input: unknown = {}): Promise<Fund[]> {
+  const addrs = fundChainAddrs(input);
+  if (!addrs.deployed) return [];
+  const cctx = ctxForChain(ctx, addrs.chain);
+  return cached(cctx, `fund-all:${addrs.chain.slug}`, 15_000, async () => loadFunds(ctx, await fundAddresses(ctx, addrs), addrs));
 }
 
-export function fundView(f: Fund, nowSec: number) {
+export function fundView(f: Fund, nowSec: number, chain: ChainRecord = HOOD) {
   const raiseCap = f.mintPriceWei * BigInt(f.maxSupply);
   const raised = f.mintPriceWei * BigInt(f.minted);
   const open = f.statusName === 'raising' && f.deadline > nowSec && f.minted < f.maxSupply;
@@ -238,6 +314,8 @@ export function fundView(f: Fund, nowSec: number) {
     fund: f.address,
     vault: f.vault,
     factory: f.factoryLabel,
+    chain: chain.slug,
+    chainId: chain.id,
     manager: f.manager,
     status: f.statusName,
     templateId: f.templateId,
@@ -258,16 +336,17 @@ export function fundView(f: Fund, nowSec: number) {
     netValuePerShareDisplay: f.navPerNftWei === null ? null : `${ethDisplay(f.navPerNftWei, 8)} ETH`,
     protectionBits: f.protection ? `${f.protection.met} of ${f.protection.total}` : null,
     page: `${SITE_ORIGIN}/funds/${f.address}`,
-    explorer: `${EXPLORER}/address/${f.address}`,
+    explorer: `${explorerForChain(chain)}/address/${f.address}`,
   };
 }
 
 export type FundFilters = {
-  status?: string; templateId?: number; asset?: string; manager?: Addr; factory?: string; open?: boolean; q?: string; sort?: string; limit?: number;
+  status?: string; templateId?: number; asset?: string; manager?: Addr; factory?: string; open?: boolean; q?: string; sort?: string; limit?: number; chain?: unknown;
 };
 
 export async function listFunds(ctx: Ctx, f: FundFilters) {
-  let rows = await allFunds(ctx);
+  const addrs = fundChainAddrs(f);
+  let rows = await allFunds(ctx, f);
   const now = ctx.nowSec();
   if (f.status) rows = rows.filter((x) => x.statusName === f.status);
   if (f.templateId !== undefined) rows = rows.filter((x) => x.templateId === f.templateId);
@@ -276,7 +355,7 @@ export async function listFunds(ctx: Ctx, f: FundFilters) {
   if (f.open) rows = rows.filter((x) => x.statusName === 'raising' && x.deadline > now && x.minted < x.maxSupply);
   if (f.asset) {
     const a = f.asset.trim().toLowerCase();
-    rows = rows.filter((x) => (x.assets.length === 0 ? a === 'eth' || a === 'weth' || a === ADDR.weth.toLowerCase() : x.assets.some((y) => y.symbol.toLowerCase() === a || y.address.toLowerCase() === a)));
+    rows = rows.filter((x) => (x.assets.length === 0 ? a === 'eth' || a === 'weth' || a === addrs.weth.toLowerCase() : x.assets.some((y) => y.symbol.toLowerCase() === a || y.address.toLowerCase() === a)));
   }
   if (f.q) {
     const q = f.q.trim().toLowerCase();
@@ -294,16 +373,22 @@ export async function listFunds(ctx: Ctx, f: FundFilters) {
   const limit = Math.min(LIMITS.listMax, Math.max(1, f.limit ?? 12));
   return {
     ok: true,
+    chain: addrs.chain.slug,
+    chainId: addrs.chain.id,
+    deployed: addrs.deployed,
     total: rows.length,
-    funds: rows.slice(0, limit).map((x) => fundView(x, now)),
-    note: 'Funds hold ETH and the assets their template allows. Investors can lose some or all of their ETH.',
+    funds: rows.slice(0, limit).map((x) => fundView(x, now, addrs.chain)),
+    note: addrs.deployed
+      ? 'Funds hold ETH and the assets their template allows. Investors can lose some or all of their ETH.'
+      : 'No funds exist on Arbitrum One yet — the Arbitrum factory has not deployed. The funds below are empty until the Phase 4 deploy; the live funds are on Robinhood Chain.',
     disclaimer: WORDING.notAudited,
   };
 }
 
 /** Find one fund by address, vault address, name, or symbol. `fresh` skips the shared list cache. */
-export async function findFund(ctx: Ctx, ref: string, opts: { fresh?: boolean } = {}): Promise<Fund> {
-  const all = await allFunds(opts.fresh ? { ...ctx, cache: new Map() } : ctx);
+export async function findFund(ctx: Ctx, ref: string, opts: { fresh?: boolean; input?: unknown } = {}): Promise<Fund> {
+  const addrs = fundChainAddrs(opts.input ?? {});
+  const all = await allFunds(opts.fresh ? { ...ctx, cache: new Map() } : ctx, opts.input ?? {});
   const q = ref.trim();
   let hit: Fund | undefined;
   if (isAddress(q, { strict: false })) {
@@ -315,14 +400,23 @@ export async function findFund(ctx: Ctx, ref: string, opts: { fresh?: boolean } 
     if (m.length > 1) throw new ApiError(409, 'ambiguous_fund', `More than one fund matches "${q}". Use the fund address.`, { matches: m.map((x) => ({ name: x.name, fund: x.address })) });
     hit = m[0];
   }
-  if (!hit) throw new ApiError(404, 'not_found', 'No Polypad fund matches that name or address.');
+  if (!hit) {
+    throw new ApiError(
+      404,
+      'not_found',
+      addrs.deployed
+        ? 'No Polypad fund matches that name or address.'
+        : 'No Polypad fund exists on Arbitrum One yet — the Arbitrum factory has not deployed.',
+    );
+  }
   return hit;
 }
 
-export async function getFund(ctx: Ctx, ref: string) {
-  const hit = await findFund(ctx, ref);
-  const tpl = hit.templateId ? (await loadTemplates(ctx)).find((t) => t.id === hit.templateId) : undefined;
-  return { ok: true, fund: fundView(hit, ctx.nowSec()), template: tpl ? templateView(tpl) : null, disclaimer: WORDING.notAudited };
+export async function getFund(ctx: Ctx, ref: string, input: unknown = {}) {
+  const addrs = fundChainAddrs(input);
+  const hit = await findFund(ctx, ref, { input });
+  const tpl = hit.templateId ? (await loadTemplates(ctx, input)).find((t) => t.id === hit.templateId) : undefined;
+  return { ok: true, chain: addrs.chain.slug, chainId: addrs.chain.id, fund: fundView(hit, ctx.nowSec(), addrs.chain), template: tpl ? templateView(tpl) : null, disclaimer: WORDING.notAudited };
 }
 
 // ---------------------------------------------------------------- prepare_fund_create
@@ -351,7 +445,12 @@ export async function prepareFundCreate(ctx: Ctx, rawInput: unknown, meta: Meta)
   const input = bodyGuard(rawInput);
   const from = reqAddress(input, 'from');
   assertNotFeeWallet(from);
-  const templates = await loadTemplates(ctx);
+  // Arbitrum refuses before any chain read: there is no factory to build
+  // a createFund transaction against until the Phase 4 deploy.
+  const addrs = fundChainAddrs(input);
+  if (!addrs.deployed) throw notDeployedError();
+  const cctx = ctxForChain(ctx, addrs.chain);
+  const templates = await loadTemplates(ctx, input);
 
   let templateId: number | undefined = input.templateId === undefined || input.templateId === '' ? undefined : optUint(input.templateId, 'templateId', 0, 1, 1000);
   if (templateId === undefined) {
@@ -374,7 +473,7 @@ export async function prepareFundCreate(ctx: Ctx, rawInput: unknown, meta: Meta)
   const tpl = templates.find((t) => t.id === templateId);
   if (!tpl) throw new ApiError(404, 'unknown_template', `Template ${templateId} does not exist.`, { availableTemplates: templates.map((t) => t.id) });
 
-  const factory = ADDR.fundFactories.find((f) => f.id === (typeof input.factory === 'string' ? input.factory : 'phase6'));
+  const factory = addrs.factories.find((f) => f.id === (typeof input.factory === 'string' ? input.factory : 'phase6'));
   if (!factory || !factory.creatable) throw new ApiError(400, 'invalid_params', 'factory must be "phase6", "phase3", or "v3".', { field: 'factory' });
 
   const name = typeof input.name === 'string' ? input.name.trim() : '';
@@ -390,7 +489,7 @@ export async function prepareFundCreate(ctx: Ctx, rawInput: unknown, meta: Meta)
 
   const [minPrice, maxPrice, maxSupplyLimit, maxEntry, minDur, maxDur] = await Promise.all(
     (['MIN_MINT_PRICE', 'MAX_MINT_PRICE', 'MAX_SUPPLY', 'MAX_ENTRY_FEE_BPS', 'MIN_RAISE_DURATION', 'MAX_RAISE_DURATION'] as const).map(
-      (fn) => ctx.client.readContract({ address: factory.factory, abi: fundFactoryAbi, functionName: fn }) as Promise<bigint>,
+      (fn) => cctx.client.readContract({ address: factory.factory, abi: fundFactoryAbi, functionName: fn }) as Promise<bigint>,
     ),
   );
   const mintPrice = parseUnits10(input.mintPriceWei, 'mintPriceWei');
@@ -410,9 +509,10 @@ export async function prepareFundCreate(ctx: Ctx, rawInput: unknown, meta: Meta)
   const params = { templateId: BigInt(templateId), name, symbol, imageUri, baseURI, mintPrice, raiseCap, entryFeeBps, minSkinBps: skinBpsIn, raiseDuration: duration };
   const data = encodeFunctionData({ abi: createFundAbi, functionName: 'createFund', args: [params] });
 
-  const prepared = await finishPrepared(ctx, {
+  const prepared = await finishPrepared(cctx, {
     action: 'fund-create',
-    signParams: { fx: factory.id, tpl: templateId, n: name, s: symbol, mp: mintPrice.toString(), rc: raiseCap.toString(), ef: entryFeeBps.toString(), sk: skinBpsIn.toString(), rd: duration.toString(), img: imageUri, bu: baseURI },
+    chainId: addrs.chain.id,
+    signParams: { fx: factory.id, tpl: templateId, n: name, s: symbol, mp: mintPrice.toString(), rc: raiseCap.toString(), ef: entryFeeBps.toString(), sk: skinBpsIn.toString(), rd: duration.toString(), img: imageUri, bu: baseURI, ch: addrs.chain.slug },
     from, meta, allowTargets: [],
     returnUrl: validReturnUrl(input.returnUrl),
     steps: [{ kind: 'create_fund', description: 'Create the fund. The sending wallet becomes the manager.', to: factory.factory, data, value: 0n, simulate: true }],
@@ -433,7 +533,7 @@ export async function prepareFundCreate(ctx: Ctx, rawInput: unknown, meta: Meta)
   });
   // The simulated return value is the new fund address. Surface it as a preview, not a promise.
   try {
-    const raw = await ctx.client.call({ account: from, to: factory.factory, data });
+    const raw = await cctx.client.call({ account: from, to: factory.factory, data });
     if (raw.data) {
       const fundAddr = decodeFunctionResult({ abi: createFundAbi, functionName: 'createFund', data: raw.data }) as Addr;
       (prepared as Record<string, unknown>).preview = { fundAddress: fundAddr, note: 'This address matches the real one only if this wallet sends this transaction next, at the same nonce.' };
@@ -448,7 +548,10 @@ export async function prepareFundMint(ctx: Ctx, rawInput: unknown, meta: Meta) {
   const input = bodyGuard(rawInput);
   const from = reqAddress(input, 'from');
   assertNotFeeWallet(from);
-  const f = await findFund(ctx, String(input.fund ?? ''), { fresh: true });
+  const addrs = fundChainAddrs(input);
+  if (!addrs.deployed) throw notDeployedError();
+  const cctx = ctxForChain(ctx, addrs.chain);
+  const f = await findFund(ctx, String(input.fund ?? ''), { fresh: true, input });
   const now = ctx.nowSec();
   if (f.statusName !== 'raising' || f.deadline <= now) throw new ApiError(409, 'raise_closed', `${f.name} is not open for minting (status: ${f.statusName}).`);
   const qty = BigInt(optUint(input.quantity, 'quantity', 1, 1, 10_000));
@@ -458,13 +561,14 @@ export async function prepareFundMint(ctx: Ctx, rawInput: unknown, meta: Meta) {
   }
   const cost = f.mintPriceWei * qty;
   guardAmountWei(cost, input, 'cost');
-  const bal = await ctx.client.getBalance({ address: from });
+  const bal = await cctx.client.getBalance({ address: from });
   if (bal < cost) throw new ApiError(409, 'insufficient_balance', `The wallet holds ${ethDisplay(bal)} ETH, less than the ${ethDisplay(cost)} ETH cost.`);
   const entry = (cost * BigInt(f.entryFeeBps)) / BPS;
   const protocol = (cost * BigInt(f.protocolFeeBps)) / BPS;
-  return finishPrepared(ctx, {
+  return finishPrepared(cctx, {
     action: 'fund-mint',
-    signParams: { fund: f.address, q: qty.toString() },
+    chainId: addrs.chain.id,
+    signParams: { fund: f.address, q: qty.toString(), ch: addrs.chain.slug },
     from, meta, allowTargets: [f.address],
     returnUrl: validReturnUrl(input.returnUrl),
     steps: [{ kind: 'fund_mint', description: 'Mint fund shares. The ETH goes into the fund vault in the same transaction.', to: f.address, data: encodeFunctionData({ abi: fundNftAbi, functionName: 'mint', args: [qty] }), value: cost, simulate: true }],
@@ -480,13 +584,13 @@ export async function prepareFundMint(ctx: Ctx, rawInput: unknown, meta: Meta) {
       fees: { entryWei: entry.toString(), protocolWei: protocol.toString() },
       risks: RISK_FUND,
     },
-    extra: { fund: fundView(f, now) },
+    extra: { fund: fundView(f, now, addrs.chain) },
   });
 }
 
 // ---------------------------------------------------------------- prepare_fund_redeem
 
-export async function ownedFundIds(ctx: Ctx, fund: Addr, owner: Addr): Promise<bigint[]> {
+export async function ownedFundIds(ctx: Ctx, fund: Addr, owner: Addr, firstBlock: bigint = CHAIN_FIRST_BLOCK): Promise<bigint[]> {
   const balance = (await ctx.client.readContract({ address: fund, abi: fundNftAbi, functionName: 'balanceOf', args: [owner] }).catch(() => null)) as bigint | null;
   if (balance === 0n) return [];
   const verify = async (ids: bigint[]) => {
@@ -495,7 +599,7 @@ export async function ownedFundIds(ctx: Ctx, fund: Addr, owner: Addr): Promise<b
   };
   // Share NFTs are not enumerable. Read Transfer logs to the wallet, then confirm each id with ownerOf.
   const transfer = fundNftAbi.find((x) => x.type === 'event' && x.name === 'Transfer')!;
-  const logs = (await getLogsChunked(ctx, { address: fund, event: transfer, args: { to: owner }, fromBlock: CHAIN_FIRST_BLOCK }).catch(() => [])) as { args: { tokenId: bigint } }[];
+  const logs = (await getLogsChunked(ctx, { address: fund, event: transfer, args: { to: owner }, fromBlock: firstBlock }).catch(() => [])) as { args: { tokenId: bigint } }[];
   let owned = await verify([...new Set(logs.map((l) => l.args.tokenId.toString()))].map((s) => BigInt(s)));
   // If the logs were incomplete, fall back to checking every id up to totalMinted (bounded).
   if (balance !== null && BigInt(owned.length) < balance) {
@@ -511,11 +615,14 @@ export async function prepareFundRedeem(ctx: Ctx, rawInput: unknown, meta: Meta)
   const input = bodyGuard(rawInput);
   const from = reqAddress(input, 'from');
   assertNotFeeWallet(from);
-  const f = await findFund(ctx, String(input.fund ?? ''), { fresh: true });
+  const addrs = fundChainAddrs(input);
+  if (!addrs.deployed) throw notDeployedError();
+  const cctx = ctxForChain(ctx, addrs.chain);
+  const f = await findFund(ctx, String(input.fund ?? ''), { fresh: true, input });
   const lapsed = f.statusName === 'raising' && f.deadline <= ctx.nowSec() && f.vault !== null;
   if (f.statusName === 'raising' && !lapsed) throw new ApiError(409, 'raise_open', `${f.name} is still raising. Exit opens after the raise closes. A refund opens only if the raise fails.`);
   if (f.statusName === 'unknown') throw new ApiError(409, 'unsupported_fund', 'This fund type is not supported for prepared exits yet. Open the fund page.', { page: `${SITE_ORIGIN}/funds/${f.address}` });
-  const owned = await ownedFundIds(ctx, f.address, from);
+  const owned = await ownedFundIds(cctx, f.address, from, addrs.firstBlock);
   if (!owned.length) throw new ApiError(409, 'no_shares', `This wallet holds no ${f.name} shares.`);
 
   let ids: bigint[];
@@ -531,11 +638,12 @@ export async function prepareFundRedeem(ctx: Ctx, rawInput: unknown, meta: Meta)
   }
   const mode = f.statusName === 'failed' || lapsed ? 'refund' : 'exit';
   const outstanding = BigInt(f.minted - f.burned);
-  const spendable = f.vault ? ((await ctx.client.readContract({ address: f.vault, abi: [{ type: 'function', name: 'spendableEth', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] }] as const, functionName: 'spendableEth' }).catch(() => null)) as bigint | null) : null;
+  const spendable = f.vault ? ((await cctx.client.readContract({ address: f.vault, abi: [{ type: 'function', name: 'spendableEth', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] }] as const, functionName: 'spendableEth' }).catch(() => null)) as bigint | null) : null;
   const ethShare = spendable !== null && outstanding > 0n ? (spendable * BigInt(ids.length)) / outstanding : null;
-  return finishPrepared(ctx, {
+  return finishPrepared(cctx, {
     action: 'fund-redeem',
-    signParams: { fund: f.address, ids: ids.join(',') },
+    chainId: addrs.chain.id,
+    signParams: { fund: f.address, ids: ids.join(','), ch: addrs.chain.slug },
     from, meta, allowTargets: [f.address, ...(f.vault ? [f.vault] : [])],
     returnUrl: validReturnUrl(input.returnUrl),
     steps: [
@@ -553,7 +661,7 @@ export async function prepareFundRedeem(ctx: Ctx, rawInput: unknown, meta: Meta)
       youReceiveAtLeast: undefined,
       risks: RISK_FUND,
     },
-    extra: { fund: fundView(f, ctx.nowSec()), mode },
+    extra: { fund: fundView(f, ctx.nowSec(), addrs.chain), mode },
   });
 }
 

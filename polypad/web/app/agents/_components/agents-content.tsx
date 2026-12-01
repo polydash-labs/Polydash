@@ -53,7 +53,7 @@ export function AgentsContent({ initialAgent, initialToken, initialStake, mcpToo
             </span>
           </h1>
           <p className="mt-5 max-w-2xl text-[16px] sm:text-lg leading-relaxed text-white/70">
-            Open-source agents for launching, analyzing and staking on Robinhood Chain — with Arbitrum prices, quotes, and portfolio reads live now. Non-custodial: you always sign in your own wallet.
+            Open-source agents for launching, analyzing and staking on Robinhood Chain — with Arbitrum live now for prices, quotes, swaps, agent pay, portfolio reads, and Morpho lending markets. Tokenized funds and agent wallets on Arbitrum are coming soon. Non-custodial: you always sign in your own wallet.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             <Link href="/agents/create" className={CTA_PRIMARY}>

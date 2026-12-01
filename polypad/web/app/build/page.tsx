@@ -14,7 +14,7 @@ export const metadata: Metadata = pageMetadata({
 });
 
 /** Group order for the "See all tools" list, in the page's own display order. */
-const MCP_TOOL_GROUPS = ['Trade', 'Launch', 'Tokenized Funds', 'NFTs', 'Read', 'Research', 'Stock Tokens', 'Commerce', 'x402', 'Pay', 'Business', 'Longbow', 'Verify'] as const;
+const MCP_TOOL_GROUPS = ['Trade', 'Launch', 'Tokenized Funds', 'NFTs', 'Read', 'Research', 'Stock Tokens', 'Commerce', 'x402', 'Pay', 'Business', 'Longbow', 'Morpho (Arbitrum)', 'Verify'] as const;
 
 /** Display label per reference group — the x402 group keeps the page's old "Pay across chains" heading. */
 const MCP_TOOL_GROUP_LABELS: Record<string, string> = { x402: 'Pay across chains' };

@@ -31,7 +31,7 @@ type Tool = {
   errors: ToolError[];
 };
 
-const GROUP_ORDER = ['Read', 'Research', 'Commerce', 'Trade', 'Launch', 'Tokenized Funds', 'NFTs', 'x402', 'Pay', 'Business', 'Longbow', 'Verify'];
+const GROUP_ORDER = ['Read', 'Research', 'Commerce', 'Trade', 'Launch', 'Tokenized Funds', 'NFTs', 'x402', 'Pay', 'Business', 'Longbow', 'Morpho (Arbitrum)', 'Verify'];
 
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);

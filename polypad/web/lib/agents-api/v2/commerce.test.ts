@@ -269,7 +269,7 @@ test('registry: all three commerce tools exist with the right kinds and paths', 
     assert.match(t?.path ?? '', want.path);
     assert.equal(visibleTools().some((x) => x.name === name), true, `${name} must be visible`);
   }
-  assert.equal(visibleToolCount(), 52);
+  assert.equal(visibleToolCount(), 55);
 });
 
 test('runTool: polypad_stripe_reads answers through the registry with a stubbed upstream', async () => {

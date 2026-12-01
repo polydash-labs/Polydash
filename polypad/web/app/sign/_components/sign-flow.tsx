@@ -7,7 +7,7 @@ import { useAccount, usePublicClient, useSendTransaction, useSwitchChain } from 
 import type { Hex } from 'viem';
 import { parseSignLink, type ParsedLink } from '../_lib/link';
 import { ConnectWallet } from './connect-wallet';
-import { CHAIN_ID, EXPLORER, checkSteps, dataBytes, ethOf, feeLines, fingerprint, type ApiFailure, type Prepared } from '../_lib/prepared';
+import { ARBITRUM_CHAIN_ID, CHAIN_ID, chainName, checkSteps, dataBytes, ethOf, explorerFor, feeLines, fingerprint, type ApiFailure, type Prepared } from '../_lib/prepared';
 
 type Prep =
   | { state: 'idle' }
@@ -35,10 +35,15 @@ function short(a: string) {
 export function SignFlow() {
   const sp = useSearchParams();
   const link: ParsedLink = useMemo(() => parseSignLink(new URLSearchParams(sp?.toString() ?? '')), [sp]);
+  // The chain this action runs on. Hood unless the link names Arbitrum
+  // (swap only, for now). The wallet switch, the send, the receipt wait,
+  // and the status poll all follow this chain.
+  const targetChainId = link.ok && link.chain === 'arbitrum' ? ARBITRUM_CHAIN_ID : CHAIN_ID;
+  const targetChainName = chainName(targetChainId);
   const { address, chainId, isConnected } = useAccount();
   const { switchChainAsync, isPending: switching } = useSwitchChain();
   const { sendTransactionAsync } = useSendTransaction();
-  const publicClient = usePublicClient({ chainId: CHAIN_ID });
+  const publicClient = usePublicClient({ chainId: targetChainId });
 
   const [prep, setPrep] = useState<Prep>({ state: 'idle' });
   const [run, setRun] = useState<Run>({ state: 'idle' });
@@ -124,7 +129,7 @@ export function SignFlow() {
     [link, address],
   );
 
-  const onChain = chainId === CHAIN_ID;
+  const onChain = chainId === targetChainId;
   const builtFor = useRef<string | null>(null);
   useEffect(() => {
     if (link.ok && address && onChain && builtFor.current !== address) {
@@ -137,15 +142,19 @@ export function SignFlow() {
   const ready = prep.state === 'ready' ? prep.data : null;
   const expiresMs = ready ? (ready.signing?.expiresInSeconds ?? 1200) * 1000 : 0;
   const expired = prep.state === 'ready' && run.state === 'idle' && now > 0 && now - prep.at > expiresMs;
-  const refusal = ready && address ? checkSteps(ready, address, link.ok ? link.linkAddresses : []) : null;
+  // checkSteps validates the chain and the steps; the extra check catches a
+  // rebuild that came back on a different chain than the link named.
+  const refusal = ready && address
+    ? (checkSteps(ready, address, link.ok ? link.linkAddresses : []) ?? (ready.chainId !== targetChainId ? `Refused: the rebuilt action is for ${chainName(ready.chainId)}, but this link is for ${targetChainName}.` : null))
+    : null;
   const main = ready ? ready.transactions[ready.transactions.length - 1] : null;
-  const pageCode = main ? fingerprint(main) : null;
+  const pageCode = main && ready ? fingerprint(main, ready.chainId) : null;
   const chatCode = link.ok ? link.chatCode : null;
 
   // ---- Sign: each step verbatim, in order; wait for each receipt before the next
   const sign = useCallback(async () => {
     if (!ready || !address || refusal || expired) return;
-    if (chainId !== CHAIN_ID) return;
+    if (chainId !== targetChainId || ready.chainId !== targetChainId) return;
     const hashes: string[] = [];
     const steps = ready.transactions;
     for (let i = 0; i < steps.length; i += 1) {
@@ -154,7 +163,7 @@ export function SignFlow() {
       let hash: Hex;
       try {
         hash = await sendTransactionAsync({
-          chainId: CHAIN_ID,
+          chainId: ready.chainId,
           to: s.to as Hex,
           data: s.data,
           value: BigInt(s.value),
@@ -172,7 +181,7 @@ export function SignFlow() {
         setRun({ state: 'sent', hash, hashes });
         return;
       }
-      setRun({ state: 'running', step: i, hashes: [...hashes], note: 'Waiting for this step to confirm on Robinhood Chain…' });
+      setRun({ state: 'running', step: i, hashes: [...hashes], note: `Waiting for this step to confirm on ${targetChainName}…` });
       try {
         const rc = await publicClient!.waitForTransactionReceipt({ hash, timeout: 120_000 });
         if (rc.status !== 'success') {
@@ -184,10 +193,12 @@ export function SignFlow() {
         return;
       }
     }
-  }, [ready, address, refusal, expired, chainId, sendTransactionAsync, publicClient, record]);
+  }, [ready, address, refusal, expired, chainId, targetChainId, targetChainName, sendTransactionAsync, publicClient, record]);
 
   // ---- Follow up: poll tx/status every 3 s for 2 min
   const sentHash = run.state === 'sent' ? run.hash : null;
+  // The chain the sent transaction is on (from the rebuilt action).
+  const sentChain = ready && sentHash ? (ready.chainId === ARBITRUM_CHAIN_ID ? 'arbitrum' : 'hood') : 'hood';
   useEffect(() => {
     if (!sentHash) return;
     let stop = false;
@@ -196,7 +207,7 @@ export function SignFlow() {
     const tick = async () => {
       if (stop) return;
       try {
-        const r = await fetch(`/api/agents/v2/tx/status?hash=${sentHash}`, { headers: { 'x-polypad-client': 'sign-page' } });
+        const r = await fetch(`/api/agents/v2/tx/status?hash=${sentHash}&chain=${sentChain}`, { headers: { 'x-polypad-client': 'sign-page' } });
         const j = await r.json().catch(() => null);
         if (j?.ok && (j.status === 'confirmed' || j.status === 'failed')) {
           setTx({ status: j.status, result: typeof j.result === 'string' ? j.result : undefined, next: typeof j.next === 'string' ? j.next : undefined });
@@ -214,7 +225,7 @@ export function SignFlow() {
     };
     const t = setTimeout(tick, 3000);
     return () => { stop = true; clearTimeout(t); };
-  }, [sentHash, record]);
+  }, [sentHash, sentChain, record]);
 
   const copyDone = async () => {
     if (!sentHash) return;
@@ -250,9 +261,9 @@ export function SignFlow() {
   const doSwitch = async () => {
     setSwitchError(null);
     try {
-      await switchChainAsync({ chainId: CHAIN_ID });
+      await switchChainAsync({ chainId: targetChainId });
     } catch (e) {
-      setSwitchError((e as { shortMessage?: string })?.shortMessage ?? 'The wallet did not switch. Add Robinhood Chain (chain id 4663) in your wallet and try again.');
+      setSwitchError((e as { shortMessage?: string })?.shortMessage ?? `The wallet did not switch. Add ${targetChainName} (chain id ${targetChainId}) in your wallet and try again.`);
     }
   };
 
@@ -294,9 +305,9 @@ export function SignFlow() {
         </div>
       ) : !onChain ? (
         <div className={card}>
-          <p className="text-[14px] font-medium text-white">Switch to Robinhood Chain</p>
-          <p className="mt-1 text-[13px] text-white/55">This action runs on Robinhood Chain (chain id 4663). Your wallet asks to switch, or to add the network if it is missing.</p>
-          <button type="button" className={`${primary} mt-4`} onClick={doSwitch} disabled={switching}>{switching ? 'Waiting for your wallet…' : 'Switch to Robinhood Chain'}</button>
+          <p className="text-[14px] font-medium text-white">Switch to {targetChainName}</p>
+          <p className="mt-1 text-[13px] text-white/55">This action runs on {targetChainName} (chain id {targetChainId}). Your wallet asks to switch, or to add the network if it is missing.</p>
+          <button type="button" className={`${primary} mt-4`} onClick={doSwitch} disabled={switching}>{switching ? 'Waiting for your wallet…' : `Switch to ${targetChainName}`}</button>
           {switchError && <p className="mt-3 text-[13px] text-white/70">{switchError}</p>}
         </div>
       ) : null}
@@ -418,14 +429,14 @@ export function SignFlow() {
         <div className={card}>
           <p className="text-[12px] uppercase tracking-wider text-white/45">Result</p>
           <p className="mt-2 text-[15px] font-semibold text-white">
-            {tx?.status === 'confirmed' ? 'Confirmed' : tx?.status === 'failed' ? 'Failed' : tx?.status === 'timeout' ? 'Still waiting' : 'Sent. Waiting for Robinhood Chain…'}
+            {tx?.status === 'confirmed' ? 'Confirmed' : tx?.status === 'failed' ? 'Failed' : tx?.status === 'timeout' ? 'Still waiting' : `Sent. Waiting for ${chainName(ready?.chainId ?? CHAIN_ID)}…`}
           </p>
           {tx?.result && <p className="mt-1 text-[14px] text-white/75">{tx.result}</p>}
           {tx?.status === 'timeout' && <p className="mt-1 text-[14px] text-white/75">No result after 2 minutes. Check the explorer, or ask the chat for the status.</p>}
           {tx?.next && <p className="mt-1 break-all text-[13px] text-white/60">{tx.next}</p>}
           <p className="mt-2 break-all font-mono text-[12px] text-white/60">{run.hash}</p>
           {link.ok && link.returnUrl && !returnHref && (
-            <p className="mt-3 text-[13px] text-white/60">A link back to your agent appears here once Robinhood Chain confirms the transaction.</p>
+            <p className="mt-3 text-[13px] text-white/60">A link back to your agent appears here once {chainName(ready?.chainId ?? CHAIN_ID)} confirms the transaction.</p>
           )}
           {returnHref && (
             <div className="mt-4">
@@ -436,7 +447,7 @@ export function SignFlow() {
             </div>
           )}
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            <a className={`${secondary} text-center`} href={`${EXPLORER}/tx/${run.hash}`} target="_blank" rel="noopener noreferrer">View on explorer</a>
+            <a className={`${secondary} text-center`} href={`${explorerFor(ready?.chainId ?? CHAIN_ID)}/tx/${run.hash}`} target="_blank" rel="noopener noreferrer">View on explorer</a>
             <button type="button" className={primary} onClick={copyDone}>{copied ? 'Copied' : 'Copy a message for the chat'}</button>
           </div>
         </div>

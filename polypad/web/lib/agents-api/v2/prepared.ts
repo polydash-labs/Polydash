@@ -4,7 +4,7 @@
  * no signing link, so a user is never handed a transaction that is known to fail.
  */
 import { concatHex, decodeErrorResult, keccak256, stringToHex, toHex, parseAbi, type Hex } from 'viem';
-import { ADDR, ATTRIBUTION_CODES, CHAIN_ID, LIMITS, siteOrigin, WORDING } from './config';
+import { ADDR, ARBITRUM_CHAIN_ID, ATTRIBUTION_CODES, CHAIN_ADDRESSES, CHAIN_ID, LIMITS, siteOrigin, WORDING } from './config';
 import { ApiError, scrub, type Addr, type Ctx, type Meta } from './core';
 
 // ---------------------------------------------------------------- attribution (ERC-8021 schema 0)
@@ -41,7 +41,7 @@ export function readAttribution(data: Hex): { codes: string[] } | null {
 
 // ---------------------------------------------------------------- signing link
 
-export type SignAction = 'buy' | 'sell' | 'swap' | 'nft-buy' | 'nft-mint' | 'nft-create' | 'fund-create' | 'fund-mint' | 'fund-redeem' | 'token-launch' | 'longbow-supply' | 'longbow-borrow' | 'longbow-repay' | 'longbow-add-collateral' | 'longbow-withdraw-collateral' | 'longbow-close' | 'longbow-multiply' | 'longbow-stake-bow' | 'longbow-claim-rebate' | 'pay-agent';
+export type SignAction = 'buy' | 'sell' | 'swap' | 'nft-buy' | 'nft-mint' | 'nft-create' | 'fund-create' | 'fund-mint' | 'fund-redeem' | 'token-launch' | 'longbow-supply' | 'longbow-borrow' | 'longbow-repay' | 'longbow-add-collateral' | 'longbow-withdraw-collateral' | 'longbow-close' | 'longbow-multiply' | 'longbow-stake-bow' | 'longbow-claim-rebate' | 'morpho-supply' | 'morpho-borrow' | 'morpho-repay' | 'morpho-add-collateral' | 'morpho-withdraw-collateral' | 'morpho-close' | 'pay-agent';
 
 export type SignParams = Record<string, string | number | bigint | boolean | undefined>;
 
@@ -91,10 +91,11 @@ export function signingUrl(action: SignAction, params: SignParams, meta: Pick<Me
 /**
  * A short fingerprint of what the transaction does: target contract, function selector, ETH value, chain id.
  * It deliberately leaves out the minimum-out amount and the deadline, which change with the market, so the chat
- * and the signing page show the same code unless the action itself differs.
+ * and the signing page show the same code unless the action itself differs. Defaults to Robinhood Chain;
+ * pass the chain id for a prepared action on another chain (Arbitrum swaps).
  */
-export function checksumOf(tx: { to: Addr; data: Hex; value: bigint }): string {
-  return keccak256(concatHex([tx.to, tx.data.slice(0, 10) as Hex, toHex(tx.value, { size: 32 }), toHex(CHAIN_ID, { size: 4 })])).slice(2, 14);
+export function checksumOf(tx: { to: Addr; data: Hex; value: bigint }, chainId: number = CHAIN_ID): string {
+  return keccak256(concatHex([tx.to, tx.data.slice(0, 10) as Hex, toHex(tx.value, { size: 32 }), toHex(chainId, { size: 4 })])).slice(2, 14);
 }
 
 // ---------------------------------------------------------------- revert decoding
@@ -177,18 +178,24 @@ export type UnsignedStep = {
 export type StepInput = { kind: string; description: string; to: Addr; data: Hex; value: bigint; simulate: boolean };
 
 /** Targets the API is allowed to return. Anything else is refused before it leaves the server. */
-export function isAllowedTarget(to: Addr, extra: readonly Addr[] = []): boolean {
-  const fixed: Addr[] = [
+export function allowedTargetsList(extra: readonly Addr[] = []): Addr[] {
+  return [
     ADDR.weth,
     ADDR.permit2,
     ADDR.universalRouter,
+    // Arbitrum Universal Router (Permit2 is the same address on both chains).
+    CHAIN_ADDRESSES[ARBITRUM_CHAIN_ID].universalRouter,
     ADDR.nftMarket,
     ADDR.nftFactory,
     ADDR.nftCurveFactory,
     ...ADDR.launchFactories.map((f) => f.factory),
     ...ADDR.fundFactories.map((f) => f.factory),
+    ...extra,
   ];
-  return [...fixed, ...extra].some((x) => x.toLowerCase() === to.toLowerCase());
+}
+
+export function isAllowedTarget(to: Addr, extra: readonly Addr[] = []): boolean {
+  return allowedTargetsList(extra).some((x) => x.toLowerCase() === to.toLowerCase());
 }
 
 export type SimOutcome = { ok: true; gas: bigint | null } | { ok: false; reason: string; rpc: boolean };
@@ -227,6 +234,8 @@ export type PreparedInput = {
   allowTargets?: readonly Addr[];
   /** Whether the main (last) step carries the attribution suffix. Default true. */
   attribute?: boolean;
+  /** Chain the steps run on. Default Robinhood Chain (4663). */
+  chainId?: number;
   meta: Meta;
   extra?: Record<string, unknown>;
 };
@@ -243,6 +252,7 @@ export type PreparedSummary = {
 
 export async function finishPrepared(ctx: Ctx, input: PreparedInput): Promise<Record<string, unknown>> {
   const { from, steps, meta } = input;
+  const chainId = input.chainId ?? CHAIN_ID;
   const out: UnsignedStep[] = [];
   let firstSim: SimOutcome | null = null;
   let simulatedAny = false;
@@ -274,7 +284,7 @@ export async function finishPrepared(ctx: Ctx, input: PreparedInput): Promise<Re
       step: i + 1,
       kind: s.kind,
       description: s.description,
-      chainId: CHAIN_ID,
+      chainId,
       from,
       to: s.to,
       data,
@@ -286,7 +296,7 @@ export async function finishPrepared(ctx: Ctx, input: PreparedInput): Promise<Re
   }
 
   const main = steps[steps.length - 1];
-  const checksum = checksumOf({ to: main.to, data: out[out.length - 1].data, value: main.value });
+  const checksum = checksumOf({ to: main.to, data: out[out.length - 1].data, value: main.value }, chainId);
   const returnUrl = validReturnUrl(input.returnUrl);
   const url = signingUrl(input.action, { ...input.signParams, f: from }, meta, checksum, returnUrl);
   ctx.sink.record({ at: ctx.now(), action: input.action, ref: meta.ref, client: meta.client, from, ok: true, txHash32: checksum });
@@ -295,8 +305,13 @@ export async function finishPrepared(ctx: Ctx, input: PreparedInput): Promise<Re
     ok: true,
     api: 'v2',
     action: input.action,
-    chainId: CHAIN_ID,
+    chainId,
     custody: 'non-custodial',
+    // The full allowlist the server validated the steps against, so the
+    // signing page can check each step's target against the same list —
+    // including per-action targets such as an aggregator router, which no
+    // fixed list can name in advance.
+    targets: allowedTargetsList(input.allowTargets ?? []),
     summary: { ...input.summary, notAudited: WORDING.notAudited },
     transactions: out,
     simulation: simulatedAny ? { success: true, gas: firstSim && firstSim.ok && firstSim.gas !== null ? firstSim.gas.toString() : null, note: steps.length > 1 ? 'Step 1 was simulated. Later steps depend on earlier ones and are re-checked by the signing page.' : undefined } : { success: null, note: 'Not simulated.' },

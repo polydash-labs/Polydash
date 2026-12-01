@@ -2,20 +2,20 @@
  * Parses a /sign link. The link carries intent only (an action and its parameters), never calldata.
  * Every value is validated again by the API; this only rejects links that are clearly malformed.
  */
-export const SIGN_ACTIONS = ['buy', 'sell', 'swap', 'nft-buy', 'nft-mint', 'nft-create', 'fund-create', 'fund-mint', 'fund-redeem', 'token-launch', 'longbow-supply', 'longbow-borrow', 'longbow-repay', 'longbow-add-collateral', 'longbow-withdraw-collateral', 'longbow-close', 'longbow-multiply', 'longbow-stake-bow', 'longbow-claim-rebate', 'pay-agent'] as const;
+export const SIGN_ACTIONS = ['buy', 'sell', 'swap', 'nft-buy', 'nft-mint', 'nft-create', 'fund-create', 'fund-mint', 'fund-redeem', 'token-launch', 'longbow-supply', 'longbow-borrow', 'longbow-repay', 'longbow-add-collateral', 'longbow-withdraw-collateral', 'longbow-close', 'longbow-multiply', 'longbow-stake-bow', 'longbow-claim-rebate', 'morpho-supply', 'morpho-borrow', 'morpho-repay', 'morpho-add-collateral', 'morpho-withdraw-collateral', 'morpho-close', 'pay-agent'] as const;
 export type SignAction = (typeof SIGN_ACTIONS)[number];
 
 const COMMON = ['v', 'a', 'f', 'ref', 'c', 'h', 'r'];
 const PARAMS: Record<SignAction, string[]> = {
   buy: ['t', 'amt', 'sl'],
   sell: ['t', 'amt', 'pct', 'sl'],
-  swap: ['ti', 'to', 'amt', 'sl', 'ag'],
+  swap: ['ti', 'to', 'amt', 'sl', 'ag', 'ch'],
   'nft-buy': ['l'],
   'nft-mint': ['col', 'q'],
   'nft-create': ['n', 's', 'img', 'd', 'bu', 'ms', 'mp', 'rb', 'mw', 'cw', 'fb'],
-  'fund-create': ['fx', 'tpl', 'n', 's', 'mp', 'rc', 'ef', 'sk', 'rd', 'img', 'bu'],
-  'fund-mint': ['fund', 'q'],
-  'fund-redeem': ['fund', 'ids'],
+  'fund-create': ['fx', 'tpl', 'n', 's', 'mp', 'rc', 'ef', 'sk', 'rd', 'img', 'bu', 'ch'],
+  'fund-mint': ['fund', 'q', 'ch'],
+  'fund-redeem': ['fund', 'ids', 'ch'],
   'token-launch': ['p'],
   'longbow-supply': ['v', 'amt'],
   'longbow-borrow': ['m', 'amt', 'col'],
@@ -26,7 +26,13 @@ const PARAMS: Record<SignAction, string[]> = {
   'longbow-multiply': ['m', 'amt', 'col', 'sl'],
   'longbow-stake-bow': ['amt'],
   'longbow-claim-rebate': ['ep'],
-  'pay-agent': ['to', 'amt', 'n'],
+  'morpho-supply': ['mid', 'amt', 'ch'],
+  'morpho-borrow': ['mid', 'amt', 'col', 'ch'],
+  'morpho-repay': ['mid', 'amt', 'all', 'ch'],
+  'morpho-add-collateral': ['mid', 'amt', 'ch'],
+  'morpho-withdraw-collateral': ['mid', 'amt', 'all', 'ch'],
+  'morpho-close': ['mid', 'ch'],
+  'pay-agent': ['to', 'amt', 'n', 'ch'],
 };
 
 export type ParsedLink =
@@ -37,6 +43,8 @@ export type ParsedLink =
       path: string;
       /** Body without from / ref / confirmLarge. */
       body: Record<string, unknown>;
+      /** Chain the action runs on. 'hood' unless the link names Arbitrum (swap and pay-agent). */
+      chain: 'hood' | 'arbitrum';
       ref: string;
       client: string | null;
       chatCode: string | null;
@@ -93,8 +101,11 @@ export function parseSignLink(sp: URLSearchParams): ParsedLink {
   if (keys.length === 0) return { ok: false, error: 'This page needs a signing link from a chat agent. Nothing to show.' };
 
   // A field named like a key or seed phrase, or a value shaped like a private key: ignore the whole link.
+  // Exception: `mid` is a Morpho marketId (64 hex by construction) — it is a
+  // market lookup key, never signing material, and the per-action case below
+  // validates it as exactly 0x + 64 hex. Any other 64-hex value still trips this.
   for (const [k, v] of sp) {
-    if (KEY_NAME.test(k) || KEY_VALUE.test(v.trim())) {
+    if (KEY_NAME.test(k) || (k !== 'mid' && KEY_VALUE.test(v.trim()))) {
       return { ok: false, keyMaterial: true, error: 'This link contains a field that looks like a private key or seed phrase. It was ignored. Polypad never needs a private key or seed phrase, and nothing was sent.' };
     }
   }
@@ -143,6 +154,18 @@ export function parseSignLink(sp: URLSearchParams): ParsedLink {
 
   let path: string = action;
   const body: Record<string, unknown> = {};
+  // The chain the action runs on. Hood unless the link names Arbitrum
+  // (swap, pay-agent, and the fund actions — every other action is
+  // Hood-only and has no `ch`).
+  let chain: 'hood' | 'arbitrum' = 'hood';
+  // Shared `ch` parse for the chain-aware actions: validates the value,
+  // sets the link chain, and carries it in the rebuild body.
+  const chainParam = (): 'hood' | 'arbitrum' | undefined | null => {
+    const ch = get('ch');
+    if (ch !== undefined && ch !== 'hood' && ch !== 'arbitrum') return null;
+    if (ch === 'arbitrum') chain = 'arbitrum';
+    return ch;
+  };
 
   switch (action) {
     case 'buy': {
@@ -177,7 +200,8 @@ export function parseSignLink(sp: URLSearchParams): ParsedLink {
     }
     case 'swap': {
       // path stays 'swap' -> POST /api/agents/v2/prepare/swap. The venue is
-      // pinned in the link (ag) so the page rebuilds this same route.
+      // pinned in the link (ag) so the page rebuilds this same route, and
+      // the chain (ch) so it rebuilds on the same chain.
       const ti = addr('ti');
       if (!ti) return bad('ti');
       const to = addr('to');
@@ -189,7 +213,10 @@ export function parseSignLink(sp: URLSearchParams): ParsedLink {
       if (sl === null) return bad('sl');
       const ag = get('ag');
       if (ag !== undefined && ag !== 'velora' && ag !== 'kyberswap' && ag !== 'bitget' && ag !== 'uniswap') return bad('ag');
-      Object.assign(body, { tokenIn: ti, tokenOut: to, amountIn: amt }, sl !== undefined ? { slippageBps: sl } : {}, ag !== undefined ? { aggregator: ag } : {});
+      const ch = get('ch');
+      if (ch !== undefined && ch !== 'hood' && ch !== 'arbitrum') return bad('ch');
+      if (ch === 'arbitrum') chain = 'arbitrum';
+      Object.assign(body, { tokenIn: ti, tokenOut: to, amountIn: amt }, sl !== undefined ? { slippageBps: sl } : {}, ag !== undefined ? { aggregator: ag } : {}, ch !== undefined ? { chain: ch } : {});
       break;
     }
     case 'nft-buy': {
@@ -288,6 +315,9 @@ export function parseSignLink(sp: URLSearchParams): ParsedLink {
         if (v.length > 512 || !/^(https:\/\/|ipfs:\/\/)/.test(v)) return bad(k);
         body[field] = v;
       }
+      const ch = chainParam();
+      if (ch === null) return bad('ch');
+      if (ch !== undefined) body.chain = ch;
       break;
     }
     case 'fund-mint': {
@@ -300,6 +330,9 @@ export function parseSignLink(sp: URLSearchParams): ParsedLink {
         if (n === null) return bad('q');
         body.quantity = n;
       }
+      const ch = chainParam();
+      if (ch === null) return bad('ch');
+      if (ch !== undefined) body.chain = ch;
       break;
     }
     case 'fund-redeem': {
@@ -311,6 +344,9 @@ export function parseSignLink(sp: URLSearchParams): ParsedLink {
         if (!/^\d{1,40}(,\d{1,40}){0,199}$/.test(ids)) return bad('ids');
         body.ids = ids.split(',');
       }
+      const ch = chainParam();
+      if (ch === null) return bad('ch');
+      if (ch !== undefined) body.chain = ch;
       break;
     }
     case 'token-launch': {
@@ -426,18 +462,103 @@ export function parseSignLink(sp: URLSearchParams): ParsedLink {
       body.epoch = ep;
       break;
     }
+    case 'morpho-supply': {
+      // Morpho prepares are Arbitrum-only: the link must carry ch=arbitrum.
+      const mid = get('mid');
+      if (!mid || !/^0x[0-9a-fA-F]{64}$/.test(mid)) return bad('mid');
+      const amt = get('amt');
+      if (!amt || !UINT.test(amt) || BigInt(amt) === 0n) return bad('amt');
+      const ch = chainParam();
+      if (ch !== 'arbitrum') return bad('ch');
+      Object.assign(body, { market: mid, amountBase: amt, chain: ch });
+      break;
+    }
+    case 'morpho-borrow': {
+      const mid = get('mid');
+      if (!mid || !/^0x[0-9a-fA-F]{64}$/.test(mid)) return bad('mid');
+      const amt = get('amt');
+      if (!amt || !UINT.test(amt) || BigInt(amt) === 0n) return bad('amt');
+      const col = get('col');
+      if (col !== undefined) {
+        if (!UINT.test(col) || BigInt(col) === 0n) return bad('col');
+        body.collateralAmountBase = col;
+      }
+      const ch = chainParam();
+      if (ch !== 'arbitrum') return bad('ch');
+      Object.assign(body, { market: mid, amountBase: amt, chain: ch });
+      break;
+    }
+    case 'morpho-repay': {
+      const mid = get('mid');
+      if (!mid || !/^0x[0-9a-fA-F]{64}$/.test(mid)) return bad('mid');
+      const amt = get('amt');
+      const all = get('all');
+      if ((amt === undefined) === (all === undefined)) return bad('amt or all (exactly one)');
+      if (amt !== undefined) {
+        if (!UINT.test(amt) || BigInt(amt) === 0n) return bad('amt');
+        body.amountBase = amt;
+      } else {
+        if (all !== '1') return bad('all');
+        body.all = true;
+      }
+      const ch = chainParam();
+      if (ch !== 'arbitrum') return bad('ch');
+      Object.assign(body, { market: mid, chain: ch });
+      break;
+    }
+    case 'morpho-add-collateral': {
+      const mid = get('mid');
+      if (!mid || !/^0x[0-9a-fA-F]{64}$/.test(mid)) return bad('mid');
+      const amt = get('amt');
+      if (!amt || !UINT.test(amt) || BigInt(amt) === 0n) return bad('amt');
+      const ch = chainParam();
+      if (ch !== 'arbitrum') return bad('ch');
+      Object.assign(body, { market: mid, amountBase: amt, chain: ch });
+      break;
+    }
+    case 'morpho-withdraw-collateral': {
+      const mid = get('mid');
+      if (!mid || !/^0x[0-9a-fA-F]{64}$/.test(mid)) return bad('mid');
+      const amt = get('amt');
+      const all = get('all');
+      if ((amt === undefined) === (all === undefined)) return bad('amt or all (exactly one)');
+      if (amt !== undefined) {
+        if (!UINT.test(amt) || BigInt(amt) === 0n) return bad('amt');
+        body.amountBase = amt;
+      } else {
+        if (all !== '1') return bad('all');
+        body.all = true;
+      }
+      const ch = chainParam();
+      if (ch !== 'arbitrum') return bad('ch');
+      Object.assign(body, { market: mid, chain: ch });
+      break;
+    }
+    case 'morpho-close': {
+      const mid = get('mid');
+      if (!mid || !/^0x[0-9a-fA-F]{64}$/.test(mid)) return bad('mid');
+      const ch = chainParam();
+      if (ch !== 'arbitrum') return bad('ch');
+      Object.assign(body, { market: mid, chain: ch });
+      break;
+    }
     case 'pay-agent': {
       // path stays 'pay-agent' -> POST /api/agents/v2/prepare/pay-agent.
+      // The chain (ch) rides along so the page rebuilds on the same chain
+      // and switches the wallet to it — same as swap.
       const to = addr('to');
       if (!to) return bad('to');
       const amt = get('amt');
       if (!amt || !UINT.test(amt) || BigInt(amt) === 0n) return bad('amt');
       const n = get('n');
       if (n !== undefined && (n.length === 0 || n.length > 140)) return bad('n');
-      Object.assign(body, { recipient: to, amount: amt }, n !== undefined ? { note: n } : {});
+      const ch = get('ch');
+      if (ch !== undefined && ch !== 'hood' && ch !== 'arbitrum') return bad('ch');
+      if (ch === 'arbitrum') chain = 'arbitrum';
+      Object.assign(body, { recipient: to, amount: amt }, n !== undefined ? { note: n } : {}, ch !== undefined ? { chain: ch } : {});
       break;
     }
   }
 
-  return { ok: true, action, path, body, ref, client, chatCode: h ? h.toLowerCase() : null, preparedFor: f, returnUrl: r, linkAddresses };
+  return { ok: true, action, path, body, chain, ref, client, chatCode: h ? h.toLowerCase() : null, preparedFor: f, returnUrl: r, linkAddresses };
 }

@@ -139,6 +139,52 @@ export function arbitrumExplorerUrl(): string {
 }
 
 /**
+ * Arbitrum fund deployment (Phase 4, Nov 30, 2026) — NOT YET DEPLOYED.
+ * The fund factory, templates registry, and allowlist have no Arbitrum
+ * addresses until the Phase 4 deploy package runs (see
+ * arbitrum-phase4-funds-build-2026-11-30.md). Every fund handler treats
+ * nulls as "not deployed": reads return an honest empty state and prepares
+ * refuse — never a transaction to an address that does not exist. When the
+ * deploy lands, fill these three addresses in and the chain-aware fund
+ * tools, the /sign page fund links, and the fund pages light up on
+ * Arbitrum with no other code change.
+ */
+export const ARBITRUM_FUND_DEPLOY = {
+  fundFactoryPhase6: null as `0x${string}` | null,
+  strategyTemplates: null as `0x${string}` | null,
+  fundAllowlist: null as `0x${string}` | null,
+} as const;
+
+/** Lower bound for future Arbitrum fund log scans (block at verification, Nov 30, 2026). */
+export const ARBITRUM_FIRST_BLOCK = 529_015_389n;
+
+/**
+ * Arbitrum agent-wallet deployment (Phase 6) — DEPLOYED LIVE Nov 30, 2026
+ * (~21:25 PST, Jon broadcast from his computer; 6 txs, ~0.00015 ETH).
+ * The v2 factory, session-key module, 4337 module, and paymaster are live
+ * on Arbitrum One (42161), verified on-chain by Atlas Nov 30: factory
+ * config (singleton, module, 4337, identity, USDG, paymaster) all correct,
+ * paymaster points at the new factory, active=false, caps 0.0005/0.002 ETH,
+ * paymaster owner transferred to 0x9a21c75aC263cC43125E70200636f6397f8776d0
+ * (same as Hood's paymaster owner). The paymaster deploys UNFUNDED and
+ * INACTIVE (same rule as Hood) — funding it needs Jon's explicit go-ahead.
+ * Note: Jon's build used solc 0.8.38 (Hood used 0.8.30), so the ModuleV2
+ * runtime differs from Hood's (same source, newer compiler) — see
+ * arbitrum-phase6-agent-wallets-build-2026-11-30.md. The Safe v1.3.0
+ * singleton, proxy factory, EntryPoint v0.7, and ERC-8004 Identity registry
+ * already exist on Arbitrum and live in CHAIN_ADDRESSES[42161] below.
+ */
+export const ARBITRUM_AGENT_WALLET_DEPLOY = {
+  factoryV2: '0x50658989D62971F121B24626384BDFcbEAa72C3a' as `0x${string}`,
+  moduleV2: '0x92F77eD424Fa6f3b6300E5B949780CC72589B06a' as `0x${string}`,
+  agent4337Module: '0x6b3d7D96e2ECF30bCe0fE7139c81bAb3bDaaE2D3' as `0x${string}`,
+  paymaster: '0xA99A794f5dC091e49e6B243971d1CDaa7ae5B935' as `0x${string}`,
+} as const;
+
+/** Lower bound for future Arbitrum agent-wallet log scans (block at verification, Nov 30, 2026). */
+export const ARBITRUM_AGENT_WALLET_FIRST_BLOCK = 529_026_517n;
+
+/**
  * Per-chain address maps. Hood lives in ADDR above (unchanged); Arbitrum
  * entries are the verified addresses from the Nov 30 expansion plan —
  * Uniswap V4 deployment list, Circle (USDC), Paxos (USDG), Arbitrum docs
@@ -162,6 +208,21 @@ export const CHAIN_ADDRESSES = {
     permit2: a('0x000000000022D473030F116dDEE9F6B43aC78BA3'),
     /** Morpho Blue on Arbitrum (docs.morpho.org). No Longbow on Arbitrum — Longbow is Hood-only. */
     morpho: a('0x6c247b1F6182318877311737BaC0844bAa518F5e'),
+    /**
+     * Morpho Bundler3 on Arbitrum — VERIFIED Nov 30, 2026: identical
+     * bytecode to the Hood Bundler3 (1,547 bytes, same code hash), same
+     * empty-multicall revert, Arbiscan labels it "Morpho: Bundler3".
+     * Recorded for the future multiply design + Warden review; no Phase 5
+     * prepare uses it (direct Morpho calls need no bundler).
+     */
+    bundler3: a('0x1FA4431bC113D308beE1d46B0e98Cb805FB48C13'),
+    /**
+     * Morpho BlueBundlesV1 on Arbitrum — from docs.morpho.org addresses
+     * page (arbiscan link); 18,095 bytes of code, verified live Nov 30,
+     * 2026. The successor to Bundler3 for Blue flows. Not used by any
+     * Phase 5 prepare; recorded for the Warden package.
+     */
+    blueBundlesV1: a('0x30a388A64b99192702a83D2CA9B95D79702afbf2'),
     /** Safe v1.3.0 singleton + proxy factory + ERC-4337 EntryPoint v0.7 (verified on-chain Nov 30). */
     safeSingleton: a('0xd9Db270c1B5E3Bd161E8c8503c55cEABeE709552'),
     safeProxyFactory: a('0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67'),

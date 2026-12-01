@@ -30,6 +30,7 @@ test.after(async () => {
 const REGISTRY = '0x514e352A12F3DB3d4cA649dD328776390e1725eF';
 const SCORE = '0x1F7ebaAf16aEAa2F519D2Cc69B6091f908C6C92b';
 const USDG = '0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168';
+const ARB_USDG = '0x004B506865409877C9fA29bfb1ebA929984B9bbC';
 const MODULE = '0xB8A927dfd18D87f5a041706b14424CBBA59Db270';
 const IDENTITY = '0x8004A169FB4a3325136EB29fA0ceB6D2e539a432';
 
@@ -49,11 +50,14 @@ const AGENTS: AgentRow[] = [
 /** Mutable mock state, reset per test. */
 const mock = {
   balances: new Map<string, bigint>([[SENDER.toLowerCase(), 30_000n * 10n ** 6n]]),
+  arbBalances: new Map<string, bigint>([[SENDER.toLowerCase(), 30_000n * 10n ** 6n]]),
   sessionKey: SESSION_KEY as string | null,
   frozen: false,
   isActive: true,
   usdgDailyCap: 5_000n * 10n ** 6n,
   simulateOk: true,
+  /** When true the Hood registry read throws — a Hood RPC outage. */
+  failRegistry: false,
 };
 
 function agentTuple(a: AgentRow) {
@@ -70,6 +74,7 @@ function mockClient(): PublicClient {
     const addr = args.address.toLowerCase();
     const fn = args.functionName;
     const a = args.args ?? [];
+    if (mock.failRegistry && addr === REGISTRY.toLowerCase()) throw new Error('mock: Hood registry down');
     if (addr === REGISTRY.toLowerCase()) {
       if (fn === 'agentCount') return BigInt(AGENTS.length);
       if (fn === 'getAgent') {
@@ -118,21 +123,53 @@ function ctx(): Ctx {
   return makeCtx(mockClient());
 }
 
+/** A mock Arbitrum client: answers the Arbitrum USDG balance + simulation, nothing else. Registry reads never reach it — they run on the Hood mock. */
+function arbMockClient(): PublicClient {
+  const readContract = async (args: { address: string; functionName: string; args?: unknown[] }) => {
+    const addr = args.address.toLowerCase();
+    const fn = args.functionName;
+    const a = args.args ?? [];
+    if (addr === ARB_USDG.toLowerCase() && fn === 'balanceOf') {
+      return mock.arbBalances.get(String(a[0]).toLowerCase()) ?? 0n;
+    }
+    throw new Error(`mock(arb): unexpected readContract ${fn} on ${addr}`);
+  };
+  const client = {
+    chain: { id: 42161 },
+    readContract,
+    getBlockNumber: async () => 528983388n,
+    getLogs: async () => [],
+    call: async () => {
+      if (!mock.simulateOk) throw Object.assign(new Error('execution reverted'), { shortMessage: 'execution reverted: ERC20: transfer amount exceeds balance' });
+      return { data: '0x' };
+    },
+    estimateGas: async () => 65_000n,
+  };
+  return client as unknown as PublicClient;
+}
+
+/** A ctx for an Arbitrum prepare: Hood reads go to the Hood mock, Arbitrum reads to the Arbitrum mock (via the chainClients test seam). */
+function arbCtx(): Ctx {
+  return makeCtx(mockClient(), { chainClients: new Map([[42161, arbMockClient()]]) });
+}
+
 function resetMock() {
   mock.balances = new Map([[SENDER.toLowerCase(), 30_000n * 10n ** 6n]]);
+  mock.arbBalances = new Map([[SENDER.toLowerCase(), 30_000n * 10n ** 6n]]);
   mock.sessionKey = SESSION_KEY;
   mock.frozen = false;
   mock.isActive = true;
   mock.usdgDailyCap = 5_000n * 10n ** 6n;
   mock.simulateOk = true;
+  mock.failRegistry = false;
   process.env.PAY_AGENT_ENABLED = 'true';
 }
 
 const META = { client: 'test', tier: 'free' as const, keyId: null, ref: 'test' };
 const payTool = TOOLS.find((t) => t.name === 'polypad_pay_agent')!;
 
-async function callPay(input: Record<string, unknown>) {
-  return runTool(ctx(), payTool, input, META as never, false);
+async function callPay(input: Record<string, unknown>, c?: Ctx) {
+  return runTool(c ?? ctx(), payTool, input, META as never, false);
 }
 
 function payInput(over: Record<string, unknown> = {}) {
@@ -141,10 +178,10 @@ function payInput(over: Record<string, unknown> = {}) {
 
 // --- flag gating ------------------------------------------------------------
 
-test('flag: tool is registered (66 total) but hidden and refused while the flag is off', async () => {
+test('flag: tool is registered (75 total) but hidden and refused while the flag is off', async () => {
   resetMock();
   process.env.PAY_AGENT_ENABLED = 'false';
-  assert.equal(TOOLS.length, 66);
+  assert.equal(TOOLS.length, 75);
   assert.equal(TOOLS.some((t) => t.name === 'polypad_pay_agent'), true);
   assert.equal(payTool.path, 'prepare/pay-agent');
   assert.equal(payTool.kind, 'prepare');
@@ -209,6 +246,8 @@ test('prepare: name recipient returns one unsigned USDG transfer + digest + gas 
   const out = (await callPay(payInput())) as Record<string, unknown>;
   assert.equal(out.ok, true);
   assert.equal(out.action, 'pay-agent');
+  assert.equal(out.chainId, 4663);
+  assert.equal(out.chain, 'hood');
   const txs = out.transactions as { to: string; data: string; value: string; chainId: number; simulated: boolean }[];
   assert.equal(txs.length, 1);
   assert.equal(txs[0].to.toLowerCase(), USDG.toLowerCase());
@@ -218,6 +257,7 @@ test('prepare: name recipient returns one unsigned USDG transfer + digest + gas 
   assert.equal(txs[0].simulated, true);
   const signing = out.signing as { url: string; checksum: string };
   assert.match(signing.url, /\/sign\?[^]*a=pay-agent/);
+  assert.match(signing.url, /ch=hood/);
   assert.match(signing.url, new RegExp(`to=${QUANT}`));
   assert.equal(out.digest, signing.checksum);
   assert.equal(out.digest, checksumOf({ to: getAddress(USDG), data: txs[0].data as `0x${string}`, value: 0n }));
@@ -286,4 +326,73 @@ test('guards: no session key surfaces null caps; a frozen key says so in the sum
   const frozen = (await callPay(payInput())) as Record<string, unknown>;
   assert.equal((frozen.senderCaps as { frozen: boolean }).frozen, true);
   assert.match((frozen.summary as { lines: string[] }).lines.join('\n'), /frozen right now/);
+});
+
+// --- arbitrum ----------------------------------------------------------------
+
+test('arbitrum: prepare by name returns an Arbitrum USDG transfer, chain 42161, link carries ch=arbitrum', async () => {
+  resetMock();
+  const out = (await callPay(payInput({ chain: 'arbitrum' }), arbCtx())) as Record<string, unknown>;
+  assert.equal(out.ok, true);
+  assert.equal(out.action, 'pay-agent');
+  assert.equal(out.chainId, 42161);
+  assert.equal(out.chain, 'arbitrum');
+  const txs = out.transactions as { to: string; data: string; value: string; chainId: number; simulated: boolean }[];
+  assert.equal(txs.length, 1);
+  assert.equal(txs[0].to.toLowerCase(), ARB_USDG.toLowerCase());
+  assert.equal(txs[0].data.slice(0, 10), '0xa9059cbb'); // transfer(address,uint256)
+  assert.equal(txs[0].value, '0');
+  assert.equal(txs[0].chainId, 42161);
+  assert.equal(txs[0].simulated, true);
+  // transfer(Quant Trader wallet, 10 USDG) — recipient + amount encoded.
+  assert.equal(txs[0].data.slice(10, 74).toLowerCase(), QUANT.slice(2).toLowerCase().padStart(64, '0'));
+  assert.equal(BigInt(`0x${txs[0].data.slice(74, 138)}`), 10n * 10n ** 6n);
+  const signing = out.signing as { url: string; checksum: string };
+  assert.match(signing.url, /\/sign\?[^]*a=pay-agent/);
+  assert.match(signing.url, /ch=arbitrum/);
+  assert.match(signing.url, new RegExp(`to=${QUANT}`));
+  assert.equal(out.digest, signing.checksum);
+  assert.equal(out.digest, checksumOf({ to: getAddress(ARB_USDG), data: txs[0].data as `0x${string}`, value: 0n }, 42161));
+  const summary = out.summary as { headline: string; lines: string[] };
+  assert.match(summary.headline, /Pay 10 USDG to Quant Trader/);
+  assert.match(summary.lines.join('\n'), /on Arbitrum One/);
+  assert.match(summary.lines.join('\n'), /Arbitrum ETH for gas/);
+  assert.match(summary.lines.join('\n'), /plain wallets have no daily cap/);
+  assert.match(summary.lines.join('\n'), /agent wallets enforce theirs/);
+  assert.match(summary.lines.join('\n'), /pass chain "arbitrum"/);
+  const recipient = out.recipient as { agentId: number; name: string; score: number };
+  assert.equal(recipient.agentId, 1);
+  assert.equal(recipient.name, 'Quant Trader');
+  assert.equal(recipient.score, 432);
+  // The Arbitrum module is live now (Phase 6 deployed Nov 30): the caps read
+  // runs, but a plain wallet has no session key, so caps are null.
+  assert.equal(out.senderCaps, null);
+  assert.equal((out.token as { address: string }).address.toLowerCase(), ARB_USDG.toLowerCase());
+  assert.equal(out.amount, (10n * 10n ** 6n).toString());
+});
+
+test('arbitrum: a plain address still prepares when the Hood registry is down, but a name lookup refuses', async () => {
+  resetMock();
+  mock.failRegistry = true;
+  const byAddress = (await callPay(payInput({ chain: 'arbitrum', recipient: TEST_AGENT_TWO }), arbCtx())) as Record<string, unknown>;
+  assert.equal(byAddress.ok, true);
+  assert.equal((byAddress.recipient as { agentId: number | null }).agentId, null);
+  assert.equal(byAddress.chainId, 42161);
+  await assert.rejects(callPay(payInput({ chain: 'arbitrum', recipient: 'Quant Trader' }), arbCtx()));
+});
+
+test('arbitrum: caps and confirmLarge are the same as Hood; an unknown chain refuses', async () => {
+  resetMock();
+  await assert.rejects(callPay(payInput({ chain: 'arbitrum', amountUsd: '25001' }), arbCtx()), (e: unknown) => (e as { code?: string }).code === 'amount_too_large');
+  await assert.rejects(callPay(payInput({ chain: 'arbitrum', amountUsd: '1001' }), arbCtx()), (e: unknown) => (e as { code?: string }).code === 'confirm_large_required');
+  const big = (await callPay(payInput({ chain: 'arbitrum', amountUsd: '1001', confirmLarge: true }), arbCtx())) as Record<string, unknown>;
+  assert.equal(big.ok, true);
+  assert.equal(big.chainId, 42161);
+  await assert.rejects(callPay(payInput({ chain: 'solana' }), arbCtx()), (e: unknown) => (e as { code?: string }).code === 'invalid_params');
+});
+
+test('arbitrum: insufficient Arbitrum USDG balance refuses', async () => {
+  resetMock();
+  mock.arbBalances.set(SENDER.toLowerCase(), 5n * 10n ** 6n);
+  await assert.rejects(callPay(payInput({ chain: 'arbitrum', amountUsd: '10' }), arbCtx()), (e: unknown) => (e as { code?: string }).code === 'insufficient_balance');
 });
