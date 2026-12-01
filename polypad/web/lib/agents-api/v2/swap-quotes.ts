@@ -70,8 +70,8 @@ function shortAddr(a: string): string {
   return `${a.slice(0, 6)}…${a.slice(-4)}`;
 }
 
-/** KyberSwap's chain slug in its aggregator path. */
-function kyberSlug(chainId: number): string {
+/** KyberSwap's chain slug in its aggregator path. Exported for prepare-swap, which builds on the same path. */
+export function kyberSlug(chainId: number): string {
   return chainId === ARBITRUM_CHAIN_ID ? 'arbitrum' : 'robinhood';
 }
 

@@ -1,7 +1,25 @@
 import { concatHex, formatEther, keccak256, toHex, type Hex } from 'viem';
-import { ADDR, CHAIN_ID, EXPLORER } from '@/lib/agents-api/v2/config';
+import { ADDR, ARBITRUM_CHAIN_ID, ARBITRUM_EXPLORER, CHAIN_ADDRESSES, CHAIN_ID, EXPLORER } from '@/lib/agents-api/v2/config';
 
-export { CHAIN_ID, EXPLORER };
+export { ARBITRUM_CHAIN_ID, CHAIN_ID, EXPLORER };
+
+/** Chains the signing page supports. Hood first (default), Arbitrum second. */
+export const CHAIN_INFO: Record<number, { name: string; explorer: string }> = {
+  [CHAIN_ID]: { name: 'Robinhood Chain', explorer: EXPLORER },
+  [ARBITRUM_CHAIN_ID]: { name: 'Arbitrum One', explorer: ARBITRUM_EXPLORER },
+};
+
+export function chainName(chainId: number): string {
+  return CHAIN_INFO[chainId]?.name ?? `Chain ${chainId}`;
+}
+
+export function explorerFor(chainId: number): string {
+  return CHAIN_INFO[chainId]?.explorer ?? EXPLORER;
+}
+
+export function isSupportedChain(chainId: number): boolean {
+  return chainId === CHAIN_ID || chainId === ARBITRUM_CHAIN_ID;
+}
 
 export type Step = {
   step: number;
@@ -13,12 +31,15 @@ export type Step = {
   data: Hex;
   value: string;
   gas: string | null;
+  simulated: boolean;
 };
 
 export type Prepared = {
   ok: true;
   action: string;
   chainId: number;
+  /** The allowlist the API validated the steps against (fixed contracts plus per-action targets such as an aggregator router). */
+  targets?: string[];
   summary: {
     headline: string;
     lines: string[];
@@ -41,8 +62,8 @@ const ADDR_RE = /^0x[0-9a-fA-F]{40}$/;
 const HEX_RE = /^0x[0-9a-fA-F]*$/;
 
 /** Same as the API's checksumOf: keccak256(to || selector || value || chainId), leading 12 hex characters. */
-export function fingerprint(tx: { to: string; data: Hex; value: string }): string {
-  return keccak256(concatHex([tx.to as Hex, tx.data.slice(0, 10) as Hex, toHex(BigInt(tx.value), { size: 32 }), toHex(CHAIN_ID, { size: 4 })])).slice(2, 14);
+export function fingerprint(tx: { to: string; data: Hex; value: string }, chainId: number = CHAIN_ID): string {
+  return keccak256(concatHex([tx.to as Hex, tx.data.slice(0, 10) as Hex, toHex(BigInt(tx.value), { size: 32 }), toHex(chainId, { size: 4 })])).slice(2, 14);
 }
 
 function collectAddresses(v: unknown, out: Set<string>, depth = 0): void {
@@ -57,25 +78,30 @@ function collectAddresses(v: unknown, out: Set<string>, depth = 0): void {
 
 /**
  * Addresses the API returned for this action (outside the transactions themselves), the Polypad contract
- * addresses the API is built on, and the addresses named in the link.
+ * addresses the API is built on, the allowlist the API validated the steps against (its `targets` field —
+ * this is what lets a swap step target an aggregator router no fixed list can name in advance), and the
+ * addresses named in the link.
  */
 export function allowedTargets(p: Prepared, linkAddresses: string[]): Set<string> {
   const out = new Set<string>();
-  const { transactions: _t, signing: _s, ...rest } = p;
+  const { transactions: _t, signing: _s, targets: _tg, ...rest } = p;
   collectAddresses(rest, out);
-  const fixed = [ADDR.weth, ADDR.permit2, ADDR.universalRouter, ADDR.nftMarket, ADDR.nftFactory, ADDR.nftCurveFactory, ...ADDR.launchFactories.map((f) => f.factory), ...ADDR.fundFactories.map((f) => f.factory)];
+  const fixed = [ADDR.weth, ADDR.permit2, ADDR.universalRouter, CHAIN_ADDRESSES[ARBITRUM_CHAIN_ID].universalRouter, ADDR.nftMarket, ADDR.nftFactory, ADDR.nftCurveFactory, ...ADDR.launchFactories.map((f) => f.factory), ...ADDR.fundFactories.map((f) => f.factory)];
   fixed.forEach((a) => out.add(a.toLowerCase()));
+  if (Array.isArray(p.targets)) {
+    for (const a of p.targets) if (typeof a === 'string') out.add(a.toLowerCase());
+  }
   linkAddresses.forEach((a) => out.add(a.toLowerCase()));
   return out;
 }
 
 /** Returns a refusal message, or null when every step may be sent. */
 export function checkSteps(p: Prepared, wallet: string, linkAddresses: string[]): string | null {
-  if (p.chainId !== CHAIN_ID) return 'Refused: the prepared action is not for Robinhood Chain (chain id 4663).';
+  if (!isSupportedChain(p.chainId)) return 'Refused: the prepared action is not for a supported chain (Robinhood Chain 4663 or Arbitrum One 42161).';
   if (!Array.isArray(p.transactions) || p.transactions.length === 0) return 'Refused: the API returned no transactions.';
   const allowed = allowedTargets(p, linkAddresses);
   for (const s of p.transactions) {
-    if (s.chainId !== CHAIN_ID) return `Refused: step ${s.step} is not for Robinhood Chain (chain id 4663).`;
+    if (s.chainId !== p.chainId) return `Refused: step ${s.step} is for a different chain than the prepared action.`;
     if (!ADDR_RE.test(s.to) || !allowed.has(s.to.toLowerCase())) return `Refused: step ${s.step} sends to an address the API did not return for this action.`;
     if (!HEX_RE.test(s.data) || !/^\d{1,40}$/.test(s.value) || (s.gas !== null && !/^\d{1,12}$/.test(s.gas))) return `Refused: step ${s.step} is malformed.`;
     if (s.from.toLowerCase() !== wallet.toLowerCase()) return `Refused: step ${s.step} was built for a different wallet.`;

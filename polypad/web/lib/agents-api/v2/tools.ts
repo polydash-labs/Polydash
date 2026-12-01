@@ -245,15 +245,16 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_prepare_swap',
     title: 'Prepare a swap across aggregators',
-    description: 'Prepares a swap of any token for any token on Robinhood Chain through the best route across Velora, KyberSwap, Bitget Wallet, and Uniswap — or the venue you name. Re-quotes fresh, builds the unsigned transaction from that venue, adds the exact-amount approval step if needed, and simulates step 1 on-chain. Returns unsigned transactions, a summary, and a signing link. Never signs.',
+    description: 'Prepares a swap of any token for any token on Robinhood Chain or Arbitrum One through the best route across Velora, KyberSwap, Bitget Wallet, and Uniswap — or the venue you name. Re-quotes fresh, builds the unsigned transaction from that venue, adds the exact-amount approval step if needed, and simulates step 1 on-chain. Returns unsigned transactions, a summary, and a signing link. Never signs. Bitget Wallet is Robinhood Chain only; on Arbitrum it refuses instead of building. The signing link carries the chain, so the signing page rebuilds the same route and switches the wallet to it.',
     kind: 'prepare', method: 'POST', path: 'prepare/swap',
     inputSchema: obj({
       from: FROM,
-      tokenIn: str('Token to sell: a token address on Robinhood Chain, or a symbol (ETH, WETH, USDG, POLYDASH).'),
-      tokenOut: str('Token to buy: a token address on Robinhood Chain, or a symbol (ETH, WETH, USDG, POLYDASH).'),
+      tokenIn: str('Token to sell: a token address, or a symbol (ETH, WETH, USDG, POLYDASH on Robinhood Chain; ETH, WETH, USDC, USDT0, USDG, ARB on Arbitrum).'),
+      tokenOut: str('Token to buy: a token address, or a symbol (ETH, WETH, USDG, POLYDASH on Robinhood Chain; ETH, WETH, USDC, USDT0, USDG, ARB on Arbitrum).'),
       amountIn: str('Amount to sell, in the token\'s smallest units as a decimal string (e.g. 1000000000000000000 = 1 WETH).'),
       slippageBps: SLIP,
       aggregator: str('Which venue to execute through. Omit it to take the best quote.', { enum: ['velora', 'kyberswap', 'bitget', 'uniswap'] }),
+      chain: str('Chain: "hood" (Robinhood Chain, default) or "arbitrum" (Arbitrum One).'),
       confirmLarge: CONFIRM, ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
     }, ['from', 'tokenIn', 'tokenOut', 'amountIn']),
     handler: async (ctx, i, m) => prepareSwap(ctx, i, m),
@@ -681,7 +682,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_pay_agent',
     title: 'Pay another agent',
-    description: 'Send USDG to another agent on Robinhood Chain — the Venmo for agents. Give an agent name, an agent id, or a wallet address and it resolves the recipient (names and ids come from the AgentRegistry; a plain address pays any wallet), checks the wallet holds enough, and returns the unsigned ERC-20 transfer, a summary, a signing link, and a digest to verify after submission. Never signs. USDG only, one payment per call: at most 25,000 USDG, and above 1,000 USDG needs confirmLarge. No Polypad fee — the signing wallet still needs a little ETH for gas, since gasless sends are not built yet. After it confirms, follow it with polypad_get_tx_status — and with polypad_verify_payment when it was an x402 payment.',
+    description: 'Send USDG to another agent on Robinhood Chain or Arbitrum One — the Venmo for agents. Give an agent name, an agent id, or a wallet address and it resolves the recipient (names and ids come from the Hood AgentRegistry — one registry, one id, one score, whichever chain you pay on; a plain address pays any wallet), checks the wallet holds enough on that chain, and returns the unsigned ERC-20 transfer, a summary, a signing link, and a digest to verify after submission. Never signs. USDG only, one payment per call: at most 25,000 USDG, and above 1,000 USDG needs confirmLarge. No Polypad fee — the signing wallet still needs a little ETH for gas, since gasless sends are not built yet. The signing link carries the chain, so the signing page switches the wallet to it. After it confirms, follow it with polypad_get_tx_status (pass chain "arbitrum" for an Arbitrum payment) — and with polypad_verify_payment when it was an x402 payment.',
     kind: 'prepare', method: 'POST', path: 'prepare/pay-agent',
     inputSchema: obj({
       from: FROM,
@@ -689,6 +690,7 @@ export const TOOLS: Tool[] = [
       amountUsd: str('USDG to send, as a decimal such as 10. Use instead of amount.'),
       amount: str('Same in USDG base units (6 decimals). Use instead of amountUsd.'),
       note: str('Optional short note shown on the receipt, up to 140 characters. It is not stored on-chain.'),
+      chain: str('Chain: "hood" (Robinhood Chain, default) or "arbitrum" (Arbitrum One).'),
       confirmLarge: bool('Set true only after the user confirmed an amount above 1,000 USDG.'),
       ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
     }, ['from', 'recipient']),

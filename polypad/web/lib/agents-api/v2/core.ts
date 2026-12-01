@@ -117,6 +117,11 @@ export type Ctx = {
   /** Seconds since epoch, overridable in tests. */
   nowSec: () => number;
   cache: Map<string, { at: number; value: unknown }>;
+  /** Test seam: per-chain clients a test injects so ctxForChain never opens
+   * a real RPC. Production never sets this. A handler that reads two chains
+   * in one call (pay-agent: Hood registry + Arbitrum money) needs both
+   * clients faked at once, which a single ctx.client cannot express. */
+  chainClients?: Map<number, PublicClient>;
 };
 
 /** Small TTL cache for chain reads that are the same for every caller (listings, templates). */

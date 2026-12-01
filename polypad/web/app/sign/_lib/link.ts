@@ -9,7 +9,7 @@ const COMMON = ['v', 'a', 'f', 'ref', 'c', 'h', 'r'];
 const PARAMS: Record<SignAction, string[]> = {
   buy: ['t', 'amt', 'sl'],
   sell: ['t', 'amt', 'pct', 'sl'],
-  swap: ['ti', 'to', 'amt', 'sl', 'ag'],
+  swap: ['ti', 'to', 'amt', 'sl', 'ag', 'ch'],
   'nft-buy': ['l'],
   'nft-mint': ['col', 'q'],
   'nft-create': ['n', 's', 'img', 'd', 'bu', 'ms', 'mp', 'rb', 'mw', 'cw', 'fb'],
@@ -26,7 +26,7 @@ const PARAMS: Record<SignAction, string[]> = {
   'longbow-multiply': ['m', 'amt', 'col', 'sl'],
   'longbow-stake-bow': ['amt'],
   'longbow-claim-rebate': ['ep'],
-  'pay-agent': ['to', 'amt', 'n'],
+  'pay-agent': ['to', 'amt', 'n', 'ch'],
 };
 
 export type ParsedLink =
@@ -37,6 +37,8 @@ export type ParsedLink =
       path: string;
       /** Body without from / ref / confirmLarge. */
       body: Record<string, unknown>;
+      /** Chain the action runs on. 'hood' unless the link names Arbitrum (swap and pay-agent). */
+      chain: 'hood' | 'arbitrum';
       ref: string;
       client: string | null;
       chatCode: string | null;
@@ -143,6 +145,9 @@ export function parseSignLink(sp: URLSearchParams): ParsedLink {
 
   let path: string = action;
   const body: Record<string, unknown> = {};
+  // The chain the action runs on. Hood unless the link names Arbitrum
+  // (swap and pay-agent — every other action is Hood-only and has no `ch`).
+  let chain: 'hood' | 'arbitrum' = 'hood';
 
   switch (action) {
     case 'buy': {
@@ -177,7 +182,8 @@ export function parseSignLink(sp: URLSearchParams): ParsedLink {
     }
     case 'swap': {
       // path stays 'swap' -> POST /api/agents/v2/prepare/swap. The venue is
-      // pinned in the link (ag) so the page rebuilds this same route.
+      // pinned in the link (ag) so the page rebuilds this same route, and
+      // the chain (ch) so it rebuilds on the same chain.
       const ti = addr('ti');
       if (!ti) return bad('ti');
       const to = addr('to');
@@ -189,7 +195,10 @@ export function parseSignLink(sp: URLSearchParams): ParsedLink {
       if (sl === null) return bad('sl');
       const ag = get('ag');
       if (ag !== undefined && ag !== 'velora' && ag !== 'kyberswap' && ag !== 'bitget' && ag !== 'uniswap') return bad('ag');
-      Object.assign(body, { tokenIn: ti, tokenOut: to, amountIn: amt }, sl !== undefined ? { slippageBps: sl } : {}, ag !== undefined ? { aggregator: ag } : {});
+      const ch = get('ch');
+      if (ch !== undefined && ch !== 'hood' && ch !== 'arbitrum') return bad('ch');
+      if (ch === 'arbitrum') chain = 'arbitrum';
+      Object.assign(body, { tokenIn: ti, tokenOut: to, amountIn: amt }, sl !== undefined ? { slippageBps: sl } : {}, ag !== undefined ? { aggregator: ag } : {}, ch !== undefined ? { chain: ch } : {});
       break;
     }
     case 'nft-buy': {
@@ -428,16 +437,21 @@ export function parseSignLink(sp: URLSearchParams): ParsedLink {
     }
     case 'pay-agent': {
       // path stays 'pay-agent' -> POST /api/agents/v2/prepare/pay-agent.
+      // The chain (ch) rides along so the page rebuilds on the same chain
+      // and switches the wallet to it — same as swap.
       const to = addr('to');
       if (!to) return bad('to');
       const amt = get('amt');
       if (!amt || !UINT.test(amt) || BigInt(amt) === 0n) return bad('amt');
       const n = get('n');
       if (n !== undefined && (n.length === 0 || n.length > 140)) return bad('n');
-      Object.assign(body, { recipient: to, amount: amt }, n !== undefined ? { note: n } : {});
+      const ch = get('ch');
+      if (ch !== undefined && ch !== 'hood' && ch !== 'arbitrum') return bad('ch');
+      if (ch === 'arbitrum') chain = 'arbitrum';
+      Object.assign(body, { recipient: to, amount: amt }, n !== undefined ? { note: n } : {}, ch !== undefined ? { chain: ch } : {});
       break;
     }
   }
 
-  return { ok: true, action, path, body, ref, client, chatCode: h ? h.toLowerCase() : null, preparedFor: f, returnUrl: r, linkAddresses };
+  return { ok: true, action, path, body, chain, ref, client, chatCode: h ? h.toLowerCase() : null, preparedFor: f, returnUrl: r, linkAddresses };
 }

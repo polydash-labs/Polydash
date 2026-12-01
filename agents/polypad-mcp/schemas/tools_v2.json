@@ -351,7 +351,7 @@
     {
       "name": "polypad_prepare_swap",
       "title": "Prepare a swap across aggregators",
-      "description": "Prepares a swap of any token for any token on Robinhood Chain through the best route across Velora, KyberSwap, Bitget Wallet, and Uniswap \u2014 or the venue you name. Re-quotes fresh, builds the unsigned transaction from that venue, adds the exact-amount approval step if needed, and simulates step 1 on-chain. Returns unsigned transactions, a summary, and a signing link. Never signs.",
+      "description": "Prepares a swap of any token for any token on Robinhood Chain or Arbitrum One through the best route across Velora, KyberSwap, Bitget Wallet, and Uniswap \u2014 or the venue you name. Re-quotes fresh, builds the unsigned transaction from that venue, adds the exact-amount approval step if needed, and simulates step 1 on-chain. Returns unsigned transactions, a summary, and a signing link. Never signs. Bitget Wallet is Robinhood Chain only; on Arbitrum it refuses instead of building. The signing link carries the chain, so the signing page rebuilds the same route and switches the wallet to it.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -361,11 +361,11 @@
           },
           "tokenIn": {
             "type": "string",
-            "description": "Token to sell: a token address on Robinhood Chain, or a symbol (ETH, WETH, USDG, POLYDASH)."
+            "description": "Token to sell: a token address, or a symbol (ETH, WETH, USDG, POLYDASH on Robinhood Chain; ETH, WETH, USDC, USDT0, USDG, ARB on Arbitrum)."
           },
           "tokenOut": {
             "type": "string",
-            "description": "Token to buy: a token address on Robinhood Chain, or a symbol (ETH, WETH, USDG, POLYDASH)."
+            "description": "Token to buy: a token address, or a symbol (ETH, WETH, USDG, POLYDASH on Robinhood Chain; ETH, WETH, USDC, USDT0, USDG, ARB on Arbitrum)."
           },
           "amountIn": {
             "type": "string",
@@ -386,6 +386,10 @@
               "bitget",
               "uniswap"
             ]
+          },
+          "chain": {
+            "type": "string",
+            "description": "Chain: \"hood\" (Robinhood Chain, default) or \"arbitrum\" (Arbitrum One)."
           },
           "confirmLarge": {
             "type": "boolean",
@@ -1903,7 +1907,7 @@
     {
       "name": "polypad_pay_agent",
       "title": "Pay another agent",
-      "description": "Send USDG to another agent on Robinhood Chain \u2014 the Venmo for agents. Give an agent name, an agent id, or a wallet address and it resolves the recipient (names and ids come from the AgentRegistry; a plain address pays any wallet), checks the wallet holds enough, and returns the unsigned ERC-20 transfer, a summary, a signing link, and a digest to verify after submission. Never signs. USDG only, one payment per call: at most 25,000 USDG, and above 1,000 USDG needs confirmLarge. No Polypad fee \u2014 the signing wallet still needs a little ETH for gas, since gasless sends are not built yet. After it confirms, follow it with polypad_get_tx_status \u2014 and with polypad_verify_payment when it was an x402 payment. Built but gated: it refuses until PAY_AGENT_ENABLED is on.",
+      "description": "Send USDG to another agent on Robinhood Chain or Arbitrum One \u2014 the Venmo for agents. Give an agent name, an agent id, or a wallet address and it resolves the recipient (names and ids come from the Hood AgentRegistry \u2014 one registry, one id, one score, whichever chain you pay on; a plain address pays any wallet), checks the wallet holds enough on that chain, and returns the unsigned ERC-20 transfer, a summary, a signing link, and a digest to verify after submission. Never signs. USDG only, one payment per call: at most 25,000 USDG, and above 1,000 USDG needs confirmLarge. No Polypad fee \u2014 the signing wallet still needs a little ETH for gas, since gasless sends are not built yet. The signing link carries the chain, so the signing page switches the wallet to it. After it confirms, follow it with polypad_get_tx_status (pass chain \"arbitrum\" for an Arbitrum payment) \u2014 and with polypad_verify_payment when it was an x402 payment.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1926,6 +1930,10 @@
           "note": {
             "type": "string",
             "description": "Optional short note shown on the receipt, up to 140 characters. It is not stored on-chain."
+          },
+          "chain": {
+            "type": "string",
+            "description": "Chain: \"hood\" (Robinhood Chain, default) or \"arbitrum\" (Arbitrum One)."
           },
           "confirmLarge": {
             "type": "boolean",

@@ -94,9 +94,11 @@ export function clientForChain(chainId: number): PublicClient {
   return client;
 }
 
-/** A ctx that reads from `chain` instead of the default Hood client. Shares rate limits, sink, and cache. */
+/** A ctx that reads from `chain` instead of the default Hood client. Shares rate limits, sink, and cache. A test-injected per-chain client (ctx.chainClients) wins over opening a real RPC, so multi-chain handlers stay testable offline. */
 export function ctxForChain(ctx: Ctx, chain: ChainRecord): Ctx {
   if (chain.id === ctxChainId(ctx)) return ctx;
+  const override = ctx.chainClients?.get(chain.id);
+  if (override) return { ...ctx, client: override };
   return { ...ctx, client: clientForChain(chain.id) };
 }
 

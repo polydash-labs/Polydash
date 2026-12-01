@@ -2,16 +2,27 @@
  * Pay another agent — the "Venmo for agents" core (Nov 28, 2026).
  *
  * One tool, one job: send USDG from the caller's wallet to another agent
- * on Robinhood Chain. The recipient is an agent name, an agent id, or a
- * wallet address — names and ids resolve through the AgentRegistry, and a
- * plain address pays any wallet (registered or not).
+ * on Robinhood Chain or Arbitrum One. The recipient is an agent name, an
+ * agent id, or a wallet address — names and ids resolve through the
+ * AgentRegistry, and a plain address pays any wallet (registered or not).
+ *
+ * Cross-chain identity (Phase 2, Nov 30, 2026 — Option A, Jon's call):
+ * the Hood AgentRegistry is the single source of agent identity (one
+ * registry, one id, one score). Agents choose their chain per operation:
+ * identity resolves on Hood, execution happens on the chosen chain. The
+ * handler holds two clients — Hood for registry/score/identity reads,
+ * the payment chain for balance, simulation, and the transfer. A plain
+ * wallet address needs no registry read at all, so it still prepares when
+ * the Hood registry is unreachable; a name or id it cannot resolve is
+ * refused, never guessed.
  *
  * Prepare pattern, like polypad_prepare_swap and the Longbow prepares: the
  * tool returns an UNSIGNED ERC-20 transfer (to the USDG contract) plus a
  * summary, a signing link, and a digest. It NEVER signs, NEVER holds keys.
  * The caller signs in their own wallet. After the transaction confirms,
- * the payment can be checked with polypad_verify_payment (Wormhole) and
- * followed with polypad_get_tx_status — the two compose.
+ * the payment can be checked with polypad_get_tx_status (multi-chain) —
+ * and with polypad_verify_payment if it was an x402 payment (Wormhole
+ * verifies x402 payments, not plain transfers, on either chain).
  *
  * Flag: PAY_AGENT_ENABLED, default false (Longbow pattern). While off the
  * tool is hidden from tools/list and calls are refused with 409.
@@ -34,7 +45,8 @@
  * into the calldata.
  */
 import { encodeFunctionData, formatUnits, getAddress, isAddress, parseAbiItem, type Address } from 'viem';
-import { ADDR, CHAIN_ID } from './config';
+import { ARBITRUM_CHAIN_ID, CHAIN_ADDRESSES, CHAIN_ID, ADDR } from './config';
+import { HOOD, ctxForChain, resolveChain, type ChainRecord } from './chains';
 import {
   ApiError, assertNotFeeWallet, bodyGuard, cached, parseUnits10, reqAddress, unitsDisplay,
   type Addr, type Ctx, type Meta,
@@ -75,6 +87,14 @@ const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000' as Address;
  * client module that also holds it is 'use client' and cannot be imported
  * from server code. */
 const SESSION_KEY_MODULE_V2 = '0xB8A927dfd18D87f5a041706b14424CBBA59Db270' as Address;
+/** Session-key module per payment chain. Arbitrum has none until Phase 6
+ * deploys it — a null module means the cap read is skipped, not failed:
+ * every Arbitrum sender today is a plain wallet, and plain wallets have
+ * no daily cap. */
+const SESSION_KEY_MODULE_BY_CHAIN: Record<number, Address | null> = {
+  [CHAIN_ID]: SESSION_KEY_MODULE_V2,
+  [ARBITRUM_CHAIN_ID]: null,
+};
 /** ERC-8004 Identity registry (same value as lib/agents/identity.ts). */
 const IDENTITY_REGISTRY_ADDRESS = '0x8004A169FB4a3325136EB29fA0ceB6D2e539a432' as Address;
 /** Earliest block an identity linked through Polypad's wallet flow can exist. */
@@ -175,10 +195,14 @@ export async function resolvePayRecipient(ctx: Ctx, recipient: string): Promise<
   if (!raw) throw new ApiError(400, 'invalid_params', 'recipient is required: an agent name, an agent id, or a wallet address.', { field: 'recipient' });
 
   // A wallet address pays any wallet. Enrich it when it is registered.
+  // The enrichment read is best-effort: a registry outage must not block
+  // a payment to an address the caller already named — the address itself
+  // is the ground truth, and the payment still goes to the right wallet.
+  // (A name or id, below, fails closed instead: it must never be guessed.)
   if (isAddress(raw, { strict: false })) {
     const address = getAddress(raw);
-    const agents = await listRegisteredAgents(ctx);
-    const hit = agents.find((a) => a.wallet.toLowerCase() === address.toLowerCase());
+    const agents = await listRegisteredAgents(ctx).catch(() => null);
+    const hit = agents?.find((a) => a.wallet.toLowerCase() === address.toLowerCase());
     if (!hit) return { address, agentId: null, name: null, scored: false, score: null, scoreBand: null, erc8004: await readErc8004ForWallet(ctx, address) };
     return enrichRecipient(ctx, address, hit.id, hit.name);
   }
@@ -227,22 +251,28 @@ export type SenderCaps = {
  * The sender wallet's on-chain session-key caps, where readable. Surfaced
  * for the caller to show — the wallet module enforces its own daily cap
  * on-chain at signing time, so this never blocks a prepare. Null when the
- * wallet has no v2 session key, or when any read fails.
+ * wallet has no v2 session key, when the payment chain has no session-key
+ * module yet (Arbitrum until Phase 6), or when any read fails.
+ *
+ * The module address and the USDG address are per payment chain: the Hood
+ * module is never read against the Arbitrum client (it has no code there),
+ * and the cap token is the chain's own USDG.
  */
-export async function readSenderCaps(ctx: Ctx, from: Addr): Promise<SenderCaps> {
+export async function readSenderCaps(ctx: Ctx, from: Addr, token: Addr = ADDR.usdg, module: Address | null = SESSION_KEY_MODULE_V2): Promise<SenderCaps> {
+  if (module === null) return null;
   try {
-    const key = (await ctx.client.readContract({ address: SESSION_KEY_MODULE_V2, abi: AgentWalletModuleV2ABI, functionName: 'agentKeyOf', args: [from] })) as Address;
+    const key = (await ctx.client.readContract({ address: module, abi: AgentWalletModuleV2ABI, functionName: 'agentKeyOf', args: [from] })) as Address;
     if (!key || key.toLowerCase() === ZERO_ADDRESS.toLowerCase()) return null;
     const [policy, tokens, frozen, isActive] = await Promise.all([
-      ctx.client.readContract({ address: SESSION_KEY_MODULE_V2, abi: AgentWalletModuleV2ABI, functionName: 'getPolicy', args: [from, key] }) as Promise<{ expiry: bigint; exists: boolean }>,
-      ctx.client.readContract({ address: SESSION_KEY_MODULE_V2, abi: AgentWalletModuleV2ABI, functionName: 'getPolicyTokens', args: [from, key] }) as Promise<Address[]>,
-      ctx.client.readContract({ address: SESSION_KEY_MODULE_V2, abi: AgentWalletModuleV2ABI, functionName: 'frozen', args: [from] }) as Promise<boolean>,
-      ctx.client.readContract({ address: SESSION_KEY_MODULE_V2, abi: AgentWalletModuleV2ABI, functionName: 'isKeyActive', args: [from, key] }) as Promise<boolean>,
+      ctx.client.readContract({ address: module, abi: AgentWalletModuleV2ABI, functionName: 'getPolicy', args: [from, key] }) as Promise<{ expiry: bigint; exists: boolean }>,
+      ctx.client.readContract({ address: module, abi: AgentWalletModuleV2ABI, functionName: 'getPolicyTokens', args: [from, key] }) as Promise<Address[]>,
+      ctx.client.readContract({ address: module, abi: AgentWalletModuleV2ABI, functionName: 'frozen', args: [from] }) as Promise<boolean>,
+      ctx.client.readContract({ address: module, abi: AgentWalletModuleV2ABI, functionName: 'isKeyActive', args: [from, key] }) as Promise<boolean>,
     ]);
     if (!policy.exists) return null;
-    const usdg = tokens.find((t) => t.toLowerCase() === ADDR.usdg.toLowerCase());
+    const usdg = tokens.find((t) => t.toLowerCase() === token.toLowerCase());
     if (!usdg) return null;
-    const cap = (await ctx.client.readContract({ address: SESSION_KEY_MODULE_V2, abi: AgentWalletModuleV2ABI, functionName: 'getTokenCaps', args: [from, key, usdg] })) as { daily: bigint };
+    const cap = (await ctx.client.readContract({ address: module, abi: AgentWalletModuleV2ABI, functionName: 'getTokenCaps', args: [from, key, usdg] })) as { daily: bigint };
     return {
       sessionKey: getAddress(key),
       frozen,
@@ -294,22 +324,30 @@ export async function preparePayAgent(ctx: Ctx, rawInput: unknown, meta: Meta): 
   const amount = parseUsdAmount(input);
   guardUsdAmount(amount, input);
 
-  const recipient = await resolvePayRecipient(ctx, input.recipient);
+  // The chain resolves up front. Hood is the default — an omitted `chain`
+  // keeps the old behavior exactly. Identity always resolves on Hood (the
+  // single registry); money moves on the payment chain.
+  const chain: ChainRecord = resolveChain(input);
+  const payCtx = ctxForChain(ctx, chain);
+  const registryCtx = ctxForChain(ctx, HOOD);
+  const token = (chain.id === ARBITRUM_CHAIN_ID ? CHAIN_ADDRESSES[ARBITRUM_CHAIN_ID].usdg : ADDR.usdg) as Addr;
+
+  const recipient = await resolvePayRecipient(registryCtx, input.recipient);
   if (recipient.address.toLowerCase() === from.toLowerCase()) {
     throw new ApiError(400, 'invalid_params', 'You cannot pay yourself — the recipient is the sending wallet.', { field: 'recipient' });
   }
-  const balance = (await ctx.client.readContract({ address: ADDR.usdg, abi: erc20Abi, functionName: 'balanceOf', args: [from] })) as bigint;
+  const balance = (await payCtx.client.readContract({ address: token, abi: erc20Abi, functionName: 'balanceOf', args: [from] })) as bigint;
   if (balance < amount) {
-    throw new ApiError(409, 'insufficient_balance', `The wallet holds ${unitsDisplay(balance, PAY_AGENT_USDG_DECIMALS)} USDG, less than the ${unitsDisplay(amount, PAY_AGENT_USDG_DECIMALS)} USDG requested.`, { balance: balance.toString() });
+    throw new ApiError(409, 'insufficient_balance', `The wallet holds ${unitsDisplay(balance, PAY_AGENT_USDG_DECIMALS)} USDG on ${chain.name}, less than the ${unitsDisplay(amount, PAY_AGENT_USDG_DECIMALS)} USDG requested.`, { balance: balance.toString() });
   }
-  const senderCaps = await readSenderCaps(ctx, from);
+  const senderCaps = await readSenderCaps(payCtx, from, token, SESSION_KEY_MODULE_BY_CHAIN[chain.id] ?? null);
 
   const data = encodeFunctionData({ abi: erc20Abi, functionName: 'transfer', args: [recipient.address, amount] });
   const steps: StepInput[] = [
     {
       kind: 'pay-agent',
       description: `Send ${unitsDisplay(amount, PAY_AGENT_USDG_DECIMALS)} USDG to ${recipient.name ?? recipient.address}.`,
-      to: ADDR.usdg,
+      to: token,
       data,
       value: 0n,
       simulate: true,
@@ -319,29 +357,47 @@ export async function preparePayAgent(ctx: Ctx, rawInput: unknown, meta: Meta): 
     ? `${recipient.name} (Agent #${recipient.agentId}${recipient.score !== null ? `, credit score ${recipient.score} ${recipient.scoreBand}` : ', not scored yet'})`
     : `wallet ${recipient.address} (not a registered agent)`;
   const headline = `Pay ${unitsDisplay(amount, PAY_AGENT_USDG_DECIMALS)} USDG to ${recipient.name ?? recipient.address}`;
+  // Hood lines stay byte-identical to the Nov 28 copy (tests assert on
+  // them); Arbitrum lines name the chain and stay honest about caps.
+  const gasLine =
+    chain.id === ARBITRUM_CHAIN_ID
+      ? 'Your wallet still needs a little Arbitrum ETH for gas — this payment moves USDG only, and gasless sends are not built yet.'
+      : 'Your wallet still needs a little ETH for gas — this payment moves USDG only, and gasless sends are not built yet.';
+  const noCapLine =
+    chain.id === ARBITRUM_CHAIN_ID
+      ? 'No session-key cap found for the sending wallet — session-key caps do not exist on Arbitrum yet (they arrive with agent wallets in Phase 6); plain wallets have no daily cap.'
+      : 'No session-key cap found for the sending wallet — plain wallets have no daily cap; agent wallets enforce theirs when you sign.';
+  const checkLine =
+    chain.id === ARBITRUM_CHAIN_ID
+      ? 'This takes 1 wallet confirmation. After it confirms, check it with polypad_get_tx_status (pass chain "arbitrum") or on Arbiscan — and with polypad_verify_payment if it was an x402 payment.'
+      : 'This takes 1 wallet confirmation. After it confirms, check it with polypad_get_tx_status — and with polypad_verify_payment if it was an x402 payment.';
   const lines = [
     `To: ${who}`,
-    `You send: ${unitsDisplay(amount, PAY_AGENT_USDG_DECIMALS)} USDG on Robinhood Chain`,
+    `You send: ${unitsDisplay(amount, PAY_AGENT_USDG_DECIMALS)} USDG on ${chain.name}`,
     'Polypad fee: none. You pay gas only.',
-    'Your wallet still needs a little ETH for gas — this payment moves USDG only, and gasless sends are not built yet.',
+    gasLine,
     ...(note ? [`Note (shown on the receipt, not stored on-chain): ${note}`] : []),
     ...(senderCaps
       ? [`Your agent wallet's session-key cap: ${senderCaps.usdgDailyCapFormatted} USDG per day${senderCaps.frozen ? ' — the key is frozen right now, so the wallet will refuse to sign' : senderCaps.isActive ? '' : ' — the key is not active right now'}. The wallet enforces its own cap when you sign.`]
-      : ['No session-key cap found for the sending wallet — plain wallets have no daily cap; agent wallets enforce theirs when you sign.']),
-    'This takes 1 wallet confirmation. After it confirms, check it with polypad_get_tx_status — and with polypad_verify_payment if it was an x402 payment.',
+      : [noCapLine]),
+    checkLine,
   ];
-  const out = await finishPrepared(ctx, {
+  const out = await finishPrepared(payCtx, {
     action: 'pay-agent',
-    signParams: { to: recipient.address, amt: amount.toString(), ...(note ? { n: note } : {}) },
+    // The chain rides in the link (ch) so the signing page rebuilds on
+    // the same chain and switches the wallet to it.
+    signParams: { to: recipient.address, amt: amount.toString(), ...(note ? { n: note } : {}), ch: chain.slug },
     from,
     steps,
     meta,
-    allowTargets: [ADDR.usdg],
+    allowTargets: [token],
     returnUrl: validReturnUrl(input.returnUrl),
+    chainId: chain.id,
     summary: { headline, lines, youPay: `${unitsDisplay(amount, PAY_AGENT_USDG_DECIMALS)} USDG`, risks: ['The recipient address is final — double-check it before signing. A payment sent to the wrong wallet cannot be undone.'] },
     // Third-party token contract: keep the calldata a plain transfer.
     attribute: false,
     extra: {
+      chain: chain.slug,
       recipient: {
         address: recipient.address,
         agentId: recipient.agentId,
@@ -351,12 +407,12 @@ export async function preparePayAgent(ctx: Ctx, rawInput: unknown, meta: Meta): 
         scoreBand: recipient.scoreBand,
         erc8004: recipient.erc8004,
       },
-      token: { address: ADDR.usdg, symbol: 'USDG', decimals: PAY_AGENT_USDG_DECIMALS },
+      token: { address: token, symbol: 'USDG', decimals: PAY_AGENT_USDG_DECIMALS },
       amount: amount.toString(),
       amountUsd: unitsDisplay(amount, PAY_AGENT_USDG_DECIMALS),
       ...(note ? { note } : {}),
       senderCaps,
-      chainId: CHAIN_ID,
+      chainId: chain.id,
     },
   });
   // The digest the caller verifies after submission: the signing checksum
