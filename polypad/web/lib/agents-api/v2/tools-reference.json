@@ -3,8 +3,8 @@
     "by": "scripts/generate-tool-reference.ts",
     "source": "lib/agents-api/v2/tools.ts",
     "note": "Do not edit by hand. Edit the tool definitions (or the sample/error maps in the script) and re-run: npx tsx scripts/generate-tool-reference.ts",
-    "toolCount": 75,
-    "visibleToolCount": 69
+    "toolCount": 76,
+    "visibleToolCount": 53
   },
   "errors": [
     {
@@ -356,6 +356,11 @@
       "code": "anthropic_not_configured",
       "status": 503,
       "meaning": "The Anthropic model backend is not configured yet — Polypad needs ANTHROPIC_API_KEY."
+    },
+    {
+      "code": "dexscreener_unavailable",
+      "status": 503,
+      "meaning": "DexScreener did not answer, or answered in a format this server could not read. Try again shortly."
     },
     {
       "code": "dune_not_configured",
@@ -3548,7 +3553,7 @@
       "title": "Prepare a Longbow vault deposit",
       "description": "Prepares depositing USDG (Core / Frontier vault) or WETH (ETH vault) into a Longbow ERC-4626 vault. Adds the exact-amount approval step if needed, simulates step 1, and returns unsigned transactions, a summary, and a signing link. Never signs.",
       "group": "Longbow",
-      "visible": true,
+      "visible": false,
       "kind": "prepare",
       "requiresApiKey": false,
       "method": "POST",
@@ -3648,7 +3653,7 @@
       "title": "Prepare a Longbow borrow",
       "description": "Prepares borrowing USDG against collateral in a Longbow market, optionally posting new collateral in the same action. Refuses when the market fails the screen (Chainlink-priced, LLTV within the limit) or the resulting health factor would fall below 1.15. Returns unsigned transactions, the resulting health factor and liquidation price, and a signing link. Never signs.",
       "group": "Longbow",
-      "visible": true,
+      "visible": false,
       "kind": "prepare",
       "requiresApiKey": false,
       "method": "POST",
@@ -3754,7 +3759,7 @@
       "title": "Prepare a Longbow repayment",
       "description": "Prepares repaying USDG debt in a Longbow market, in part or in full (all: true burns the borrow shares, so it stays correct as interest accrues). Returns unsigned transactions, the debt left after, and a signing link. Never signs.",
       "group": "Longbow",
-      "visible": true,
+      "visible": false,
       "kind": "prepare",
       "requiresApiKey": false,
       "method": "POST",
@@ -3854,7 +3859,7 @@
       "title": "Prepare adding Longbow collateral",
       "description": "Prepares posting more collateral in a Longbow market. Adds the exact-amount approval step if needed, simulates step 1, and returns unsigned transactions, the health factor after, and a signing link. Never signs.",
       "group": "Longbow",
-      "visible": true,
+      "visible": false,
       "kind": "prepare",
       "requiresApiKey": false,
       "method": "POST",
@@ -3948,7 +3953,7 @@
       "title": "Prepare withdrawing Longbow collateral",
       "description": "Prepares withdrawing collateral from a Longbow market, in part or in full (all: true). Refuses when the health factor after would fall below 1.15. Returns the unsigned transaction, the health factor after, and a signing link. Never signs.",
       "group": "Longbow",
-      "visible": true,
+      "visible": false,
       "kind": "prepare",
       "requiresApiKey": false,
       "method": "POST",
@@ -4042,7 +4047,7 @@
       "title": "Prepare closing a Longbow position",
       "description": "Prepares closing a Longbow position: repays the whole debt (by burning the borrow shares) and withdraws all posted collateral. Returns unsigned transactions and a signing link. Never signs.",
       "group": "Longbow",
-      "visible": true,
+      "visible": false,
       "kind": "prepare",
       "requiresApiKey": false,
       "method": "POST",
@@ -4118,7 +4123,7 @@
       "title": "Prepare a Longbow multiply",
       "description": "Prepares a Longbow multiply in one atomic Bundler3 bundle: borrow USDG against WETH collateral, swap it for more WETH on Uniswap V4, post the WETH as more collateral. No flash loan — the borrow is sized so the position stays above the 1.15 health-factor floor before the swap. WETH-collateral markets only. Returns unsigned transactions, the resulting health factor, liquidation price, and leverage, and a signing link. Never signs.",
       "group": "Longbow",
-      "visible": true,
+      "visible": false,
       "kind": "prepare",
       "requiresApiKey": false,
       "method": "POST",
@@ -4230,7 +4235,7 @@
       "title": "Prepare staking BOW",
       "description": "Prepares staking BOW in Longbow’s staking contract to earn USDG (borrower interest and a share of BOW trading fees, streamed per second). No lock, no cooldown. Adds the exact-amount approval step if needed, simulates step 1, and returns unsigned transactions, a summary, and a signing link. Never signs.",
       "group": "Longbow",
-      "visible": true,
+      "visible": false,
       "kind": "prepare",
       "requiresApiKey": false,
       "method": "POST",
@@ -4317,7 +4322,7 @@
       "title": "Prepare claiming a Longbow borrow rebate",
       "description": "Claims a Longbow borrow rebate for one epoch from the Merkle distributor. Currently refuses: the distributor is verified on-chain, but the exact claim function and the per-epoch Merkle proof source are not, so no claim transaction can be built correctly yet. Claim from Longbow’s staking page until this tool is completed.",
       "group": "Longbow",
-      "visible": true,
+      "visible": false,
       "kind": "prepare",
       "requiresApiKey": false,
       "method": "POST",
@@ -5566,7 +5571,7 @@
       "title": "Verify an x402 payment with Wormhole",
       "description": "Sends an x402 payment + quote to Wormhole's hosted verifier (POST /v1/verify) and returns the decision (allow / refuse / abstain / needs_approval), findings, and the Wormhole-signed receipt. An allow means the payment conforms to the quote you supplied (caller_asserted provenance) — it checks conformance to that quote only and does not authenticate the merchant. Polypad absorbs the $0.003/verify cost; the tool itself moves no funds.",
       "group": "Verify",
-      "visible": true,
+      "visible": false,
       "kind": "read",
       "requiresApiKey": false,
       "method": "POST",
@@ -5657,7 +5662,7 @@
       "title": "Verify a paid delivery with Wormhole",
       "description": "Checks what a PAID x402 request actually delivered, AFTER the payment — the other half of the purchase. Catches paid-but-denied (4xx/5xx after settlement), being asked to pay again (a second 402), a content-type that contradicts the quote, an empty body, and unparseable quoted JSON. Returns allow / refuse / abstain with a delivery receipt (sha256 resource_digest, chained to the verify receipt's request_digest when you pass it). Runs locally and offline — no Wormhole call, no cost. Note: textual bodies are not scanned for prompt injection in v1, so treat paid content as untrusted text regardless of this verdict.",
       "group": "Verify",
-      "visible": true,
+      "visible": false,
       "kind": "read",
       "requiresApiKey": false,
       "method": "POST",
@@ -5724,9 +5729,9 @@
     {
       "name": "polypad_pay_agent",
       "title": "Pay another agent",
-      "description": "Send USDG to another agent on Robinhood Chain or Arbitrum One — the Venmo for agents. Give an agent name, an agent id, or a wallet address and it resolves the recipient (names and ids come from the Hood AgentRegistry — one registry, one id, one score, whichever chain you pay on; a plain address pays any wallet), checks the wallet holds enough on that chain, and returns the unsigned ERC-20 transfer, a summary, a signing link, and a digest to verify after submission. Never signs. USDG only, one payment per call: at most 25,000 USDG, and above 1,000 USDG needs confirmLarge. No Polypad fee — the signing wallet still needs a little ETH for gas, since gasless sends are not built yet. The signing link carries the chain, so the signing page switches the wallet to it. After it confirms, follow it with polypad_get_tx_status (pass chain \"arbitrum\" for an Arbitrum payment) — and with polypad_verify_payment when it was an x402 payment.",
+      "description": "Send USDG or POLYDASH to another agent on Robinhood Chain or Arbitrum One — the Venmo for agents. Give an agent name, an agent id, or a wallet address and it resolves the recipient (names and ids come from the Hood AgentRegistry — one registry, one id, one score, whichever chain you pay on; a plain address pays any wallet), checks the wallet holds enough on that chain, and returns the unsigned ERC-20 transfer, a summary, a signing link, and a digest to verify after submission. Never signs. One payment per call: at most 25,000 USDG (above 1,000 USDG needs confirmLarge) or 1,000,000 POLYDASH (above 100,000 needs confirmLarge). POLYDASH is Robinhood Chain only. The token must be on the allowlist for the chain — any other token or address is refused. When the sender is an agent wallet, the payment also needs a per-token daily cap on its session key (set with setTokenCaps first) and must fit the day's remaining cap, or the prepare is refused. The response carries both sides' credit scores inline (recipient + sender when registered) next to the amount. No Polypad fee — the signing wallet still needs a little ETH for gas, since gasless sends are not built yet. The signing link carries the chain and the token, so the signing page switches the wallet to it. After it confirms, follow it with polypad_get_tx_status (pass chain \"arbitrum\" for an Arbitrum payment) — and with polypad_verify_payment when it was an x402 payment.",
       "group": "Pay",
-      "visible": true,
+      "visible": false,
       "kind": "prepare",
       "requiresApiKey": false,
       "method": "POST",
@@ -5745,16 +5750,28 @@
           "description": "Who gets paid: an agent name (\"Quant Trader\"), an agent id (\"1\"), or a wallet address (0x...)."
         },
         {
+          "field": "token",
+          "type": "string",
+          "required": false,
+          "description": "Token to send: \"USDG\" (default) or \"POLYDASH\" by symbol, or a contract address on the allowlist. POLYDASH is Robinhood Chain only."
+        },
+        {
           "field": "amountUsd",
           "type": "string",
           "required": false,
-          "description": "USDG to send, as a decimal such as 10. Use instead of amount."
+          "description": "USDG to send, as a decimal such as 10. USDG only — use amountToken for POLYDASH. Use instead of amount."
+        },
+        {
+          "field": "amountToken",
+          "type": "string",
+          "required": false,
+          "description": "Amount in the payment token's units as a decimal, e.g. 50000 POLYDASH. Use instead of amountUsd/amount."
         },
         {
           "field": "amount",
           "type": "string",
           "required": false,
-          "description": "Same in USDG base units (6 decimals). Use instead of amountUsd."
+          "description": "Same in base units (USDG 6 decimals, POLYDASH 18 decimals). Use instead of amountUsd/amountToken."
         },
         {
           "field": "note",
@@ -5772,7 +5789,7 @@
           "field": "confirmLarge",
           "type": "boolean",
           "required": false,
-          "description": "Set true only after the user confirmed an amount above 1,000 USDG."
+          "description": "Set true only after the user confirmed an amount above 1,000 USDG or 100,000 POLYDASH."
         },
         {
           "field": "ref",
@@ -5877,7 +5894,7 @@
       "title": "Stock-token prices",
       "description": "Live prices for Robinhood Stock Tokens on Robinhood Chain: Robinhood's own free Stock Token API (token bid/ask — the underlying-equity price x the token multiplier) next to the on-chain Chainlink feed price, with the spread between the two and the feed age. Omit symbol to list the 39 tokens with a Chainlink feed; pass one symbol or a comma-separated list (max 10). Stock feeds update 24/5, so outside US market hours a reading hours old is expected, not stale. Robinhood lists 205 stock tokens in total — the full catalog is polypad_stock_token_assets.",
       "group": "Stock Tokens",
-      "visible": true,
+      "visible": false,
       "kind": "read",
       "requiresApiKey": false,
       "method": "GET",
@@ -5942,7 +5959,7 @@
       "title": "Stock-token market overview",
       "description": "One row per Chainlink-covered stock token: the live Robinhood token price next to the on-chain Chainlink feed price, the spread, the feed age, and whether the token is halted — plus the full-universe summary (205 tokens, how many are halted, the five biggest by daily trading volume).",
       "group": "Stock Tokens",
-      "visible": true,
+      "visible": false,
       "kind": "read",
       "requiresApiKey": false,
       "method": "GET",
@@ -6001,7 +6018,7 @@
       "title": "Stock-token catalog and corporate actions",
       "description": "The Robinhood stock-token catalog (what=assets): every token with its Robinhood Chain contract address, current multiplier, and any pending multiplier change — searchable by symbol or name. Or processed corporate actions (what=corporate-actions): splits and dividends, most-recent first, which explain why a token's multiplier and price moved. A token price is the underlying-equity price x the multiplier.",
       "group": "Stock Tokens",
-      "visible": true,
+      "visible": false,
       "kind": "read",
       "requiresApiKey": false,
       "method": "GET",
@@ -6078,7 +6095,7 @@
       "title": "Quote a stock-token trade",
       "description": "A USD-priced quote for a stock-token trade: buy spends USDG for the token at the live Robinhood token ask, sell sells the token for USDG at the live token bid, routed through the live aggregators (Velora, Uniswap V4, KyberSwap). Read-only — it returns the quote, not a transaction. USDG <-> stock token only, at most $25,000; the generic polypad_prepare_swap covers every other pair.",
       "group": "Stock Tokens",
-      "visible": true,
+      "visible": false,
       "kind": "read",
       "requiresApiKey": false,
       "method": "GET",
@@ -6164,7 +6181,7 @@
       "title": "Prepare a stock-token trade",
       "description": "An UNSIGNED prepared transaction to trade a Robinhood Stock Token — buy with USDG or sell for USDG — the same non-custodial model as polypad_prepare_swap: the user signs in their own wallet; Polypad never signs or holds keys. At most $25,000 per trade; above $1,000 needs confirmLarge. A halted token refuses. The quote is re-taken fresh at prepare time, so the minimum-out reflects the price when the transaction is prepared, and the wallet must hold the USDG (buy) or the tokens (sell).",
       "group": "Stock Tokens",
-      "visible": true,
+      "visible": false,
       "kind": "prepare",
       "requiresApiKey": false,
       "method": "POST",
@@ -7167,6 +7184,68 @@
           "code": "dune_unavailable",
           "status": 503,
           "meaning": "Dune did not answer, or the query failed. Try again shortly."
+        }
+      ]
+    },
+    {
+      "name": "polypad_dexscreener_pools",
+      "title": "DexScreener pools on Robinhood Chain",
+      "description": "Top DEX pools for a token on Robinhood Chain from DexScreener (keyless public API, no key): price, 24h volume, liquidity, market cap, and buy/sell counts, sorted by 24h volume — Uniswap V4 and V3 pools included. Hood-only and read-only. Some tokens are not indexed by DexScreener at all (POLYDASH is one); for those it returns an empty list with a coverage note instead of an error.",
+      "group": "Research",
+      "visible": true,
+      "kind": "read",
+      "requiresApiKey": false,
+      "method": "GET",
+      "path": "markets/dexscreener",
+      "inputs": [
+        {
+          "field": "token",
+          "type": "string",
+          "required": true,
+          "description": "Token address (0x…) or symbol (e.g. USDG)."
+        },
+        {
+          "field": "limit",
+          "type": "integer",
+          "required": false,
+          "description": "How many pools to return, 1 to 10. Default 5."
+        }
+      ],
+      "exampleArgs": {
+        "token": "0x3Da9244DDE38284017fD15e45d1Fdf66D3617B4B"
+      },
+      "exampleCurl": "curl \"https://polypad.family/api/agents/v2/markets/dexscreener?token=0x3Da9244DDE38284017fD15e45d1Fdf66D3617B4B\"",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_dexscreener_pools\",\"arguments\":{\"token\":\"0x3Da9244DDE38284017fD15e45d1Fdf66D3617B4B\"}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "dexscreener_unavailable",
+          "status": 503,
+          "meaning": "DexScreener did not answer, or answered in a format this server could not read. Try again shortly."
         }
       ]
     },

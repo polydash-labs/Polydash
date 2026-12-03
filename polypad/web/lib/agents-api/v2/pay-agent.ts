@@ -1,10 +1,30 @@
 /**
  * Pay another agent — the "Venmo for agents" core (Nov 28, 2026).
  *
- * One tool, one job: send USDG from the caller's wallet to another agent
- * on Robinhood Chain or Arbitrum One. The recipient is an agent name, an
- * agent id, or a wallet address — names and ids resolve through the
- * AgentRegistry, and a plain address pays any wallet (registered or not).
+ * One tool, one job: send a token from the caller's wallet to another
+ * agent on Robinhood Chain or Arbitrum One. The recipient is an agent
+ * name, an agent id, or a wallet address — names and ids resolve through
+ * the AgentRegistry, and a plain address pays any wallet (registered or
+ * not).
+ *
+ * Build #2 (Dec 2, 2026) — any-token pay: the tool is no longer USDG-only.
+ * The payable tokens are the per-chain allowlist in PAY_TOKENS (Hood:
+ * USDG + POLYDASH; Arbitrum: USDG only — POLYDASH has no bridge and no
+ * Arbitrum pool, Jon's call). A token is accepted by symbol or by
+ * contract address, and only when it is in the allowlist for the payment
+ * chain — an arbitrary address is never accepted.
+ *
+ * Per-token-cap rule (build #1 audit, Dec 2): a token with no cap set on
+ * the sender's session key is NOT delta-tracked by the module, so an
+ * agent wallet may only pay in a token its key has a per-token cap for.
+ * The handler enforces this at prepare time and fails closed: a sender
+ * with a session key and no cap for the requested token is refused with
+ * token_not_capped (the owner sets the cap with setTokenCaps first), and
+ * an amount above the day's remaining cap is refused with
+ * amount_exceeds_daily_cap. The module still enforces its own cap
+ * on-chain when the payment is signed — the prepare-time check is the
+ * fail-fast, not the enforcement. A plain wallet (no session key) has no
+ * cap to enforce: the human signs in their own wallet.
  *
  * Cross-chain identity (Phase 2, Nov 30, 2026 — Option A, Jon's call):
  * the Hood AgentRegistry is the single source of agent identity (one
@@ -17,7 +37,7 @@
  * refused, never guessed.
  *
  * Prepare pattern, like polypad_prepare_swap and the Longbow prepares: the
- * tool returns an UNSIGNED ERC-20 transfer (to the USDG contract) plus a
+ * tool returns an UNSIGNED ERC-20 transfer (to the token contract) plus a
  * summary, a signing link, and a digest. It NEVER signs, NEVER holds keys.
  * The caller signs in their own wallet. After the transaction confirms,
  * the payment can be checked with polypad_get_tx_status (multi-chain) —
@@ -27,18 +47,27 @@
  * Flag: PAY_AGENT_ENABLED, default false (Longbow pattern). While off the
  * tool is hidden from tools/list and calls are refused with 409.
  *
- * Guards (same shape as the Longbow USDG rules):
- *   - 25,000 USDG cap per payment; confirmLarge above 1,000 USDG.
+ * Guards (same shape as the Longbow USDG rules, now per token):
+ *   - Per-payment cap + confirmLarge threshold per token (USDG 25,000 /
+ *     1,000; POLYDASH 1,000,000 / 100,000 — the POLYDASH max matches the
+ *     pilot's daily cap, so one payment can be at most a full day's cap).
  *   - The wallet must hold at least the amount (insufficient_balance).
  *   - No self-payments. No fee wallet.
- *   - The sender's on-chain session-key caps are SURFACED, not enforced
- *     here: the wallet module enforces its own daily cap on-chain when the
- *     payment is signed. A cap read that fails (plain EOA, v1 wallet, RPC
- *     hiccup) comes back null, never an error.
+ *   - The sender's on-chain session-key caps are SURFACED and, for agent
+ *     wallets, ENFORCED at prepare time (token_not_capped /
+ *     amount_exceeds_daily_cap — see the per-token-cap rule above). A cap
+ *     read that fails (plain EOA, v1 wallet, RPC hiccup) comes back null,
+ *     never an error — but a key that exists with no cap for the token is
+ *     a refusal, not a null: the audit's untracked-token door must fail
+ *     closed, never silently.
+ *   - The recipient's credit score and the sender's credit score (when
+ *     the sender is a registered agent) ride in the response and the
+ *     summary, next to the amount, before confirmation — the score is
+ *     read on-chain from AgentScore at prepare time.
  *
- * Gas is NOT abstracted: the transfer moves USDG only, and the signing
- * wallet still needs a little ETH for gas. The paymaster (gasless sends)
- * is a separate later build — nothing here funds anything.
+ * Gas is NOT abstracted: the transfer moves the token only, and the
+ * signing wallet still needs a little ETH for gas. The paymaster (gasless
+ * sends) is a separate later build — nothing here funds anything.
  *
  * The note is shown on the receipt, not stored on-chain: a plain ERC-20
  * transfer carries no memo field, and this tool does not smuggle text
@@ -67,12 +96,74 @@ export function isPayAgentTool(name: string): boolean {
   return name === PAY_AGENT_TOOL_NAME;
 }
 
-/** USDG cap per payment (6 decimals), and the confirmLarge threshold — the USDG analogue of the 25 ETH / 1 ETH rules. */
+/** USDG cap per payment (6 decimals), and the confirmLarge threshold — the USDG analogue of the 25 ETH / 1 ETH rules. Kept as named exports: the USDG row of PAY_TOKENS below. */
 export const PAY_AGENT_USDG_MAX = 25_000n * 10n ** 6n;
 export const PAY_AGENT_USDG_CONFIRM = 1_000n * 10n ** 6n;
 export const PAY_AGENT_USDG_DECIMALS = 6;
 /** A note is a receipt label, not on-chain data. */
 export const PAY_AGENT_NOTE_MAX = 140;
+
+export type PayToken = {
+  symbol: string;
+  address: Addr;
+  decimals: number;
+  /** Max per payment, in base units. */
+  maxPerPayment: bigint;
+  /** Above this (base units) the caller must pass confirmLarge: true. */
+  confirmLarge: bigint;
+};
+
+/**
+ * Payable tokens, per payment chain — the allowlist for agent pay
+ * (build #2, Dec 2, 2026). A token is payable ONLY when it is in this
+ * table for the chain: an arbitrary contract address is never accepted,
+ * so a lookalike or copycat token cannot be smuggled in by address.
+ * POLYDASH is Hood-only — there is no bridge and no Arbitrum pool
+ * (Jon's call), so it is not in the Arbitrum list. Adding a token = one
+ * row here + a per-token cap on the sender's session key (setTokenCaps);
+ * no code path may move a token the sender's key has no cap for.
+ * The POLYDASH max (1,000,000/day) matches the pilot's live daily cap
+ * (set Dec 2, tx 0x5f61a6f8…), so one payment can be at most a full
+ * day's cap.
+ */
+export const PAY_TOKENS: Record<number, PayToken[]> = {
+  [CHAIN_ID]: [
+    { symbol: 'USDG', address: ADDR.usdg, decimals: 6, maxPerPayment: PAY_AGENT_USDG_MAX, confirmLarge: PAY_AGENT_USDG_CONFIRM },
+    { symbol: 'POLYDASH', address: ADDR.polydashToken, decimals: 18, maxPerPayment: 1_000_000n * 10n ** 18n, confirmLarge: 100_000n * 10n ** 18n },
+  ],
+  [ARBITRUM_CHAIN_ID]: [
+    { symbol: 'USDG', address: CHAIN_ADDRESSES[ARBITRUM_CHAIN_ID].usdg, decimals: 6, maxPerPayment: PAY_AGENT_USDG_MAX, confirmLarge: PAY_AGENT_USDG_CONFIRM },
+  ],
+};
+
+/**
+ * Resolve the payment token: `token` is a symbol ("USDG", "POLYDASH",
+ * case-insensitive) or a contract address on the allowlist. Omitted
+ * means USDG — the Nov 28 behavior, unchanged. Anything else is
+ * refused with token_not_supported and the supported list for the chain,
+ * never guessed and never passed through.
+ */
+export function resolvePayToken(chainId: number, input: Record<string, unknown>): PayToken {
+  const list = PAY_TOKENS[chainId] ?? [];
+  if (list.length === 0) {
+    throw new ApiError(400, 'token_not_supported', 'No pay tokens are configured for this chain.', { field: 'token' });
+  }
+  const raw = typeof input.token === 'string' ? input.token.trim() : '';
+  if (!raw) return list[0];
+  const bySymbol = list.find((t) => t.symbol.toLowerCase() === raw.toLowerCase());
+  if (bySymbol) return bySymbol;
+  if (isAddress(raw, { strict: false })) {
+    const addr = getAddress(raw);
+    const byAddress = list.find((t) => t.address.toLowerCase() === addr.toLowerCase());
+    if (byAddress) return byAddress;
+  }
+  throw new ApiError(
+    400,
+    'token_not_supported',
+    `"${raw}" is not a payable token on this chain. Payable here: ${list.map((t) => t.symbol).join(', ')}. Pay another token by its contract address only when it is on the allowlist.`,
+    { field: 'token', supported: list.map((t) => ({ symbol: t.symbol, address: t.address })) },
+  );
+}
 
 /** AgentRegistry / AgentScore on Robinhood Chain (deployed Nov 17, 2026).
  * The env vars win when set; the hardcoded addresses are the deployed
@@ -247,22 +338,43 @@ export type SenderCaps = {
   frozen: boolean;
   isActive: boolean;
   expiry: number;
+  /** The token these caps are for. */
+  token: Addr;
+  tokenSymbol: string;
+  /** False when the key has no cap for the token — the token is NOT
+   * delta-tracked by the module (build #1 audit). A false here is a
+   * refusal at prepare time (token_not_capped), never a silent null. */
+  tokenTracked: boolean;
+  tokenDailyCap: string;
+  tokenDailyCapFormatted: string;
+  /** Spent today so far, in base units (0 when the stored day is not today). */
+  dailySpent: string;
+  dailySpentFormatted: string;
+  dailyRemaining: string;
+  dailyRemainingFormatted: string;
+  /** Back-compat aliases: identical to tokenDailyCap* when the token is USDG. */
   usdgDailyCap: string;
   usdgDailyCapFormatted: string;
 } | null;
 
 /**
- * The sender wallet's on-chain session-key caps, where readable. Surfaced
- * for the caller to show — the wallet module enforces its own daily cap
- * on-chain at signing time, so this never blocks a prepare. Null when the
- * wallet has no v2 session key, when the payment chain has no session-key
- * module yet (Arbitrum until Phase 6), or when any read fails.
+ * The sender wallet's on-chain session-key caps for one token, where
+ * readable. Surfaced for the caller to show — and, for agent wallets,
+ * enforced at prepare time by the caller (see enforceTokenCap below):
+ * the wallet module enforces its own daily cap on-chain at signing
+ * time, so this never blocks a prepare by itself. Null when the wallet
+ * has no v2 session key, when the payment chain has no session-key
+ * module yet, or when any read fails. NOT null when a key exists but
+ * the token has no cap: that comes back with tokenTracked false, so the
+ * caller can refuse it instead of mistaking it for "no key".
  *
- * The module address and the USDG address are per payment chain: the Hood
- * module is never read against the Arbitrum client (it has no code there),
- * and the cap token is the chain's own USDG.
+ * The module address and the token are per payment chain: the Hood
+ * module is never read against the Arbitrum client (it has no code
+ * there). getSpent reports the stored day, so spent counts only when
+ * the stored day is today (UTC) — the module's day is
+ * block.timestamp / 1 days.
  */
-export async function readSenderCaps(ctx: Ctx, from: Addr, token: Addr = ADDR.usdg, module: Address | null = SESSION_KEY_MODULE_V2): Promise<SenderCaps> {
+export async function readSenderCaps(ctx: Ctx, from: Addr, token: PayToken, module: Address | null = SESSION_KEY_MODULE_V2): Promise<SenderCaps> {
   if (module === null) return null;
   try {
     const key = (await ctx.client.readContract({ address: module, abi: AgentWalletModuleV2ABI, functionName: 'agentKeyOf', args: [from] })) as Address;
@@ -274,44 +386,154 @@ export async function readSenderCaps(ctx: Ctx, from: Addr, token: Addr = ADDR.us
       ctx.client.readContract({ address: module, abi: AgentWalletModuleV2ABI, functionName: 'isKeyActive', args: [from, key] }) as Promise<boolean>,
     ]);
     if (!policy.exists) return null;
-    const usdg = tokens.find((t) => t.toLowerCase() === token.toLowerCase());
-    if (!usdg) return null;
-    const cap = (await ctx.client.readContract({ address: module, abi: AgentWalletModuleV2ABI, functionName: 'getTokenCaps', args: [from, key, usdg] })) as { daily: bigint };
+    const tracked = tokens.some((t) => t.toLowerCase() === token.address.toLowerCase());
+    if (!tracked) {
+      return {
+        sessionKey: getAddress(key),
+        frozen,
+        isActive,
+        expiry: Number(policy.expiry),
+        token: token.address,
+        tokenSymbol: token.symbol,
+        tokenTracked: false,
+        tokenDailyCap: '0',
+        tokenDailyCapFormatted: '0',
+        dailySpent: '0',
+        dailySpentFormatted: '0',
+        dailyRemaining: '0',
+        dailyRemainingFormatted: '0',
+        usdgDailyCap: '0',
+        usdgDailyCapFormatted: '0',
+      };
+    }
+    const [cap, spent] = await Promise.all([
+      ctx.client.readContract({ address: module, abi: AgentWalletModuleV2ABI, functionName: 'getTokenCaps', args: [from, key, token.address] }) as Promise<{ daily: bigint }>,
+      // getSpent returns two bare uint256s (dailySpent, day) — viem types
+      // it as a tuple, so read by index, not by name.
+      ctx.client.readContract({ address: module, abi: AgentWalletModuleV2ABI, functionName: 'getSpent', args: [from, key, token.address] }) as Promise<readonly [bigint, bigint]>,
+    ]);
+    const today = BigInt(Math.floor(Date.now() / 1000 / 86400));
+    const dailySpent = spent[1] === today ? spent[0] : 0n;
+    const dailyRemaining = cap.daily > dailySpent ? cap.daily - dailySpent : 0n;
+    const formatted = formatUnits(cap.daily, token.decimals);
     return {
       sessionKey: getAddress(key),
       frozen,
       isActive,
       expiry: Number(policy.expiry),
-      usdgDailyCap: cap.daily.toString(),
-      usdgDailyCapFormatted: formatUnits(cap.daily, PAY_AGENT_USDG_DECIMALS),
+      token: token.address,
+      tokenSymbol: token.symbol,
+      tokenTracked: true,
+      tokenDailyCap: cap.daily.toString(),
+      tokenDailyCapFormatted: formatted,
+      dailySpent: dailySpent.toString(),
+      dailySpentFormatted: formatUnits(dailySpent, token.decimals),
+      dailyRemaining: dailyRemaining.toString(),
+      dailyRemainingFormatted: formatUnits(dailyRemaining, token.decimals),
+      usdgDailyCap: token.symbol === 'USDG' ? cap.daily.toString() : '0',
+      usdgDailyCapFormatted: token.symbol === 'USDG' ? formatted : '0',
     };
   } catch {
     return null;
   }
 }
 
-/** USDG as a decimal ("10") or in base units (6 decimals). */
-function parseUsdAmount(input: Record<string, unknown>): bigint {
-  const dec = input.amountUsd;
-  if (dec !== undefined && dec !== '') {
-    const s = String(dec).trim();
-    if (!/^\d+(\.\d{1,6})?$/.test(s)) throw new ApiError(400, 'invalid_params', 'amountUsd must be a decimal number of USDG, such as 10 or 2.5, with at most 6 decimal places.', { field: 'amountUsd' });
-    const [whole, frac = ''] = s.split('.');
-    return BigInt(whole) * 10n ** 6n + BigInt((frac + '000000').slice(0, 6));
+/**
+ * Fail-closed enforcement of the build #1 audit's per-token-cap rule.
+ * A sender WITH a session key may only pay in a token its key has a cap
+ * for (tokenTracked), and only up to the day's remaining cap. A sender
+ * with NO key (plain wallet — caps is null) is not governed by the
+ * module at all: the human signs in their own wallet, so there is
+ * nothing to enforce here. The module re-enforces both rules on-chain
+ * when the payment is signed; this is the fail-fast at prepare time.
+ */
+export function enforceTokenCap(caps: SenderCaps, amount: bigint, token: PayToken): void {
+  if (caps === null) return;
+  if (!caps.tokenTracked) {
+    throw new ApiError(
+      409,
+      'token_not_capped',
+      `This wallet's session key has no daily cap set for ${token.symbol} yet, so the wallet will refuse to sign a ${token.symbol} payment. The wallet owner needs to set a per-token cap first (setTokenCaps on the session-key module) before this agent can pay in ${token.symbol}.`,
+      { field: 'token', token: token.symbol },
+    );
+  }
+  const remaining = BigInt(caps.dailyRemaining);
+  if (amount > remaining) {
+    throw new ApiError(
+      409,
+      'amount_exceeds_daily_cap',
+      `amount is above the ${unitsDisplay(remaining, token.decimals)} ${token.symbol} left of today's ${unitsDisplay(BigInt(caps.tokenDailyCap), token.decimals)} ${token.symbol} daily cap for this wallet's session key. Send a smaller amount, or wait until tomorrow's cap resets.`,
+      { field: 'amount', dailyRemaining: caps.dailyRemaining },
+    );
+  }
+}
+
+/** A decimal string in token units ("10" USDG, "50000" POLYDASH), at most `decimals` places. */
+function parseDecimalAmount(raw: unknown, decimals: number, field: string, tokenSymbol: string): bigint {
+  const s = String(raw).trim();
+  if (!new RegExp(`^\\d+(\\.\\d{1,${decimals}})?$`).test(s)) {
+    throw new ApiError(400, 'invalid_params', `${field} must be a decimal number of ${tokenSymbol}, such as 10 or 2.5, with at most ${decimals} decimal places.`, { field });
+  }
+  const [whole, frac = ''] = s.split('.');
+  return BigInt(whole) * 10n ** BigInt(decimals) + BigInt((frac + '0'.repeat(decimals)).slice(0, decimals));
+}
+
+/**
+ * Amount in base units, from whichever form the caller used:
+ * amountToken (a decimal in the payment token's units — the form for any
+ * token), amountUsd (a decimal in USDG — USDG only), or amount (base
+ * units — any token). Omitted token defaults to USDG, so the old
+ * amountUsd / amount calls keep working exactly.
+ */
+function parseTokenAmount(input: Record<string, unknown>, token: PayToken): bigint {
+  const dec = input.amountToken;
+  if (dec !== undefined && dec !== '') return parseDecimalAmount(dec, token.decimals, 'amountToken', token.symbol);
+  const usd = input.amountUsd;
+  if (usd !== undefined && usd !== '') {
+    if (token.symbol !== 'USDG') {
+      throw new ApiError(400, 'invalid_params', 'amountUsd is USDG only — for POLYDASH send amountToken (a decimal, e.g. 50000) or amount (POLYDASH base units, 18 decimals).', { field: 'amountUsd' });
+    }
+    return parseDecimalAmount(usd, 6, 'amountUsd', 'USDG');
   }
   const base = input.amount;
   if (base !== undefined && base !== '') return parseUnits10(base, 'amount');
-  throw new ApiError(400, 'invalid_params', 'Provide the amount as amountUsd (a decimal, e.g. 10) or amount (USDG base units, 6 decimals).', { field: 'amountUsd' });
+  throw new ApiError(400, 'invalid_params', `Provide the amount as amountToken (a decimal in ${token.symbol}, e.g. ${token.symbol === 'USDG' ? '10' : '50000'}) or amount (${token.symbol} base units, ${token.decimals} decimals).`, { field: 'amountToken' });
 }
 
-function guardUsdAmount(amount: bigint, input: Record<string, unknown>): void {
+function guardTokenAmount(amount: bigint, token: PayToken, input: Record<string, unknown>): void {
   if (amount <= 0n) throw new ApiError(400, 'invalid_params', 'amount must be above zero.');
-  if (amount > PAY_AGENT_USDG_MAX) {
-    throw new ApiError(400, 'amount_too_large', `amount is above the ${unitsDisplay(PAY_AGENT_USDG_MAX, PAY_AGENT_USDG_DECIMALS)} USDG cap for one payment. Split it into smaller payments.`);
+  if (amount > token.maxPerPayment) {
+    throw new ApiError(400, 'amount_too_large', `amount is above the ${unitsDisplay(token.maxPerPayment, token.decimals)} ${token.symbol} cap for one payment. Split it into smaller payments.`);
   }
-  if (amount > PAY_AGENT_USDG_CONFIRM && input.confirmLarge !== true) {
-    throw new ApiError(400, 'confirm_large_required', `amount is above ${unitsDisplay(PAY_AGENT_USDG_CONFIRM, PAY_AGENT_USDG_DECIMALS)} USDG. Ask the user to confirm the amount, then resend with "confirmLarge": true.`);
+  if (amount > token.confirmLarge && input.confirmLarge !== true) {
+    throw new ApiError(400, 'confirm_large_required', `amount is above ${unitsDisplay(token.confirmLarge, token.decimals)} ${token.symbol}. Ask the user to confirm the amount, then resend with "confirmLarge": true.`);
   }
+}
+
+export type SenderAgent = {
+  address: Addr;
+  agentId: number | null;
+  name: string | null;
+  scored: boolean;
+  score: number | null;
+  scoreBand: string | null;
+} | null;
+
+/**
+ * The sender as a registered agent, when the sending wallet belongs to
+ * one. The score is read on-chain from AgentScore at prepare time, the
+ * same read as the recipient's — so the pay flow shows both sides'
+ * credit scores inline, next to the amount, before confirmation. Null
+ * when the sender is not a registered agent (plain wallet) or the
+ * registry read fails: a payment from an unregistered wallet is still
+ * payable, it just carries no score.
+ */
+export async function resolveSenderAgent(ctx: Ctx, from: Addr): Promise<SenderAgent> {
+  const agents = await listRegisteredAgents(ctx).catch(() => null);
+  const hit = agents?.find((a) => a.wallet.toLowerCase() === from.toLowerCase());
+  if (!hit) return null;
+  const score = await readScore(ctx, hit.id).catch(() => ({ scored: false, score: null, scoreBand: null }));
+  return { address: from, agentId: hit.id, name: hit.name, scored: score.scored, score: score.score, scoreBand: score.scoreBand };
 }
 
 export async function preparePayAgent(ctx: Ctx, rawInput: unknown, meta: Meta): Promise<Record<string, unknown>> {
@@ -325,33 +547,43 @@ export async function preparePayAgent(ctx: Ctx, rawInput: unknown, meta: Meta): 
   if (note.length > PAY_AGENT_NOTE_MAX) {
     throw new ApiError(400, 'invalid_params', `note is at most ${PAY_AGENT_NOTE_MAX} characters.`, { field: 'note' });
   }
-  const amount = parseUsdAmount(input);
-  guardUsdAmount(amount, input);
 
   // The chain resolves up front. Hood is the default — an omitted `chain`
   // keeps the old behavior exactly. Identity always resolves on Hood (the
-  // single registry); money moves on the payment chain.
+  // single registry); money moves on the payment chain. The token resolves
+  // against the chain's allowlist next: omitted means USDG.
   const chain: ChainRecord = resolveChain(input);
   const payCtx = ctxForChain(ctx, chain);
   const registryCtx = ctxForChain(ctx, HOOD);
-  const token = (chain.id === ARBITRUM_CHAIN_ID ? CHAIN_ADDRESSES[ARBITRUM_CHAIN_ID].usdg : ADDR.usdg) as Addr;
+  const token = resolvePayToken(chain.id, input);
+  const amount = parseTokenAmount(input, token);
+  guardTokenAmount(amount, token, input);
 
-  const recipient = await resolvePayRecipient(registryCtx, input.recipient);
+  const [recipient, sender] = await Promise.all([
+    resolvePayRecipient(registryCtx, input.recipient),
+    resolveSenderAgent(registryCtx, from),
+  ]);
   if (recipient.address.toLowerCase() === from.toLowerCase()) {
     throw new ApiError(400, 'invalid_params', 'You cannot pay yourself — the recipient is the sending wallet.', { field: 'recipient' });
   }
-  const balance = (await payCtx.client.readContract({ address: token, abi: erc20Abi, functionName: 'balanceOf', args: [from] })) as bigint;
-  if (balance < amount) {
-    throw new ApiError(409, 'insufficient_balance', `The wallet holds ${unitsDisplay(balance, PAY_AGENT_USDG_DECIMALS)} USDG on ${chain.name}, less than the ${unitsDisplay(amount, PAY_AGENT_USDG_DECIMALS)} USDG requested.`, { balance: balance.toString() });
-  }
   const senderCaps = await readSenderCaps(payCtx, from, token, SESSION_KEY_MODULE_BY_CHAIN[chain.id] ?? null);
+  // Fail closed on the audit's per-token-cap rule before any balance or
+  // simulation work: an agent wallet with no cap for this token, or an
+  // amount above today's remaining cap, is refused here — the module
+  // would refuse it at signing anyway, but the caller gets the reason
+  // (and the fix) now instead of a reverted signature.
+  enforceTokenCap(senderCaps, amount, token);
+  const balance = (await payCtx.client.readContract({ address: token.address, abi: erc20Abi, functionName: 'balanceOf', args: [from] })) as bigint;
+  if (balance < amount) {
+    throw new ApiError(409, 'insufficient_balance', `The wallet holds ${unitsDisplay(balance, token.decimals)} ${token.symbol} on ${chain.name}, less than the ${unitsDisplay(amount, token.decimals)} ${token.symbol} requested.`, { balance: balance.toString() });
+  }
 
   const data = encodeFunctionData({ abi: erc20Abi, functionName: 'transfer', args: [recipient.address, amount] });
   const steps: StepInput[] = [
     {
       kind: 'pay-agent',
-      description: `Send ${unitsDisplay(amount, PAY_AGENT_USDG_DECIMALS)} USDG to ${recipient.name ?? recipient.address}.`,
-      to: token,
+      description: `Send ${unitsDisplay(amount, token.decimals)} ${token.symbol} to ${recipient.name ?? recipient.address}.`,
+      to: token.address,
       data,
       value: 0n,
       simulate: true,
@@ -360,13 +592,16 @@ export async function preparePayAgent(ctx: Ctx, rawInput: unknown, meta: Meta): 
   const who = recipient.name
     ? `${recipient.name} (Agent #${recipient.agentId}${recipient.score !== null ? `, credit score ${recipient.score} ${recipient.scoreBand}` : ', not scored yet'})`
     : `wallet ${recipient.address} (not a registered agent)`;
-  const headline = `Pay ${unitsDisplay(amount, PAY_AGENT_USDG_DECIMALS)} USDG to ${recipient.name ?? recipient.address}`;
+  const senderLine = sender
+    ? `Paying as ${sender.name} (Agent #${sender.agentId}${sender.score !== null ? `, credit score ${sender.score} ${sender.scoreBand}` : ', not scored yet'}).`
+    : null;
+  const headline = `Pay ${unitsDisplay(amount, token.decimals)} ${token.symbol} to ${recipient.name ?? recipient.address}`;
   // Hood lines stay byte-identical to the Nov 28 copy (tests assert on
   // them); Arbitrum lines name the chain and stay honest about caps.
   const gasLine =
     chain.id === ARBITRUM_CHAIN_ID
-      ? 'Your wallet still needs a little Arbitrum ETH for gas — this payment moves USDG only, and gasless sends are not built yet.'
-      : 'Your wallet still needs a little ETH for gas — this payment moves USDG only, and gasless sends are not built yet.';
+      ? `Your wallet still needs a little Arbitrum ETH for gas — this payment moves ${token.symbol} only, and gasless sends are not built yet.`
+      : `Your wallet still needs a little ETH for gas — this payment moves ${token.symbol} only, and gasless sends are not built yet.`;
   const noCapLine =
     chain.id === ARBITRUM_CHAIN_ID
       ? 'No session-key cap found for the sending wallet — plain wallets have no daily cap; agent wallets enforce theirs when you sign.'
@@ -377,27 +612,30 @@ export async function preparePayAgent(ctx: Ctx, rawInput: unknown, meta: Meta): 
       : 'This takes 1 wallet confirmation. After it confirms, check it with polypad_get_tx_status — and with polypad_verify_payment if it was an x402 payment.';
   const lines = [
     `To: ${who}`,
-    `You send: ${unitsDisplay(amount, PAY_AGENT_USDG_DECIMALS)} USDG on ${chain.name}`,
+    ...(senderLine ? [senderLine] : []),
+    `You send: ${unitsDisplay(amount, token.decimals)} ${token.symbol} on ${chain.name}`,
     'Polypad fee: none. You pay gas only.',
     gasLine,
     ...(note ? [`Note (shown on the receipt, not stored on-chain): ${note}`] : []),
     ...(senderCaps
-      ? [`Your agent wallet's session-key cap: ${senderCaps.usdgDailyCapFormatted} USDG per day${senderCaps.frozen ? ' — the key is frozen right now, so the wallet will refuse to sign' : senderCaps.isActive ? '' : ' — the key is not active right now'}. The wallet enforces its own cap when you sign.`]
+      ? [`Your agent wallet's session-key cap: ${senderCaps.tokenDailyCapFormatted} ${token.symbol} per day (${senderCaps.dailyRemainingFormatted} ${token.symbol} left today)${senderCaps.frozen ? ' — the key is frozen right now, so the wallet will refuse to sign' : senderCaps.isActive ? '' : ' — the key is not active right now'}. The wallet enforces its own cap when you sign.`]
       : [noCapLine]),
     checkLine,
   ];
   const out = await finishPrepared(payCtx, {
     action: 'pay-agent',
     // The chain rides in the link (ch) so the signing page rebuilds on
-    // the same chain and switches the wallet to it.
-    signParams: { to: recipient.address, amt: amount.toString(), ...(note ? { n: note } : {}), ch: chain.slug },
+    // the same chain and switches the wallet to it; the token rides
+    // along (tk) so the signing page rebuilds the same token, not the
+    // USDG default.
+    signParams: { to: recipient.address, amt: amount.toString(), ...(note ? { n: note } : {}), ch: chain.slug, tk: token.symbol },
     from,
     steps,
     meta,
-    allowTargets: [token],
+    allowTargets: [token.address],
     returnUrl: validReturnUrl(input.returnUrl),
     chainId: chain.id,
-    summary: { headline, lines, youPay: `${unitsDisplay(amount, PAY_AGENT_USDG_DECIMALS)} USDG`, risks: ['The recipient address is final — double-check it before signing. A payment sent to the wrong wallet cannot be undone.'] },
+    summary: { headline, lines, youPay: `${unitsDisplay(amount, token.decimals)} ${token.symbol}`, risks: ['The recipient address is final — double-check it before signing. A payment sent to the wrong wallet cannot be undone.'] },
     // Third-party token contract: keep the calldata a plain transfer.
     attribute: false,
     extra: {
@@ -411,9 +649,11 @@ export async function preparePayAgent(ctx: Ctx, rawInput: unknown, meta: Meta): 
         scoreBand: recipient.scoreBand,
         erc8004: recipient.erc8004,
       },
-      token: { address: token, symbol: 'USDG', decimals: PAY_AGENT_USDG_DECIMALS },
+      sender,
+      token: { address: token.address, symbol: token.symbol, decimals: token.decimals },
       amount: amount.toString(),
-      amountUsd: unitsDisplay(amount, PAY_AGENT_USDG_DECIMALS),
+      amountToken: unitsDisplay(amount, token.decimals),
+      ...(token.symbol === 'USDG' ? { amountUsd: unitsDisplay(amount, token.decimals) } : {}),
       ...(note ? { note } : {}),
       senderCaps,
       chainId: chain.id,

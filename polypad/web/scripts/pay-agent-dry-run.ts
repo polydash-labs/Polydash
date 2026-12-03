@@ -13,6 +13,8 @@
  *   6. bad name  -> unknown name 404 agent_not_found; ambiguous 409
  *   7. self-pay  -> refused invalid_params
  *   8. balance   -> more than the wallet holds refused insufficient_balance
+ *   9. polydash  -> POLYDASH by symbol prepares a POLYDASH transfer;
+ *                   unknown token refused; amountUsd is USDG-only
  * Exit code 0 only if every scenario passes.
  */
 process.env.DATABASE_URL = '';
@@ -28,6 +30,7 @@ import { TOOLS, runTool, visibleTools } from '../lib/agents-api/v2/tools';
 const REGISTRY = '0x514e352A12F3DB3d4cA649dD328776390e1725eF';
 const SCORE = '0x1F7ebaAf16aEAa2F519D2Cc69B6091f908C6C92b';
 const USDG = '0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168';
+const POLYDASH = '0x319525528f42167eF7fC18b77b889958080568e4';
 const MODULE = '0xB8A927dfd18D87f5a041706b14424CBBA59Db270';
 const SENDER = '0x0E03f180C18352Cc96704242A88aA20578E3750E';
 const QUANT = '0x825E0D093D584b3dc0E28AFC1Bebf39a95B693Da';
@@ -39,6 +42,7 @@ const AGENTS = [
 ];
 
 let senderBalance = 30_000n * 10n ** 6n;
+let senderPolydashBalance = 2_000_000n * 10n ** 18n;
 
 function mockClient(): PublicClient {
   const readContract = async (args: { address: string; functionName: string; args?: unknown[] }) => {
@@ -60,6 +64,7 @@ function mockClient(): PublicClient {
       return { score: hit.score, performance: 0, history: 0, activity: 0, stake: 0, conduct: 0, updatedAt: 0n, inputsHash: `0x${'00'.repeat(32)}`, exists: true };
     }
     if (addr === USDG.toLowerCase() && fn === 'balanceOf') return senderBalance;
+    if (addr === POLYDASH.toLowerCase() && fn === 'balanceOf') return senderPolydashBalance;
     if (addr === MODULE.toLowerCase()) {
       if (fn === 'agentKeyOf') return '0x0000000000000000000000000000000000000000';
       if (fn === 'getPolicy') return { key: '0x0', expiry: 0n, startHour: 0, endHour: 24, exists: false };
@@ -133,6 +138,18 @@ async function main(): Promise<void> {
   await expectCode('self-pay refused', callPay({ from: SENDER, recipient: SENDER, amountUsd: '10' }), 'invalid_params');
   senderBalance = 5n * 10n ** 6n;
   await expectCode('insufficient balance refused', callPay({ from: SENDER, recipient: 'Quant Trader', amountUsd: '10' }), 'insufficient_balance');
+
+  // 9. POLYDASH (build #2): the mock sender is a plain wallet (no session
+  // key), so no cap enforcement applies — the transfer itself is the check.
+  senderBalance = 30_000n * 10n ** 6n;
+  const poly = (await callPay({ from: SENDER, recipient: 'Quant Trader', token: 'POLYDASH', amountToken: '50000' })) as Record<string, unknown>;
+  const polyTxs = poly.transactions as { to: string; data: string; value: string }[];
+  check('polydash: one unsigned POLYDASH transfer', poly.ok === true && polyTxs.length === 1 && polyTxs[0].to.toLowerCase() === POLYDASH.toLowerCase() && polyTxs[0].data.slice(0, 10) === '0xa9059cbb' && polyTxs[0].value === '0', `to=${polyTxs[0]?.to}`);
+  check('polydash: amount is 50,000 in 18-decimal base units', BigInt(`0x${polyTxs[0].data.slice(74, 138)}`) === 50_000n * 10n ** 18n, `amount=${poly.amount}`);
+  check('polydash: signing link carries tk=POLYDASH', ((poly.signing as { url: string }).url ?? '').includes('tk=POLYDASH'), (poly.signing as { url: string }).url ?? '');
+  await expectCode('polydash: unknown token refused', callPay({ from: SENDER, recipient: 'Quant Trader', token: 'NOPE', amountToken: '10' }), 'token_not_supported');
+  await expectCode('polydash: amountUsd is USDG-only', callPay({ from: SENDER, recipient: 'Quant Trader', token: 'POLYDASH', amountUsd: '10' }), 'invalid_params');
+  await expectCode('polydash: over per-payment cap refused', callPay({ from: SENDER, recipient: 'Quant Trader', token: 'POLYDASH', amountToken: '1000001' }), 'amount_too_large');
 
   const failed = results.filter((r) => !r.ok);
   console.log(`\n${results.length - failed.length}/${results.length} scenarios passed. $0 spent, no network, no transactions sent.`);

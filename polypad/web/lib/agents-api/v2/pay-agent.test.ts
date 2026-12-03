@@ -30,6 +30,7 @@ test.after(async () => {
 const REGISTRY = '0x514e352A12F3DB3d4cA649dD328776390e1725eF';
 const SCORE = '0x1F7ebaAf16aEAa2F519D2Cc69B6091f908C6C92b';
 const USDG = '0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168';
+const POLYDASH = '0x319525528f42167eF7fC18b77b889958080568e4';
 const ARB_USDG = '0x004B506865409877C9fA29bfb1ebA929984B9bbC';
 const MODULE = '0xB8A927dfd18D87f5a041706b14424CBBA59Db270';
 const IDENTITY = '0x8004A169FB4a3325136EB29fA0ceB6D2e539a432';
@@ -49,12 +50,28 @@ const AGENTS: AgentRow[] = [
 
 /** Mutable mock state, reset per test. */
 const mock = {
-  balances: new Map<string, bigint>([[SENDER.toLowerCase(), 30_000n * 10n ** 6n]]),
+  balances: new Map<string, bigint>([
+    [SENDER.toLowerCase(), 30_000n * 10n ** 6n],
+    [QUANT.toLowerCase(), 30_000n * 10n ** 6n],
+  ]),
+  polydashBalances: new Map<string, bigint>([
+    [SENDER.toLowerCase(), 2_000_000n * 10n ** 18n],
+    [QUANT.toLowerCase(), 2_000_000n * 10n ** 18n],
+  ]),
   arbBalances: new Map<string, bigint>([[SENDER.toLowerCase(), 30_000n * 10n ** 6n]]),
   sessionKey: SESSION_KEY as string | null,
   frozen: false,
   isActive: true,
   usdgDailyCap: 5_000n * 10n ** 6n,
+  /** Per-token daily caps, by token address (lowercase). */
+  tokenCaps: new Map<string, bigint>([
+    [USDG.toLowerCase(), 5_000n * 10n ** 6n],
+    [POLYDASH.toLowerCase(), 1_000_000n * 10n ** 18n],
+  ]),
+  /** Tokens the mock session key has a cap for (policyTokens). Pilot-like: both. */
+  policyTokens: [USDG, POLYDASH] as string[],
+  /** Spent today so far, in the token's base units (getSpent). */
+  spentToday: 0n,
   simulateOk: true,
   /** When true the Hood registry read throws — a Hood RPC outage. */
   failRegistry: false,
@@ -95,11 +112,15 @@ function mockClient(): PublicClient {
     if (addr === USDG.toLowerCase() && fn === 'balanceOf') {
       return mock.balances.get(String(a[0]).toLowerCase()) ?? 0n;
     }
+    if (addr === POLYDASH.toLowerCase() && fn === 'balanceOf') {
+      return mock.polydashBalances.get(String(a[0]).toLowerCase()) ?? 0n;
+    }
     if (addr === MODULE.toLowerCase()) {
       if (fn === 'agentKeyOf') return mock.sessionKey ?? '0x0000000000000000000000000000000000000000';
       if (fn === 'getPolicy') return { key: mock.sessionKey, expiry: 1893456000n, startHour: 0, endHour: 24, exists: true };
-      if (fn === 'getPolicyTokens') return [getAddress(USDG)];
-      if (fn === 'getTokenCaps') return { daily: mock.usdgDailyCap };
+      if (fn === 'getPolicyTokens') return mock.policyTokens.map((t) => getAddress(t));
+      if (fn === 'getTokenCaps') return { daily: mock.tokenCaps.get(String(a[2]).toLowerCase()) ?? 0n };
+      if (fn === 'getSpent') return [mock.spentToday, BigInt(Math.floor(Date.now() / 1000 / 86400))] as const; // viem returns a tuple [dailySpent, day]
       if (fn === 'frozen') return mock.frozen;
       if (fn === 'isKeyActive') return mock.isActive;
       if (fn === 'backupKey') return '0x0000000000000000000000000000000000000000';
@@ -154,12 +175,25 @@ function arbCtx(): Ctx {
 }
 
 function resetMock() {
-  mock.balances = new Map([[SENDER.toLowerCase(), 30_000n * 10n ** 6n]]);
+  mock.balances = new Map([
+    [SENDER.toLowerCase(), 30_000n * 10n ** 6n],
+    [QUANT.toLowerCase(), 30_000n * 10n ** 6n],
+  ]);
+  mock.polydashBalances = new Map([
+    [SENDER.toLowerCase(), 2_000_000n * 10n ** 18n],
+    [QUANT.toLowerCase(), 2_000_000n * 10n ** 18n],
+  ]);
   mock.arbBalances = new Map([[SENDER.toLowerCase(), 30_000n * 10n ** 6n]]);
   mock.sessionKey = SESSION_KEY;
   mock.frozen = false;
   mock.isActive = true;
   mock.usdgDailyCap = 5_000n * 10n ** 6n;
+  mock.tokenCaps = new Map([
+    [USDG.toLowerCase(), 5_000n * 10n ** 6n],
+    [POLYDASH.toLowerCase(), 1_000_000n * 10n ** 18n],
+  ]);
+  mock.policyTokens = [USDG, POLYDASH];
+  mock.spentToday = 0n;
   mock.simulateOk = true;
   mock.failRegistry = false;
   process.env.PAY_AGENT_ENABLED = 'true';
@@ -178,10 +212,10 @@ function payInput(over: Record<string, unknown> = {}) {
 
 // --- flag gating ------------------------------------------------------------
 
-test('flag: tool is registered (75 total) but hidden and refused while the flag is off', async () => {
+test('flag: tool is registered (76 total) but hidden and refused while the flag is off', async () => {
   resetMock();
   process.env.PAY_AGENT_ENABLED = 'false';
-  assert.equal(TOOLS.length, 75);
+  assert.equal(TOOLS.length, 76);
   assert.equal(TOOLS.some((t) => t.name === 'polypad_pay_agent'), true);
   assert.equal(payTool.path, 'prepare/pay-agent');
   assert.equal(payTool.kind, 'prepare');
@@ -299,7 +333,10 @@ test('guards: over-cap, confirmLarge, zero, bad decimals, self-pay', async () =>
   await assert.rejects(callPay(payInput({ amountUsd: '1.1234567' })), (e: unknown) => (e as { code?: string }).code === 'invalid_params');
   await assert.rejects(callPay(payInput({ recipient: SENDER })), (e: unknown) => (e as { code?: string }).code === 'invalid_params');
   await assert.rejects(callPay(payInput({ note: 'x'.repeat(141) })), (e: unknown) => (e as { code?: string }).code === 'invalid_params');
-  // The cap itself is a guard, not a hard wall at exactly the cap.
+  // The per-payment cap itself is a guard, not a hard wall at exactly the
+  // cap. (As a plain wallet here: the mock key's 5,000/day daily cap would
+  // bind first — the daily-cap refusal is covered by the POLYDASH tests.)
+  mock.sessionKey = null;
   const atCap = (await callPay(payInput({ amountUsd: '25000', confirmLarge: true }))) as Record<string, unknown>;
   assert.equal(atCap.ok, true);
   assert.equal(PAY_AGENT_USDG_MAX, 25_000n * 10n ** 6n);
@@ -326,6 +363,148 @@ test('guards: no session key surfaces null caps; a frozen key says so in the sum
   const frozen = (await callPay(payInput())) as Record<string, unknown>;
   assert.equal((frozen.senderCaps as { frozen: boolean }).frozen, true);
   assert.match((frozen.summary as { lines: string[] }).lines.join('\n'), /frozen right now/);
+});
+
+// --- any-token pay (build #2) ------------------------------------------------
+
+test('polydash: prepare by symbol returns a POLYDASH transfer in 18-decimal base units', async () => {
+  resetMock();
+  const out = (await callPay(payInput({ token: 'POLYDASH', amountToken: '50000' }))) as Record<string, unknown>;
+  assert.equal(out.ok, true);
+  assert.equal(out.action, 'pay-agent');
+  assert.equal(out.chainId, 4663);
+  const txs = out.transactions as { to: string; data: string; value: string; chainId: number; simulated: boolean }[];
+  assert.equal(txs.length, 1);
+  assert.equal(txs[0].to.toLowerCase(), POLYDASH.toLowerCase());
+  assert.equal(txs[0].data.slice(0, 10), '0xa9059cbb'); // transfer(address,uint256)
+  assert.equal(txs[0].value, '0');
+  assert.equal(txs[0].chainId, 4663);
+  assert.equal(txs[0].simulated, true);
+  assert.equal(txs[0].data.slice(10, 74).toLowerCase(), QUANT.slice(2).toLowerCase().padStart(64, '0'));
+  assert.equal(BigInt(`0x${txs[0].data.slice(74, 138)}`), 50_000n * 10n ** 18n);
+  const summary = out.summary as { headline: string; lines: string[] };
+  assert.match(summary.headline, /Pay 50,000 POLYDASH to Quant Trader/);
+  assert.match(summary.lines.join('\n'), /You send: 50,000 POLYDASH on Robinhood Chain/);
+  assert.match(summary.lines.join('\n'), /this payment moves POLYDASH only/);
+  assert.match(summary.lines.join('\n'), /session-key cap: 1000000 POLYDASH per day \(1000000 POLYDASH left today\)/);
+  const signing = out.signing as { url: string; checksum: string };
+  assert.match(signing.url, /tk=POLYDASH/);
+  assert.equal(out.digest, signing.checksum);
+  assert.equal(out.digest, checksumOf({ to: getAddress(POLYDASH), data: txs[0].data as `0x${string}`, value: 0n }));
+  const token = out.token as { address: string; symbol: string; decimals: number };
+  assert.equal(token.address.toLowerCase(), POLYDASH.toLowerCase());
+  assert.equal(token.symbol, 'POLYDASH');
+  assert.equal(token.decimals, 18);
+  assert.equal(out.amount, (50_000n * 10n ** 18n).toString());
+  assert.equal(out.amountToken, '50,000');
+  assert.equal(out.amountUsd, undefined);
+  const caps = out.senderCaps as { tokenDailyCapFormatted: string; tokenSymbol: string; usdgDailyCapFormatted: string };
+  assert.equal(caps.tokenDailyCapFormatted, '1000000');
+  assert.equal(caps.tokenSymbol, 'POLYDASH');
+  assert.equal(caps.usdgDailyCapFormatted, '0');
+});
+
+test('polydash: by contract address, and case-insensitive symbol', async () => {
+  resetMock();
+  const byAddress = (await callPay(payInput({ token: POLYDASH, amountToken: '1000' }))) as Record<string, unknown>;
+  assert.equal((byAddress.token as { symbol: string }).symbol, 'POLYDASH');
+  assert.equal(byAddress.amount, (1_000n * 10n ** 18n).toString());
+  const lower = (await callPay(payInput({ token: 'polydash', amountToken: '1000' }))) as Record<string, unknown>;
+  assert.equal((lower.token as { symbol: string }).symbol, 'POLYDASH');
+});
+
+test('polydash: a session key with no cap for the token is refused token_not_capped', async () => {
+  resetMock();
+  mock.policyTokens = [USDG]; // POLYDASH allowlisted on the wallet, cap 0 — the audit's L7 pattern
+  await assert.rejects(
+    callPay(payInput({ token: 'POLYDASH', amountToken: '1000' })),
+    (e: unknown) => {
+      const err = e as { code?: string; message?: string };
+      return err.code === 'token_not_capped' && /no daily cap set for POLYDASH/.test(err.message ?? '') && /setTokenCaps/.test(err.message ?? '');
+    },
+  );
+  // USDG still prepares: the refusal is per-token, not per-wallet.
+  const usdg = (await callPay(payInput({ amountUsd: '10' }))) as Record<string, unknown>;
+  assert.equal(usdg.ok, true);
+});
+
+test('polydash: an amount above the day\'s remaining cap is refused, a smaller one passes', async () => {
+  resetMock();
+  mock.spentToday = 900_000n * 10n ** 18n; // 100,000 POLYDASH left today
+  await assert.rejects(
+    callPay(payInput({ token: 'POLYDASH', amountToken: '200000', confirmLarge: true })),
+    (e: unknown) => {
+      const err = e as { code?: string; message?: string };
+      return err.code === 'amount_exceeds_daily_cap' && /100,000 POLYDASH left/.test(err.message ?? '');
+    },
+  );
+  const fits = (await callPay(payInput({ token: 'POLYDASH', amountToken: '50000' }))) as Record<string, unknown>;
+  assert.equal(fits.ok, true);
+  assert.match(((fits.senderCaps as { dailyRemainingFormatted: string }).dailyRemainingFormatted), /100000/);
+});
+
+test('polydash: per-payment cap and confirmLarge thresholds', async () => {
+  resetMock();
+  await assert.rejects(callPay(payInput({ token: 'POLYDASH', amountToken: '1000001' })), (e: unknown) => (e as { code?: string }).code === 'amount_too_large');
+  await assert.rejects(callPay(payInput({ token: 'POLYDASH', amountToken: '100001' })), (e: unknown) => (e as { code?: string }).code === 'confirm_large_required');
+  const big = (await callPay(payInput({ token: 'POLYDASH', amountToken: '100001', confirmLarge: true }))) as Record<string, unknown>;
+  assert.equal(big.ok, true);
+  const atCap = (await callPay(payInput({ token: 'POLYDASH', amountToken: '1000000', confirmLarge: true }))) as Record<string, unknown>;
+  assert.equal(atCap.ok, true);
+});
+
+test('polydash: unknown tokens refuse token_not_supported; amountUsd is USDG-only', async () => {
+  resetMock();
+  await assert.rejects(
+    callPay(payInput({ token: 'NOPE', amountToken: '10' })),
+    (e: unknown) => {
+      const err = e as { code?: string; extra?: { supported?: { symbol: string }[] } };
+      return err.code === 'token_not_supported' && err.extra?.supported?.some((s) => s.symbol === 'POLYDASH');
+    },
+  );
+  await assert.rejects(callPay(payInput({ token: '0x9999999999999999999999999999999999999999', amountToken: '10' })), (e: unknown) => (e as { code?: string }).code === 'token_not_supported');
+  await assert.rejects(callPay(payInput({ token: 'POLYDASH', amountUsd: '10' })), (e: unknown) => (e as { code?: string }).code === 'invalid_params');
+  await assert.rejects(callPay(payInput({ token: 'POLYDASH', amountToken: '1.1234567890123456789' })), (e: unknown) => (e as { code?: string }).code === 'invalid_params');
+  const fractional = (await callPay(payInput({ token: 'POLYDASH', amountToken: '2.5' }))) as Record<string, unknown>;
+  assert.equal(fractional.amount, (2_500_000_000_000_000_000n).toString());
+});
+
+test('polydash: insufficient POLYDASH balance refuses', async () => {
+  resetMock();
+  mock.polydashBalances.set(SENDER.toLowerCase(), 1_000n * 10n ** 18n);
+  await assert.rejects(callPay(payInput({ token: 'POLYDASH', amountToken: '50000' })), (e: unknown) => (e as { code?: string }).code === 'insufficient_balance');
+});
+
+test('polydash: a plain wallet (no session key) pays in POLYDASH with no cap to enforce', async () => {
+  resetMock();
+  mock.sessionKey = null;
+  const out = (await callPay(payInput({ token: 'POLYDASH', amountToken: '1000' }))) as Record<string, unknown>;
+  assert.equal(out.ok, true);
+  assert.equal(out.senderCaps, null);
+  assert.match((out.summary as { lines: string[] }).lines.join('\n'), /No session-key cap found/);
+});
+
+// --- sender score inline (build #2) ------------------------------------------
+
+test('sender score: a registered sender rides in extra.sender and the summary', async () => {
+  resetMock();
+  const out = (await callPay(payInput({ from: QUANT, recipient: 'Test Agent', amountUsd: '10' }))) as Record<string, unknown>;
+  const sender = out.sender as { agentId: number; name: string; score: number; scoreBand: string };
+  assert.equal(sender.agentId, 1);
+  assert.equal(sender.name, 'Quant Trader');
+  assert.equal(sender.score, 432);
+  assert.equal(sender.scoreBand, 'New');
+  assert.match((out.summary as { lines: string[] }).lines.join('\n'), /Paying as Quant Trader \(Agent #1, credit score 432 New\)/);
+  // The recipient score is unchanged.
+  assert.equal((out.recipient as { score: number }).score, 345);
+});
+
+test('sender score: an unregistered sender has no sender score, and still pays', async () => {
+  resetMock();
+  const out = (await callPay(payInput())) as Record<string, unknown>;
+  assert.equal(out.sender, null);
+  assert.equal(out.ok, true);
+  assert.doesNotMatch((out.summary as { lines: string[] }).lines.join('\n'), /Paying as/);
 });
 
 // --- arbitrum ----------------------------------------------------------------
@@ -369,6 +548,14 @@ test('arbitrum: prepare by name returns an Arbitrum USDG transfer, chain 42161, 
   assert.equal(out.senderCaps, null);
   assert.equal((out.token as { address: string }).address.toLowerCase(), ARB_USDG.toLowerCase());
   assert.equal(out.amount, (10n * 10n ** 6n).toString());
+});
+
+test('arbitrum: POLYDASH is not payable on Arbitrum (Hood-only token)', async () => {
+  resetMock();
+  await assert.rejects(callPay(payInput({ chain: 'arbitrum', token: 'POLYDASH', amountToken: '1000' }), arbCtx()), (e: unknown) => {
+    const err = e as { code?: string; extra?: { supported?: { symbol: string }[] } };
+    return err.code === 'token_not_supported' && err.extra?.supported?.length === 1 && err.extra.supported[0].symbol === 'USDG';
+  });
 });
 
 test('arbitrum: a plain address still prepares when the Hood registry is down, but a name lookup refuses', async () => {

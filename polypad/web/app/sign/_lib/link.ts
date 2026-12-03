@@ -32,7 +32,7 @@ const PARAMS: Record<SignAction, string[]> = {
   'morpho-add-collateral': ['mid', 'amt', 'ch'],
   'morpho-withdraw-collateral': ['mid', 'amt', 'all', 'ch'],
   'morpho-close': ['mid', 'ch'],
-  'pay-agent': ['to', 'amt', 'n', 'ch'],
+  'pay-agent': ['to', 'amt', 'n', 'ch', 'tk'],
 };
 
 export type ParsedLink =
@@ -545,7 +545,10 @@ export function parseSignLink(sp: URLSearchParams): ParsedLink {
     case 'pay-agent': {
       // path stays 'pay-agent' -> POST /api/agents/v2/prepare/pay-agent.
       // The chain (ch) rides along so the page rebuilds on the same chain
-      // and switches the wallet to it — same as swap.
+      // and switches the wallet to it — same as swap. The token (tk)
+      // rides along so the page rebuilds the same token, not the USDG
+      // default: a POLYDASH amount in base units (18 decimals) rebuilt
+      // as USDG would be a different payment entirely.
       const to = addr('to');
       if (!to) return bad('to');
       const amt = get('amt');
@@ -555,7 +558,9 @@ export function parseSignLink(sp: URLSearchParams): ParsedLink {
       const ch = get('ch');
       if (ch !== undefined && ch !== 'hood' && ch !== 'arbitrum') return bad('ch');
       if (ch === 'arbitrum') chain = 'arbitrum';
-      Object.assign(body, { recipient: to, amount: amt }, n !== undefined ? { note: n } : {}, ch !== undefined ? { chain: ch } : {});
+      const tk = get('tk');
+      if (tk !== undefined && !/^(USDG|POLYDASH)$/i.test(tk)) return bad('tk');
+      Object.assign(body, { recipient: to, amount: amt }, n !== undefined ? { note: n } : {}, ch !== undefined ? { chain: ch } : {}, tk !== undefined ? { token: tk.toUpperCase() } : {});
       break;
     }
   }
