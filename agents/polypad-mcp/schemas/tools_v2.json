@@ -2951,6 +2951,33 @@
       "x-kind": "read"
     },
     {
+      "name": "polypad_dexscreener_pools",
+      "title": "DexScreener pools on Robinhood Chain",
+      "description": "Top DEX pools for a token on Robinhood Chain from DexScreener (keyless public API, no key): price, 24h volume, liquidity, market cap, and buy/sell counts, sorted by 24h volume — Uniswap V4 and V3 pools included. Hood-only and read-only. Some tokens are not indexed by DexScreener at all (POLYDASH is one); for those it returns an empty list with a coverage note instead of an error.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Token address (0x…) or symbol (e.g. USDG)."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "How many pools to return, 1 to 10. Default 5.",
+            "minimum": 1,
+            "maximum": 10
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "additionalProperties": false
+      },
+      "x-method": "GET",
+      "x-path": "markets/dexscreener",
+      "x-kind": "read"
+    },
+    {
       "name": "polypad_stripe_reads",
       "title": "Stripe reads",
       "description": "Read-only Stripe data: balance, balance transactions, invoices, customers, and PaymentIntents. Not configured yet — it returns stripe_not_configured until Polypad adds a scoped read-only agent API key (STRIPE_AGENT_KEY). There are no write tools here: no invoice or payment-link creation, no Treasury moves — money movement is out of scope. Full-access secret keys stop working with Stripe MCP on Jan 11, 2027; the scoped agent key is the fix.",
