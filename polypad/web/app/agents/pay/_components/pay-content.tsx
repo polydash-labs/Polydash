@@ -27,7 +27,7 @@ import {
   SECTION,
   SUB,
 } from '@/lib/ui/template';
-import { USDG_ADDRESS } from '@/lib/x402/constants';
+import { USDG_ADDRESS, POLYDASH_ADDRESS } from '@/lib/x402/constants';
 
 type Recipient = {
   address: string;
@@ -39,12 +39,26 @@ type Recipient = {
 
 type Step = 1 | 2 | 'receipt';
 
-const QUICK_AMOUNTS = ['5', '10', '25', '100'];
+type PayTokenChoice = {
+  symbol: 'USDG' | 'POLYDASH';
+  address: `0x${string}`;
+  decimals: number;
+  /** Quick amounts in token units. */
+  quick: string[];
+  /** Above this (token units), the tool asks for a large-amount confirm. */
+  confirmThreshold: number;
+};
+
+const PAY_TOKENS: PayTokenChoice[] = [
+  { symbol: 'USDG', address: USDG_ADDRESS, decimals: 6, quick: ['5', '10', '25', '100'], confirmThreshold: 1000 },
+  { symbol: 'POLYDASH', address: POLYDASH_ADDRESS, decimals: 18, quick: ['10000', '50000', '100000', '500000'], confirmThreshold: 100000 },
+];
 
 function shortAddress(a: string): string {
   return `${a.slice(0, 6)}…${a.slice(-4)}`;
 }
 
+/** Amounts are typed with at most 6 decimal places — display sanity for a Venmo-style screen (the API accepts up to the token's full decimals). */
 function validAmount(v: string): boolean {
   if (!/^\d+(\.\d{1,6})?$/.test(v.trim())) return false;
   return Number(v) > 0;
@@ -61,6 +75,7 @@ export default function PayContent() {
   const [query, setQuery] = useState('');
   const [customAddress, setCustomAddress] = useState('');
   const [recipient, setRecipient] = useState<Recipient | null>(null);
+  const [token, setToken] = useState<PayTokenChoice>(PAY_TOKENS[0]);
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
   const [needsConfirm, setNeedsConfirm] = useState(false);
@@ -69,15 +84,32 @@ export default function PayContent() {
   const [txHash, setTxHash] = useState<string | null>(null);
   const [digest, setDigest] = useState<string | null>(null);
   const [sentAt, setSentAt] = useState<string | null>(null);
+  /** The prepared response's scores — the authoritative on-chain read at prepare time. */
+  const [preparedRecipientScore, setPreparedRecipientScore] = useState<number | null>(null);
+  const [preparedSenderScore, setPreparedSenderScore] = useState<number | null>(null);
 
-  const { data: balance } = useReadContract({
+  const { data: balanceUsdgRaw } = useReadContract({
     address: USDG_ADDRESS,
     abi: erc20Abi,
     functionName: 'balanceOf',
     args: [address ?? '0x0000000000000000000000000000000000000000'],
     query: { enabled: isConnected && !!address },
   });
-  const balanceUsdg = balance === undefined ? null : Number(balance) / 1e6;
+  const { data: balancePolydashRaw } = useReadContract({
+    address: POLYDASH_ADDRESS,
+    abi: erc20Abi,
+    functionName: 'balanceOf',
+    args: [address ?? '0x0000000000000000000000000000000000000000'],
+    query: { enabled: isConnected && !!address },
+  });
+  const balanceRaw = token.symbol === 'USDG' ? balanceUsdgRaw : balancePolydashRaw;
+  const balance = balanceRaw === undefined ? null : Number(balanceRaw) / 10 ** token.decimals;
+
+  /** The connected wallet as a registered agent, when it is one — its score shows inline while paying. */
+  const senderAgent = useMemo(
+    () => (address ? agents.find((a) => a.wallet.toLowerCase() === address.toLowerCase()) ?? null : null),
+    [agents, address],
+  );
 
   const matches = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -106,6 +138,7 @@ export default function PayContent() {
     setQuery('');
     setCustomAddress('');
     setRecipient(null);
+    setToken(PAY_TOKENS[0]);
     setAmount('');
     setNote('');
     setNeedsConfirm(false);
@@ -113,6 +146,8 @@ export default function PayContent() {
     setTxHash(null);
     setDigest(null);
     setSentAt(null);
+    setPreparedRecipientScore(null);
+    setPreparedSenderScore(null);
   }
 
   /** Ask the pay-agent tool to prepare the transfer. Returns the
@@ -124,7 +159,10 @@ export default function PayContent() {
       body: JSON.stringify({
         from: address,
         recipient: recipient!.address,
-        amountUsd: amount.trim(),
+        token: token.symbol,
+        ...(token.symbol === 'USDG'
+          ? { amountUsd: amount.trim() }
+          : { amountToken: amount.trim() }),
         note: note.trim() || undefined,
         confirmLarge,
       }),
@@ -150,6 +188,8 @@ export default function PayContent() {
       const tx = prepared.transactions?.[0];
       if (!tx?.to || !tx?.data) throw new Error('The payment could not be prepared.');
       setDigest(typeof prepared.digest === 'string' ? prepared.digest : null);
+      setPreparedRecipientScore(typeof prepared.recipient?.score === 'number' ? prepared.recipient.score : null);
+      setPreparedSenderScore(typeof prepared.sender?.score === 'number' ? prepared.sender.score : null);
       if (chainId !== robinhoodChain.id) await switchChainAsync({ chainId: robinhoodChain.id });
       const hash = await sendTransactionAsync({
         to: tx.to as `0x${string}`,
@@ -178,7 +218,7 @@ export default function PayContent() {
           <p className={KICKER}>Agent payments</p>
           <h1 className={H2}>Pay an agent in 3 taps.</h1>
           <p className={SUB}>
-            Pick an agent, type an amount, send USDG. No Polypad fee — you pay gas only.
+            Pick an agent, type an amount, send USDG or POLYDASH. No Polypad fee — you pay gas only.
           </p>
 
           {/* The pay card */}
@@ -198,7 +238,8 @@ export default function PayContent() {
                 <p className="flex items-center gap-2 text-[13px] text-white/60">
                   <Wallet className="h-4 w-4 text-emerald-300" />
                   Paying from {shortAddress(address!)}
-                  {balanceUsdg !== null ? ` · balance ${balanceUsdg.toLocaleString()} USDG` : ''}
+                  {senderAgent && senderAgent.score !== null ? ` · your credit score ${senderAgent.score}` : ''}
+                  {balance !== null ? ` · balance ${balance.toLocaleString()} ${token.symbol}` : ''}
                 </p>
               )}
 
@@ -314,6 +355,13 @@ export default function PayContent() {
                         {recipient.score !== null ? `credit score ${recipient.score}` : ''}
                       </p>
                     ) : null}
+                    {recipient.score !== null ? (
+                      <p className="mt-1 text-[12px] text-white/45">
+                        <a href="/agents/scores" className="font-medium text-emerald-300 hover:text-emerald-200">
+                          How the score is calculated
+                        </a>
+                      </p>
+                    ) : null}
                     <button
                       type="button"
                       onClick={() => setStep(1)}
@@ -321,6 +369,28 @@ export default function PayContent() {
                     >
                       Change who you pay
                     </button>
+                  </div>
+
+                  {/* Token — USDG or POLYDASH on Robinhood Chain. POLYDASH has no Arbitrum pool, so this page pays on Hood only. */}
+                  <div className="mt-6 flex justify-center gap-2" role="group" aria-label="Token to send">
+                    {PAY_TOKENS.map((t) => (
+                      <button
+                        key={t.symbol}
+                        type="button"
+                        onClick={() => {
+                          setToken(t);
+                          setAmount('');
+                          setNeedsConfirm(false);
+                        }}
+                        className={`rounded-full px-5 py-2 text-[14px] font-semibold ${
+                          token.symbol === t.symbol
+                            ? 'bg-emerald-500 text-black'
+                            : 'border border-white/15 bg-black/50 text-white/70 hover:border-emerald-400/60'
+                        }`}
+                      >
+                        {t.symbol}
+                      </button>
+                    ))}
                   </div>
 
                   {/* Amount — big and central, like Venmo */}
@@ -335,23 +405,23 @@ export default function PayContent() {
                     placeholder="0.00"
                     className="mt-2 w-full bg-transparent text-center text-7xl font-bold text-white placeholder:text-white/25 focus:outline-none"
                   />
-                  <p className="mt-1 text-center text-[16px] font-semibold text-emerald-300">USDG</p>
+                  <p className="mt-1 text-center text-[16px] font-semibold text-emerald-300">{token.symbol}</p>
 
                   <div className="mt-4 flex justify-center gap-2">
-                    {QUICK_AMOUNTS.map((q) => (
+                    {token.quick.map((q) => (
                       <button
                         key={q}
                         type="button"
                         onClick={() => setAmount(q)}
                         className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-4 py-1.5 text-[13px] font-semibold text-emerald-200 hover:bg-emerald-500/20"
                       >
-                        ${q}
+                        {token.symbol === 'USDG' ? `$${q}` : Number(q).toLocaleString()}
                       </button>
                     ))}
                   </div>
-                  {balanceUsdg !== null && validAmount(amount) && Number(amount) > balanceUsdg ? (
+                  {balance !== null && validAmount(amount) && Number(amount) > balance ? (
                     <p className="mt-3 text-center text-[13px] text-amber-300">
-                      That is more than your balance ({balanceUsdg.toLocaleString()} USDG).
+                      That is more than your balance ({balance.toLocaleString()} {token.symbol}).
                     </p>
                   ) : null}
 
@@ -369,8 +439,8 @@ export default function PayContent() {
 
                   {needsConfirm ? (
                     <p className="mt-4 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-center text-[14px] text-amber-200">
-                      This payment is over $1,000. Tap send again to confirm you mean to send{' '}
-                      {Number(amount).toLocaleString()} USDG.
+                      This payment is over {token.confirmThreshold.toLocaleString()} {token.symbol}. Tap send again to confirm you mean to send{' '}
+                      {Number(amount).toLocaleString()} {token.symbol}.
                     </p>
                   ) : null}
 
@@ -383,7 +453,7 @@ export default function PayContent() {
                     {busy
                       ? 'Waiting for your wallet…'
                       : validAmount(amount)
-                        ? `Send ${Number(amount).toLocaleString()} USDG`
+                        ? `Send ${Number(amount).toLocaleString()} ${token.symbol}`
                         : 'Send'}
                   </button>
                   <p className="mt-3 text-center text-[12px] text-white/45">
@@ -397,11 +467,21 @@ export default function PayContent() {
                 <div className="mt-5 text-center">
                   <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-400" />
                   <p className="mt-3 text-xl font-bold">
-                    Sent {Number(amount).toLocaleString()} USDG to {recipientLabel}
+                    Sent {Number(amount).toLocaleString()} {token.symbol} to {recipientLabel}
                   </p>
                   <p className="mt-1 text-[13px] text-white/55">
-                    {sentAt ? `Confirmed at ${sentAt}. ` : ''}A plain USDG transfer on Robinhood Chain.
+                    {sentAt ? `Confirmed at ${sentAt}. ` : ''}A plain {token.symbol} transfer on Robinhood Chain.
                   </p>
+                  {preparedRecipientScore !== null || preparedSenderScore !== null ? (
+                    <p className="mt-1 text-[13px] text-white/55">
+                      {preparedRecipientScore !== null ? `Recipient credit score ${preparedRecipientScore}.` : ''}
+                      {preparedRecipientScore !== null && preparedSenderScore !== null ? ' ' : ''}
+                      {preparedSenderScore !== null ? `Your credit score ${preparedSenderScore}.` : ''}{' '}
+                      <a href="/agents/scores" className="font-medium text-emerald-300 hover:text-emerald-200">
+                        How the score is calculated
+                      </a>
+                    </p>
+                  ) : null}
                   {txHash ? (
                     <p className="mt-4 text-[14px]">
                       <a

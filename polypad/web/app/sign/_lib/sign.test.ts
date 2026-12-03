@@ -107,6 +107,32 @@ test('pay-agent link with ch=solana is rejected', () => {
   assert.equal(l.ok, false);
 });
 
+test('pay-agent link with tk=POLYDASH parses: body carries token POLYDASH (case-insensitive)', () => {
+  const l = parseSignLink(new URLSearchParams(`v=1&a=pay-agent&to=${WALLET}&amt=50000000000000000000000&tk=POLYDASH&f=${WALLET}&ref=grok&h=abcdef012345`));
+  assert.equal(l.ok, true);
+  if (!l.ok) return;
+  assert.equal(l.chain, 'hood');
+  assert.equal(l.body.token, 'POLYDASH');
+  assert.equal(l.body.amount, '50000000000000000000000');
+  assert.equal(l.path, 'pay-agent');
+  const lower = parseSignLink(new URLSearchParams(`v=1&a=pay-agent&to=${WALLET}&amt=1000&tk=polydash&f=${WALLET}&ref=grok&h=abcdef012345`));
+  assert.equal(lower.ok, true);
+  if (!lower.ok) return;
+  assert.equal(lower.body.token, 'POLYDASH');
+});
+
+test('pay-agent link without tk carries no token in the body (USDG default)', () => {
+  const l = parseSignLink(new URLSearchParams(`v=1&a=pay-agent&to=${WALLET}&amt=10000000&f=${WALLET}&ref=grok&h=abcdef012345`));
+  assert.equal(l.ok, true);
+  if (!l.ok) return;
+  assert.equal(l.body.token, undefined);
+});
+
+test('pay-agent link with tk=NOPE is rejected', () => {
+  const l = parseSignLink(new URLSearchParams(`v=1&a=pay-agent&to=${WALLET}&amt=10000000&tk=NOPE&f=${WALLET}&ref=grok&h=abcdef012345`));
+  assert.equal(l.ok, false);
+});
+
 // --- step checks ------------------------------------------------------------
 
 test('checkSteps accepts an Arbitrum prepare whose step targets the API allowlist', () => {

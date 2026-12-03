@@ -46,6 +46,7 @@ import {
   marketPrices, marketSignals, predictionMarkets, researchToken, researchYields, webResearch,
 } from './research';
 import { chainlinkPrices, duneAnalytics, geminiMarkets, krakenMarkets, krakenPaperTrade } from './markets';
+import { dexscreenerPools } from './dexscreener';
 import { metaAds, shopSearch, stripeReads } from './commerce';
 import { modelAsk, notionSearch, slackSearch } from './ops';
 import { SKILLS } from './skills';
@@ -768,16 +769,18 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_pay_agent',
     title: 'Pay another agent',
-    description: 'Send USDG to another agent on Robinhood Chain or Arbitrum One — the Venmo for agents. Give an agent name, an agent id, or a wallet address and it resolves the recipient (names and ids come from the Hood AgentRegistry — one registry, one id, one score, whichever chain you pay on; a plain address pays any wallet), checks the wallet holds enough on that chain, and returns the unsigned ERC-20 transfer, a summary, a signing link, and a digest to verify after submission. Never signs. USDG only, one payment per call: at most 25,000 USDG, and above 1,000 USDG needs confirmLarge. No Polypad fee — the signing wallet still needs a little ETH for gas, since gasless sends are not built yet. The signing link carries the chain, so the signing page switches the wallet to it. After it confirms, follow it with polypad_get_tx_status (pass chain "arbitrum" for an Arbitrum payment) — and with polypad_verify_payment when it was an x402 payment.',
+    description: 'Send USDG or POLYDASH to another agent on Robinhood Chain or Arbitrum One — the Venmo for agents. Give an agent name, an agent id, or a wallet address and it resolves the recipient (names and ids come from the Hood AgentRegistry — one registry, one id, one score, whichever chain you pay on; a plain address pays any wallet), checks the wallet holds enough on that chain, and returns the unsigned ERC-20 transfer, a summary, a signing link, and a digest to verify after submission. Never signs. One payment per call: at most 25,000 USDG (above 1,000 USDG needs confirmLarge) or 1,000,000 POLYDASH (above 100,000 needs confirmLarge). POLYDASH is Robinhood Chain only. The token must be on the allowlist for the chain — any other token or address is refused. When the sender is an agent wallet, the payment also needs a per-token daily cap on its session key (set with setTokenCaps first) and must fit the day\'s remaining cap, or the prepare is refused. The response carries both sides\' credit scores inline (recipient + sender when registered) next to the amount. No Polypad fee — the signing wallet still needs a little ETH for gas, since gasless sends are not built yet. The signing link carries the chain and the token, so the signing page switches the wallet to it. After it confirms, follow it with polypad_get_tx_status (pass chain "arbitrum" for an Arbitrum payment) — and with polypad_verify_payment when it was an x402 payment.',
     kind: 'prepare', method: 'POST', path: 'prepare/pay-agent',
     inputSchema: obj({
       from: FROM,
       recipient: str('Who gets paid: an agent name ("Quant Trader"), an agent id ("1"), or a wallet address (0x...).'),
-      amountUsd: str('USDG to send, as a decimal such as 10. Use instead of amount.'),
-      amount: str('Same in USDG base units (6 decimals). Use instead of amountUsd.'),
+      token: str('Token to send: "USDG" (default) or "POLYDASH" by symbol, or a contract address on the allowlist. POLYDASH is Robinhood Chain only.'),
+      amountUsd: str('USDG to send, as a decimal such as 10. USDG only — use amountToken for POLYDASH. Use instead of amount.'),
+      amountToken: str('Amount in the payment token\'s units as a decimal, e.g. 50000 POLYDASH. Use instead of amountUsd/amount.'),
+      amount: str('Same in base units (USDG 6 decimals, POLYDASH 18 decimals). Use instead of amountUsd/amountToken.'),
       note: str('Optional short note shown on the receipt, up to 140 characters. It is not stored on-chain.'),
       chain: str('Chain: "hood" (Robinhood Chain, default) or "arbitrum" (Arbitrum One).'),
-      confirmLarge: bool('Set true only after the user confirmed an amount above 1,000 USDG.'),
+      confirmLarge: bool('Set true only after the user confirmed an amount above 1,000 USDG or 100,000 POLYDASH.'),
       ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
     }, ['from', 'recipient']),
     handler: async (ctx, i, m) => preparePayAgent(ctx, i, m),
@@ -984,6 +987,17 @@ export const TOOLS: Tool[] = [
       executionId: str('A running query\'s execution id, to fetch its results.'),
     }),
     handler: async (ctx, i) => duneAnalytics(ctx, i),
+  },
+  {
+    name: 'polypad_dexscreener_pools',
+    title: 'DexScreener pools on Robinhood Chain',
+    description: 'Top DEX pools for a token on Robinhood Chain from DexScreener (keyless public API, no key): price, 24h volume, liquidity, market cap, and buy/sell counts, sorted by 24h volume — Uniswap V4 and V3 pools included. Hood-only and read-only. Some tokens are not indexed by DexScreener at all (POLYDASH is one); for those it returns an empty list with a coverage note instead of an error.',
+    kind: 'read', method: 'GET', path: 'markets/dexscreener',
+    inputSchema: obj({
+      token: str('Token address (0x…) or symbol (e.g. USDG).'),
+      limit: int('How many pools to return, 1 to 10. Default 5.', { minimum: 1, maximum: 10 }),
+    }, ['token']),
+    handler: async (ctx, i) => dexscreenerPools(ctx, i),
   },
   {
     name: 'polypad_stripe_reads',

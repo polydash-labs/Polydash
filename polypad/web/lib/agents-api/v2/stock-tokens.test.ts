@@ -266,7 +266,7 @@ test.afterEach(() => {
 // --- registry + flag ---------------------------------------------------------
 
 test('registry: all five tools exist, with the right kinds, methods, and paths', () => {
-  assert.equal(TOOLS.length, 75);
+  assert.equal(TOOLS.length, 76);
   const expect: Record<string, { kind: string; method: string; path: string }> = {
     polypad_stock_token_prices: { kind: 'read', method: 'GET', path: 'stock-tokens/prices' },
     polypad_stock_token_overview: { kind: 'read', method: 'GET', path: 'stock-tokens/overview' },
@@ -284,9 +284,9 @@ test('registry: all five tools exist, with the right kinds, methods, and paths',
   assert.equal(Object.keys(CHAINLINK_STOCK_FEEDS).length, 39);
 });
 
-test('flag: hidden (55 visible) and refused with stock_tokens_disabled while off', async () => {
+test('flag: hidden (56 visible) and refused with stock_tokens_disabled while off', async () => {
   process.env.STOCK_TOKENS_ENABLED = 'false';
-  assert.equal(visibleToolCount(), 55);
+  assert.equal(visibleToolCount(), 56);
   for (const name of ['polypad_stock_token_prices', 'polypad_stock_token_overview', 'polypad_stock_token_assets', 'polypad_quote_stock_token_trade', 'polypad_prepare_stock_token_trade']) {
     assert.equal(visibleTools().some((t) => t.name === name), false, `${name} must be hidden while the flag is off`);
   }
@@ -302,9 +302,9 @@ test('flag: hidden (55 visible) and refused with stock_tokens_disabled while off
   );
 });
 
-test('flag: visible (60) once on', () => {
+test('flag: visible (61) once on', () => {
   process.env.STOCK_TOKENS_ENABLED = 'true';
-  assert.equal(visibleToolCount(), 60);
+  assert.equal(visibleToolCount(), 61);
   assert.equal(visibleTools().some((t) => t.name === 'polypad_prepare_stock_token_trade'), true);
 });
 

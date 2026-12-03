@@ -387,10 +387,10 @@ test('duneAnalytics rejects non-read SQL and resumes a running query by id', asy
 
 // --- registry ---------------------------------------------------------------
 
-test('registry: all five markets tools exist, are visible reads with GET paths', () => {
+test('registry: all six markets tools exist, are visible reads with GET paths', () => {
   process.env.WORMHOLE_VERIFY_ENABLED = 'true';
   process.env.PAY_AGENT_ENABLED = 'true';
-  const names = ['polypad_kraken_markets', 'polypad_kraken_paper_trade', 'polypad_gemini_markets', 'polypad_chainlink_prices', 'polypad_hood_analytics'];
+  const names = ['polypad_kraken_markets', 'polypad_kraken_paper_trade', 'polypad_gemini_markets', 'polypad_chainlink_prices', 'polypad_hood_analytics', 'polypad_dexscreener_pools'];
   for (const name of names) {
     const t = TOOLS.find((x) => x.name === name);
     assert.ok(t, `${name} must exist in TOOLS`);
@@ -399,7 +399,7 @@ test('registry: all five markets tools exist, are visible reads with GET paths',
     assert.match(t?.path ?? '', /^markets\//);
     assert.equal(visibleTools().some((x) => x.name === name), true, `${name} must be visible`);
   }
-  assert.equal(visibleToolCount(), 55);
+  assert.equal(visibleToolCount(), 56);
 });
 
 test('runTool: polypad_kraken_markets answers through the registry with a stubbed upstream', async () => {
