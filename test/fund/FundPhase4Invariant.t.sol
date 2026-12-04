@@ -31,7 +31,11 @@ contract Phase4BidHandler is Test {
         uint256 amount = bound(raw, phase4.MIN_BID(), nav);
         uint256 window = bound(dur, 1, 7 days);
         address payer = address(uint160(bound(uint256(uint160(msg.sender)), 1, type(uint160).max - 1)));
+        // The fuzzer can pick any setUp address as msg.sender, including the vault. vm.deal(payer, amount) would then
+        // overwrite the vault's ETH balance and trip invariant_vault_and_manager_stay_put, which is a handler bug,
+        // not a contract bug. The vault and its manager are never bidders here.
         if (payer == holder || payer == address(phase4) || payer == address(nft)) return;
+        if (payer == address(nft.vault()) || payer == nft.manager()) return;
         vm.deal(payer, amount);
         vm.prank(payer);
         try phase4.placeBid{value: amount}(address(nft), 2, uint64(block.timestamp + window)) {} catch {}
@@ -138,5 +142,21 @@ contract FundPhase4InvariantTest is Test {
         assertEq(vault.manager(), manager);
         assertEq(nft.manager(), manager);
         assertEq(vault.nft(), address(nft));
+    }
+}
+
+/// Regression for the handler bug above: the exact CI counterexample (sender = the vault, bid(0, 0)) must leave the
+/// vault's balance alone. Before the fix the handler dealt 1e13 wei to the vault address, replacing its 2 ether.
+contract FundPhase4HandlerRegressionTest is FundPhase4InvariantTest {
+    function test_handler_never_overwrites_the_vault_balance() public {
+        uint256 before = address(vault).balance;
+        vm.prank(address(vault));
+        handler.bid(0, 0);
+        vm.prank(address(vault));
+        handler.bid(type(uint96).max, type(uint32).max);
+        vm.prank(manager);
+        handler.bid(0, 0);
+        assertEq(address(vault).balance, before);
+        assertEq(address(vault).balance, handler.vaultStart());
     }
 }
