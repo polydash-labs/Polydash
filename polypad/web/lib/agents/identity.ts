@@ -109,6 +109,13 @@ export interface AgentIdentity {
   fundsManaged: IdentityFund[];
   /** False when the funds list could not be read (do not mistake for "none"). */
   fundsChecked: boolean;
+  /**
+   * True when at least one live read failed and this card is partial or
+   * stale (score, ERC-8004 scan, session key, or funds list). The page
+   * says so on the card instead of hiding it — and never 500s for it.
+   * A cold RPC failure is a read failure, not proof the agent is gone.
+   */
+  degraded: boolean;
   generatedAt: string;
 }
 
@@ -116,6 +123,29 @@ export class AgentNotFoundError extends Error {
   constructor(agentId: number) {
     super(`No registered agent with id ${agentId}.`);
     this.name = 'AgentNotFoundError';
+  }
+}
+
+/** The sliver of the viem public client the identity read needs — the
+ * production client by default, a fake in tests (identity.test.ts). */
+export type IdentityClient = typeof publicClient;
+
+/**
+ * A contract revert means the chain executed the call and the contract
+ * refused it — the agent id is not registered. Any other failure (timeout,
+ * endpoint down, cold RPC) is a read failure, not proof the agent is gone.
+ * Only a revert may become a 404.
+ */
+function isContractRevert(err: unknown): boolean {
+  return (err as { name?: string } | null)?.name === 'ContractFunctionRevertedError';
+}
+
+/** Enrichment that may fail on a cold RPC: fall back to null, don't kill the card. */
+async function soft<T>(p: Promise<T>): Promise<{ value: T | null; ok: boolean }> {
+  try {
+    return { value: await p, ok: true };
+  } catch {
+    return { value: null, ok: false };
   }
 }
 
@@ -132,12 +162,12 @@ const KNOWN_TOKENS: Record<string, { symbol: string; decimals: number }> = {
   [POLYDASH_ADDRESS.toLowerCase()]: { symbol: 'POLYDASH', decimals: 18 },
 };
 
-async function readErc8004Identity(wallet: Address): Promise<{ agentId: string; agentURI: string } | null> {
-  const latest = await publicClient.getBlockNumber();
+async function readErc8004Identity(client: IdentityClient, wallet: Address): Promise<{ agentId: string; agentURI: string } | null> {
+  const latest = await client.getBlockNumber();
   let found: { agentId: string; agentURI: string } | null = null;
   for (let s = IDENTITY_SCAN_FROM_BLOCK; s <= latest; s += LOG_CHUNK) {
     const e = s + LOG_CHUNK - 1n;
-    const logs = await publicClient.getLogs({
+    const logs = await client.getLogs({
       address: IDENTITY_REGISTRY_ADDRESS,
       event: RegisteredEvent,
       args: { owner: wallet },
@@ -151,27 +181,27 @@ async function readErc8004Identity(wallet: Address): Promise<{ agentId: string; 
   return found;
 }
 
-async function readSessionKey(wallet: Address): Promise<IdentitySessionKey | null> {
+async function readSessionKey(client: IdentityClient, wallet: Address): Promise<IdentitySessionKey | null> {
   const module = SESSION_KEY_MODULE_V2;
   if (!module) return null;
-  const key = (await publicClient.readContract({
+  const key = (await client.readContract({
     address: module, abi: AgentWalletModuleV2ABI, functionName: 'agentKeyOf', args: [wallet],
   })) as Address;
   if (!key || key.toLowerCase() === ZERO_ADDRESS.toLowerCase()) return null;
   const [policy, tokens, frozen, isActive, backupKey] = await Promise.all([
-    publicClient.readContract({
+    client.readContract({
       address: module, abi: AgentWalletModuleV2ABI, functionName: 'getPolicy', args: [wallet, key],
     }) as Promise<{ key: string; expiry: bigint; startHour: number; endHour: number; exists: boolean }>,
-    publicClient.readContract({
+    client.readContract({
       address: module, abi: AgentWalletModuleV2ABI, functionName: 'getPolicyTokens', args: [wallet, key],
     }) as Promise<Address[]>,
-    publicClient.readContract({
+    client.readContract({
       address: module, abi: AgentWalletModuleV2ABI, functionName: 'frozen', args: [wallet],
     }) as Promise<boolean>,
-    publicClient.readContract({
+    client.readContract({
       address: module, abi: AgentWalletModuleV2ABI, functionName: 'isKeyActive', args: [wallet, key],
     }) as Promise<boolean>,
-    publicClient.readContract({
+    client.readContract({
       address: module, abi: AgentWalletModuleV2ABI, functionName: 'backupKey', args: [wallet],
     }) as Promise<Address>,
   ]);
@@ -179,7 +209,7 @@ async function readSessionKey(wallet: Address): Promise<IdentitySessionKey | nul
   if (!policy.exists) return null;
   const caps: IdentityTokenCap[] = [];
   for (const token of tokens) {
-    const cap = (await publicClient.readContract({
+    const cap = (await client.readContract({
       address: module, abi: AgentWalletModuleV2ABI, functionName: 'getTokenCaps', args: [wallet, key, token],
     })) as { daily: bigint };
     const known = KNOWN_TOKENS[token.toLowerCase()];
@@ -203,9 +233,9 @@ async function readSessionKey(wallet: Address): Promise<IdentitySessionKey | nul
   };
 }
 
-async function readControlledBy(wallet: Address): Promise<string[] | null> {
+async function readControlledBy(client: IdentityClient, wallet: Address): Promise<string[] | null> {
   try {
-    const owners = (await publicClient.readContract({
+    const owners = (await client.readContract({
       address: wallet, abi: [SafeGetOwnersAbi], functionName: 'getOwners',
     })) as Address[];
     return owners.map((o) => getAddress(o));
@@ -215,9 +245,12 @@ async function readControlledBy(wallet: Address): Promise<string[] | null> {
   }
 }
 
-async function readFundsManaged(wallet: Address): Promise<{ funds: IdentityFund[]; checked: boolean }> {
+async function readFundsManaged(
+  wallet: Address,
+  fundsReader: typeof readFundsList = readFundsList,
+): Promise<{ funds: IdentityFund[]; checked: boolean }> {
   try {
-    const list = await readFundsList();
+    const list = await fundsReader();
     const all = [...(list.phase3 ?? []), ...(list.v2 ?? []), ...(list.v3 ?? []), ...(list.legacy ?? [])];
     return {
       funds: all
@@ -230,25 +263,72 @@ async function readFundsManaged(wallet: Address): Promise<{ funds: IdentityFund[
   }
 }
 
-export async function readAgentIdentity(agentId: number): Promise<AgentIdentity> {
+/** The registry entry for one agent. A revert means the id is not
+ * registered; any other failure is a read failure and re-throws. */
+async function readRegistryAgent(
+  client: IdentityClient,
+  registry: Address,
+  agentId: number,
+): Promise<{ wallet: string; agentAccount: string; name: string; stake: bigint; registeredAt: bigint; active: boolean }> {
+  try {
+    return (await client.readContract({
+      address: registry, abi: AgentRegistryABI, functionName: 'getAgent', args: [BigInt(agentId)],
+    })) as { wallet: string; agentAccount: string; name: string; stake: bigint; registeredAt: bigint; active: boolean };
+  } catch (err) {
+    if (isContractRevert(err)) throw new AgentNotFoundError(agentId);
+    throw err;
+  }
+}
+
+/**
+ * Read one agent's identity. Only a genuine miss throws AgentNotFoundError
+ * (404). A failed read degrades instead of throwing wherever the agent is
+ * already proven to exist: a failed score or enrichment read comes back
+ * null with `degraded: true`, and the card renders what it has. The one
+ * case that still throws is a total read failure — neither the count nor
+ * getAgent could be read, so existence itself is unknown — and the page
+ * turns that into a degraded "data unavailable" render, never a 500.
+ */
+export async function readAgentIdentity(
+  agentId: number,
+  client: IdentityClient = publicClient,
+  fundsReader: typeof readFundsList = readFundsList,
+): Promise<AgentIdentity> {
   const registry = getAddress(getAgentRegistryAddress() as `0x${string}`);
   const scoreAddr = getAddress(getAgentScoreAddress() as `0x${string}`);
-  const count = Number(await publicClient.readContract({ address: registry, abi: AgentRegistryABI, functionName: 'agentCount' }));
-  if (!Number.isInteger(agentId) || agentId < 1 || agentId > count) throw new AgentNotFoundError(agentId);
+  // Existence check. A cold RPC must not become "agent not found": if the
+  // count read fails, probe getAgent directly — a revert (or a zero wallet)
+  // is the only evidence the id is unregistered.
+  let count: number | null = null;
+  try {
+    count = Number(await client.readContract({ address: registry, abi: AgentRegistryABI, functionName: 'agentCount' }));
+  } catch {
+    count = null;
+  }
+  if (!Number.isInteger(agentId) || agentId < 1 || (count !== null && agentId > count)) throw new AgentNotFoundError(agentId);
 
-  const [a, s] = await Promise.all([
-    publicClient.readContract({ address: registry, abi: AgentRegistryABI, functionName: 'getAgent', args: [BigInt(agentId)] }) as Promise<{ wallet: string; agentAccount: string; name: string; stake: bigint; registeredAt: bigint; active: boolean }>,
-    publicClient.readContract({ address: scoreAddr, abi: AgentScoreABI, functionName: 'scores', args: [BigInt(agentId)] }) as Promise<{ score: number; performance: number; history: number; activity: number; stake: number; conduct: number; updatedAt: bigint; inputsHash: string; exists: boolean }>,
-  ]);
+  const a = await readRegistryAgent(client, registry, agentId);
+  if (count === null && (!a.wallet || a.wallet.toLowerCase() === ZERO_ADDRESS.toLowerCase())) {
+    // Probing without a count (cold RPC): a zero wallet is a mapping
+    // default, not a registered agent. When the count confirmed the id,
+    // trust it instead.
+    throw new AgentNotFoundError(agentId);
+  }
+
+  // The score is enrichment, not existence: a failed score read degrades
+  // the card (unscored, flagged) instead of 500ing the page.
+  const s = await (client.readContract({
+    address: scoreAddr, abi: AgentScoreABI, functionName: 'scores', args: [BigInt(agentId)],
+  }) as Promise<{ score: number; performance: number; history: number; activity: number; stake: number; conduct: number; updatedAt: bigint; inputsHash: string; exists: boolean }>).catch(() => null);
   // Named access only: viem decodes tuples as named-key objects (same lesson
   // as the scores directory, Nov 20).
   const wallet = getAddress(a.wallet);
-  const scored = s.exists === true;
+  const scored = s !== null && s.exists === true;
   const [erc8004, sessionKey, controlledBy, funds] = await Promise.all([
-    readErc8004Identity(wallet),
-    readSessionKey(wallet),
-    readControlledBy(wallet),
-    readFundsManaged(wallet),
+    soft(readErc8004Identity(client, wallet)),
+    soft(readSessionKey(client, wallet)),
+    readControlledBy(client, wallet),
+    readFundsManaged(wallet, fundsReader),
   ]);
   return {
     format: IDENTITY_FORMAT,
@@ -268,12 +348,13 @@ export async function readAgentIdentity(agentId: number): Promise<AgentIdentity>
       : null,
     scoreUpdatedAt: scored ? Number(s.updatedAt) : null,
     scoreInputsHash: scored ? s.inputsHash : null,
-    erc8004,
+    erc8004: erc8004.value,
     identityScanFromBlock: IDENTITY_SCAN_FROM_BLOCK.toString(),
     controlledBy,
-    sessionKey,
+    sessionKey: sessionKey.value,
     fundsManaged: funds.funds,
     fundsChecked: funds.checked,
+    degraded: s === null || !erc8004.ok || !sessionKey.ok || !funds.checked,
     generatedAt: new Date().toISOString(),
   };
 }
@@ -284,16 +365,25 @@ const TTL_MS = 60_000;
 type Entry = { value?: AgentIdentity; at: number; inflight?: Promise<AgentIdentity> };
 const cache = new Map<number, Entry>();
 
-export async function readAgentIdentityCached(agentId: number): Promise<AgentIdentity> {
+export async function readAgentIdentityCached(
+  agentId: number,
+  client: IdentityClient = publicClient,
+  fundsReader: typeof readFundsList = readFundsList,
+  ttlMs: number = TTL_MS,
+): Promise<AgentIdentity> {
   const entry = cache.get(agentId);
-  if (entry?.value && Date.now() - entry.at < TTL_MS) return entry.value;
+  if (entry?.value && Date.now() - entry.at < ttlMs) return entry.value;
   if (entry?.inflight) return entry.inflight;
-  const p = readAgentIdentity(agentId)
+  const stale = entry?.value;
+  const p = readAgentIdentity(agentId, client, fundsReader)
     .then((value) => { cache.set(agentId, { value, at: Date.now() }); return value; })
     .catch((err) => {
       cache.delete(agentId);
+      // A stale card beats a 500: serve the last good read, flagged
+      // degraded, and let the next request retry the chain.
+      if (stale) return { ...stale, degraded: true };
       throw err;
     });
-  cache.set(agentId, { value: entry?.value, at: entry?.at ?? 0, inflight: p });
+  cache.set(agentId, { value: stale, at: entry?.at ?? 0, inflight: p });
   return p;
 }

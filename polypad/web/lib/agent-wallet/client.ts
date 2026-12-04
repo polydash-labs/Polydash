@@ -27,6 +27,7 @@ import { agentWalletV2ForChain, isFactoryV2LiveOnChain } from './chains';
 import { ARBITRUM_AGENT_WALLET_FIRST_BLOCK } from '@/lib/agents-api/v2/config';
 import { REGISTRY_ADDRESS, SCORE_ADDRESS, useAgentScoreByWallet, type WalletScore } from '@/lib/agents/credit-score';
 import { SPEND_VAULT_ADDRESS } from '@/lib/agents/spend-vault';
+import { AGENT_EARN_ESCROW_ADDRESS } from '@/lib/earn/constants';
 import { USDG_ADDRESS, POLYDASH_ADDRESS } from '@/lib/x402/constants';
 import { erc20Abi, stakingPoolAbi } from '@/lib/staking/shared';
 // Type-only: erased at compile time, so the server module (viem client, no
@@ -50,6 +51,8 @@ export const SAFE_SINGLETON_V130 = '0xd9Db270c1B5E3Bd161E8c8503c55cEABeE709552' 
 // Checksum verified with viem getAddress Nov 20, 2026 — the old
 // ...C4F9c8A4f820ec67 casing is wrong and viem rejects it at runtime.
 export const SAFE_PROXY_FACTORY_V141 = '0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67' as Addr;
+/** Polyfund (PDGFUND, Strategy #6 LP-Dividend) — the fund the earn → invest loop invests into. Same address as lib/proof/server.ts POLYFUND_ADDRESS (that module is server-only, so the address is repeated here). */
+export const POLYFUND_ADDRESS = '0x7C1D31629AC68AebE83F230eDbc7eacFC26285ef' as Addr;
 export const RELAY_ONRAMP_URL = 'https://relay.link/onramp/robinhood';
 export const MCP_URL = 'https://polypad.family/api/mcp';
 export const REGISTRATION_BOND_POLYDASH = 1000n * 10n ** 18n;
@@ -92,11 +95,31 @@ export const RECOVERY_TIMELOCK_HOURS = 48;
 /** Default allowlist: Polypad's own contracts + standard token activity.
  * The module requires every target to be allowlisted — an EMPTY allowlist
  * means NOTHING is allowed, not "any target". The wizard always starts
- * from these defaults and only replaces them with a valid custom list. */
+ * from these defaults and only replaces them with a valid custom list.
+ * The agent-earn escrow is in the defaults (added Dec 3, 2026, agent-earn
+ * scale-up): without it a wallet created in the wizard cannot claim or
+ * deliver earn jobs — the V2 module reverts TargetNotAllowed on the
+ * escrow — even though the wallet is otherwise earn-ready. The pilot
+ * wallet was allowlisted the same way by script. Caps still bind every
+ * call, so this adds one Polypad-owned target, not open spending.
+ * The Polyfund is in the defaults too (added Dec 3, 2026, earn → invest
+ * loop): without it a wallet created in the wizard cannot invest its
+ * earnings — the invest tool refuses with agent_target_not_allowed on
+ * the fund. Defaulting the fund alone never lets an agent move ETH
+ * value: the mint sends 0.01 ETH per share, and that value charges the
+ * key's ETH (address 0) daily cap, which starts at zero — the owner
+ * sets it separately (setTokenCaps on the session-key module, token
+ * 0x0000000000000000000000000000000000000000), so the ETH cap is the
+ * real invest opt-in. The swap router and Permit2 are NOT defaulted:
+ * the router is picked per quote (Velora / Kyber / Bitget / Uniswap),
+ * so there is no fixed address to default — the invest tool names the
+ * exact missing router in its refusal and the owner allowlists it once. */
 export const DEFAULT_ALLOWED_TARGETS: Addr[] = [
   SPEND_VAULT_ADDRESS,
   REGISTRY_ADDRESS,
   SCORE_ADDRESS,
+  AGENT_EARN_ESCROW_ADDRESS,
+  POLYFUND_ADDRESS,
 ].filter((a): a is Addr => !!a);
 
 /**

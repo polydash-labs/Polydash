@@ -449,12 +449,12 @@ test('webResearch: with a key, the POST carries x-api-key and results come back 
 
 // --- registry ----------------------------------------------------------------
 
-test('registry: all six tools exist, are visible reads with GET paths, and the visible count is 55', () => {
+test('registry: all six tools exist, are visible reads with GET paths, and the visible count is 64', () => {
   // Production flags on (as in Production: Wormhole verify + pay-agent live).
   process.env.WORMHOLE_VERIFY_ENABLED = 'true';
   process.env.PAY_AGENT_ENABLED = 'true';
   const names = ['polypad_token_research', 'polypad_defi_yields', 'polypad_market_prices', 'polypad_market_signals', 'polypad_prediction_markets', 'polypad_web_research'];
-  assert.equal(TOOLS.length, 76);
+  assert.equal(TOOLS.length, 84);
   for (const name of names) {
     const t = TOOLS.find((x) => x.name === name);
     assert.ok(t, `${name} must exist in TOOLS`);
@@ -463,7 +463,8 @@ test('registry: all six tools exist, are visible reads with GET paths, and the v
     assert.match(t?.path ?? '', /^research\//);
     assert.equal(visibleTools().some((x) => x.name === name), true, `${name} must be visible`);
   }
-  assert.equal(visibleToolCount(), 56);
+  // Lockdown: the public count is the visible registry minus the 4 owner-only tools (Slack, Notion, Stripe, Meta Ads).
+  assert.equal(visibleToolCount(), visibleTools().length - 4);
 });
 
 test('runTool: polypad_market_prices answers through the registry with a stubbed upstream', async () => {

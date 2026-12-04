@@ -83,7 +83,7 @@ ${APPROVAL}`,
 3. The proposal itself is submitted on the fund’s page at polypad.family/funds/<address> by the manager, with a thesis of at most 3 lines. No MCP tool submits a proposal — do not claim otherwise.
 4. The 2-day public wait starts when the proposal is submitted. During the wait, holders see the thesis on the fund page and can exit any time.
 5. Track the wait: call polypad_get_fund to read the fund’s current assets and status. Run that call as an MCP Task to watch the fund until its state changes — the task completes when the wait ends and the asset is live in the fund.
-6. After the wait and execution, the fund can buy the asset. Holders invest with polypad_prepare_fund_mint.
+6. After the wait and execution, the fund can buy the asset. Before any fund buy, call polypad_fund_buy_verdict with the token, the ETH size, and the fund address: it checks the allowlist, locked liquidity, and the simulated buy-sell round trip live, and returns pass / caution / block. A block means the fund must not buy — show the reasons, do not work around them. Holders invest with polypad_prepare_fund_mint.
 
 Notes: removing an asset blocks buys, never sells. A proposal is public — the thesis, the wait, and the countdown are visible to every holder.
 

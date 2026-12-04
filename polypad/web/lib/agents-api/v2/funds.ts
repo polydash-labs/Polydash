@@ -62,8 +62,8 @@ export function fundChainAddrs(chainInput: unknown): FundChainAddrs {
   };
 }
 
-/** The "not deployed yet" refusal for Arbitrum fund prepares. Never build a transaction to an address that does not exist. */
-function notDeployedError(): ApiError {
+/** The "not deployed yet" refusal for Arbitrum fund prepares. Never build a transaction to an address that does not exist. Exported for fund-invest, which shares the same gate. */
+export function notDeployedError(): ApiError {
   return new ApiError(
     409,
     'arbitrum_funds_not_deployed',

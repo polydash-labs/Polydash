@@ -29,7 +29,8 @@ import { LIMITS } from './config';
 import { errorBody } from './router';
 import { resolveApiKey, type ApiTier, type KeyResolution } from './keys';
 import { FREE_KEY_ID, kindOf, recordUsage } from './usage';
-import { TOOLS, runTool, visibleTools, type Tool } from './tools';
+import { TOOLS, publicTools, runTool, visibleTools, type Tool } from './tools';
+import { isOwnerOnlyTool, isOwnerRequest } from './owner-key';
 import { SKILLS, findSkillByUri, skillEntry, skillMd, skillUri, SKILL_CACHE_SCOPE, SKILL_TTL_MS } from './skills';
 import {
   approvalElicitation, createTask, expireIfNeeded, findTaskByElicitationId, fundWatchChanged, fundWatchSnapshot,
@@ -52,10 +53,11 @@ const fail = (id: Rpc['id'], code: number, message: string, data?: unknown): Rpc
 const cacheHints = { resultType: 'complete', ttlMs: SKILL_TTL_MS, cacheScope: SKILL_CACHE_SCOPE };
 
 /** tools/list is visibleTools() from tools.ts, so it can never drift from the index: flag-gated tools (Longbow prepares, Wormhole verify, pay-agent) stay out until their flag is on. The registry (and tools_v2.json) always lists all of them. */
-export function listTools() {
-  return visibleTools().map((t) => ({
+export function listTools(owner = false) {
+  // Owner-only internal tools (owner-key.ts) are listed only for an owner-key caller.
+  return (owner ? visibleTools() : publicTools()).map((t) => ({
     name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema,
-    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: t.kind === 'read', openWorldHint: true, title: t.title },
+    annotations: { readOnlyHint: t.readOnlyHint ?? true, destructiveHint: false, idempotentHint: t.kind === 'read', openWorldHint: true, title: t.title },
   }));
 }
 
@@ -225,7 +227,7 @@ export async function handleRpc(msg: Rpc, req: Request, ctx: Ctx, key: KeyResolu
       });
     }
     case 'ping': return ok(msg.id, {});
-    case 'tools/list': return ok(msg.id, { tools: listTools() });
+    case 'tools/list': return ok(msg.id, { tools: listTools(isOwnerRequest(req)) });
     case 'tools/call': {
       const name = msg.params?.name;
       const tool = TOOLS.find((t) => t.name === name);
@@ -234,7 +236,12 @@ export async function handleRpc(msg: Rpc, req: Request, ctx: Ctx, key: KeyResolu
       // caller must not be able to start a task or an elicitation for one of them.
       // runTool enforces the same check again at execution time (defense in depth),
       // so the gate also holds for REST and nested intent calls.
-      if (tool.requiresApiKey && key.tier !== 'pro') {
+      // Owner-only internal tools refuse before a task can be created too (runTool re-checks).
+      const owner = isOwnerRequest(req);
+      if (isOwnerOnlyTool(tool.name) && !owner) {
+        return fail(msg.id, -32003, 'This tool is restricted to the Polypad owner.');
+      }
+      if (tool.requiresApiKey && key.tier !== 'pro' && !owner) {
         return fail(msg.id, -32001, 'This tool requires a valid Polypad API key. Send your API key in the x-api-key header. Get one at polypad.family/agents/accounts.');
       }
       const args = (msg.params?.arguments ?? {}) as Record<string, unknown>;

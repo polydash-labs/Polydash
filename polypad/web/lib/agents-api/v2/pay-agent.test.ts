@@ -212,10 +212,10 @@ function payInput(over: Record<string, unknown> = {}) {
 
 // --- flag gating ------------------------------------------------------------
 
-test('flag: tool is registered (76 total) but hidden and refused while the flag is off', async () => {
+test('flag: tool is registered (89 total, incl. polypad_get_launch_terms) but hidden and refused while the flag is off', async () => {
   resetMock();
   process.env.PAY_AGENT_ENABLED = 'false';
-  assert.equal(TOOLS.length, 76);
+  assert.equal(TOOLS.length, 89);
   assert.equal(TOOLS.some((t) => t.name === 'polypad_pay_agent'), true);
   assert.equal(payTool.path, 'prepare/pay-agent');
   assert.equal(payTool.kind, 'prepare');

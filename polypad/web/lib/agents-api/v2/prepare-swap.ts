@@ -332,46 +332,43 @@ async function buildUniswap(ctx: Ctx, tokenIn: SwapToken, tokenOut: SwapToken, a
   };
 }
 
-// ---------------------------------------------------------------- prepare_swap
+// ---------------------------------------------------------------- shared swap-step builder
 
-export async function prepareSwap(ctx: Ctx, rawInput: unknown, meta: Meta): Promise<Record<string, unknown>> {
-  const input = bodyGuard(rawInput);
-  // Chain first: every read, build, allowance check, and simulation below
-  // runs against this chain's client. Hood when omitted, exactly as before.
-  const chain: ChainRecord = resolveChain(input);
-  const chainCtx = ctxForChain(ctx, chain);
-  const from = reqAddress(input, 'from');
-  assertNotFeeWallet(from);
-  const tokenIn = await resolveSwapToken(chainCtx, input.tokenIn ?? input.from);
-  const tokenOut = await resolveSwapToken(chainCtx, input.tokenOut ?? input.to);
-  if (tokenIn.address.toLowerCase() === tokenOut.address.toLowerCase()) {
-    throw new ApiError(400, 'invalid_params', 'tokenIn and tokenOut are the same token.', { field: 'tokenOut' });
-  }
-  const amountIn = parseUnits10(input.amountIn ?? input.amount, 'amountIn');
-  if (amountIn <= 0n) throw new ApiError(400, 'invalid_params', 'amountIn must be above zero.', { field: 'amountIn' });
+export type BuiltSwapSteps = {
+  steps: StepInput[];
+  venue: AggregatorName;
+  expectedOut: bigint;
+  minOut: bigint;
+  routeLabel: string;
+  quote: Record<string, unknown>;
+  /** Extra targets the steps may touch (the venue router, Permit2), for the caller's allowlist. */
+  allowTargets: Addr[];
+};
+
+/**
+ * Quote + build one swap into unsigned steps (exact-amount approval when
+ * needed, then the swap), without the finishPrepared wrapper — so another
+ * prepare can chain a swap in front of its own step (fund-invest does
+ * swap USDG -> ETH, then mint). prepareSwap below is the same builder
+ * with its own summary. The swap step is simulated only when nothing
+ * precedes it; later steps are re-checked by the signing page.
+ */
+export async function buildSwapSteps(
+  ctx: Ctx,
+  chainCtx: Ctx,
+  chain: ChainRecord,
+  from: Addr,
+  tokenIn: SwapToken,
+  tokenOut: SwapToken,
+  amountIn: bigint,
+  slip: number,
+  requested: AggregatorName | undefined,
+): Promise<BuiltSwapSteps> {
   const isNativeIn = tokenIn.address.toLowerCase() === NATIVE.toLowerCase();
-  // The 25 ETH per-action cap and the large-amount confirmation apply to
-  // native ETH, whose amount is in wei. ERC20 amounts follow prepareSell:
-  // the balance check bounds them. ETH is native on both chains, so the
-  // same caps apply on Arbitrum.
-  if (isNativeIn) guardAmountWei(amountIn, input, 'amountIn');
-
-  if (isNativeIn) {
-    const bal = await chainCtx.client.getBalance({ address: from });
-    if (bal < amountIn) throw new ApiError(409, 'insufficient_balance', `The wallet holds ${ethDisplay(bal)} ETH, less than the ${ethDisplay(amountIn)} ETH requested.`, { balanceWei: bal.toString() });
-  } else {
-    const bal = (await chainCtx.client.readContract({ address: tokenIn.address as Addr, abi: erc20Abi, functionName: 'balanceOf', args: [from] })) as bigint;
-    if (bal < amountIn) throw new ApiError(409, 'insufficient_balance', `The wallet holds ${unitsDisplay(bal, tokenIn.decimals)} ${tokenIn.symbol}, less than the ${unitsDisplay(amountIn, tokenIn.decimals)} ${tokenIn.symbol} requested.`, { balance: bal.toString() });
-  }
-
-  const slip = slippageOf(input);
-  const requested = parseAggregator(input.aggregator);
-
-  // Fresh quote: picks the venue and the expected amounts for the summary.
-  // The builders below re-fetch their own fresh route, so the transaction is
-  // built from a route seconds old, never from a stale quote. quoteSwap
-  // resolves the same chain from the input, so quote and build agree.
-  const q = await quoteSwap(chainCtx, input);
+  // Fresh quote: picks the venue and the expected amounts. The builders
+  // below re-fetch their own fresh route, so the transaction is built
+  // from a route seconds old, never from a stale quote.
+  const q = await quoteSwap(chainCtx, { tokenIn: tokenIn.address, tokenOut: tokenOut.address, amountIn: amountIn.toString(), slippageBps: slip, chain: chain.slug });
   const routes = q.routes as { aggregator: string; status: string; amountOut?: string; reason?: string }[];
   const best = q.best as string | null;
   if (!best) {
@@ -398,10 +395,12 @@ export async function prepareSwap(ctx: Ctx, rawInput: unknown, meta: Meta): Prom
   // The main swap step is simulated only when nothing precedes it — the
   // signing page re-checks the later steps after the approvals confirm.
   const steps: StepInput[] = [];
+  const allowTargets: Addr[] = [built.to];
   if (!isNativeIn) {
     if (venue === 'uniswap') {
       const spender: Addr = permit2For(chain.id);
       const router: Addr = universalRouterFor(chain.id);
+      allowTargets.push(spender);
       const allowance = (await chainCtx.client.readContract({ address: tokenIn.address as Addr, abi: erc20Abi, functionName: 'allowance', args: [from, spender] })) as bigint;
       if (allowance < amountIn) {
         steps.push({
@@ -454,6 +453,47 @@ export async function prepareSwap(ctx: Ctx, rawInput: unknown, meta: Meta): Prom
     simulate: steps.length === 0,
   });
 
+  return { steps, venue, expectedOut, minOut, routeLabel: built.routeLabel, quote: q, allowTargets };
+}
+
+// ---------------------------------------------------------------- prepare_swap
+
+export async function prepareSwap(ctx: Ctx, rawInput: unknown, meta: Meta): Promise<Record<string, unknown>> {
+  const input = bodyGuard(rawInput);
+  // Chain first: every read, build, allowance check, and simulation below
+  // runs against this chain's client. Hood when omitted, exactly as before.
+  const chain: ChainRecord = resolveChain(input);
+  const chainCtx = ctxForChain(ctx, chain);
+  const from = reqAddress(input, 'from');
+  assertNotFeeWallet(from);
+  const tokenIn = await resolveSwapToken(chainCtx, input.tokenIn ?? input.from);
+  const tokenOut = await resolveSwapToken(chainCtx, input.tokenOut ?? input.to);
+  if (tokenIn.address.toLowerCase() === tokenOut.address.toLowerCase()) {
+    throw new ApiError(400, 'invalid_params', 'tokenIn and tokenOut are the same token.', { field: 'tokenOut' });
+  }
+  const amountIn = parseUnits10(input.amountIn ?? input.amount, 'amountIn');
+  if (amountIn <= 0n) throw new ApiError(400, 'invalid_params', 'amountIn must be above zero.', { field: 'amountIn' });
+  const isNativeIn = tokenIn.address.toLowerCase() === NATIVE.toLowerCase();
+  // The 25 ETH per-action cap and the large-amount confirmation apply to
+  // native ETH, whose amount is in wei. ERC20 amounts follow prepareSell:
+  // the balance check bounds them. ETH is native on both chains, so the
+  // same caps apply on Arbitrum.
+  if (isNativeIn) guardAmountWei(amountIn, input, 'amountIn');
+
+  if (isNativeIn) {
+    const bal = await chainCtx.client.getBalance({ address: from });
+    if (bal < amountIn) throw new ApiError(409, 'insufficient_balance', `The wallet holds ${ethDisplay(bal)} ETH, less than the ${ethDisplay(amountIn)} ETH requested.`, { balanceWei: bal.toString() });
+  } else {
+    const bal = (await chainCtx.client.readContract({ address: tokenIn.address as Addr, abi: erc20Abi, functionName: 'balanceOf', args: [from] })) as bigint;
+    if (bal < amountIn) throw new ApiError(409, 'insufficient_balance', `The wallet holds ${unitsDisplay(bal, tokenIn.decimals)} ${tokenIn.symbol}, less than the ${unitsDisplay(amountIn, tokenIn.decimals)} ${tokenIn.symbol} requested.`, { balance: bal.toString() });
+  }
+
+  const slip = slippageOf(input);
+  const requested = parseAggregator(input.aggregator);
+
+  const { steps, venue, expectedOut, minOut, routeLabel, quote: q, allowTargets: swapAllowTargets } = await buildSwapSteps(ctx, chainCtx, chain, from, tokenIn, tokenOut, amountIn, slip, requested);
+  const best = q.best as string | null;
+
   const warnings: string[] = [...(q.notes as string[])];
   if (requested && requested !== best) {
     warnings.push(`You asked for ${VENUE_LABEL[requested]}; the best quote this moment was ${VENUE_LABEL[best as AggregatorName]}. The transaction still uses ${VENUE_LABEL[requested]}.`);
@@ -461,7 +501,7 @@ export async function prepareSwap(ctx: Ctx, rawInput: unknown, meta: Meta): Prom
 
   const headline = `Swap ${unitsDisplay(amountIn, tokenIn.decimals)} ${tokenIn.symbol} for ${tokenOut.symbol} via ${VENUE_LABEL[venue]}${chain.id === ARBITRUM_CHAIN_ID ? ' on Arbitrum One' : ''}`;
   const lines = [
-    `Venue: ${built.routeLabel}`,
+    `Venue: ${routeLabel}`,
     `Expected: about ${unitsDisplay(expectedOut, tokenOut.decimals)} ${tokenOut.symbol}`,
     `Minimum you receive: ${unitsDisplay(minOut, tokenOut.decimals)} ${tokenOut.symbol} (slippage limit ${(slip / 100).toFixed(2)}%)`,
     steps.length > 1 ? `This takes ${steps.length} wallet confirmations: ${steps.map((s) => s.kind).join(', then ')}.` : 'This takes 1 wallet confirmation.',
@@ -478,7 +518,7 @@ export async function prepareSwap(ctx: Ctx, rawInput: unknown, meta: Meta): Prom
     from,
     steps,
     meta,
-    allowTargets: [built.to, tokenIn.address as Addr],
+    allowTargets: [...swapAllowTargets, tokenIn.address as Addr],
     returnUrl: validReturnUrl(input.returnUrl),
     chainId: chain.id,
     summary: {
@@ -497,7 +537,7 @@ export async function prepareSwap(ctx: Ctx, rawInput: unknown, meta: Meta): Prom
       tokenIn: { address: tokenIn.address, symbol: tokenIn.symbol, decimals: tokenIn.decimals },
       tokenOut: { address: tokenOut.address, symbol: tokenOut.symbol, decimals: tokenOut.decimals },
       aggregator: venue,
-      route: built.routeLabel,
+      route: routeLabel,
       quote: q,
     },
   });

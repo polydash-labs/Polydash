@@ -2,7 +2,7 @@
  * Parses a /sign link. The link carries intent only (an action and its parameters), never calldata.
  * Every value is validated again by the API; this only rejects links that are clearly malformed.
  */
-export const SIGN_ACTIONS = ['buy', 'sell', 'swap', 'nft-buy', 'nft-mint', 'nft-create', 'fund-create', 'fund-mint', 'fund-redeem', 'token-launch', 'longbow-supply', 'longbow-borrow', 'longbow-repay', 'longbow-add-collateral', 'longbow-withdraw-collateral', 'longbow-close', 'longbow-multiply', 'longbow-stake-bow', 'longbow-claim-rebate', 'morpho-supply', 'morpho-borrow', 'morpho-repay', 'morpho-add-collateral', 'morpho-withdraw-collateral', 'morpho-close', 'pay-agent'] as const;
+export const SIGN_ACTIONS = ['buy', 'sell', 'swap', 'nft-buy', 'nft-mint', 'nft-create', 'fund-create', 'fund-mint', 'fund-mint-from-earnings', 'fund-redeem', 'token-launch', 'longbow-supply', 'longbow-borrow', 'longbow-repay', 'longbow-add-collateral', 'longbow-withdraw-collateral', 'longbow-close', 'longbow-multiply', 'longbow-stake-bow', 'longbow-claim-rebate', 'morpho-supply', 'morpho-borrow', 'morpho-repay', 'morpho-add-collateral', 'morpho-withdraw-collateral', 'morpho-close', 'pay-agent'] as const;
 export type SignAction = (typeof SIGN_ACTIONS)[number];
 
 const COMMON = ['v', 'a', 'f', 'ref', 'c', 'h', 'r'];
@@ -15,6 +15,7 @@ const PARAMS: Record<SignAction, string[]> = {
   'nft-create': ['n', 's', 'img', 'd', 'bu', 'ms', 'mp', 'rb', 'mw', 'cw', 'fb'],
   'fund-create': ['fx', 'tpl', 'n', 's', 'mp', 'rc', 'ef', 'sk', 'rd', 'img', 'bu', 'ch'],
   'fund-mint': ['fund', 'q', 'ch'],
+  'fund-mint-from-earnings': ['fund', 'q', 'amt', 'sl', 'ag', 'ch'],
   'fund-redeem': ['fund', 'ids', 'ch'],
   'token-launch': ['p'],
   'longbow-supply': ['v', 'amt'],
@@ -330,6 +331,36 @@ export function parseSignLink(sp: URLSearchParams): ParsedLink {
         if (n === null) return bad('q');
         body.quantity = n;
       }
+      const ch = chainParam();
+      if (ch === null) return bad('ch');
+      if (ch !== undefined) body.chain = ch;
+      break;
+    }
+    case 'fund-mint-from-earnings': {
+      // path stays 'fund-mint-from-earnings' -> POST /api/agents/v2/prepare/fund-mint-from-earnings.
+      // The USDG amount (amt), slippage (sl) and venue (ag) are pinned in
+      // the link so the page rebuilds this same sizing instead of re-sizing
+      // from the spot price at sign time.
+      const fund = addr('fund');
+      if (!fund) return bad('fund');
+      body.fund = fund;
+      const q = get('q');
+      if (q !== undefined) {
+        const n = intIn(q, 1, 10_000);
+        if (n === null) return bad('q');
+        body.quantity = n;
+      }
+      const amt = get('amt');
+      if (amt !== undefined) {
+        if (!UINT.test(amt) || BigInt(amt) === 0n) return bad('amt');
+        body.amountIn = amt;
+      }
+      const sl = slip();
+      if (sl === null) return bad('sl');
+      if (sl !== undefined) body.slippageBps = sl;
+      const ag = get('ag');
+      if (ag !== undefined && ag !== 'velora' && ag !== 'kyberswap' && ag !== 'bitget' && ag !== 'uniswap') return bad('ag');
+      if (ag !== undefined) body.aggregator = ag;
       const ch = chainParam();
       if (ch === null) return bad('ch');
       if (ch !== undefined) body.chain = ch;

@@ -132,9 +132,10 @@ export async function POST(req: Request) {
   // The assignee must be claim-eligible (registered agent, session-key
   // wallet). This is the same check the claim button runs — a job whose
   // assignee cannot claim is unclaimable by design, so reject it here.
+  // The price rides along: jobs over $100 require a Verified assignee.
   let assignedAgentId: number | null = null;
   try {
-    const eligibility = await getClaimEligibility(assignedWallet);
+    const eligibility = await getClaimEligibility(assignedWallet, { jobPriceUsd: priceUsd });
     if (!eligibility.eligible) {
       return NextResponse.json({
         error: `That wallet cannot claim pilot jobs: ${eligibility.reason ?? 'not eligible.'}`,

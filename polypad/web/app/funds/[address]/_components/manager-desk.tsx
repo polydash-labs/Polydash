@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAccount, usePublicClient, useSwitchChain, useWriteContract } from 'wagmi';
@@ -21,12 +21,70 @@ const MODES: { key: SwapMode; label: string }[] = [
   { key: 'unwrap', label: 'Unwrap WETH into ETH' },
 ];
 
+/** Live safety verdict for a fund buy (build #3): the manager sees it before the buy executes. Fail closed — a buy stays disabled while the verdict is loading, unavailable, or a block. */
+type FundBuyVerdict = {
+  verdict: 'pass' | 'caution' | 'block';
+  summary: string;
+  reasons: string[];
+  simulated: { roundTripLossPct: number | null } | null;
+  amountInDisplay: string;
+};
+
+type VerdictState =
+  | { status: 'idle' }
+  | { status: 'loading' }
+  | { status: 'error'; message: string }
+  | { status: 'ready'; data: FundBuyVerdict };
+
+function VerdictCard({ verdict }: { verdict: VerdictState }) {
+  if (verdict.status === 'idle') return null;
+  if (verdict.status === 'loading') {
+    return (
+      <div className="mt-4 flex items-center gap-2 rounded-lg border border-white/10 bg-white/[0.04] p-3 text-[13px] text-white/70">
+        <Loader2 className="h-4 w-4 animate-spin" /> Checking the live safety verdict for this buy…
+      </div>
+    );
+  }
+  if (verdict.status === 'error') {
+    return (
+      <div className="mt-4 rounded-lg border border-red-400/40 bg-red-500/10 p-3 text-[13px] leading-relaxed text-red-200">
+        <p className="font-semibold">Safety check unavailable — buying is paused.</p>
+        <p className="mt-1 text-red-200/80">{verdict.message} The buy stays disabled until the check answers, so a buy never goes through unchecked.</p>
+      </div>
+    );
+  }
+  const data = verdict.data;
+  const styles = {
+    pass: 'border-emerald-400/40 bg-emerald-500/10 text-emerald-100',
+    caution: 'border-yellow-400/40 bg-yellow-500/10 text-yellow-100',
+    block: 'border-red-400/40 bg-red-500/10 text-red-200',
+  } as const;
+  const label = { pass: 'Safety verdict: PASS', caution: 'Safety verdict: CAUTION', block: 'Safety verdict: BLOCK — do not buy' } as const;
+  return (
+    <div className={cn('mt-4 rounded-lg border p-3 text-[13px] leading-relaxed', styles[data.verdict])}>
+      <p className="font-semibold">{label[data.verdict]}</p>
+      <p className="mt-1 opacity-90">{data.summary}</p>
+      {data.simulated && data.simulated.roundTripLossPct !== null && (
+        <p className="mt-1 opacity-80">Simulated round trip ({data.amountInDisplay}): buy then sell straight back loses {data.simulated.roundTripLossPct.toFixed(2)}%.</p>
+      )}
+      {data.reasons.length > 0 && (
+        <ul className="mt-2 list-disc space-y-1 pl-4 opacity-90">
+          {data.reasons.map((reason) => <li key={reason}>{reason}</li>)}
+        </ul>
+      )}
+      {data.verdict === 'block' && <p className="mt-2 font-medium">The Buy button stays disabled while the verdict is a block.</p>}
+    </div>
+  );
+}
+
 export function ManagerDesk({
+  fund,
   vault,
   status,
   isManager,
   invest,
 }: {
+  fund: `0x${string}`;
   vault: `0x${string}`;
   status: 'waiting' | 'open' | 'closed' | 'investing';
   isManager: boolean;
@@ -48,7 +106,7 @@ export function ManagerDesk({
     if (!isManager) return null;
     return <EnableInvesting vault={vault} />;
   }
-  return <SwapDesk vault={vault} invest={invest} isManager={isManager} />;
+  return <SwapDesk fund={fund} vault={vault} invest={invest} isManager={isManager} />;
 }
 
 function EnableInvesting({ vault }: { vault: `0x${string}` }) {
@@ -101,7 +159,7 @@ function EnableInvesting({ vault }: { vault: `0x${string}` }) {
   );
 }
 
-function SwapDesk({ vault, invest, isManager }: { vault: `0x${string}`; invest: FundInvestView; isManager: boolean }) {
+function SwapDesk({ fund, vault, invest, isManager }: { fund: `0x${string}`; vault: `0x${string}`; invest: FundInvestView; isManager: boolean }) {
   const { chainId } = useAccount();
   const { writeContractAsync } = useWriteContract();
   const { switchChainAsync } = useSwitchChain();
@@ -123,6 +181,37 @@ function SwapDesk({ vault, invest, isManager }: { vault: `0x${string}`; invest: 
   const amountDecimals = mode === 'sell' ? (assetRow?.decimals ?? 18) : 18;
   const minDecimals = mode === 'buy' ? (assetRow?.decimals ?? 18) : 18;
   const paused = invest.swapsPaused || invest.allowlistPaused;
+
+  const [verdict, setVerdict] = useState<VerdictState>({ status: 'idle' });
+  const verdictSeq = useRef(0);
+
+  /** Live safety verdict for buys (build #3): debounced fetch whenever the token or amount changes. Fail closed — the Buy button stays disabled while the verdict is loading, unavailable, or a block. */
+  useEffect(() => {
+    if (mode !== 'buy') { setVerdict({ status: 'idle' }); return; }
+    if (!asset || !amount.trim() || !parseTokenAmount(amount, 18).ok) { setVerdict({ status: 'idle' }); return; }
+    setVerdict({ status: 'loading' });
+    const seq = ++verdictSeq.current;
+    const timer = setTimeout(() => {
+      const url = `/api/agents/v2/fund-buy-verdict?token=${asset}&amountEth=${encodeURIComponent(amount.trim())}&fund=${fund}`;
+      fetch(url)
+        .then(async (res) => {
+          const body = (await res.json().catch(() => null)) as (FundBuyVerdict & { ok?: boolean; error?: { message?: string } }) | null;
+          if (verdictSeq.current !== seq) return;
+          if (!res.ok || !body || body.ok !== true) {
+            setVerdict({ status: 'error', message: body?.error?.message ?? `The check answered ${res.status}.` });
+            return;
+          }
+          setVerdict({ status: 'ready', data: body });
+        })
+        .catch((err: unknown) => {
+          if (verdictSeq.current !== seq) return;
+          setVerdict({ status: 'error', message: err instanceof Error ? err.message : 'The check could not be reached.' });
+        });
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [mode, asset, amount, fund]);
+
+  const buyBlocked = mode === 'buy' && (verdict.status === 'loading' || verdict.status === 'error' || (verdict.status === 'ready' && verdict.data.verdict === 'block'));
 
   const send = async (functionName: 'swap' | 'setSwapsPaused' | 'setExecutor', args: readonly unknown[]) => {
     if (!publicClient) return;
@@ -166,6 +255,10 @@ function SwapDesk({ vault, invest, isManager }: { vault: `0x${string}`; invest: 
       toast.error('This fund has no approved tokens to buy or sell. You can still wrap or unwrap ETH.');
       return;
     }
+    if (mode === 'buy' && buyBlocked) {
+      toast.error(verdict.status === 'ready' ? 'Safety verdict is BLOCK — this buy must not execute.' : 'Wait for the safety verdict before buying.');
+      return;
+    }
     const parsedAmount = parseTokenAmount(amount, amountDecimals);
     if (!parsedAmount.ok) {
       toast.error(parsedAmount.message);
@@ -205,7 +298,7 @@ function SwapDesk({ vault, invest, isManager }: { vault: `0x${string}`; invest: 
     <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:p-5">
       <h2 className="text-[15px] font-semibold">Manager tools (only shown to the manager and approved traders)</h2>
       <p className="mt-2 text-[13px] leading-relaxed text-white/60">
-        Trade for the fund. Every trade stays in the fund&apos;s vault and you sign each one in your wallet. Set the least the vault must get back (minimum) so a bad price makes the trade fail instead.
+        Trade for the fund. Every trade stays in the fund&apos;s vault and you sign each one in your wallet. Set the least the vault must get back (minimum) so a bad price makes the trade fail instead. Buys run a live safety check first (allowlist, locked liquidity, simulated buy-sell) — the Buy button stays disabled until the verdict clears.
       </p>
       {paused && (
         <p className="mt-2 text-[13px] text-yellow-200/90">
@@ -277,7 +370,8 @@ function SwapDesk({ vault, invest, isManager }: { vault: `0x${string}`; invest: 
           <Input value={dataText} onChange={(event) => setDataText(event.target.value)} placeholder="0x" className="mt-1 bg-secondary/50 font-mono text-[12px]" />
         </label>
       )}
-      <Button onClick={submitSwap} disabled={pending || paused} className="mt-4 gap-2">
+      {mode === 'buy' && <VerdictCard verdict={verdict} />}
+      <Button onClick={submitSwap} disabled={pending || paused || buyBlocked} className="mt-4 gap-2">
         {pending && <Loader2 className="h-4 w-4 animate-spin" />}
         {mode === 'wrap' ? 'Wrap ETH (sign 1 transaction, money stays in the vault)' : mode === 'unwrap' ? 'Unwrap WETH (sign 1 transaction, money stays in the vault)' : mode === 'sell' ? 'Sell (sign 1 transaction, money stays in the vault)' : 'Buy (sign 1 transaction, money stays in the vault)'}
       </Button>

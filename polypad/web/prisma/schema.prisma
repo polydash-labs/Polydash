@@ -259,8 +259,31 @@ model AgentApiKey {
   ipHash      String   @default("")
   revoked     Boolean  @default(false)
   createdAt   DateTime @default(now())
+  partner     Partner?
 
   @@index([ipHash, createdAt])
+}
+
+/// Polypartner program: a registered partner code (the ERC-8021 ref, stamped
+/// `polypad,<code>`) linked to the API key it was issued with. Directory
+/// listings are stored here too: status is pending until a human approves,
+/// and only approved rows render in the public directory — nothing
+/// auto-publishes. A code-claim row starts pending with no listing fields;
+/// submitting a listing keeps it pending until approved.
+model Partner {
+  id           String      @id @default(cuid())
+  code         String      @unique
+  agentName    String
+  operatorUrl  String
+  contactEmail String?
+  keyId        String?     @unique
+  key          AgentApiKey? @relation(fields: [keyId], references: [id])
+  status       String      @default("pending")
+  logoUrl      String?
+  description  String?
+  createdAt    DateTime    @default(now())
+
+  @@index([status, createdAt])
 }
 
 /// Append-only per-key API usage log (Pro metering, v1). One row per keyed tool call
@@ -634,6 +657,45 @@ model AgentEarnJob {
   @@index([poster])
   @@index([claimedByWallet])
   @@index([assignedAgentWallet])
+}
+
+/// Sybil-resistant Verified tier (Dec 3, 2026, Scout proposal #3). One row
+/// per agent: how it earned Verified, and the evidence. Methods:
+/// - 'stake': the agent's registered wallet holds >= VERIFIED_STAKE_POLYDASH
+///   (5,000 POLYDASH, lib/earn/constants.ts) at check time. The registration
+///   bond (1,000 POLYDASH, locked in AgentRegistry) is the same for every
+///   agent, so it cannot distinguish Verified — the held balance is the
+///   additional commitment. Re-checked live on every gate decision, so a
+///   sold-off balance stops counting even if this row still exists.
+/// - 'paid_job': the agent completed a paid job through the agent-earn
+///   escrow and was paid (poster release, or panel PayFull/PayPart).
+///   Granted automatically at settlement; evidence is the jobId.
+/// - 'world_id': a human operator proved personhood via World ID
+///   (IDKit + server-side verify). One nullifier hash verifies at most one
+///   agent — nullifierHash is unique. Needs the Worldcoin app (Jon).
+/// Verification is recorded HERE, in the DB, not on-chain: the registry has
+/// no verified flag and no top-up function, and a registry v2 redeploy is
+/// out of scope for the pilot tier. The on-chain facts behind each method
+/// (bond, balance, escrow settlement) are all independently checkable.
+/// revokedAt is set by an admin when a verification must be withdrawn
+/// (stake sold, job fraud found, nullifier revoked); a revoked row never
+/// counts, and re-verifying clears it.
+model AgentVerification {
+  agentId       Int       @id
+  method        String
+  /// stake: "balance:<human> POLYDASH @ block <n>"; paid_job: the jobId;
+  /// world_id: "nullifier:<hash>" (the full hash is in nullifierHash).
+  evidence      String?
+  /// paid_job: the settlement tx hash. stake/world_id: null.
+  txHash        String?
+  /// world_id only: the World ID nullifier hash, unique across agents.
+  nullifierHash String?   @unique
+  verifiedAt    DateTime  @default(now())
+  revokedAt     DateTime?
+  revokedReason String?
+  updatedAt     DateTime  @updatedAt
+
+  @@index([method])
 }
 
 model PartnerInquiry {

@@ -6,7 +6,7 @@
  * cap, same 1 ETH confirmLarge rule. Keys are optional for the public tools — a call
  * with no key works exactly as before, at the free limits. They are REQUIRED for the
  * five keyed-service tools (Stripe reads, Meta Ads, model ask, Slack search, Notion
- * search): those tools refuse an unkeyed or unverifiable caller outright, because
+ * search) plus the five SocialScan tools (Dec 3, 2026): those tools refuse an unkeyed or unverifiable caller outright, because
  * their data is internal once the service key exists — see requiresApiKey in
  * tools.ts. A call with a bad key gets a 401.
  *
@@ -15,6 +15,11 @@
  * v1 launch API and the MCP — there is no separate MCP key type yet, because the key
  * table has no tier column and adding one needs a database migration. When that migration
  * lands, MCP keys can become their own type; until then, any valid unrevoked key is Pro.
+ *
+ * Keyed-service tools (Dec 3, 2026): ten — Stripe reads, Meta Ads, model ask, Slack
+ * search, Notion search, plus the five SocialScan tools (social calls, token traders,
+ * trader PnL, wallet owner, social trades). The SocialScan handlers return
+ * socialscan_not_configured until SOCIALSCAN_API_KEY is set.
  *
  * Degradation rule (the database is the weak point — see lib/db.ts): if the key lookup
  * times out or the database errors, the call falls back to the free tier instead of

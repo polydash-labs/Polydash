@@ -33,7 +33,7 @@ const colors = [
 const links = [
   { label: 'Website', href: 'https://polypad.family' },
   { label: 'Company', href: 'https://dasheco.xyz' },
-  { label: 'X', href: 'https://x.com/polydasheco' },
+  { label: 'X', href: 'https://x.com/Polydash_' },
   { label: 'Telegram', href: 'https://t.me/polydashofficial' },
   { label: 'GitHub', href: 'https://github.com/polydash-labs/Polydash' },
 ];

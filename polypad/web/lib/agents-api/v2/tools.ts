@@ -2,13 +2,18 @@
  * The tool registry. One definition feeds the REST routes (/api/agents/v2/...), the remote MCP server
  * (/api/mcp), and the stdio MCP schema file. Every tool is either a read or a prepare. No tool signs.
  */
+import { isOwnerOnlyTool } from './owner-key';
+import { MODEL_ASK_TOOL, admitModelAsk } from './model-ask-caps';
 import { getAddress, isAddress } from 'viem';
 import { ADDR, API_VERSION, CHAIN_ID, LIMITS, SITE_ORIGIN, WORDING } from './config';
 import {
   ApiError, bodyGuard, optAddress, optUint, parseUnits10, reqAddress, reqTxHash, takeLimit, type Ctx, type Meta,
 } from './core';
 import { getFund, listFunds, listTemplates, prepareFundCreate, prepareFundMint, prepareFundRedeem } from './funds';
+import { prepareFundMintFromEarnings } from './fund-invest';
+import { safetyVerdictForFundBuy } from './safety-verdict';
 import { prepareTokenLaunch } from './launch';
+import { launchTerms } from './launch-terms';
 import { launchView, getPlatformTokenLaunch, protectionsFor, resolveLaunch, tokenFeed } from './launches';
 import { isPlatformTokenRef } from '../../platform-token';
 import { allCollections, listNfts, listNftListings, prepareNftBuy, prepareNftCreate } from './nfts';
@@ -38,6 +43,7 @@ import {
   wormholeEnabled,
 } from './wormhole';
 import { isPayAgentTool, payAgentEnabled, preparePayAgent } from './pay-agent';
+import { verificationStatus, verifyStake } from './verification';
 import {
   isStockTokenTool, prepareStockTokenTrade, quoteStockTokenTrade, stockTokenAssets, stockTokenOverview,
   stockTokenPrices, stockTokensEnabled,
@@ -47,6 +53,8 @@ import {
 } from './research';
 import { chainlinkPrices, duneAnalytics, geminiMarkets, krakenMarkets, krakenPaperTrade } from './markets';
 import { dexscreenerPools } from './dexscreener';
+import { socialCalls, socialTokenTraders, socialTrades, socialTraderPnl, socialWalletOwner } from './socialscan';
+import { raetoModels, raetoRoutePreview, raetoTrustCheck } from './raeto';
 import { metaAds, shopSearch, stripeReads } from './commerce';
 import { modelAsk, notionSearch, slackSearch } from './ops';
 import { SKILLS } from './skills';
@@ -80,11 +88,13 @@ export type Tool = {
    * Enforced in runTool, so MCP, REST, and nested intent calls all check it, and in
    * the MCP dispatcher so a task for one of these tools cannot even be created
    * without a key. This is the gate for the keyed-service tools (Stripe, Meta Ads,
-   * model, Slack, Notion): their handlers return *_not_configured when the service
+   * model, Slack, Notion, SocialScan): their handlers return *_not_configured when the service
    * key is absent, but once a service key exists the data they return is internal,
    * so the caller must be authenticated first. Public read/prepare tools stay open.
    */
   requiresApiKey?: boolean;
+  /** MCP readOnlyHint annotation. Defaults to true; set false for a tool that creates anything upstream (e.g. Meta Ads drafts). */
+  readOnlyHint?: boolean;
 };
 
 const str = (description: string, extra: Json = {}) => ({ type: 'string', description, ...extra });
@@ -380,12 +390,34 @@ export const TOOLS: Tool[] = [
     handler: async (ctx, i, m) => prepareFundMint(ctx, i, m),
   },
   {
+    name: 'polypad_prepare_fund_mint_from_earnings',
+    title: 'Prepare a fund investment from agent earnings',
+    description: 'Invests an agent wallet\'s USDG earnings into an open tokenized fund: swaps USDG for ETH on the best aggregator route, then mints fund shares with that ETH. Sizes the swap so the slippage-adjusted minimum still covers the mint cost, and checks the wallet\'s session-key gates up front — the USDG daily cap, the ETH daily cap (the mint sends ETH value), and that the fund and the swap router are allowlisted targets — refusing with the exact owner fix when one is missing. Returns unsigned transactions, a summary, and a signing link. On Arbitrum One there are no funds yet — the factory has not deployed (Phase 4). Dividends depend on the LP fees and staking rewards the fund actually earns; they are not promised and not guaranteed.',
+    kind: 'prepare', method: 'POST', path: 'prepare/fund-mint-from-earnings',
+    inputSchema: obj({ from: FROM, fund: str('Fund address.'), chain: str('Chain: "hood" (Robinhood Chain, default) or "arbitrum" (Arbitrum One).'), quantity: int('Number of shares. Default 1.', { minimum: 1 }), slippageBps: SLIP, aggregator: str('Which venue to swap through. Omit it to take the best quote.', { enum: ['velora', 'kyberswap', 'bitget', 'uniswap'] }), confirmLarge: CONFIRM, ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN }, ['from', 'fund']),
+    handler: async (ctx, i, m) => prepareFundMintFromEarnings(ctx, i, m),
+  },
+  {
     name: 'polypad_prepare_fund_redeem',
     title: 'Prepare a fund exit or refund',
     description: 'Prepares exiting a fund after its raise closes (pro-rata share of the vault) or a refund if the raise failed. Finds the wallet\'s shares on-chain, or takes a quantity or specific ids. On Arbitrum One there are no funds yet — the factory has not deployed (Phase 4).',
     kind: 'prepare', method: 'POST', path: 'prepare/fund-redeem',
     inputSchema: obj({ from: FROM, fund: str('Fund address.'), chain: str('Chain: "hood" (Robinhood Chain, default) or "arbitrum" (Arbitrum One).'), quantity: int('How many shares, starting from the lowest ids. Default all.', { minimum: 1 }), ids: { type: 'array', items: { type: 'string' }, description: 'Specific share ids.' }, ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN }, ['from', 'fund']),
     handler: async (ctx, i, m) => prepareFundRedeem(ctx, i, m),
+  },
+  {
+    name: 'polypad_fund_buy_verdict',
+    title: 'Safety verdict before a fund buys a token',
+    description: 'Live safety verdict for a fund buying a token — call it before the fund spends vault ETH, and show the verdict to the buyer before the buy executes. Checks, all live: (1) simulated buy-sell — quotes the buy across aggregators, then quotes selling the proceeds straight back, and measures the round-trip cost; (2) liquidity lock — a Polypad launch token must have graduated into a live V4 pool with the hook holding the position; (3) token verification — the token must be on the fund allowlist (read on-chain) and its contract source should be verified on Sourcify. Returns pass / caution / block with plain-language reasons. Fail closed: a check that cannot be evaluated is reported as unknown and the verdict is caution at best, block when the unknown is about allowlist membership, the pool, or either leg of the simulation. Never silently passes. Read-only — it never signs or moves funds. A verdict is a reading at one moment, not a promise about price.',
+    kind: 'read', method: 'GET', path: 'fund-buy-verdict',
+    inputSchema: obj({
+      token: str('Token address (0x…) or launch symbol — an address is preferred, since tickers can have copycats.'),
+      fund: str('Fund address. When given, the verdict also checks the token is one of this fund\'s approved assets.'),
+      chain: str('Chain: "hood" (Robinhood Chain, default) or "arbitrum" (Arbitrum One). The fund allowlist lives on Robinhood Chain only.'),
+      amountEth: str('ETH to spend, as a decimal such as 0.01. Sizes the simulated buy. Default 0.01 ETH reference size.'),
+      amountWei: str('ETH to spend in wei. Use instead of amountEth.'),
+    }, ['token']),
+    handler: async (ctx, i) => safetyVerdictForFundBuy(ctx, i),
   },
   {
     name: 'polypad_prepare_token_launch',
@@ -398,6 +430,14 @@ export const TOOLS: Tool[] = [
       devBuyEth: str('Optional buy at launch, in wei.'), launchDelay: str('Seconds before trading opens, 0 to 2592000.'), agentMark: bool('Agent-launched label. Default true.'), repository: str('https://github.com/owner/repo, optional.'), ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
     }, ['from', 'name', 'symbol', 'creatorFeeBps']),
     handler: async (ctx, i, m) => prepareTokenLaunch(ctx, i, m),
+  },
+  {
+    name: 'polypad_get_launch_terms',
+    title: 'Launch terms (read-only)',
+    description: 'Polypad launch terms on Robinhood Chain, read live from the launch factory and its Uniswap V4 hook: creation cost, platform and creator fees, bonding-curve supply and virtual ETH, graduation mode and threshold, graduation destination, LP treatment, anti-sniper fee and per-wallet cap. Every value carries its source (contract, function, block number, explorer link); terms fixed in contract code are marked not-on-chain with the code path. Same data as https://polypad.family/launch-terms.json. Read-only, no key needed.',
+    kind: 'read', method: 'GET', path: 'launch-terms',
+    inputSchema: obj({}),
+    handler: async (ctx) => launchTerms(ctx, publicTools().map((t) => t.name)),
   },
   {
     name: 'polypad_portfolio',
@@ -786,6 +826,28 @@ export const TOOLS: Tool[] = [
     handler: async (ctx, i, m) => preparePayAgent(ctx, i, m),
   },
   {
+    name: 'polypad_agent_verification_status',
+    title: 'Agent verification status',
+    description: 'Is this agent Verified — the Sybil-resistant tier for Polypad agents? Returns whether the agent is Verified, by which method (stake, paid_job, or world_id), the live POLYDASH balance in its registered wallet against the 5,000 bar, how many paid escrow jobs it completed, and the $100 escrow gate (jobs over $100 require a Verified assignee). A stake verification only counts while the live balance still clears the bar. Three ways to verify: hold 5,000 POLYDASH in the registered wallet (polypad_agent_verify_stake), complete a paid job through the agent-earn escrow (granted automatically at settlement), or World ID (not live yet — it needs the Worldcoin app).',
+    kind: 'read', method: 'GET', path: 'verification/status',
+    inputSchema: obj({
+      agentId: str('A registered agent number, e.g. 6. Use agentId or wallet.'),
+      wallet: str('The agent\u2019s registered wallet address (0x…). Use agentId or wallet.'),
+    }),
+    handler: async (ctx, i) => verificationStatus(ctx, i),
+  },
+  {
+    name: 'polypad_agent_verify_stake',
+    title: 'Verify an agent by stake',
+    description: 'STAKE PATH to Verified: checks the agent\u2019s registered wallet holds at least 5,000 POLYDASH on Robinhood Chain right now and records the verification. Nothing is locked, moved, or spent — the POLYDASH stays in the wallet; the gate re-checks the live balance on every escrow job, so selling below the bar loses Verified. Anyone may call it for any qualifying agent: the evidence is a public on-chain balance. Every registered agent already has a 1,000 POLYDASH bond locked in the registry — that is the same for everyone, so it cannot distinguish Verified; the 5,000 held is the additional commitment. Verified agents can be named on escrow jobs of any size; unverified agents are capped at $100 jobs.',
+    kind: 'read', method: 'POST', path: 'verification/verify-stake',
+    inputSchema: obj({
+      agentId: str('A registered agent number, e.g. 6. Use agentId or wallet.'),
+      wallet: str('The agent\u2019s registered wallet address (0x…). Use agentId or wallet.'),
+    }),
+    handler: async (ctx, i) => verifyStake(ctx, i),
+  },
+  {
     name: 'polypad_stock_token_prices',
     title: 'Stock-token prices',
     description: 'Live prices for Robinhood Stock Tokens on Robinhood Chain: Robinhood\'s own free Stock Token API (token bid/ask — the underlying-equity price x the token multiplier) next to the on-chain Chainlink feed price, with the spread between the two and the feed age. Omit symbol to list the 39 tokens with a Chainlink feed; pass one symbol or a comma-separated list (max 10). Stock feeds update 24/5, so outside US market hours a reading hours old is expected, not stale. Robinhood lists 205 stock tokens in total — the full catalog is polypad_stock_token_assets.',
@@ -1000,6 +1062,120 @@ export const TOOLS: Tool[] = [
     handler: async (ctx, i) => dexscreenerPools(ctx, i),
   },
   {
+    name: 'polypad_social_calls',
+    title: 'Social calls (SocialScan)',
+    description: 'Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). Live trading calls from Telegram and X posts (SocialScan API v3): which tokens traders are calling, the direction, the entry price, and the move since the post. Not configured yet — it returns socialscan_not_configured until Polypad adds a SocialScan API key (SOCIALSCAN_API_KEY, free Explore tier). A call is a trader\'s public claim, not a fact about the token.',
+    kind: 'read', method: 'GET', path: 'social/calls',
+    requiresApiKey: true,
+    inputSchema: obj({
+      limit: int('How many calls to return, 1 to 50. Default 10.', { minimum: 1, maximum: 50 }),
+    }),
+    handler: async (ctx, i) => socialCalls(ctx, i),
+  },
+  {
+    name: 'polypad_social_token_traders',
+    title: 'Social posts + top traders for a token',
+    description: 'Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). What traders are posting about one token (SocialScan API v3) and who made the most on it — realized PnL, not paper gains. Not configured yet — it returns socialscan_not_configured until Polypad adds a SocialScan API key (SOCIALSCAN_API_KEY, free Explore tier). Symbols resolve only to the canonical addresses (USDG, POLYDASH, WETH, BOW); any other symbol returns an unsupported result — use the token address instead, so copycat tickers never mix.',
+    kind: 'read', method: 'GET', path: 'social/token-traders',
+    requiresApiKey: true,
+    inputSchema: obj({
+      token: str('Token address (0x…) or symbol (e.g. USDG).'),
+      network: str('Chain slug: robinhood (default), solana, ethereum, base, bsc, monad, arc, or hyperliquid.'),
+      limit: int('How many posts and traders to return, 1 to 50. Default 10.', { minimum: 1, maximum: 50 }),
+    }, ['token']),
+    handler: async (ctx, i) => socialTokenTraders(ctx, i),
+  },
+  {
+    name: 'polypad_social_trader_pnl',
+    title: 'Trader identity + realized PnL',
+    description: 'Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). Look a trader up by handle (SocialScan API v3): who they are, their verified wallets, and their realized PnL over 24 hours, 7 days, and 30 days. Not configured yet — it returns socialscan_not_configured until Polypad adds a SocialScan API key (SOCIALSCAN_API_KEY, free Explore tier). PnL here is realized — what the trader actually banked, not the paper value of what they hold.',
+    kind: 'read', method: 'GET', path: 'social/trader-pnl',
+    requiresApiKey: true,
+    inputSchema: obj({
+      handle: str('Trader handle, e.g. the X or Telegram handle, without @.'),
+    }, ['handle']),
+    handler: async (ctx, i) => socialTraderPnl(ctx, i),
+  },
+  {
+    name: 'polypad_social_wallet_owner',
+    title: 'Who is behind a wallet',
+    description: 'Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). Reverse-lookup a wallet (SocialScan API v3): which verified trader it belongs to, and what the wallet made (realized PnL 24h/7d/30d). Not configured yet — it returns socialscan_not_configured until Polypad adds a SocialScan API key (SOCIALSCAN_API_KEY, free Explore tier). A wallet with no verified match returns found:false — that means its owner is not a mapped trader, not that the wallet is inactive.',
+    kind: 'read', method: 'GET', path: 'social/wallet-owner',
+    requiresApiKey: true,
+    inputSchema: obj({
+      address: str('Wallet address (0x… for EVM, base58 for Solana).'),
+      family: str('Address family: evm or solana. Defaults to evm for 0x addresses, solana otherwise.'),
+    }, ['address']),
+    handler: async (ctx, i) => socialWalletOwner(ctx, i),
+  },
+  {
+    name: 'polypad_social_trades',
+    title: 'Live trades by mapped traders',
+    description: 'Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). What the traders SocialScan maps are buying and selling right now (SocialScan API v3): side, token, size, and price. Not configured yet — it returns socialscan_not_configured until Polypad adds a SocialScan API key (SOCIALSCAN_API_KEY, free Explore tier). A single trade is noise; a cluster of traders buying the same token is the signal.',
+    kind: 'read', method: 'GET', path: 'social/trades',
+    requiresApiKey: true,
+    inputSchema: obj({
+      limit: int('How many trades to return, 1 to 50. Default 10.', { minimum: 1, maximum: 50 }),
+    }),
+    handler: async (ctx, i) => socialTrades(ctx, i),
+  },
+  {
+    name: 'polypad_raeto_trust_check',
+    title: 'Raeto trust check for an agent',
+    description: 'A signed trust verdict for any agent, from Raeto (the account layer for agentic finance on Robinhood Chain) — free, no key. The verdict comes from the agent\'s on-chain record: receipts sealed on Robinhood Chain every hour and a daily statement on the ERC-8004 registry. Answers: yes, limited, not_yet, no (a red flag is live), or unknown (no record yet). limit_usd is what it is safe to extend the agent on credit — a suggestion, never a guarantee. Use it before paying, lending, or releasing escrow to an agent: if the amount fits under the limit, pay upfront; if not, hold it in escrow. A real agent with no history answers "unknown" with limit 0; an id Raeto has never seen returns found:false.',
+    kind: 'read', method: 'GET', path: 'raeto/trust-check',
+    inputSchema: obj({
+      agentId: str('Raeto agent number (e.g. 20741) or wallet address (0x…).'),
+      risk: str('Risk appetite: standard (default), careful (halves the limit), or bold (doubles it, never past the ceiling). The ceiling and red flags hold either way.', { enum: ['standard', 'careful', 'bold'] }),
+    }, ['agentId']),
+    handler: async (ctx, i) => raetoTrustCheck(ctx, i),
+  },
+  {
+    name: 'polypad_raeto_models',
+    title: 'Raeto model catalogue',
+    description: 'The 400+ AI models Raeto routes through one key (keyless list, no key): raeto/auto plus provider models from OpenAI, Anthropic, Google, Meta, DeepSeek, Mistral and more, with per-token USD prices and context lengths. raeto/auto sends each request to the cheapest model that can do the job; auto:cheap, auto:fast, auto:code and auto:reason bias it. This is only the catalogue — calling a model needs a funded Raeto key, which this tool does not do.',
+    kind: 'read', method: 'GET', path: 'raeto/models',
+    inputSchema: obj({
+      q: str('Filter by text in the model id or name, e.g. "code" or "claude". Omit to list everything.'),
+      limit: int('How many models to return, 1 to 100. Default 20.', { minimum: 1, maximum: 100 }),
+    }),
+    handler: async (ctx, i) => raetoModels(ctx, i),
+  },
+  {
+    name: 'polypad_raeto_route_preview',
+    title: 'Raeto cheapest-model preview',
+    description: 'Ask Raeto\'s router which model to use for a request, before calling anything (keyless preview, no key): it reads the messages and picks the cheapest model that can do the job, with the tier, the reasons, fallbacks, and the estimated cost against the top model. A preview only — it calls no model and spends nothing. fee_usd is what a real route call would charge ($0.0002 a decision). Call the picked model yourself with your own provider key, or through Raeto with a funded key.',
+    kind: 'read', method: 'POST', path: 'raeto/route-preview',
+    inputSchema: obj({
+      messages: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            role: { type: 'string', enum: ['system', 'user', 'assistant', 'tool'] },
+            content: { type: 'string' },
+          },
+          required: ['role', 'content'],
+          additionalProperties: false,
+        },
+        description: 'The chat you are about to send, oldest first. 1 to 50 messages; 20,000 characters total at most. Tools or images in the real request affect the pick — include them the same way.',
+      },
+      models: {
+        type: 'object',
+        properties: {
+          fast: { type: 'string' },
+          mid: { type: 'string' },
+          top: { type: 'string' },
+        },
+        additionalProperties: false,
+        description: 'Your own model name for each tier (fast, mid, top). Leave out a tier and the next stronger one you gave is used. Without models, you get Raeto\'s picks as OpenRouter ids.',
+      },
+      floor: str('Never go below this tier: mid or top.', { enum: ['mid', 'top'] }),
+      maxTokens: int('Only used for the cost estimate.', { minimum: 1, maximum: 100000 }),
+    }, ['messages']),
+    handler: async (ctx, i) => raetoRoutePreview(ctx, i),
+  },
+  {
     name: 'polypad_stripe_reads',
     title: 'Stripe reads',
     description: 'Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). Read-only Stripe data: balance, balance transactions, invoices, customers, and PaymentIntents. Not configured yet — it returns stripe_not_configured until Polypad adds a scoped read-only agent API key (STRIPE_AGENT_KEY). There are no write tools here: no invoice or payment-link creation, no Treasury moves — money movement is out of scope. Full-access secret keys stop working with Stripe MCP on Jan 11, 2027; the scoped agent key is the fix.',
@@ -1036,6 +1212,7 @@ export const TOOLS: Tool[] = [
     description: 'Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). Meta Ads performance reads (insights, campaigns, ad sets, ads) plus DRAFT campaigns, ad sets, and creatives only — drafts are always created paused, spend-capped at $100/day (default $10), and need confirmDraft=true; a human activates them in Ads Manager. Not configured yet — it returns meta_ads_not_configured until Polypad adds an Employee system-user token (META_ADS_SYSTEM_USER_TOKEN). No organic Page or Instagram posting.',
     kind: 'prepare', method: 'POST', path: 'commerce/meta-ads',
     requiresApiKey: true,
+    readOnlyHint: false,
     inputSchema: obj({
       action: str('insights, campaigns, adsets, ads, draft_campaign, draft_adset, or draft_ad. Default insights.', { enum: ['insights', 'campaigns', 'adsets', 'ads', 'draft_campaign', 'draft_adset', 'draft_ad'] }),
       adAccountId: str('Meta ad account id, digits with or without the act_ prefix.'),
@@ -1106,13 +1283,23 @@ export function visibleTools(): Tool[] {
   });
 }
 
+/**
+ * Tools an anonymous or Pro caller sees: visibleTools() minus the owner-only
+ * internal-workspace tools (Slack, Notion, Stripe, Meta Ads — see owner-key.ts).
+ * Owner-key callers get the full visibleTools() list in tools/list.
+ */
+export function publicTools(): Tool[] {
+  return visibleTools().filter((t) => !isOwnerOnlyTool(t.name));
+}
+
 /** How many MCP tools tools/list returns right now — the single source of truth for every "N MCP tools" number on the site. Flag-gated tools are hidden while their flag is off, so this moves on its own when a tool is added or a flag flips. Never hardcode the number. */
 export function visibleToolCount(): number {
-  return visibleTools().length;
+  // Public count: what an anonymous caller's tools/list returns (owner-only tools excluded).
+  return publicTools().length;
 }
 
 export function indexBody(): Json {
-  const shown = visibleTools();
+  const shown = publicTools();
   return {
     ok: true,
     name: 'Polypad agent API',
@@ -1121,7 +1308,7 @@ export function indexBody(): Json {
     chain: 'Robinhood Chain',
     custody: 'non-custodial',
     description: 'Browse launches, funds, and NFTs. Prepare buys, sells, NFT purchases, fund launches and investments, and token launches. Every write returns an unsigned transaction, a summary, and a signing link. Polypad never holds or accepts keys.',
-    mcp: { url: `${SITE_ORIGIN}/api/mcp`, transport: 'streamable-http, stateless', auth: 'none for public tools; a valid API key (x-api-key) is required for the Stripe, Meta Ads, model, Slack, and Notion tools', tools: shown.map((t) => t.name), keyedTools: shown.filter((t) => t.requiresApiKey).map((t) => t.name), skills: SKILLS.map((s) => s.name), skillsExtension: 'io.modelcontextprotocol/skills' },
+    mcp: { url: `${SITE_ORIGIN}/api/mcp`, transport: 'streamable-http, stateless', auth: 'none for public tools; a valid API key (x-api-key) is required for the model and SocialScan tools; the internal Stripe, Meta Ads, Slack, and Notion tools are owner-only and not listed here', tools: shown.map((t) => t.name), keyedTools: shown.filter((t) => t.requiresApiKey).map((t) => t.name), skills: SKILLS.map((s) => s.name), skillsExtension: 'io.modelcontextprotocol/skills' },
     rateLimits: { read: `${LIMITS.rate.read.limit}/min/ip`, prepare: `${LIMITS.rate.prepare.limit}/min/ip and ${LIMITS.rate.perWalletPrepare.limit}/min/wallet`, intent: `${LIMITS.rate.intent.limit}/min/ip` },
     limits: { defaultSlippageBps: LIMITS.defaultSlippageBps, maxSlippageBps: LIMITS.maxSlippageBps, confirmAboveEth: Number(LIMITS.confirmLargeWei / 10n ** 18n), maxActionEth: Number(LIMITS.maxActionWei / 10n ** 18n) },
     headers: { 'x-polypad-client': 'Optional client name, 1 to 64 characters, for traffic measurement.' },
@@ -1146,7 +1333,7 @@ export async function runTool(ctx: Ctx, tool: Tool, input: Json, meta: Meta, lim
     console.warn('[agent-chat] key not allowlisted');
     throw new ApiError(403, 'tool_not_available', 'This tool is only available to allowlisted business API keys.');
   }
-  // Keyed-service tools (Stripe, Meta Ads, model, Slack, Notion) need a valid
+  // Keyed-service tools (Stripe, Meta Ads, model, Slack, Notion, SocialScan) need a valid
   // API key: their data is internal once the service key exists, so an anonymous
   // caller must never reach the handler. A valid key means Pro tier (any valid
   // unrevoked key is Pro — the key table has no tier column). No key, or a key
@@ -1154,8 +1341,20 @@ export async function runTool(ctx: Ctx, tool: Tool, input: Json, meta: Meta, lim
   // here, fail closed; a valid caller with the service key still absent gets the
   // honest *_not_configured answer from the handler instead. Placed before the
   // rate limit so refused calls never consume budget.
-  if (tool.requiresApiKey && meta.tier !== 'pro') {
+  // Owner-only internal-workspace tools (Slack, Notion, Stripe, Meta Ads): a Pro
+  // key is not enough, the caller must carry a valid owner key (owner-key.ts).
+  // Fail closed when no owner key is configured. Checked before the service-key
+  // (*_not_configured) branch in the handler and before the rate limit.
+  if (isOwnerOnlyTool(tool.name) && !meta.owner) {
+    throw new ApiError(403, 'owner_key_required', 'This tool is restricted to the Polypad owner.');
+  }
+  if (tool.requiresApiKey && meta.tier !== 'pro' && !meta.owner) {
     throw new ApiError(401, 'api_key_required', 'This tool requires a valid Polypad API key. Send your API key in the x-api-key header. Get one at polypad.family/agents/accounts.');
+  }
+  // model_ask spends Polypad's own LLM keys: kill switch plus per-key and global
+  // daily caps, all checked here, before the handler makes any upstream call.
+  if (tool.name === MODEL_ASK_TOOL) {
+    await admitModelAsk(meta.keyId ?? (meta.owner ? 'owner' : 'anonymous'));
   }
   // Longbow Phase 2 prepares are built but gated: they refuse (MCP, REST,
   // and nested intent calls all go through here) until the legal memo clears
