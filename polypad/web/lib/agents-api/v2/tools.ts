@@ -11,6 +11,7 @@ import { getFund, listFunds, listTemplates, prepareFundCreate, prepareFundMint, 
 import { prepareFundMintFromEarnings } from './fund-invest';
 import { safetyVerdictForFundBuy } from './safety-verdict';
 import { prepareTokenLaunch } from './launch';
+import { launchTerms } from './launch-terms';
 import { launchView, getPlatformTokenLaunch, protectionsFor, resolveLaunch, tokenFeed } from './launches';
 import { isPlatformTokenRef } from '../../platform-token';
 import { allCollections, listNfts, listNftListings, prepareNftBuy, prepareNftCreate } from './nfts';
@@ -425,6 +426,14 @@ export const TOOLS: Tool[] = [
       devBuyEth: str('Optional buy at launch, in wei.'), launchDelay: str('Seconds before trading opens, 0 to 2592000.'), agentMark: bool('Agent-launched label. Default true.'), repository: str('https://github.com/owner/repo, optional.'), ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
     }, ['from', 'name', 'symbol', 'creatorFeeBps']),
     handler: async (ctx, i, m) => prepareTokenLaunch(ctx, i, m),
+  },
+  {
+    name: 'polypad_get_launch_terms',
+    title: 'Launch terms (read-only)',
+    description: 'Polypad launch terms on Robinhood Chain, read live from the launch factory and its Uniswap V4 hook: creation cost, platform and creator fees, bonding-curve supply and virtual ETH, graduation mode and threshold, graduation destination, LP treatment, anti-sniper fee and per-wallet cap. Every value carries its source (contract, function, block number, explorer link); terms fixed in contract code are marked not-on-chain with the code path. Same data as https://polypad.family/launch-terms.json. Read-only, no key needed.',
+    kind: 'read', method: 'GET', path: 'launch-terms',
+    inputSchema: obj({}),
+    handler: async (ctx) => launchTerms(ctx, visibleTools().map((t) => t.name)),
   },
   {
     name: 'polypad_portfolio',
