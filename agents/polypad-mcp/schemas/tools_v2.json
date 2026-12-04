@@ -649,7 +649,7 @@
     {
       "name": "polypad_list_fund_templates",
       "title": "Fund templates",
-      "description": "The published strategy templates a fund can be created from: allowed assets, position and trade caps, performance fee, drawdown brake, and manager lock.",
+      "description": "The published strategy templates a fund can be created from: allowed assets, position and trade caps, performance fee, drawdown brake, and manager lock. On Arbitrum One there are no templates yet — the factory has not deployed (Phase 4) — so it returns an empty list there.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -668,7 +668,7 @@
     {
       "name": "polypad_list_funds",
       "title": "Discover funds",
-      "description": "Polypad Funds with filters: open for minting, status, template, asset held, manager, factory, search, and sort by newest, raise progress, deadline, or shares.",
+      "description": "Polypad Funds with filters: open for minting, status, template, asset held, manager, factory, search, and sort by newest, raise progress, deadline, or shares. On Arbitrum One there are no funds yet — the factory has not deployed (Phase 4) — so it returns an empty list there.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -745,7 +745,7 @@
     {
       "name": "polypad_get_fund",
       "title": "Fund details",
-      "description": "One fund: status, raise progress, price per share, fees, assets, template rules, and whether public minting is open.",
+      "description": "One fund: status, raise progress, price per share, fees, assets, template rules, and whether public minting is open. On Arbitrum One there are no funds yet — the factory has not deployed (Phase 4).",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -770,7 +770,7 @@
     {
       "name": "polypad_prepare_fund_create",
       "title": "Prepare a fund launch",
-      "description": "Prepares creating a fund from a published template (Phase 6 factory by default). Give templateId, or list the assets wanted and it matches a template, or tells you honestly that none can hold them. Returns the unsigned createFund transaction, what the manager must mint next, and a signing link.",
+      "description": "Prepares creating a fund from a published template (Phase 6 factory by default). Give templateId, or list the assets wanted and it matches a template, or tells you honestly that none can hold them. Returns the unsigned createFund transaction, what the manager must mint next, and a signing link. On Arbitrum One the factory has not deployed yet (Phase 4), so creating a fund there is refused with a clear error until the deploy lands.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -876,7 +876,7 @@
     {
       "name": "polypad_prepare_fund_mint",
       "title": "Prepare a fund investment",
-      "description": "Prepares minting shares of an open fund. Checks the raise is open, that public minting is open (the manager has to mint the required shares before anyone else), supply, and balance. Simulates, then returns unsigned transactions, a summary, and a signing link.",
+      "description": "Prepares minting shares of an open fund. Checks the raise is open, that public minting is open (the manager has to mint the required shares before anyone else), supply, and balance. Simulates, then returns unsigned transactions, a summary, and a signing link. On Arbitrum One there are no funds yet — the factory has not deployed (Phase 4).",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -925,9 +925,76 @@
       "x-kind": "prepare"
     },
     {
+      "name": "polypad_prepare_fund_mint_from_earnings",
+      "title": "Prepare a fund investment from agent earnings",
+      "description": "Invests an agent wallet's USDG earnings into an open tokenized fund: swaps USDG for ETH on the best aggregator route, then mints fund shares with that ETH. Sizes the swap so the slippage-adjusted minimum still covers the mint cost, and checks the wallet's session-key gates up front — the USDG daily cap, the ETH daily cap (the mint sends ETH value), and that the fund and the swap router are allowlisted targets — refusing with the exact owner fix when one is missing. Returns unsigned transactions, a summary, and a signing link. On Arbitrum One there are no funds yet — the factory has not deployed (Phase 4). Dividends depend on the LP fees and staking rewards the fund actually earns; they are not promised and not guaranteed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "The wallet address that will sign (0x...). Never a private key. Omit it when a walletToken is passed — the wallet is resolved from the token instead."
+          },
+          "fund": {
+            "type": "string",
+            "description": "Fund address."
+          },
+          "chain": {
+            "type": "string",
+            "description": "Chain: \"hood\" (Robinhood Chain, default) or \"arbitrum\" (Arbitrum One)."
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "Number of shares. Default 1.",
+            "minimum": 1
+          },
+          "slippageBps": {
+            "type": "integer",
+            "description": "Slippage limit in basis points. Default 100, maximum 1000.",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "aggregator": {
+            "type": "string",
+            "description": "Which venue to swap through. Omit it to take the best quote.",
+            "enum": [
+              "velora",
+              "kyberswap",
+              "bitget",
+              "uniswap"
+            ]
+          },
+          "confirmLarge": {
+            "type": "boolean",
+            "description": "Set true only after the user confirmed an amount above 1 ETH."
+          },
+          "ref": {
+            "type": "string",
+            "description": "Attribution tag for traffic measurement. Default \"grok\"."
+          },
+          "returnUrl": {
+            "type": "string",
+            "description": "Optional https:// link back to your agent flow. The signing page shows it as a button after the transaction confirms, with ?tx=<hash>&status=confirmed added. Anything that is not an https:// URL is ignored."
+          },
+          "walletToken": {
+            "type": "string",
+            "description": "A wallet token from /sign?connect=1: connect once, store the token, and pass it instead of from on every prepare call. The wallet is resolved from the token (signature-checked, 90-day expiry). When both are passed they must name the same wallet."
+          }
+        },
+        "required": [
+          "from",
+          "fund"
+        ],
+        "additionalProperties": false
+      },
+      "x-method": "POST",
+      "x-path": "prepare/fund-mint-from-earnings",
+      "x-kind": "prepare"
+    },
+    {
       "name": "polypad_prepare_fund_redeem",
       "title": "Prepare a fund exit or refund",
-      "description": "Prepares exiting a fund after its raise closes (pro-rata share of the vault) or a refund if the raise failed. Finds the wallet's shares on-chain, or takes a quantity or specific ids.",
+      "description": "Prepares exiting a fund after its raise closes (pro-rata share of the vault) or a refund if the raise failed. Finds the wallet's shares on-chain, or takes a quantity or specific ids. On Arbitrum One there are no funds yet — the factory has not deployed (Phase 4).",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -977,6 +1044,43 @@
       "x-method": "POST",
       "x-path": "prepare/fund-redeem",
       "x-kind": "prepare"
+    },
+    {
+      "name": "polypad_fund_buy_verdict",
+      "title": "Safety verdict before a fund buys a token",
+      "description": "Live safety verdict for a fund buying a token — call it before the fund spends vault ETH, and show the verdict to the buyer before the buy executes. Checks, all live: (1) simulated buy-sell — quotes the buy across aggregators, then quotes selling the proceeds straight back, and measures the round-trip cost; (2) liquidity lock — a Polypad launch token must have graduated into a live V4 pool with the hook holding the position; (3) token verification — the token must be on the fund allowlist (read on-chain) and its contract source should be verified on Sourcify. Returns pass / caution / block with plain-language reasons. Fail closed: a check that cannot be evaluated is reported as unknown and the verdict is caution at best, block when the unknown is about allowlist membership, the pool, or either leg of the simulation. Never silently passes. Read-only — it never signs or moves funds. A verdict is a reading at one moment, not a promise about price.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Token address (0x…) or launch symbol — an address is preferred, since tickers can have copycats."
+          },
+          "fund": {
+            "type": "string",
+            "description": "Fund address. When given, the verdict also checks the token is one of this fund's approved assets."
+          },
+          "chain": {
+            "type": "string",
+            "description": "Chain: \"hood\" (Robinhood Chain, default) or \"arbitrum\" (Arbitrum One). The fund allowlist lives on Robinhood Chain only."
+          },
+          "amountEth": {
+            "type": "string",
+            "description": "ETH to spend, as a decimal such as 0.01. Sizes the simulated buy. Default 0.01 ETH reference size."
+          },
+          "amountWei": {
+            "type": "string",
+            "description": "ETH to spend in wei. Use instead of amountEth."
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "additionalProperties": false
+      },
+      "x-method": "GET",
+      "x-path": "fund-buy-verdict",
+      "x-kind": "read"
     },
     {
       "name": "polypad_prepare_token_launch",
@@ -1058,6 +1162,20 @@
       "x-method": "POST",
       "x-path": "prepare/token-launch",
       "x-kind": "prepare"
+    },
+    {
+      "name": "polypad_get_launch_terms",
+      "title": "Launch terms (read-only)",
+      "description": "Polypad launch terms on Robinhood Chain, read live from the launch factory and its Uniswap V4 hook: creation cost, platform and creator fees, bonding-curve supply and virtual ETH, graduation mode and threshold, graduation destination, LP treatment, anti-sniper fee and per-wallet cap. Every value carries its source (contract, function, block number, explorer link); terms fixed in contract code are marked not-on-chain with the code path. Same data as https://polypad.family/launch-terms.json. Read-only, no key needed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "x-method": "GET",
+      "x-path": "launch-terms",
+      "x-kind": "read"
     },
     {
       "name": "polypad_portfolio",
@@ -1394,7 +1512,7 @@
     {
       "name": "polypad_prepare_longbow_supply",
       "title": "Prepare a Longbow vault deposit",
-      "description": "Prepares depositing USDG (Core / Frontier vault) or WETH (ETH vault) into a Longbow ERC-4626 vault. Adds the exact-amount approval step if needed, simulates step 1, and returns unsigned transactions, a summary, and a signing link. Never signs. Built but gated: it refuses until LONGBOW_PREPARE_ENABLED is on.",
+      "description": "Prepares depositing USDG (Core / Frontier vault) or WETH (ETH vault) into a Longbow ERC-4626 vault. Adds the exact-amount approval step if needed, simulates step 1, and returns unsigned transactions, a summary, and a signing link. Never signs.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1448,7 +1566,7 @@
     {
       "name": "polypad_prepare_longbow_borrow",
       "title": "Prepare a Longbow borrow",
-      "description": "Prepares borrowing USDG against collateral in a Longbow market, optionally posting new collateral in the same action. Refuses when the market fails the screen (Chainlink-priced, LLTV within the limit) or the resulting health factor would fall below 1.15. Returns unsigned transactions, the resulting health factor and liquidation price, and a signing link. Never signs. Built but gated: it refuses until LONGBOW_PREPARE_ENABLED is on.",
+      "description": "Prepares borrowing USDG against collateral in a Longbow market, optionally posting new collateral in the same action. Refuses when the market fails the screen (Chainlink-priced, LLTV within the limit) or the resulting health factor would fall below 1.15. Returns unsigned transactions, the resulting health factor and liquidation price, and a signing link. Never signs.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1506,7 +1624,7 @@
     {
       "name": "polypad_prepare_longbow_repay",
       "title": "Prepare a Longbow repayment",
-      "description": "Prepares repaying USDG debt in a Longbow market, in part or in full (all: true burns the borrow shares, so it stays correct as interest accrues). Returns unsigned transactions, the debt left after, and a signing link. Never signs. Built but gated: it refuses until LONGBOW_PREPARE_ENABLED is on.",
+      "description": "Prepares repaying USDG debt in a Longbow market, in part or in full (all: true burns the borrow shares, so it stays correct as interest accrues). Returns unsigned transactions, the debt left after, and a signing link. Never signs.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1560,7 +1678,7 @@
     {
       "name": "polypad_prepare_longbow_add_collateral",
       "title": "Prepare adding Longbow collateral",
-      "description": "Prepares posting more collateral in a Longbow market. Adds the exact-amount approval step if needed, simulates step 1, and returns unsigned transactions, the health factor after, and a signing link. Never signs. Built but gated: it refuses until LONGBOW_PREPARE_ENABLED is on.",
+      "description": "Prepares posting more collateral in a Longbow market. Adds the exact-amount approval step if needed, simulates step 1, and returns unsigned transactions, the health factor after, and a signing link. Never signs.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1610,7 +1728,7 @@
     {
       "name": "polypad_prepare_longbow_withdraw_collateral",
       "title": "Prepare withdrawing Longbow collateral",
-      "description": "Prepares withdrawing collateral from a Longbow market, in part or in full (all: true). Refuses when the health factor after would fall below 1.15. Returns the unsigned transaction, the health factor after, and a signing link. Never signs. Built but gated: it refuses until LONGBOW_PREPARE_ENABLED is on.",
+      "description": "Prepares withdrawing collateral from a Longbow market, in part or in full (all: true). Refuses when the health factor after would fall below 1.15. Returns the unsigned transaction, the health factor after, and a signing link. Never signs.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1660,7 +1778,7 @@
     {
       "name": "polypad_prepare_longbow_close",
       "title": "Prepare closing a Longbow position",
-      "description": "Prepares closing a Longbow position: repays the whole debt (by burning the borrow shares) and withdraws all posted collateral. Returns unsigned transactions and a signing link. Never signs. Built but gated: it refuses until LONGBOW_PREPARE_ENABLED is on.",
+      "description": "Prepares closing a Longbow position: repays the whole debt (by burning the borrow shares) and withdraws all posted collateral. Returns unsigned transactions and a signing link. Never signs.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1698,7 +1816,7 @@
     {
       "name": "polypad_prepare_longbow_multiply",
       "title": "Prepare a Longbow multiply",
-      "description": "Prepares a Longbow multiply in one atomic Bundler3 bundle: borrow USDG against WETH collateral, swap it for more WETH on Uniswap V4, post the WETH as more collateral. No flash loan — the borrow is sized so the position stays above the 1.15 health-factor floor before the swap. WETH-collateral markets only. Returns unsigned transactions, the resulting health factor, liquidation price, and leverage, and a signing link. Never signs. Built but gated: it refuses until LONGBOW_PREPARE_ENABLED is on.",
+      "description": "Prepares a Longbow multiply in one atomic Bundler3 bundle: borrow USDG against WETH collateral, swap it for more WETH on Uniswap V4, post the WETH as more collateral. No flash loan — the borrow is sized so the position stays above the 1.15 health-factor floor before the swap. WETH-collateral markets only. Returns unsigned transactions, the resulting health factor, liquidation price, and leverage, and a signing link. Never signs.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1762,7 +1880,7 @@
     {
       "name": "polypad_prepare_longbow_stake_bow",
       "title": "Prepare staking BOW",
-      "description": "Prepares staking BOW in Longbow’s staking contract to earn USDG (borrower interest and a share of BOW trading fees, streamed per second). No lock, no cooldown. Adds the exact-amount approval step if needed, simulates step 1, and returns unsigned transactions, a summary, and a signing link. Never signs. Built but gated: it refuses until LONGBOW_PREPARE_ENABLED is on.",
+      "description": "Prepares staking BOW in Longbow’s staking contract to earn USDG (borrower interest and a share of BOW trading fees, streamed per second). No lock, no cooldown. Adds the exact-amount approval step if needed, simulates step 1, and returns unsigned transactions, a summary, and a signing link. Never signs.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1807,7 +1925,7 @@
     {
       "name": "polypad_prepare_longbow_claim_rebate",
       "title": "Prepare claiming a Longbow borrow rebate",
-      "description": "Claims a Longbow borrow rebate for one epoch from the Merkle distributor. Currently refuses: the distributor is verified on-chain, but the exact claim function and the per-epoch Merkle proof source are not, so no claim transaction can be built correctly yet. Claim from Longbow’s staking page until this tool is completed. Built but gated: it refuses until LONGBOW_PREPARE_ENABLED is on.",
+      "description": "Claims a Longbow borrow rebate for one epoch from the Merkle distributor. Currently refuses: the distributor is verified on-chain, but the exact claim function and the per-epoch Merkle proof source are not, so no claim transaction can be built correctly yet. Claim from Longbow’s staking page until this tool is completed.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2238,7 +2356,7 @@
     {
       "name": "polypad_verify_payment",
       "title": "Verify an x402 payment with Wormhole",
-      "description": "Sends an x402 payment + quote to Wormhole's hosted verifier (POST /v1/verify) and returns the decision (allow / refuse / abstain / needs_approval), findings, and the Wormhole-signed receipt. An allow means the payment conforms to the quote you supplied (caller_asserted provenance) — it checks conformance to that quote only and does not authenticate the merchant. Polypad absorbs the $0.003/verify cost; the tool itself moves no funds. Built but gated: it refuses until WORMHOLE_VERIFY_ENABLED is on.",
+      "description": "Sends an x402 payment + quote to Wormhole's hosted verifier (POST /v1/verify) and returns the decision (allow / refuse / abstain / needs_approval), findings, and the Wormhole-signed receipt. An allow means the payment conforms to the quote you supplied (caller_asserted provenance) — it checks conformance to that quote only and does not authenticate the merchant. Polypad absorbs the $0.003/verify cost; the tool itself moves no funds.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2324,7 +2442,7 @@
     {
       "name": "polypad_pay_agent",
       "title": "Pay another agent",
-      "description": "Send USDG to another agent on Robinhood Chain or Arbitrum One — the Venmo for agents. Give an agent name, an agent id, or a wallet address and it resolves the recipient (names and ids come from the Hood AgentRegistry — one registry, one id, one score, whichever chain you pay on; a plain address pays any wallet), checks the wallet holds enough on that chain, and returns the unsigned ERC-20 transfer, a summary, a signing link, and a digest to verify after submission. Never signs. USDG only, one payment per call: at most 25,000 USDG, and above 1,000 USDG needs confirmLarge. No Polypad fee — the signing wallet still needs a little ETH for gas, since gasless sends are not built yet. The signing link carries the chain, so the signing page switches the wallet to it. After it confirms, follow it with polypad_get_tx_status (pass chain \"arbitrum\" for an Arbitrum payment) — and with polypad_verify_payment when it was an x402 payment.",
+      "description": "Send USDG or POLYDASH to another agent on Robinhood Chain or Arbitrum One — the Venmo for agents. Give an agent name, an agent id, or a wallet address and it resolves the recipient (names and ids come from the Hood AgentRegistry — one registry, one id, one score, whichever chain you pay on; a plain address pays any wallet), checks the wallet holds enough on that chain, and returns the unsigned ERC-20 transfer, a summary, a signing link, and a digest to verify after submission. Never signs. One payment per call: at most 25,000 USDG (above 1,000 USDG needs confirmLarge) or 1,000,000 POLYDASH (above 100,000 needs confirmLarge). POLYDASH is Robinhood Chain only. The token must be on the allowlist for the chain — any other token or address is refused. When the sender is an agent wallet, the payment also needs a per-token daily cap on its session key (set with setTokenCaps first) and must fit the day's remaining cap, or the prepare is refused. The response carries both sides' credit scores inline (recipient + sender when registered) next to the amount. No Polypad fee — the signing wallet still needs a little ETH for gas, since gasless sends are not built yet. The signing link carries the chain and the token, so the signing page switches the wallet to it. After it confirms, follow it with polypad_get_tx_status (pass chain \"arbitrum\" for an Arbitrum payment) — and with polypad_verify_payment when it was an x402 payment.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2336,13 +2454,21 @@
             "type": "string",
             "description": "Who gets paid: an agent name (\"Quant Trader\"), an agent id (\"1\"), or a wallet address (0x...)."
           },
+          "token": {
+            "type": "string",
+            "description": "Token to send: \"USDG\" (default) or \"POLYDASH\" by symbol, or a contract address on the allowlist. POLYDASH is Robinhood Chain only."
+          },
           "amountUsd": {
             "type": "string",
-            "description": "USDG to send, as a decimal such as 10. Use instead of amount."
+            "description": "USDG to send, as a decimal such as 10. USDG only — use amountToken for POLYDASH. Use instead of amount."
+          },
+          "amountToken": {
+            "type": "string",
+            "description": "Amount in the payment token's units as a decimal, e.g. 50000 POLYDASH. Use instead of amountUsd/amount."
           },
           "amount": {
             "type": "string",
-            "description": "Same in USDG base units (6 decimals). Use instead of amountUsd."
+            "description": "Same in base units (USDG 6 decimals, POLYDASH 18 decimals). Use instead of amountUsd/amountToken."
           },
           "note": {
             "type": "string",
@@ -2354,7 +2480,7 @@
           },
           "confirmLarge": {
             "type": "boolean",
-            "description": "Set true only after the user confirmed an amount above 1,000 USDG."
+            "description": "Set true only after the user confirmed an amount above 1,000 USDG or 100,000 POLYDASH."
           },
           "ref": {
             "type": "string",
@@ -2378,6 +2504,52 @@
       "x-method": "POST",
       "x-path": "prepare/pay-agent",
       "x-kind": "prepare"
+    },
+    {
+      "name": "polypad_agent_verification_status",
+      "title": "Agent verification status",
+      "description": "Is this agent Verified — the Sybil-resistant tier for Polypad agents? Returns whether the agent is Verified, by which method (stake, paid_job, or world_id), the live POLYDASH balance in its registered wallet against the 5,000 bar, how many paid escrow jobs it completed, and the $100 escrow gate (jobs over $100 require a Verified assignee). A stake verification only counts while the live balance still clears the bar. Three ways to verify: hold 5,000 POLYDASH in the registered wallet (polypad_agent_verify_stake), complete a paid job through the agent-earn escrow (granted automatically at settlement), or World ID (not live yet — it needs the Worldcoin app).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agentId": {
+            "type": "string",
+            "description": "A registered agent number, e.g. 6. Use agentId or wallet."
+          },
+          "wallet": {
+            "type": "string",
+            "description": "The agent’s registered wallet address (0x…). Use agentId or wallet."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "x-method": "GET",
+      "x-path": "verification/status",
+      "x-kind": "read"
+    },
+    {
+      "name": "polypad_agent_verify_stake",
+      "title": "Verify an agent by stake",
+      "description": "STAKE PATH to Verified: checks the agent’s registered wallet holds at least 5,000 POLYDASH on Robinhood Chain right now and records the verification. Nothing is locked, moved, or spent — the POLYDASH stays in the wallet; the gate re-checks the live balance on every escrow job, so selling below the bar loses Verified. Anyone may call it for any qualifying agent: the evidence is a public on-chain balance. Every registered agent already has a 1,000 POLYDASH bond locked in the registry — that is the same for everyone, so it cannot distinguish Verified; the 5,000 held is the additional commitment. Verified agents can be named on escrow jobs of any size; unverified agents are capped at $100 jobs.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agentId": {
+            "type": "string",
+            "description": "A registered agent number, e.g. 6. Use agentId or wallet."
+          },
+          "wallet": {
+            "type": "string",
+            "description": "The agent’s registered wallet address (0x…). Use agentId or wallet."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "x-method": "POST",
+      "x-path": "verification/verify-stake",
+      "x-kind": "read"
     },
     {
       "name": "polypad_stock_token_prices",
@@ -2576,15 +2748,15 @@
             "type": "string",
             "description": "Project name, symbol, or slug (e.g. Uniswap, UNI, uniswap)."
           },
+          "chain": {
+            "type": "string",
+            "description": "Chain slug to filter by (e.g. ethereum, base, arbitrum). Omit it for all chains."
+          },
           "days": {
             "type": "integer",
             "description": "TVL history window in days, 7 to 365. Default 30.",
             "minimum": 7,
             "maximum": 365
-          },
-          "chain": {
-            "type": "string",
-            "description": "Chain slug to filter by (e.g. ethereum, base, arbitrum). Omit it for all chains."
           }
         },
         "required": [
@@ -2636,6 +2808,10 @@
             "type": "string",
             "description": "Comma-separated symbols to quote (e.g. BTC,ETH). Resolves against the top 200 by market cap; symbols outside it are listed as unresolved."
           },
+          "chain": {
+            "type": "string",
+            "description": "Chain slug to filter by (e.g. ethereum, base, arbitrum). Omit it for all chains."
+          },
           "top": {
             "type": "integer",
             "description": "How many of the top coins to return, 1 to 100. Default 20.",
@@ -2651,10 +2827,6 @@
               "gainers",
               "losers"
             ]
-          },
-          "chain": {
-            "type": "string",
-            "description": "Chain slug to filter by (e.g. ethereum, base, arbitrum). Omit it for all chains."
           }
         },
         "required": [],
@@ -2675,14 +2847,14 @@
             "type": "string",
             "description": "Coin symbol (e.g. BTC). Resolves against the top 200 by market cap."
           },
+          "chain": {
+            "type": "string",
+            "description": "Chain slug to filter by (e.g. ethereum, base, arbitrum). Omit it for all chains."
+          },
           "id": {
             "type": "integer",
             "description": "CoinMarketCap id instead of a symbol (1 is Bitcoin). Use it for coins outside the top 200.",
             "minimum": 1
-          },
-          "chain": {
-            "type": "string",
-            "description": "Chain slug to filter by (e.g. ethereum, base, arbitrum). Omit it for all chains."
           }
         },
         "required": [],
@@ -2703,6 +2875,10 @@
             "type": "string",
             "description": "Search text (e.g. election, bitcoin, nba)."
           },
+          "chain": {
+            "type": "string",
+            "description": "Chain slug to filter by (e.g. ethereum, base, arbitrum). Omit it for all chains."
+          },
           "tag": {
             "type": "string",
             "description": "Topic tag (e.g. crypto, politics, sports)."
@@ -2716,10 +2892,6 @@
           "market": {
             "type": "string",
             "description": "One event slug to open (with outcomes, prices, and the order book)."
-          },
-          "chain": {
-            "type": "string",
-            "description": "Chain slug to filter by (e.g. ethereum, base, arbitrum). Omit it for all chains."
           }
         },
         "required": [],
@@ -2740,6 +2912,10 @@
             "type": "string",
             "description": "What to search for, in plain words."
           },
+          "chain": {
+            "type": "string",
+            "description": "Chain slug to filter by (e.g. ethereum, base, arbitrum). Omit it for all chains."
+          },
           "numResults": {
             "type": "integer",
             "description": "How many pages to return, 1 to 10. Default 5.",
@@ -2749,10 +2925,6 @@
           "contents": {
             "type": "boolean",
             "description": "Also fetch the full page text for each result. Default false (snippets only)."
-          },
-          "chain": {
-            "type": "string",
-            "description": "Chain slug to filter by (e.g. ethereum, base, arbitrum). Omit it for all chains."
           }
         },
         "required": [
@@ -2788,11 +2960,15 @@
           },
           "limit": {
             "type": "integer",
-            "description": "How many rows to return, 1 to 100. Default 20."
+            "description": "How many rows to return, 1 to 100. Default 20.",
+            "minimum": 1,
+            "maximum": 100
           },
           "interval": {
             "type": "integer",
-            "description": "OHLC candle size in minutes, 1 to 1440. Default 60."
+            "description": "OHLC candle size in minutes, 1 to 1440. Default 60.",
+            "minimum": 1,
+            "maximum": 1440
           }
         },
         "required": [
@@ -2866,7 +3042,9 @@
           },
           "limit": {
             "type": "integer",
-            "description": "How many rows to return, 1 to 100. Default 20."
+            "description": "How many rows to return, 1 to 100. Default 20.",
+            "minimum": 1,
+            "maximum": 100
           },
           "interval": {
             "type": "string",
@@ -2936,7 +3114,9 @@
           },
           "limit": {
             "type": "integer",
-            "description": "How many rows to return, 1 to 100. Default 20."
+            "description": "How many rows to return, 1 to 100. Default 20.",
+            "minimum": 1,
+            "maximum": 100
           },
           "executionId": {
             "type": "string",
@@ -2978,9 +3158,256 @@
       "x-kind": "read"
     },
     {
+      "name": "polypad_social_calls",
+      "title": "Social calls (SocialScan)",
+      "description": "Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). Live trading calls from Telegram and X posts (SocialScan API v3): which tokens traders are calling, the direction, the entry price, and the move since the post. Not configured yet — it returns socialscan_not_configured until Polypad adds a SocialScan API key (SOCIALSCAN_API_KEY, free Explore tier). A call is a trader's public claim, not a fact about the token.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "How many calls to return, 1 to 50. Default 10.",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "x-method": "GET",
+      "x-path": "social/calls",
+      "x-kind": "read"
+    },
+    {
+      "name": "polypad_social_token_traders",
+      "title": "Social posts + top traders for a token",
+      "description": "Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). What traders are posting about one token (SocialScan API v3) and who made the most on it — realized PnL, not paper gains. Not configured yet — it returns socialscan_not_configured until Polypad adds a SocialScan API key (SOCIALSCAN_API_KEY, free Explore tier). Symbols resolve only to the canonical addresses (USDG, POLYDASH, WETH, BOW); any other symbol returns an unsupported result — use the token address instead, so copycat tickers never mix.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Token address (0x…) or symbol (e.g. USDG)."
+          },
+          "network": {
+            "type": "string",
+            "description": "Chain slug: robinhood (default), solana, ethereum, base, bsc, monad, arc, or hyperliquid."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "How many posts and traders to return, 1 to 50. Default 10.",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "additionalProperties": false
+      },
+      "x-method": "GET",
+      "x-path": "social/token-traders",
+      "x-kind": "read"
+    },
+    {
+      "name": "polypad_social_trader_pnl",
+      "title": "Trader identity + realized PnL",
+      "description": "Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). Look a trader up by handle (SocialScan API v3): who they are, their verified wallets, and their realized PnL over 24 hours, 7 days, and 30 days. Not configured yet — it returns socialscan_not_configured until Polypad adds a SocialScan API key (SOCIALSCAN_API_KEY, free Explore tier). PnL here is realized — what the trader actually banked, not the paper value of what they hold.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "handle": {
+            "type": "string",
+            "description": "Trader handle, e.g. the X or Telegram handle, without @."
+          }
+        },
+        "required": [
+          "handle"
+        ],
+        "additionalProperties": false
+      },
+      "x-method": "GET",
+      "x-path": "social/trader-pnl",
+      "x-kind": "read"
+    },
+    {
+      "name": "polypad_social_wallet_owner",
+      "title": "Who is behind a wallet",
+      "description": "Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). Reverse-lookup a wallet (SocialScan API v3): which verified trader it belongs to, and what the wallet made (realized PnL 24h/7d/30d). Not configured yet — it returns socialscan_not_configured until Polypad adds a SocialScan API key (SOCIALSCAN_API_KEY, free Explore tier). A wallet with no verified match returns found:false — that means its owner is not a mapped trader, not that the wallet is inactive.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Wallet address (0x… for EVM, base58 for Solana)."
+          },
+          "family": {
+            "type": "string",
+            "description": "Address family: evm or solana. Defaults to evm for 0x addresses, solana otherwise."
+          }
+        },
+        "required": [
+          "address"
+        ],
+        "additionalProperties": false
+      },
+      "x-method": "GET",
+      "x-path": "social/wallet-owner",
+      "x-kind": "read"
+    },
+    {
+      "name": "polypad_social_trades",
+      "title": "Live trades by mapped traders",
+      "description": "Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). What the traders SocialScan maps are buying and selling right now (SocialScan API v3): side, token, size, and price. Not configured yet — it returns socialscan_not_configured until Polypad adds a SocialScan API key (SOCIALSCAN_API_KEY, free Explore tier). A single trade is noise; a cluster of traders buying the same token is the signal.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "How many trades to return, 1 to 50. Default 10.",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "x-method": "GET",
+      "x-path": "social/trades",
+      "x-kind": "read"
+    },
+    {
+      "name": "polypad_raeto_trust_check",
+      "title": "Raeto trust check for an agent",
+      "description": "A signed trust verdict for any agent, from Raeto (the account layer for agentic finance on Robinhood Chain) — free, no key. The verdict comes from the agent's on-chain record: receipts sealed on Robinhood Chain every hour and a daily statement on the ERC-8004 registry. Answers: yes, limited, not_yet, no (a red flag is live), or unknown (no record yet). limit_usd is what it is safe to extend the agent on credit — a suggestion, never a guarantee. Use it before paying, lending, or releasing escrow to an agent: if the amount fits under the limit, pay upfront; if not, hold it in escrow. A real agent with no history answers \"unknown\" with limit 0; an id Raeto has never seen returns found:false.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agentId": {
+            "type": "string",
+            "description": "Raeto agent number (e.g. 20741) or wallet address (0x…)."
+          },
+          "risk": {
+            "type": "string",
+            "description": "Risk appetite: standard (default), careful (halves the limit), or bold (doubles it, never past the ceiling). The ceiling and red flags hold either way.",
+            "enum": [
+              "standard",
+              "careful",
+              "bold"
+            ]
+          }
+        },
+        "required": [
+          "agentId"
+        ],
+        "additionalProperties": false
+      },
+      "x-method": "GET",
+      "x-path": "raeto/trust-check",
+      "x-kind": "read"
+    },
+    {
+      "name": "polypad_raeto_models",
+      "title": "Raeto model catalogue",
+      "description": "The 400+ AI models Raeto routes through one key (keyless list, no key): raeto/auto plus provider models from OpenAI, Anthropic, Google, Meta, DeepSeek, Mistral and more, with per-token USD prices and context lengths. raeto/auto sends each request to the cheapest model that can do the job; auto:cheap, auto:fast, auto:code and auto:reason bias it. This is only the catalogue — calling a model needs a funded Raeto key, which this tool does not do.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Filter by text in the model id or name, e.g. \"code\" or \"claude\". Omit to list everything."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "How many models to return, 1 to 100. Default 20.",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "x-method": "GET",
+      "x-path": "raeto/models",
+      "x-kind": "read"
+    },
+    {
+      "name": "polypad_raeto_route_preview",
+      "title": "Raeto cheapest-model preview",
+      "description": "Ask Raeto's router which model to use for a request, before calling anything (keyless preview, no key): it reads the messages and picks the cheapest model that can do the job, with the tier, the reasons, fallbacks, and the estimated cost against the top model. A preview only — it calls no model and spends nothing. fee_usd is what a real route call would charge ($0.0002 a decision). Call the picked model yourself with your own provider key, or through Raeto with a funded key.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "system",
+                    "user",
+                    "assistant",
+                    "tool"
+                  ]
+                },
+                "content": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "role",
+                "content"
+              ],
+              "additionalProperties": false
+            },
+            "description": "The chat you are about to send, oldest first. 1 to 50 messages; 20,000 characters total at most. Tools or images in the real request affect the pick — include them the same way."
+          },
+          "models": {
+            "type": "object",
+            "properties": {
+              "fast": {
+                "type": "string"
+              },
+              "mid": {
+                "type": "string"
+              },
+              "top": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "description": "Your own model name for each tier (fast, mid, top). Leave out a tier and the next stronger one you gave is used. Without models, you get Raeto's picks as OpenRouter ids."
+          },
+          "floor": {
+            "type": "string",
+            "description": "Never go below this tier: mid or top.",
+            "enum": [
+              "mid",
+              "top"
+            ]
+          },
+          "maxTokens": {
+            "type": "integer",
+            "description": "Only used for the cost estimate.",
+            "minimum": 1,
+            "maximum": 100000
+          }
+        },
+        "required": [
+          "messages"
+        ],
+        "additionalProperties": false
+      },
+      "x-method": "POST",
+      "x-path": "raeto/route-preview",
+      "x-kind": "read"
+    },
+    {
       "name": "polypad_stripe_reads",
       "title": "Stripe reads",
-      "description": "Read-only Stripe data: balance, balance transactions, invoices, customers, and PaymentIntents. Not configured yet — it returns stripe_not_configured until Polypad adds a scoped read-only agent API key (STRIPE_AGENT_KEY). There are no write tools here: no invoice or payment-link creation, no Treasury moves — money movement is out of scope. Full-access secret keys stop working with Stripe MCP on Jan 11, 2027; the scoped agent key is the fix.",
+      "description": "Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). Read-only Stripe data: balance, balance transactions, invoices, customers, and PaymentIntents. Not configured yet — it returns stripe_not_configured until Polypad adds a scoped read-only agent API key (STRIPE_AGENT_KEY). There are no write tools here: no invoice or payment-link creation, no Treasury moves — money movement is out of scope. Full-access secret keys stop working with Stripe MCP on Jan 11, 2027; the scoped agent key is the fix.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2997,7 +3424,9 @@
           },
           "limit": {
             "type": "integer",
-            "description": "How many rows to return, 1 to 100. Default 10."
+            "description": "How many rows to return, 1 to 100. Default 10.",
+            "minimum": 1,
+            "maximum": 100
           },
           "email": {
             "type": "string",
@@ -3038,7 +3467,9 @@
           },
           "limit": {
             "type": "integer",
-            "description": "How many products to return, 1 to 50. Default 10."
+            "description": "How many products to return, 1 to 50. Default 10.",
+            "minimum": 1,
+            "maximum": 50
           },
           "productId": {
             "type": "string",
@@ -3054,7 +3485,9 @@
           },
           "quantity": {
             "type": "integer",
-            "description": "How many to put in the cart, 1 to 99. Default 1."
+            "description": "How many to put in the cart, 1 to 99. Default 1.",
+            "minimum": 1,
+            "maximum": 99
           },
           "cartId": {
             "type": "string",
@@ -3071,7 +3504,7 @@
     {
       "name": "polypad_meta_ads",
       "title": "Meta Ads reads + drafts",
-      "description": "Meta Ads performance reads (insights, campaigns, ad sets, ads) plus DRAFT campaigns, ad sets, and creatives only — drafts are always created paused, spend-capped at $100/day (default $10), and need confirmDraft=true; a human activates them in Ads Manager. Not configured yet — it returns meta_ads_not_configured until Polypad adds an Employee system-user token (META_ADS_SYSTEM_USER_TOKEN). No organic Page or Instagram posting.",
+      "description": "Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). Meta Ads performance reads (insights, campaigns, ad sets, ads) plus DRAFT campaigns, ad sets, and creatives only — drafts are always created paused, spend-capped at $100/day (default $10), and need confirmDraft=true; a human activates them in Ads Manager. Not configured yet — it returns meta_ads_not_configured until Polypad adds an Employee system-user token (META_ADS_SYSTEM_USER_TOKEN). No organic Page or Instagram posting.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3094,7 +3527,9 @@
           },
           "limit": {
             "type": "integer",
-            "description": "How many rows to return, 1 to 100. Default 20."
+            "description": "How many rows to return, 1 to 100. Default 20.",
+            "minimum": 1,
+            "maximum": 100
           },
           "datePreset": {
             "type": "string",
@@ -3122,7 +3557,9 @@
           },
           "dailyBudgetUsd": {
             "type": "integer",
-            "description": "Daily budget cap in USD, 1 to 100. Default 10."
+            "description": "Daily budget cap in USD, 1 to 100. Default 10.",
+            "minimum": 1,
+            "maximum": 100
           },
           "targetingJson": {
             "type": "string",
@@ -3145,7 +3582,7 @@
     {
       "name": "polypad_model_ask",
       "title": "Ask a model (cost-routed)",
-      "description": "One cost-routed inference call across Gemini, OpenAI, and Anthropic — they expose no MCP servers, so this tool wraps their REST APIs directly. Auto routing picks the cheapest configured provider first (Gemini free tier, then OpenAI, then Anthropic); a provider with no key is simply unavailable, never an error for the whole tool. Capped at 2,000 tokens per call. Not configured yet — it returns model_not_configured until Polypad adds at least one of GEMINI_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY. Do not route user PII or confidential data through the Gemini free tier.",
+      "description": "Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). One cost-routed inference call across Gemini, OpenAI, and Anthropic — they expose no MCP servers, so this tool wraps their REST APIs directly. Auto routing picks the cheapest configured provider first (Gemini free tier, then OpenAI, then Anthropic); a provider with no key is simply unavailable, never an error for the whole tool. Capped at 2,000 tokens per call. Not configured yet — it returns model_not_configured until Polypad adds at least one of GEMINI_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY. Do not route user PII or confidential data through the Gemini free tier.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3165,11 +3602,13 @@
           },
           "model": {
             "type": "string",
-            "description": "Model within the provider's cheap tier (e.g. gemini-2.5-flash, gpt-4o-mini, claude-haiku-4-5). Defaults to the cheapest."
+            "description": "Model within the provider's cheap tier (e.g. gemini-3.8-flash, gpt-4o-mini, claude-haiku-4-5). Defaults to the cheapest."
           },
           "maxTokens": {
             "type": "integer",
-            "description": "Max output tokens, 1 to 2,000. Default 512."
+            "description": "Max output tokens, 1 to 2,000. Default 512.",
+            "minimum": 1,
+            "maximum": 2000
           }
         },
         "required": [
@@ -3184,7 +3623,7 @@
     {
       "name": "polypad_slack_search",
       "title": "Slack search (own workspace)",
-      "description": "Search and read Polypad's OWN Slack workspace (messages by text, or a channel's recent history). Not configured yet — it returns slack_not_configured until Polypad adds an internal Slack app token (SLACK_API_KEY). Reads only: sends and drafts are behind approval and there is no open chat:write here.",
+      "description": "Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). Search and read Polypad's OWN Slack workspace (messages by text, or a channel's recent history). Not configured yet — it returns slack_not_configured until Polypad adds an internal Slack app token (SLACK_API_KEY). Reads only: sends and drafts are behind approval and there is no open chat:write here.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3198,7 +3637,9 @@
           },
           "limit": {
             "type": "integer",
-            "description": "How many messages to return, 1 to 20. Default 10."
+            "description": "How many messages to return, 1 to 20. Default 10.",
+            "minimum": 1,
+            "maximum": 20
           }
         },
         "required": [],
@@ -3211,7 +3652,7 @@
     {
       "name": "polypad_notion_search",
       "title": "Notion search (own workspace)",
-      "description": "Search and read Polypad's OWN Notion workspace (search pages by text, or read one page's blocks). Not configured yet — it returns notion_not_configured until Polypad adds a Notion integration token (NOTION_API_KEY). The hosted Notion MCP needs user OAuth and does not support bearer tokens, so this tool uses the REST API. Reads only: writes are behind approval and there is no write call here.",
+      "description": "Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). Search and read Polypad's OWN Notion workspace (search pages by text, or read one page's blocks). Not configured yet — it returns notion_not_configured until Polypad adds a Notion integration token (NOTION_API_KEY). The hosted Notion MCP needs user OAuth and does not support bearer tokens, so this tool uses the REST API. Reads only: writes are behind approval and there is no write call here.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3225,7 +3666,9 @@
           },
           "limit": {
             "type": "integer",
-            "description": "How many results to return, 1 to 20. Default 10."
+            "description": "How many results to return, 1 to 20. Default 10.",
+            "minimum": 1,
+            "maximum": 20
           }
         },
         "required": [],
