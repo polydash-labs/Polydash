@@ -269,7 +269,8 @@ test('registry: all three commerce tools exist with the right kinds and paths', 
     assert.match(t?.path ?? '', want.path);
     assert.equal(visibleTools().some((x) => x.name === name), true, `${name} must be visible`);
   }
-  assert.equal(visibleToolCount(), 64);
+  // Lockdown: the public count is the visible registry minus the 4 owner-only tools (Slack, Notion, Stripe, Meta Ads).
+  assert.equal(visibleToolCount(), visibleTools().length - 4);
 });
 
 test('runTool: polypad_stripe_reads answers through the registry with a stubbed upstream', async () => {
@@ -277,7 +278,8 @@ test('runTool: polypad_stripe_reads answers through the registry with a stubbed 
   fetchImpl = async () => json(200, { available: [{ currency: 'usd', amount: 1000 }], pending: [] });
   const tool = TOOLS.find((t) => t.name === 'polypad_stripe_reads') as never;
   // Keyed tool (Nov 30, 2026): the registry path needs a Pro caller.
-  const out = await runTool(ctx(), tool, { what: 'balance' }, meta('pro')) as Record<string, unknown>;
+  // Owner-only since the lockdown (Nov 30, 2026): the registry path needs an owner-key caller.
+  const out = await runTool(ctx(), tool, { what: 'balance' }, { ...(meta('pro') as object), owner: true } as never) as Record<string, unknown>;
   assert.equal(out.ok, true);
   assert.equal(((out.available as Record<string, unknown>[])[0] as Record<string, unknown>).amountUsd, 10);
 });

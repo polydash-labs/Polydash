@@ -3,6 +3,7 @@
 // No network, no DB: global fetch is stubbed in every test. The live
 // vectors are in scripts/plus10-dry-run.ts (real data, $0).
 
+import { setModelAskCounter } from './model-ask-caps';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiError, makeCtx } from './core';
@@ -274,7 +275,8 @@ test('registry: all three ops tools exist, are visible reads with GET paths', ()
     assert.match(t?.path ?? '', /^ops\//);
     assert.equal(visibleTools().some((x) => x.name === name), true, `${name} must be visible`);
   }
-  assert.equal(visibleToolCount(), 64);
+  // Lockdown: the public count is the visible registry minus the 4 owner-only tools (Slack, Notion, Stripe, Meta Ads).
+  assert.equal(visibleToolCount(), visibleTools().length - 4);
 });
 
 test('runTool: polypad_model_ask answers through the registry with a stubbed upstream', async () => {
@@ -285,6 +287,8 @@ test('runTool: polypad_model_ask answers through the registry with a stubbed ups
   });
   const tool = TOOLS.find((t) => t.name === 'polypad_model_ask') as never;
   // Keyed tool (Nov 30, 2026): the registry path needs a Pro caller.
+  // Lockdown (Nov 30, 2026): model_ask checks its daily caps first; stub the usage counter (no database in tests).
+  setModelAskCounter(async () => 0);
   const out = await runTool(ctx(), tool, { prompt: 'Hello' }, meta('pro')) as Record<string, unknown>;
   assert.equal(out.ok, true);
   assert.equal(out.text, 'Stubbed answer.');

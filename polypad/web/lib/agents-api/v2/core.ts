@@ -7,6 +7,7 @@ import { robinhoodChain } from '../../chain';
 import { createRateLimiter, clientIp } from '../../logo-upload';
 import { containsKeyMaterial } from '../../agent-launch';
 import { ADDR, CHAIN_ID, LIMITS, rpcUrl } from './config';
+import { isOwnerRequest } from './owner-key';
 
 export type Addr = `0x${string}`;
 
@@ -178,7 +179,7 @@ export function makeCtx(client: PublicClient, extra: Partial<Ctx> = {}): Ctx {
 
 // ---------------------------------------------------------------- request meta
 
-export type Meta = { ip: string; client: string | null; ref: string; tier: 'free' | 'pro'; keyId?: string | null };
+export type Meta = { ip: string; client: string | null; ref: string; tier: 'free' | 'pro'; keyId?: string | null; /** True only for a request carrying a valid owner key (see owner-key.ts). */ owner?: boolean };
 
 const CLIENT_RE = /^[A-Za-z0-9._:-]{1,64}$/;
 const REF_RE = /^[a-z0-9][a-z0-9_-]{0,23}$/;
@@ -187,7 +188,7 @@ export function metaOf(req: Request | null, input: Record<string, unknown> = {},
   const header = req?.headers.get('x-polypad-client')?.trim() ?? '';
   const client = CLIENT_RE.test(header) ? header : null;
   const wanted = typeof input.ref === 'string' ? input.ref.trim().toLowerCase() : '';
-  return { ip: req ? clientIp(req) : 'mcp', client, ref: REF_RE.test(wanted) ? wanted : 'grok', tier, keyId };
+  return { ip: req ? clientIp(req) : 'mcp', client, ref: REF_RE.test(wanted) ? wanted : 'grok', tier, keyId, owner: isOwnerRequest(req) };
 }
 
 export function takeLimit(ctx: Ctx, bucket: keyof RateBuckets, meta: Meta, wallet?: string | null): void {

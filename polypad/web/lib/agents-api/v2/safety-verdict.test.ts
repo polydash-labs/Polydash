@@ -12,7 +12,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiError, makeCtx, type Ctx } from './core';
-import { TOOLS, visibleTools, visibleToolCount } from './tools';
+import { TOOLS, visibleTools, visibleToolCount, publicTools } from './tools';
 import {
   decideVerdict, safetyVerdictForFundBuy,
   CREATOR_HOLDING_CAUTION_PCT, ROUND_TRIP_BLOCK_BPS, ROUND_TRIP_CAUTION_BPS,
@@ -274,5 +274,6 @@ test('tool registered: polypad_fund_buy_verdict is a visible GET read tool', () 
   // Other workstreams add tools in parallel, so assert a floor, not an exact count.
   assert.ok(TOOLS.length >= 85, `tree should have at least 85 tools, got ${TOOLS.length}`);
   assert.ok(visibleTools().some((t) => t.name === 'polypad_fund_buy_verdict'), 'verdict tool must be visible in tools/list');
-  assert.equal(visibleToolCount(), visibleTools().length);
+  // Lockdown: the public count excludes the 4 owner-only tools (publicTools()).
+  assert.equal(visibleToolCount(), publicTools().length);
 });

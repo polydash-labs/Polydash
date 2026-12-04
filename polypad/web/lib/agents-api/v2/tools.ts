@@ -2,6 +2,8 @@
  * The tool registry. One definition feeds the REST routes (/api/agents/v2/...), the remote MCP server
  * (/api/mcp), and the stdio MCP schema file. Every tool is either a read or a prepare. No tool signs.
  */
+import { isOwnerOnlyTool } from './owner-key';
+import { MODEL_ASK_TOOL, admitModelAsk } from './model-ask-caps';
 import { getAddress, isAddress } from 'viem';
 import { ADDR, API_VERSION, CHAIN_ID, LIMITS, SITE_ORIGIN, WORDING } from './config';
 import {
@@ -91,6 +93,8 @@ export type Tool = {
    * so the caller must be authenticated first. Public read/prepare tools stay open.
    */
   requiresApiKey?: boolean;
+  /** MCP readOnlyHint annotation. Defaults to true; set false for a tool that creates anything upstream (e.g. Meta Ads drafts). */
+  readOnlyHint?: boolean;
 };
 
 const str = (description: string, extra: Json = {}) => ({ type: 'string', description, ...extra });
@@ -433,7 +437,7 @@ export const TOOLS: Tool[] = [
     description: 'Polypad launch terms on Robinhood Chain, read live from the launch factory and its Uniswap V4 hook: creation cost, platform and creator fees, bonding-curve supply and virtual ETH, graduation mode and threshold, graduation destination, LP treatment, anti-sniper fee and per-wallet cap. Every value carries its source (contract, function, block number, explorer link); terms fixed in contract code are marked not-on-chain with the code path. Same data as https://polypad.family/launch-terms.json. Read-only, no key needed.',
     kind: 'read', method: 'GET', path: 'launch-terms',
     inputSchema: obj({}),
-    handler: async (ctx) => launchTerms(ctx, visibleTools().map((t) => t.name)),
+    handler: async (ctx) => launchTerms(ctx, publicTools().map((t) => t.name)),
   },
   {
     name: 'polypad_portfolio',
@@ -1208,6 +1212,7 @@ export const TOOLS: Tool[] = [
     description: 'Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). Meta Ads performance reads (insights, campaigns, ad sets, ads) plus DRAFT campaigns, ad sets, and creatives only — drafts are always created paused, spend-capped at $100/day (default $10), and need confirmDraft=true; a human activates them in Ads Manager. Not configured yet — it returns meta_ads_not_configured until Polypad adds an Employee system-user token (META_ADS_SYSTEM_USER_TOKEN). No organic Page or Instagram posting.',
     kind: 'prepare', method: 'POST', path: 'commerce/meta-ads',
     requiresApiKey: true,
+    readOnlyHint: false,
     inputSchema: obj({
       action: str('insights, campaigns, adsets, ads, draft_campaign, draft_adset, or draft_ad. Default insights.', { enum: ['insights', 'campaigns', 'adsets', 'ads', 'draft_campaign', 'draft_adset', 'draft_ad'] }),
       adAccountId: str('Meta ad account id, digits with or without the act_ prefix.'),
@@ -1278,13 +1283,23 @@ export function visibleTools(): Tool[] {
   });
 }
 
+/**
+ * Tools an anonymous or Pro caller sees: visibleTools() minus the owner-only
+ * internal-workspace tools (Slack, Notion, Stripe, Meta Ads — see owner-key.ts).
+ * Owner-key callers get the full visibleTools() list in tools/list.
+ */
+export function publicTools(): Tool[] {
+  return visibleTools().filter((t) => !isOwnerOnlyTool(t.name));
+}
+
 /** How many MCP tools tools/list returns right now — the single source of truth for every "N MCP tools" number on the site. Flag-gated tools are hidden while their flag is off, so this moves on its own when a tool is added or a flag flips. Never hardcode the number. */
 export function visibleToolCount(): number {
-  return visibleTools().length;
+  // Public count: what an anonymous caller's tools/list returns (owner-only tools excluded).
+  return publicTools().length;
 }
 
 export function indexBody(): Json {
-  const shown = visibleTools();
+  const shown = publicTools();
   return {
     ok: true,
     name: 'Polypad agent API',
@@ -1293,7 +1308,7 @@ export function indexBody(): Json {
     chain: 'Robinhood Chain',
     custody: 'non-custodial',
     description: 'Browse launches, funds, and NFTs. Prepare buys, sells, NFT purchases, fund launches and investments, and token launches. Every write returns an unsigned transaction, a summary, and a signing link. Polypad never holds or accepts keys.',
-    mcp: { url: `${SITE_ORIGIN}/api/mcp`, transport: 'streamable-http, stateless', auth: 'none for public tools; a valid API key (x-api-key) is required for the Stripe, Meta Ads, model, Slack, Notion, and SocialScan tools', tools: shown.map((t) => t.name), keyedTools: shown.filter((t) => t.requiresApiKey).map((t) => t.name), skills: SKILLS.map((s) => s.name), skillsExtension: 'io.modelcontextprotocol/skills' },
+    mcp: { url: `${SITE_ORIGIN}/api/mcp`, transport: 'streamable-http, stateless', auth: 'none for public tools; a valid API key (x-api-key) is required for the model and SocialScan tools; the internal Stripe, Meta Ads, Slack, and Notion tools are owner-only and not listed here', tools: shown.map((t) => t.name), keyedTools: shown.filter((t) => t.requiresApiKey).map((t) => t.name), skills: SKILLS.map((s) => s.name), skillsExtension: 'io.modelcontextprotocol/skills' },
     rateLimits: { read: `${LIMITS.rate.read.limit}/min/ip`, prepare: `${LIMITS.rate.prepare.limit}/min/ip and ${LIMITS.rate.perWalletPrepare.limit}/min/wallet`, intent: `${LIMITS.rate.intent.limit}/min/ip` },
     limits: { defaultSlippageBps: LIMITS.defaultSlippageBps, maxSlippageBps: LIMITS.maxSlippageBps, confirmAboveEth: Number(LIMITS.confirmLargeWei / 10n ** 18n), maxActionEth: Number(LIMITS.maxActionWei / 10n ** 18n) },
     headers: { 'x-polypad-client': 'Optional client name, 1 to 64 characters, for traffic measurement.' },
@@ -1326,8 +1341,20 @@ export async function runTool(ctx: Ctx, tool: Tool, input: Json, meta: Meta, lim
   // here, fail closed; a valid caller with the service key still absent gets the
   // honest *_not_configured answer from the handler instead. Placed before the
   // rate limit so refused calls never consume budget.
-  if (tool.requiresApiKey && meta.tier !== 'pro') {
+  // Owner-only internal-workspace tools (Slack, Notion, Stripe, Meta Ads): a Pro
+  // key is not enough, the caller must carry a valid owner key (owner-key.ts).
+  // Fail closed when no owner key is configured. Checked before the service-key
+  // (*_not_configured) branch in the handler and before the rate limit.
+  if (isOwnerOnlyTool(tool.name) && !meta.owner) {
+    throw new ApiError(403, 'owner_key_required', 'This tool is restricted to the Polypad owner.');
+  }
+  if (tool.requiresApiKey && meta.tier !== 'pro' && !meta.owner) {
     throw new ApiError(401, 'api_key_required', 'This tool requires a valid Polypad API key. Send your API key in the x-api-key header. Get one at polypad.family/agents/accounts.');
+  }
+  // model_ask spends Polypad's own LLM keys: kill switch plus per-key and global
+  // daily caps, all checked here, before the handler makes any upstream call.
+  if (tool.name === MODEL_ASK_TOOL) {
+    await admitModelAsk(meta.keyId ?? (meta.owner ? 'owner' : 'anonymous'));
   }
   // Longbow Phase 2 prepares are built but gated: they refuse (MCP, REST,
   // and nested intent calls all go through here) until the legal memo clears

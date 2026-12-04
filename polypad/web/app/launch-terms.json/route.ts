@@ -1,6 +1,6 @@
 import { defaultCtx } from '@/lib/agents-api/v2/core';
 import { launchTerms } from '@/lib/agents-api/v2/launch-terms';
-import { visibleTools } from '@/lib/agents-api/v2/tools';
+import { publicTools } from '@/lib/agents-api/v2/tools';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -14,7 +14,7 @@ const HEADERS = {
 /** GET /launch-terms.json — Polypad launch terms read from the live Robinhood Chain contracts, each value with its source. */
 export async function GET() {
   try {
-    const terms = await launchTerms(defaultCtx(), visibleTools().map((t) => t.name));
+    const terms = await launchTerms(defaultCtx(), publicTools().map((t) => t.name));
     return Response.json(terms, { headers: HEADERS });
   } catch {
     return Response.json(

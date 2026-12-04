@@ -4,13 +4,13 @@
  *   /openapi.json          — OpenAPI 3.1 for the public HTTP API (agents v2, pulse, x402, MCP endpoint)
  *   /llms.txt              — plain-text summary and key links for LLM crawlers
  *
- * Nothing is hardcoded that the code already knows: the tool list and count come from visibleTools(),
+ * Nothing is hardcoded that the code already knows: the tool list and count come from publicTools(),
  * the server version from SERVER_INFO, the x402 products from X402_PRODUCTS. Additive only — these
  * builders read existing exports and change nothing.
  */
 import { ADDR, API_VERSION, CHAIN_ID, CHAIN_NAME, LIMITS, SITE_ORIGIN } from './config';
 import { MCP_PROTOCOLS, SERVER_INFO } from './mcp';
-import { visibleTools, type Tool } from './tools';
+import { publicTools, type Tool } from './tools';
 import { SKILLS } from './skills';
 import { X402_PRODUCTS } from '../../x402/constants';
 import type { LaunchTerms } from './launch-terms';
@@ -37,7 +37,7 @@ function toolSummary(tools: Tool[]) {
 
 /** MCP server card. The outer object follows the MCP Registry server.json schema; extra detail sits in _meta. */
 export function buildMcpCard(): Json {
-  const tools = visibleTools();
+  const tools = publicTools();
   const s = toolSummary(tools);
   return {
     $schema: 'https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json',
@@ -69,7 +69,7 @@ export function buildMcpCard(): Json {
           signing: 'Prepare tools return unsigned transactions. The user signs in their own wallet. Polypad never asks for or holds a private key.',
         },
         chain: { name: CHAIN_NAME, chainId: CHAIN_ID },
-        tools: { count: s.count, read: s.read, prepare: s.prepare, keyed: s.keyed.length, countSource: 'visibleTools() at request time (same list tools/list returns)' },
+        tools: { count: s.count, read: s.read, prepare: s.prepare, keyed: s.keyed.length, countSource: 'publicTools() at request time (same list an anonymous tools/list returns; owner-only tools excluded)' },
         skills: { count: SKILLS.length, extension: 'io.modelcontextprotocol/skills' },
         links: {
           docs: `${SITE_ORIGIN}/docs`,
@@ -196,7 +196,7 @@ function v2Operation(t: Tool): Json {
 }
 
 export function buildOpenApi(): Json {
-  const tools = visibleTools();
+  const tools = publicTools();
   const paths: Record<string, Json> = {};
   const v2 = `/api/agents/${API_VERSION}`;
   paths[v2] = { get: { operationId: 'agents_v2_index', summary: 'Agent API index', description: 'Lists every endpoint, the MCP URL, rate limits, and limits.', tags: ['agents-v2-read'], responses: { '200': okResp() } } };
@@ -285,7 +285,7 @@ export function buildOpenApi(): Json {
       title: 'Polypad public HTTP API',
       version: SERVER_INFO.version,
       summary: `Agent API (${API_VERSION}), pulse, x402, and discovery endpoints for Polypad on Robinhood Chain.`,
-      description: `Generated at request time from the live route registry (lib/agents-api/v2/tools.ts visibleTools(): ${tools.length} agent endpoints, the same list the MCP server returns). Non-custodial: prepare endpoints return unsigned transactions. Rate limits (free): read ${LIMITS.rate.read.limit}/min/ip, prepare ${LIMITS.rate.prepare.limit}/min/ip. No formal third-party review. Contract sources are verified on Sourcify.`,
+      description: `Generated at request time from the live route registry (lib/agents-api/v2/tools.ts publicTools(): ${tools.length} agent endpoints, the same list the MCP server returns to an anonymous caller; owner-only internal tools are not listed). Non-custodial: prepare endpoints return unsigned transactions. Rate limits (free): read ${LIMITS.rate.read.limit}/min/ip, prepare ${LIMITS.rate.prepare.limit}/min/ip. No formal third-party review. Contract sources are verified on Sourcify.`,
       contact: { url: `${SITE_ORIGIN}/contact` },
     },
     servers: [{ url: SITE_ORIGIN }],
@@ -314,7 +314,7 @@ export function buildOpenApi(): Json {
 // --------------------------------------------------------------------------------------------- llms.txt
 
 export function buildLlmsTxt(terms: LaunchTerms | null): string {
-  const tools = visibleTools();
+  const tools = publicTools();
   const lines: string[] = [];
   lines.push('# Polypad');
   lines.push('');

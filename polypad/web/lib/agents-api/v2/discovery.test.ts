@@ -11,7 +11,8 @@ import type { PublicClient } from 'viem';
 import { defaultCtx } from './core';
 import { BANNED_WORDS, buildLlmsTxt, buildMcpCard, buildOpenApi, MCP_ENDPOINT, neutralWording } from './discovery';
 import { SERVER_INFO } from './mcp';
-import { TOOLS, visibleToolCount, visibleTools } from './tools';
+import { TOOLS, visibleToolCount, publicTools } from './tools';
+import { isOwnerOnlyTool } from './owner-key';
 import type { LaunchTerms } from './launch-terms';
 import { GET as launchTermsGET } from '../../../app/launch-terms.json/route';
 import { GET as llmsGET } from '../../../app/llms.txt/route';
@@ -49,7 +50,7 @@ test('mcp.json: name, live server version, endpoint, transport, auth notes, and 
   assert.equal(meta.tools.count, visibleToolCount());
   assert.equal(meta.transport.endpoint, MCP_ENDPOINT);
   assert.equal(meta.authentication.required, false);
-  assert.deepEqual(meta.authentication.apiKey.requiredFor, visibleTools().filter((t) => t.requiresApiKey || t.requiresAllowlistedKey).map((t) => t.name));
+  assert.deepEqual(meta.authentication.apiKey.requiredFor, publicTools().filter((t) => t.requiresApiKey || t.requiresAllowlistedKey).map((t) => t.name));
   assert.equal(meta.serverInfo.version, SERVER_INFO.version);
 });
 
@@ -60,10 +61,10 @@ test('openapi.json: 3.1, one operation per visible tool, nothing for hidden tool
   for (const [p, item] of Object.entries(o.paths as Record<string, Record<string, any>>)) {
     for (const [m, op] of Object.entries(item)) ops.add(`${m.toUpperCase()} ${p} ${op.operationId}`);
   }
-  for (const t of visibleTools()) {
+  for (const t of publicTools()) {
     assert.ok(o.paths[`/api/agents/v2/${t.path}`]?.[t.method.toLowerCase()], `missing ${t.method} ${t.path}`);
   }
-  const hidden = TOOLS.filter((t) => !visibleTools().includes(t));
+  const hidden = TOOLS.filter((t) => !publicTools().includes(t));
   for (const t of hidden) {
     const item = o.paths[`/api/agents/v2/${t.path}`];
     assert.ok(!item || !item[t.method.toLowerCase()] || item[t.method.toLowerCase()].operationId !== t.name, `hidden tool documented: ${t.name}`);
@@ -71,7 +72,7 @@ test('openapi.json: 3.1, one operation per visible tool, nothing for hidden tool
   assert.ok(o.paths['/api/agents/v2/launch-terms'].get);
   assert.equal(o.paths['/api/agents/v2/launch-terms'].get.operationId, 'polypad_get_launch_terms');
   // Keyed tools declare the apiKey security requirement.
-  for (const t of visibleTools().filter((x) => x.requiresApiKey)) {
+  for (const t of publicTools().filter((x) => x.requiresApiKey)) {
     assert.deepEqual(o.paths[`/api/agents/v2/${t.path}`][t.method.toLowerCase()].security, [{ apiKey: [] }]);
   }
   // operationIds are unique.
@@ -216,4 +217,15 @@ test('neutralWording rewrites known phrases and keeps a leading capital', () => 
   assert.equal(neutralWording('Resolves against the top 200 by market cap.'), 'Resolves against the 200 largest by market cap.');
   assert.equal(neutralWording('not promised and not guaranteed.'), 'not promised.');
   for (const w of BANNED_WORDS) assert.deepEqual(hasBanned(neutralWording(`a ${w} b`)), [], w);
+});
+
+test('discovery never advertises the 4 owner-only internal tools', () => {
+  const owner = TOOLS.filter((t) => isOwnerOnlyTool(t.name)).map((t) => t.name);
+  assert.equal(owner.length, 4);
+  const card = JSON.stringify(buildMcpCard());
+  const spec = JSON.stringify(buildOpenApi());
+  for (const n of owner) {
+    assert.equal(card.includes(n), false, `mcp.json lists ${n}`);
+    assert.equal(spec.includes(n), false, `openapi.json lists ${n}`);
+  }
 });

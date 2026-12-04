@@ -8,7 +8,7 @@ import type { PublicClient } from 'viem';
 import { makeCtx } from './core';
 import { ADDR, EXPLORER } from './config';
 import { LAUNCH_TERMS_TTL_MS, launchTerms, launchTermsReads, readLaunchTerms } from './launch-terms';
-import { TOOLS, runTool, visibleTools } from './tools';
+import { TOOLS, runTool, visibleTools, publicTools } from './tools';
 import { listTools, handleMcp } from './mcp';
 import { handleV2 } from './router';
 
@@ -159,9 +159,9 @@ test('tool: anonymous runTool returns the same document as the route builder', a
   const m = mockClient();
   const ctx = makeCtx(m.client);
   const out = await runTool(ctx, TOOLS.find((x) => x.name === 'polypad_get_launch_terms')!, {}, { ip: '1.2.3.4', client: null, ref: 'grok', tier: 'free' });
-  const direct = await launchTerms(ctx, visibleTools().map((x) => x.name));
+  const direct = await launchTerms(ctx, publicTools().map((x) => x.name));
   assert.deepEqual(out, direct);
-  assert.equal((out as { mcp: { termsTool: string } }).mcp.termsTool, 'polypad_get_launch_terms');
+  assert.equal((out as unknown as { mcp: { termsTool: string } }).mcp.termsTool, 'polypad_get_launch_terms');
 });
 
 test('tool: anonymous MCP tools/call and REST GET both answer', async () => {

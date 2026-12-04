@@ -463,7 +463,8 @@ test('registry: all six tools exist, are visible reads with GET paths, and the v
     assert.match(t?.path ?? '', /^research\//);
     assert.equal(visibleTools().some((x) => x.name === name), true, `${name} must be visible`);
   }
-  assert.equal(visibleToolCount(), 64);
+  // Lockdown: the public count is the visible registry minus the 4 owner-only tools (Slack, Notion, Stripe, Meta Ads).
+  assert.equal(visibleToolCount(), visibleTools().length - 4);
 });
 
 test('runTool: polypad_market_prices answers through the registry with a stubbed upstream', async () => {

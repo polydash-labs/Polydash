@@ -348,7 +348,7 @@ export async function readLaunchTerms(ctx: Ctx, mcpToolNames: string[] = [], now
       launchTool: launchTool ? 'polypad_prepare_token_launch' : null,
       termsTool: mcpToolNames.includes('polypad_get_launch_terms') ? 'polypad_get_launch_terms' : null,
       note: 'Prepare tools return unsigned transactions. The user signs in their own wallet; Polypad never holds keys.',
-      source: { type: 'not-on-chain', reason: 'Derived from the live MCP tool registry at request time.', codePath: 'lib/agents-api/v2/tools.ts visibleTools()' },
+      source: { type: 'not-on-chain', reason: 'Derived from the live MCP tool registry at request time.', codePath: 'lib/agents-api/v2/tools.ts publicTools()' },
     },
     fields,
     disclaimer: `No formal third-party review. Contract sources are verified on Sourcify. Values describe contract parameters at the block shown; they are not a price, return, or performance claim.`,

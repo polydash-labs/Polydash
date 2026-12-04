@@ -16,6 +16,16 @@ import test from 'node:test';
 import { makeCtx } from './core';
 import { handleRpc } from './mcp';
 import { TOOLS, indexBody, runTool } from './tools';
+import { createHash } from 'node:crypto';
+import { setModelAskCounter } from './model-ask-caps';
+
+// Lockdown (Nov 30, 2026): Slack, Notion, Stripe and Meta Ads are owner-only on
+// top of the API-key gate. A free or Pro caller gets 403 owner_key_required
+// (JSON-RPC -32003); an owner-key caller reaches the handler. model_ask keeps the
+// Pro-key gate (plus daily caps, see lockdown.test.ts).
+const OWNER = new Set(['polypad_stripe_reads', 'polypad_meta_ads', 'polypad_slack_search', 'polypad_notion_search']);
+const OWNER_KEY = 'test-owner-key-0123456789abcdef0123456789abcdef';
+setModelAskCounter(async () => 0);
 
 const origEnv = { ...process.env };
 
@@ -54,8 +64,8 @@ function ctx() {
   return makeCtx({} as never);
 }
 
-function meta(tier: 'free' | 'pro') {
-  return { client: 'test', ip: 'test', tier, keyId: tier === 'pro' ? 'test-key' : null, ref: 'test' } as never;
+function meta(tier: 'free' | 'pro', owner = false) {
+  return { client: 'test', ip: 'test', tier, keyId: tier === 'pro' ? 'test-key' : null, ref: 'test', owner } as never;
 }
 
 function tool(name: string) {
@@ -64,8 +74,9 @@ function tool(name: string) {
   return t;
 }
 
-function rpcReq() {
-  return new Request('https://polypad.family/api/mcp', { method: 'POST' });
+function rpcReq(owner = false) {
+  if (owner) process.env.POLYPAD_OWNER_KEY_HASHES = createHash('sha256').update(OWNER_KEY).digest('hex');
+  return new Request('https://polypad.family/api/mcp', { method: 'POST', headers: owner ? { 'x-polypad-owner-key': OWNER_KEY } : {} });
 }
 
 // --- The registry: exactly these ten tools are keyed -------------------------
@@ -86,23 +97,25 @@ test('exactly the ten keyed-service tools require an API key', () => {
   ]);
   const body = indexBody() as Record<string, unknown>;
   const mcp = body.mcp as Record<string, unknown>;
-  assert.deepEqual([...(mcp.keyedTools as string[])].sort(), keyed);
+  // The public index omits the owner-only tools, so only model_ask is listed as keyed there.
+  assert.deepEqual([...(mcp.keyedTools as string[])].sort(), keyed.filter((n) => !OWNER.has(n)));
 });
 
 // --- runTool: the choke point --------------------------------------------------
 
 for (const k of KEYED) {
-  test(`runTool refuses ${k.name} for a free-tier caller with 401 api_key_required`, async () => {
+  const owner = OWNER.has(k.name);
+  test(`runTool refuses ${k.name} for a free-tier caller with ${owner ? '403 owner_key_required' : '401 api_key_required'}`, async () => {
     await assert.rejects(runTool(ctx(), tool(k.name), k.args as never, meta('free')), (e: unknown) => {
-      assert.ok(e instanceof Error && 'code' in e && (e as { code: string }).code === 'api_key_required');
-      assert.ok(e instanceof Error && 'status' in e && (e as { status: number }).status === 401);
-      assert.match((e as Error).message, /polypad\.family\/agents\/accounts/);
+      assert.ok(e instanceof Error && 'code' in e && (e as { code: string }).code === (owner ? 'owner_key_required' : 'api_key_required'));
+      assert.ok(e instanceof Error && 'status' in e && (e as { status: number }).status === (owner ? 403 : 401));
+      if (!owner) assert.match((e as Error).message, /polypad\.family\/agents\/accounts/);
       return true;
     });
   });
 
-  test(`runTool lets a Pro caller reach ${k.name} (honest ${k.notConfigured} while the service key is absent)`, async () => {
-    await assert.rejects(runTool(ctx(), tool(k.name), k.args as never, meta('pro')), (e: unknown) => {
+  test(`runTool lets ${owner ? 'an owner' : 'a Pro'} caller reach ${k.name} (honest ${k.notConfigured} while the service key is absent)`, async () => {
+    await assert.rejects(runTool(ctx(), tool(k.name), k.args as never, meta('pro', owner)), (e: unknown) => {
       assert.ok(e instanceof Error && 'code' in e && (e as { code: string }).code === k.notConfigured);
       return true;
     });
@@ -117,21 +130,22 @@ test('runTool still lets a free-tier caller use a public tool', async () => {
 // --- MCP dispatcher: tools/call -----------------------------------------------
 
 for (const k of KEYED) {
-  test(`MCP tools/call refuses ${k.name} for a free-tier caller with JSON-RPC -32001`, async () => {
+  const owner = OWNER.has(k.name);
+  test(`MCP tools/call refuses ${k.name} for a free-tier caller with JSON-RPC ${owner ? -32003 : -32001}`, async () => {
     const reply = await handleRpc(
       { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: k.name, arguments: k.args } },
       rpcReq(), ctx(), { tier: 'free', degraded: false } as never,
     );
     assert.ok(reply && 'error' in reply, 'expected a JSON-RPC error reply');
     const err = (reply as { error: { code: number; message: string } }).error;
-    assert.equal(err.code, -32001);
-    assert.match(err.message, /api_key_required|valid Polypad API key/);
+    assert.equal(err.code, owner ? -32003 : -32001);
+    assert.match(err.message, owner ? /restricted to the Polypad owner/ : /api_key_required|valid Polypad API key/);
   });
 
-  test(`MCP tools/call lets a Pro caller reach ${k.name} (honest ${k.notConfigured})`, async () => {
+  test(`MCP tools/call lets ${owner ? 'an owner' : 'a Pro'} caller reach ${k.name} (honest ${k.notConfigured})`, async () => {
     const reply = await handleRpc(
       { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: k.name, arguments: k.args } },
-      rpcReq(), ctx(), { tier: 'pro', keyId: 'test-key', prefix: 'pp_live_test', degraded: false } as never,
+      rpcReq(owner), ctx(), { tier: 'pro', keyId: 'test-key', prefix: 'pp_live_test', degraded: false } as never,
     );
     assert.ok(reply && 'result' in reply, 'expected a JSON-RPC result reply');
     const result = (reply as { result: Record<string, unknown> }).result;

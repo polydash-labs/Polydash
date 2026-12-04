@@ -1,7 +1,7 @@
 import { defaultCtx } from '@/lib/agents-api/v2/core';
 import { buildLlmsTxt } from '@/lib/agents-api/v2/discovery';
 import { launchTerms } from '@/lib/agents-api/v2/launch-terms';
-import { visibleTools } from '@/lib/agents-api/v2/tools';
+import { publicTools } from '@/lib/agents-api/v2/tools';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic';
 export async function GET() {
   let terms = null;
   try {
-    terms = await launchTerms(defaultCtx(), visibleTools().map((t) => t.name));
+    terms = await launchTerms(defaultCtx(), publicTools().map((t) => t.name));
   } catch {
     terms = null;
   }
