@@ -79,7 +79,13 @@ def _skipped(path: Path) -> bool:
     return path.suffix.lower() in SKIP_SUFFIXES
 
 
+TEMPLATE_REF = re.compile(r"^\$\{[A-Za-z_$][A-Za-z0-9_$.]*\}[`,;)\]}]*$")
+
+
 def _placeholder(value: str) -> bool:
+    # A JS template interpolation like ${keyForSnippets} names a variable; it holds no literal.
+    if TEMPLATE_REF.match(value):
+        return True
     lowered = value.lower()
     return any(bit in lowered for bit in PLACEHOLDER_BITS) or value in {"", "none", "null"}
 
