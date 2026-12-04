@@ -38,6 +38,8 @@ import {
   type X402Asset,
 } from './constants';
 
+import { getPolydashUsdForTopup } from '@/lib/credits/pricing';
+
 const RPC_URL = process.env.NEXT_PUBLIC_RPC_URL ?? 'https://rpc.mainnet.chain.robinhood.com';
 
 export function x402PublicClient(): PublicClient {
@@ -117,9 +119,17 @@ export interface VerifyResult {
 
 // --- Prices ----------------------------------------------------------------
 
-// POLYDASH/USD from Dexscreener (on-chain price from the POLYDASH/WETH
-// pool), 60 s cache. Returns 0 when the price cannot be read — callers
+// POLYDASH/USD from the on-chain Uniswap V4 POLYDASH/WETH pool via
+// StateView.getSlot0 (lib/credits/pricing.ts getPolydashUsdForTopup),
+// 60 s cache. Returns 0 when the price cannot be read — callers
 // then offer USDG only.
+//
+// DexScreener used to be the source here, but it returns ZERO pairs for
+// POLYDASH (unindexed — verified live Dec 3, 2026), so the price fell back
+// to a frozen cache or 0 after restart and /stake showed "Value
+// unavailable". The pool read is the same source lib/total-tvl.ts and the
+// credits top-up already use. DexScreener survives only as the fallback
+// inside getPolydashUsdForTopup, for if the StateView read fails.
 //
 // Do NOT use CoinGecko's simple-price API for this token: it returned
 // $0.00054081 on 2026-11-17 while the on-chain price was $0.000000194
@@ -130,11 +140,7 @@ let polyPrice: { price: number; at: number } | null = null;
 export async function getPolydashUsd(): Promise<number> {
   try {
     if (polyPrice && Date.now() - polyPrice.at < 60_000) return polyPrice.price;
-    const res = await fetch(
-      'https://api.dexscreener.com/latest/dex/tokens/0x319525528f42167eF7fC18b77b889958080568e4',
-      { cache: 'no-store', signal: AbortSignal.timeout(3_000) },
-    );
-    const price = Number((await res.json())?.pairs?.[0]?.priceUsd);
+    const price = await getPolydashUsdForTopup(x402PublicClient());
     if (!Number.isFinite(price) || price <= 0) throw new Error('bad price');
     polyPrice = { price, at: Date.now() };
     return price;

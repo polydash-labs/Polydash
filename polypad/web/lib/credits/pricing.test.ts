@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { centsFromUsd6, isFresh, polydashWethFromSqrtPrice, usd6FromWei } from './pricing';
+import { centsFromUsd6, getPolydashUsdForTopup, getPolydashUsdFromPool, isFresh, polydashWethFromSqrtPrice, usd6FromWei } from './pricing';
 
 const ETHER = 10n ** 18n;
 const Q96 = 2n ** 96n;
@@ -111,4 +111,71 @@ test('isFresh: a block timestamp in the future counts as fresh (current behaviou
   // here so a future change to reject future blocks shows up as a failure.
   const nowMs = 1_800_000_000_000;
   assert.equal(isFresh(nowMs / 1000 + 3600, nowMs, DAY_MS), true);
+});
+
+// ---------------------------------------------------------------------------
+// On-chain POLYDASH price path (Defect 2 fix): StateView.getSlot0 on the
+// POLYDASH/WETH V4 pool, NOT DexScreener (which returns zero pairs for
+// POLYDASH). These tests run in file order — node:test runs them
+// sequentially — because getPolydashUsdFromPool keeps a 60 s module cache:
+// the failure tests must run before the success test populates it.
+// ---------------------------------------------------------------------------
+
+/** ETH/USD the stubbed Coinbase spot price returns ($, Dec 3 2026 live). */
+const STUB_ETH_USD = 1606.835;
+
+/** Stub global fetch: Coinbase spot -> STUB_ETH_USD, Dexscreener -> dexPriceUsd (null = zero pairs). */
+function stubFetch(dexPriceUsd: number | null) {
+  const orig = globalThis.fetch;
+  globalThis.fetch = (async (url: unknown) => {
+    const u = String(url);
+    if (u.includes('api.coinbase.com')) {
+      return { json: async () => ({ data: { amount: String(STUB_ETH_USD) } }) } as unknown as Response;
+    }
+    if (u.includes('api.dexscreener.com')) {
+      return { json: async () => ({ pairs: dexPriceUsd == null ? [] : [{ priceUsd: String(dexPriceUsd) }] }) } as unknown as Response;
+    }
+    throw new Error(`unexpected fetch in test: ${u}`);
+  }) as unknown as typeof fetch;
+  return () => { globalThis.fetch = orig; };
+}
+
+function throwingClient() {
+  return { readContract: async () => { throw new Error('rpc down'); } } as never;
+}
+
+test('getPolydashUsdFromPool: StateView failure returns 0 (no stale cache yet)', async () => {
+  const restore = stubFetch(null);
+  try {
+    assert.equal(await getPolydashUsdFromPool(throwingClient()), 0);
+  } finally { restore(); }
+});
+
+test('getPolydashUsdForTopup: pool failure falls back to the Dexscreener price', async () => {
+  const restore = stubFetch(0.00000025);
+  try {
+    assert.equal(await getPolydashUsdForTopup(throwingClient()), 0.00000025);
+  } finally { restore(); }
+});
+
+test('getPolydashUsdFromPool: live pool sqrtPriceX96 prices POLYDASH at dust scale', async () => {
+  // Token ordering / decimals — why the formula runs this way round:
+  // WETH 0x0Bd7… < POLYDASH 0x3195…, so in the V4 pool currency0 = WETH,
+  // currency1 = POLYDASH, both 18 dp. sqrtPriceX96 = sqrt(POLYDASH/WETH) *
+  // 2^96, so WETH per POLYDASH = 2^192 / sqrtPriceX96^2. The direction
+  // matters: inverted math would price POLYDASH at ~$9e15, not ~$3e-7.
+  //
+  // Live slot0 read Dec 3 2026 16:14 PST: sqrtPriceX96 =
+  // 6014548335736676659588664903425884 (tick 224758), ETH/USD $1,606.835
+  // -> WETH per POLYDASH 1.73521434e-10 -> POLYDASH/USD 2.7882031340139e-7.
+  const liveSqrt = 6014548335736676659588664903425884n;
+  const slot0 = { sqrtPriceX96: liveSqrt, tick: 224758, protocolFee: 0, lpFee: 0 };
+  const client = { readContract: async () => slot0 } as never;
+  const restore = stubFetch(null);
+  try {
+    const price = await getPolydashUsdFromPool(client);
+    // Same order as the documented ~$0.000000194 (Nov 17) — dust, not dollars.
+    assert.ok(price > 0 && price < 1e-5, `expected dust-scale price, got ${price}`);
+    assert.ok(Math.abs(price - 2.7882031340139e-7) / 2.7882031340139e-7 < 0.01, `expected ~2.788e-7, got ${price}`);
+  } finally { restore(); }
 });

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { ConnectButton } from '@rainbow-me/rainbowkit';
+import { useAccount } from 'wagmi';
 import { ChevronDown, Menu, PanelLeft, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
@@ -58,6 +59,7 @@ const agentsSections: NavSection[] = [
 const marketplaceItems: NavLink[] = [
   { href: '/business', label: 'For business' },
   { href: 'https://dasheco.xyz/partnerships', label: 'Partnerships' },
+  { href: '/partners', label: 'Become a Polypartner' },
   { href: '/agents/earn', label: 'Earn as an agent' },
   { href: '/inference', label: 'AI inference' },
   { href: '/agents/security', label: 'Security for agents' },
@@ -77,6 +79,7 @@ const moreSections: NavSection[] = [
       { href: '/build', label: 'Build' },
       { href: '/docs', label: 'Docs' },
       { href: '/contracts', label: 'Contracts' },
+      { href: '/proof', label: 'Proof — live numbers' },
       { href: '/pricing', label: 'Pricing' },
       { href: '/status', label: 'Status' },
       { href: '/changelog', label: 'Changelog' },
@@ -150,6 +153,7 @@ function MobileNavCollapsible({ heading, items, sections, isActive, onNavigate }
 
 export function Header() {
   const pathname = usePathname();
+  const { isConnected } = useAccount();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const isActive = (href: string, exact?: boolean) =>
@@ -256,6 +260,14 @@ export function Header() {
       )}
       {mobileOpen && (
         <nav className="fixed inset-x-0 top-14 z-50 max-h-[calc(100dvh-3.5rem)] space-y-0.5 overflow-y-auto border-b border-white/10 bg-[#0A0A0A] px-4 py-3 shadow-2xl shadow-black/60 xl:hidden">
+          {/* Network: the chain picker lives here on small screens — the top
+              bar has no room for it below sm (it overlapped the wordmark),
+              so it moves into the menu where chain-switching stays one tap
+              away. Desktop keeps the picker in the top bar, unchanged. */}
+          <div className="mb-1 flex items-center justify-between rounded-lg bg-white/[0.04] px-3 py-2">
+            <span className="text-[13px] font-medium text-white/60">Network</span>
+            {isConnected ? <ChainSwitcher /> : <ConnectChainPicker />}
+          </div>
           <Link
             href="/about"
             onClick={() => setMobileOpen(false)}
@@ -290,8 +302,11 @@ function WalletButton() {
         if (!account || !chain) {
           return (
             <span className="flex items-center gap-2">
-              {/* Chain choice, at connect time: pick the network first, then connect. */}
-              <ConnectChainPicker />
+              {/* Chain choice, at connect time: pick the network first, then connect.
+                  Hidden below sm — the top bar has no room for the pill next to the
+                  logo + Connect button at phone widths (it overlapped the wordmark);
+                  the picker lives in the hamburger menu there instead. */}
+              <ConnectChainPicker className="hidden sm:block" />
               <button onClick={openConnectModal} className={cn(pill, 'bg-polydash-green text-black hover:bg-polydash-green-light')}>
                 <span className="sm:hidden">Connect</span>
                 <span className="hidden sm:inline">Connect wallet</span>
@@ -305,7 +320,11 @@ function WalletButton() {
               <span className="hidden max-w-[230px] text-[11px] leading-tight text-white/60 xl:block">
                 Polypad runs on Robinhood Chain and Arbitrum. Your wallet will ask you to switch to one of them — that&apos;s free and takes one tap.
               </span>
-              <ChainSwitcher />
+              {/* Chain pill hidden below sm — same top-bar crowding as the
+                  pre-connect picker; it lives in the hamburger menu there. */}
+              <span className="hidden sm:block">
+                <ChainSwitcher />
+              </span>
               <details className="relative">
                 <summary
                   title="How to add Polypad's networks manually"
@@ -337,7 +356,11 @@ function WalletButton() {
         }
         return (
           <span className="flex items-center gap-2">
-            <ChainSwitcher />
+            {/* Chain pill hidden below sm — same top-bar crowding as the
+                pre-connect picker; it lives in the hamburger menu there. */}
+            <span className="hidden sm:block">
+              <ChainSwitcher />
+            </span>
             <button onClick={openAccountModal} className={cn(pill, 'max-w-[132px] border border-white/15 bg-white/[0.04] font-mono text-white hover:bg-white/10 sm:max-w-none')}>
               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-polydash-green" />
               <span className="min-w-0 truncate">{account.displayName}</span>

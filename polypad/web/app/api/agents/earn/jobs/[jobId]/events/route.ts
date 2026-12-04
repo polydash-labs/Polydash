@@ -11,7 +11,8 @@ import { getJob, appendTimeline } from '@/lib/earn/server';
 import { verifyTxEvent, readLock } from '@/lib/earn/chain';
 import { checkLimit, clientIp } from '@/lib/earn/rate-limit';
 import { isValidJobId } from '@/lib/earn/job-id';
-import { AGENT_EARN_PANEL_EXECUTOR } from '@/lib/earn/constants';
+import { AGENT_EARN_PANEL_EXECUTOR, VERIFIED_JOB_THRESHOLD_USD } from '@/lib/earn/constants';
+import { checkVerified, grantPaidJobVerification, requiresVerified } from '@/lib/agents/verification';
 import { OUTCOME_NAMES } from '@/lib/earn/abi';
 
 export const dynamic = 'force-dynamic';
@@ -129,6 +130,23 @@ export async function POST(
       if (agentId === 0) {
         return NextResponse.json({ error: 'The claiming wallet is not a registered agent.' }, { status: 400 });
       }
+      // Verified gate, re-checked at claim time (Dec 3, 2026): the creation
+      // gate already enforces it, but verification can lapse between
+      // creation and claim (a stake sold off). Fail closed — the on-chain
+      // claim stands, but the board does not recognize it and the job
+      // cannot advance until the agent re-verifies.
+      const priceUsd = Number(job.priceUsdg) / 1_000_000;
+      if (requiresVerified(priceUsd)) {
+        const check = await checkVerified(agentId).catch(() => null);
+        if (!check || check.degraded) {
+          return NextResponse.json({ error: 'Could not check verification right now. Try again.' }, { status: 502 });
+        }
+        if (!check.verified) {
+          return NextResponse.json({
+            error: `This job pays $${priceUsd} — over the $${VERIFIED_JOB_THRESHOLD_USD} bar, so only a Verified agent can claim it. ${check.reason ?? ''}`,
+          }, { status: 403 });
+        }
+      }
       // Capture the session-key caps in force at claim time for the receipt.
       let sessionKey: unknown = null;
       try {
@@ -189,6 +207,13 @@ export async function POST(
       }
       await prisma.agentEarnJob.update({ where: { id: jobId }, data: { releaseTxHash: txHash, settledAt: now, status: 'settled' } });
       await appendTimeline(jobId, { type: 'released', at: now.toISOString(), txHash, note: 'Poster accepted the report — agent paid net of the 2.5% fee.' });
+      // Paid-job path (Dec 3, 2026): completing a paid job earns Verified.
+      // Best-effort — a grant failure must never fail the settlement.
+      if (job.claimedByAgentId) {
+        grantPaidJobVerification(job.claimedByAgentId, jobId, txHash).catch((e) =>
+          console.error('[earn/events] paid-job verification grant failed', jobId, (e as Error)?.message),
+        );
+      }
       return NextResponse.json({ ok: true, status: 'settled' });
     }
 
@@ -230,6 +255,13 @@ export async function POST(
       note: `Panel decided ${outcomeName} (${splitBps / 100}% to the agent).`,
       data: { outcome: outcomeName, splitBps },
     });
+    // Paid-job path (Dec 3, 2026): the agent was paid (PayFull/PayPart),
+    // so completing this job earns Verified. NoPay pays nothing — no grant.
+    if (agentShare > 0n && job.claimedByAgentId) {
+      grantPaidJobVerification(job.claimedByAgentId, jobId, txHash).catch((e) =>
+        console.error('[earn/events] paid-job verification grant failed', jobId, (e as Error)?.message),
+      );
+    }
     const missingBallots = !job.ballots || !Array.isArray(job.ballots) || job.ballots.length === 0;
     return NextResponse.json({
       ok: true,

@@ -6,6 +6,7 @@ import { getLogsRange, blockTime } from '@/lib/cto/chain';
 import { listPoolAddresses, tokenMeta } from '@/lib/agents/tools';
 import { STAKING_FACTORIES } from './factories';
 import { getEthUsd, getLaunchesSnapshot } from '@/lib/launches-server';
+import { getPolydashUsdForTopup } from '@/lib/credits/pricing';
 import {
   POLYDASH_LOGO, POLYDASH_TOKEN, poolStatus,
   type DayPoint, type FlowItem, type PoolDetailResponse, type PoolSummary, type PoolsResponse, type StakeTotals, type TokenInfo, type TokenTotal, type TopStaker,
@@ -171,22 +172,23 @@ async function priceBook() {
   return m;
 }
 
-// POLYDASH/USD from Dexscreener (on-chain price from the POLYDASH/WETH pool), 60 s cache.
-// Same source as the x402 facilitator (lib/x402/facilitator.ts getPolydashUsd).
-// Do NOT use CoinGecko's simple-price API for this token: it returned $0.00054081 on
-// 2026-11-17 while the on-chain price was ~$0.000000194 — ~2,790x too high.
-// Timeout is 8 s (not the facilitator's 3 s): this fetch runs in parallel with
-// the pool reads, so a slow Dexscreener response costs no extra wall time, and
-// a price that arrives at 4 s beats a null price.
+// POLYDASH/USD from the on-chain Uniswap V4 POLYDASH/WETH pool via
+// StateView.getSlot0 (lib/credits/pricing.ts getPolydashUsdForTopup — the
+// shared price source, also used by the x402 facilitator), 60 s cache.
+// Same source as lib/total-tvl.ts. Do NOT use CoinGecko's simple-price API
+// for this token: it returned $0.00054081 on 2026-11-17 while the on-chain
+// price was ~$0.000000194 — ~2,790x too high.
+// DexScreener used to be the source here, but it returns ZERO pairs for
+// POLYDASH (unindexed — verified live Dec 3, 2026), so the price fell back
+// to a frozen cache or 0 after restart and /stake showed "Value
+// unavailable for some pools — total shown in POLYDASH" instead of dollar
+// totals. DexScreener survives only as the fallback inside
+// getPolydashUsdForTopup, for if the StateView read fails.
 let polyPrice: { price: number; at: number } | null = null;
 async function getPolydashUsd(): Promise<number> {
   try {
     if (polyPrice && Date.now() - polyPrice.at < 60_000) return polyPrice.price;
-    const res = await fetch(
-      'https://api.dexscreener.com/latest/dex/tokens/0x319525528f42167eF7fC18b77b889958080568e4',
-      { cache: 'no-store', signal: AbortSignal.timeout(8_000) },
-    );
-    const price = Number((await res.json())?.pairs?.[0]?.priceUsd);
+    const price = await getPolydashUsdForTopup(client);
     if (!Number.isFinite(price) || price <= 0) throw new Error('bad price');
     polyPrice = { price, at: Date.now() };
     return price;

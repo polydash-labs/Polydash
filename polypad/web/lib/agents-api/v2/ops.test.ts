@@ -274,7 +274,7 @@ test('registry: all three ops tools exist, are visible reads with GET paths', ()
     assert.match(t?.path ?? '', /^ops\//);
     assert.equal(visibleTools().some((x) => x.name === name), true, `${name} must be visible`);
   }
-  assert.equal(visibleToolCount(), 56);
+  assert.equal(visibleToolCount(), 64);
 });
 
 test('runTool: polypad_model_ask answers through the registry with a stubbed upstream', async () => {

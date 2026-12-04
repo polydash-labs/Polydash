@@ -1,6 +1,7 @@
 /**
- * Keyed-service tools (Nov 30, 2026): the five tools that read internal service
- * data — Stripe reads, Meta Ads, model ask, Slack search, Notion search — refuse
+ * Keyed-service tools (Nov 30, 2026; SocialScan added Dec 3, 2026): the ten
+ * tools that read internal service data — Stripe reads, Meta Ads, model ask,
+ * Slack search, Notion search, plus the five SocialScan tools — refuse
  * any caller without a valid Polypad API key (Pro tier). The gate lives in runTool
  * (the single choke point: MCP, REST, and nested intent calls all pass through it)
  * and again in the MCP dispatcher, so a free-tier caller cannot even create a task
@@ -24,6 +25,11 @@ const KEYED = [
   { name: 'polypad_model_ask', args: { prompt: 'Hello' }, notConfigured: 'model_not_configured' },
   { name: 'polypad_slack_search', args: { q: 'test' }, notConfigured: 'slack_not_configured' },
   { name: 'polypad_notion_search', args: { q: 'test' }, notConfigured: 'notion_not_configured' },
+  { name: 'polypad_social_calls', args: {}, notConfigured: 'socialscan_not_configured' },
+  { name: 'polypad_social_token_traders', args: { token: '0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168' }, notConfigured: 'socialscan_not_configured' },
+  { name: 'polypad_social_trader_pnl', args: { handle: 'test' }, notConfigured: 'socialscan_not_configured' },
+  { name: 'polypad_social_wallet_owner', args: { address: '0x1111111111111111111111111111111111111111' }, notConfigured: 'socialscan_not_configured' },
+  { name: 'polypad_social_trades', args: {}, notConfigured: 'socialscan_not_configured' },
 ] as const;
 
 test.beforeEach(() => {
@@ -34,6 +40,7 @@ test.beforeEach(() => {
   delete process.env.ANTHROPIC_API_KEY;
   delete process.env.SLACK_API_KEY;
   delete process.env.NOTION_API_KEY;
+  delete process.env.SOCIALSCAN_API_KEY;
 });
 
 test.afterEach(() => {
@@ -61,15 +68,20 @@ function rpcReq() {
   return new Request('https://polypad.family/api/mcp', { method: 'POST' });
 }
 
-// --- The registry: exactly these five tools are keyed -------------------------
+// --- The registry: exactly these ten tools are keyed -------------------------
 
-test('exactly the five keyed-service tools require an API key', () => {
+test('exactly the ten keyed-service tools require an API key', () => {
   const keyed = TOOLS.filter((t) => t.requiresApiKey).map((t) => t.name).sort();
   assert.deepEqual(keyed, [
     'polypad_meta_ads',
     'polypad_model_ask',
     'polypad_notion_search',
     'polypad_slack_search',
+    'polypad_social_calls',
+    'polypad_social_token_traders',
+    'polypad_social_trader_pnl',
+    'polypad_social_trades',
+    'polypad_social_wallet_owner',
     'polypad_stripe_reads',
   ]);
   const body = indexBody() as Record<string, unknown>;

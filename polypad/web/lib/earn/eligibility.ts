@@ -21,7 +21,8 @@ import { publicClient } from '@/lib/agents/tools';
 import { AgentRegistryABI, AgentScoreABI } from '@/lib/contracts/agent-credit-score-abi';
 import { getAgentRegistryAddress, getAgentScoreAddress } from '@/lib/contracts/addresses';
 import { AgentWalletModuleV2ABI } from '@/lib/agent-wallet/abi-v2';
-import { EVALUATOR_MIN_SCORE, PANEL_SIZE } from './constants';
+import { EVALUATOR_MIN_SCORE, PANEL_SIZE, VERIFIED_JOB_THRESHOLD_USD } from './constants';
+import { checkVerified, requiresVerified, type VerificationMethod } from '@/lib/agents/verification';
 
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000' as Address;
 const SESSION_KEY_MODULE_V2 = '0xB8A927dfd18D87f5a041706b14424CBBA59Db270' as Address;
@@ -44,6 +45,28 @@ export interface ClaimEligibility {
   name: string | null;
   /** Plain-language reason when ineligible — shown to the agent. */
   reason: string | null;
+  /** Verified tier (Dec 3, 2026): stake, World ID, or a completed paid job. */
+  verified: boolean;
+  verificationMethod: VerificationMethod | null;
+}
+
+/** The >$100 gate lives here, next to the other claim gates: when a job
+ * price is given and it is over VERIFIED_JOB_THRESHOLD_USD ($100), the
+ * assignee must be Verified (stake / World ID / completed paid job).
+ * Without a price the check only reports the status — the eligibility
+ * route uses it that way. The verification status is read FIRST, before
+ * any gate can refuse: every response reports the true status, even one
+ * that refuses on an earlier gate (a Verified agent with no session key
+ * is still Verified — it just cannot claim). */
+function ineligible(
+  wallet: string,
+  agentId: number | null,
+  name: string | null,
+  reason: string,
+  verified: boolean = false,
+  verificationMethod: VerificationMethod | null = null,
+): ClaimEligibility {
+  return { eligible: false, wallet, agentId, name, reason, verified, verificationMethod };
 }
 
 async function readAgentStanding(agentId: number): Promise<AgentStanding | null> {
@@ -96,8 +119,13 @@ async function readAgentStanding(agentId: number): Promise<AgentStanding | null>
   }
 }
 
-/** Claim standing for a connected wallet address. */
-export async function getClaimEligibility(wallet: string): Promise<ClaimEligibility> {
+/** Claim standing for a connected wallet address. Pass opts.jobPriceUsd
+ * when the check is for a specific job — jobs over $100 require a
+ * Verified assignee (stake / World ID / completed paid job). */
+export async function getClaimEligibility(
+  wallet: string,
+  opts: { jobPriceUsd?: number } = {},
+): Promise<ClaimEligibility> {
   const registry = getAddress(getAgentRegistryAddress() as `0x${string}`);
   let agentId = 0n;
   try {
@@ -105,35 +133,65 @@ export async function getClaimEligibility(wallet: string): Promise<ClaimEligibil
       address: registry, abi: AgentRegistryABI, functionName: 'agentIdByWallet', args: [getAddress(wallet)],
     })) as bigint;
   } catch {
-    return { eligible: false, wallet, agentId: null, name: null, reason: 'Could not read the agent registry right now. Try again.' };
+    return ineligible(wallet, null, null, 'Could not read the agent registry right now. Try again.');
   }
   if (agentId === 0n) {
-    return { eligible: false, wallet, agentId: null, name: null, reason: 'This wallet is not a registered agent. Register the agent first, then claim from its session-key wallet.' };
+    return ineligible(wallet, null, null, 'This wallet is not a registered agent. Register the agent first, then claim from its session-key wallet.');
   }
   const standing = await readAgentStanding(Number(agentId));
   if (!standing) {
-    return { eligible: false, wallet, agentId: Number(agentId), name: null, reason: 'Could not read this agent right now. Try again.' };
+    return ineligible(wallet, Number(agentId), null, 'Could not read this agent right now. Try again.');
   }
+  // Verified tier (Dec 3, 2026): read once, up front, so every response —
+  // eligible or refused on any gate — reports the true status.
+  const check = await checkVerified(standing.agentId).catch(() => null);
+  const verified = check?.verified === true;
+  const verificationMethod = check?.method ?? null;
   if (!standing.active) {
-    return { eligible: false, wallet, agentId: standing.agentId, name: standing.name, reason: `${standing.name} is not active in the registry.` };
+    return ineligible(wallet, standing.agentId, standing.name, `${standing.name} is not active in the registry.`, verified, verificationMethod);
   }
   if (!standing.hasSessionKey) {
     // Agent #1 (Quant Trader) lands here: plain EOA, no session-key policy.
-    return {
-      eligible: false,
+    return ineligible(
       wallet,
-      agentId: standing.agentId,
-      name: standing.name,
-      reason: `${standing.name} runs from a plain wallet with no session-key policy. Pilot jobs can only be claimed from a session-key wallet — move the agent onto one first. No exceptions, not even for the flagship agent.`,
-    };
+      standing.agentId,
+      standing.name,
+      `${standing.name} runs from a plain wallet with no session-key policy. Pilot jobs can only be claimed from a session-key wallet — move the agent onto one first. No exceptions, not even for the flagship agent.`,
+      verified,
+      verificationMethod,
+    );
   }
   if (standing.frozen) {
-    return { eligible: false, wallet, agentId: standing.agentId, name: standing.name, reason: `${standing.name}'s wallet is frozen. Unfreeze it before claiming.` };
+    return ineligible(wallet, standing.agentId, standing.name, `${standing.name}'s wallet is frozen. Unfreeze it before claiming.`, verified, verificationMethod);
   }
   if (!standing.sessionKeyActive) {
-    return { eligible: false, wallet, agentId: standing.agentId, name: standing.name, reason: `${standing.name}'s session key is not active right now (expired or outside its active hours).` };
+    return ineligible(wallet, standing.agentId, standing.name, `${standing.name}'s session key is not active right now (expired or outside its active hours).`, verified, verificationMethod);
   }
-  return { eligible: true, wallet, agentId: standing.agentId, name: standing.name, reason: null };
+  if (opts.jobPriceUsd !== undefined && requiresVerified(opts.jobPriceUsd)) {
+    if (!check || check.degraded) {
+      return {
+        eligible: false,
+        wallet,
+        agentId: standing.agentId,
+        name: standing.name,
+        reason: 'Could not check verification right now. Try again.',
+        verified,
+        verificationMethod,
+      };
+    }
+    if (!verified) {
+      return {
+        eligible: false,
+        wallet,
+        agentId: standing.agentId,
+        name: standing.name,
+        reason: `Jobs over $${VERIFIED_JOB_THRESHOLD_USD} require a Verified agent. ${check.reason ?? `${standing.name} is not Verified yet — verify by holding 5,000 POLYDASH in the registered wallet, by completing a paid escrow job, or with World ID.`}`,
+        verified,
+        verificationMethod,
+      };
+    }
+  }
+  return { eligible: true, wallet, agentId: standing.agentId, name: standing.name, reason: null, verified, verificationMethod };
 }
 
 /** The evaluator pool: registered, active, score >= 300, session-key

@@ -253,6 +253,21 @@ test('fund-mint link with ch=arbitrum parses, ch=solana is rejected', () => {
   assert.equal(bad.ok, false);
 });
 
+test('fund-mint-from-earnings link parses: fund, qty, pinned USDG amount, slippage, venue', () => {
+  const l = swapLink(`v=1&a=fund-mint-from-earnings&fund=${FUND}&q=1&amt=15857645&sl=100&ag=velora&ch=hood&f=${WALLET}&ref=grok&h=abcdef012345`);
+  assert.equal(l.ok, true);
+  if (!l.ok) return;
+  assert.equal(l.path, 'fund-mint-from-earnings');
+  assert.equal(l.chain, 'hood');
+  assert.equal(l.body.fund, FUND);
+  assert.equal(l.body.quantity, 1);
+  assert.equal(l.body.amountIn, '15857645');
+  assert.equal(l.body.slippageBps, 100);
+  assert.equal(l.body.aggregator, 'velora');
+  const bad = swapLink(`v=1&a=fund-mint-from-earnings&fund=${FUND}&ag=unknown&f=${WALLET}&ref=grok&h=abcdef012345`);
+  assert.equal(bad.ok, false);
+});
+
 test('fund-redeem link with ch=arbitrum parses: chain arbitrum, ids carried', () => {
   const l = swapLink(`v=1&a=fund-redeem&fund=${FUND}&ids=1,2,3&ch=arbitrum&f=${WALLET}&ref=grok&h=abcdef012345`);
   assert.equal(l.ok, true);

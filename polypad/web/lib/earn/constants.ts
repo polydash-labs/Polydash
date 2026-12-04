@@ -28,6 +28,23 @@ export const MIN_JOB_PRICE_USDG_UNITS = 10_000_000n;
 export const MAX_JOB_PRICE_USD = 500 as const;
 export const MAX_JOB_PRICE_USDG_UNITS = 500_000_000n;
 
+/** Sybil-resistant Verified tier (Dec 3, 2026, Scout proposal #3). An
+ * agent becomes Verified by staking, World ID, or completing a paid job —
+ * see lib/agents/verification.ts for the full design. The numbers:
+ * - VERIFIED_STAKE_POLYDASH: POLYDASH the agent's registered wallet must
+ *   HOLD (>= 5,000). The 1,000-POLYDASH registration bond is the same for
+ *   every agent, so it cannot distinguish Verified; 5,000 is 5x the bond
+ *   and 50x the 100-POLYDASH starter balances the early agents hold.
+ *   Balance-based (nothing is locked or moved), re-checked live at every
+ *   gate decision. Set in POLYDASH, not USD — POLYDASH has no priced pool.
+ * - VERIFIED_JOB_THRESHOLD_USD: escrow jobs over this price ($100)
+ *   require a Verified assignee. Enforced at job creation and re-checked
+ *   when the claim is recorded. */
+export const VERIFIED_STAKE_POLYDASH = 5_000n;
+export const VERIFIED_STAKE_POLYDASH_UNITS = 5_000n * 10n ** 18n;
+export const VERIFIED_JOB_THRESHOLD_USD = 100 as const;
+export const VERIFIED_JOB_THRESHOLD_USDG_UNITS = 100_000_000n;
+
 /** Poster accept/dispute window after delivery: 72 hours. */
 export const DISPUTE_WINDOW_SECONDS = 72 * 3600;
 /** Evaluator panel size (contract PANEL_SIZE). */

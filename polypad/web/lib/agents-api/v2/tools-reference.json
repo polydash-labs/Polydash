@@ -3,8 +3,8 @@
     "by": "scripts/generate-tool-reference.ts",
     "source": "lib/agents-api/v2/tools.ts",
     "note": "Do not edit by hand. Edit the tool definitions (or the sample/error maps in the script) and re-run: npx tsx scripts/generate-tool-reference.ts",
-    "toolCount": 76,
-    "visibleToolCount": 53
+    "toolCount": 88,
+    "visibleToolCount": 65
   },
   "errors": [
     {
@@ -428,6 +428,11 @@
       "meaning": "The OpenAI model backend is not configured yet — Polypad needs OPENAI_API_KEY."
     },
     {
+      "code": "raeto_unavailable",
+      "status": 503,
+      "meaning": "Raeto did not answer, or answered in a format this server could not read. Try again shortly."
+    },
+    {
       "code": "research_unavailable",
       "status": 503,
       "meaning": "The research data source did not answer, or answered in a format this server could not read. Try again shortly — if it keeps failing, the source may need an API key."
@@ -451,6 +456,16 @@
       "code": "slack_unavailable",
       "status": 503,
       "meaning": "Slack did not answer. Try again shortly."
+    },
+    {
+      "code": "socialscan_not_configured",
+      "status": 503,
+      "meaning": "Social trading is not configured yet — Polypad needs a SocialScan API key (SOCIALSCAN_API_KEY, free Explore tier)."
+    },
+    {
+      "code": "socialscan_unavailable",
+      "status": 503,
+      "meaning": "SocialScan did not answer, or answered in a format this server could not read. Try again shortly."
     },
     {
       "code": "stock_tokens_unavailable",
@@ -2503,6 +2518,183 @@
       ]
     },
     {
+      "name": "polypad_prepare_fund_mint_from_earnings",
+      "title": "Prepare a fund investment from agent earnings",
+      "description": "Invests an agent wallet's USDG earnings into an open tokenized fund: swaps USDG for ETH on the best aggregator route, then mints fund shares with that ETH. Sizes the swap so the slippage-adjusted minimum still covers the mint cost, and checks the wallet's session-key gates up front — the USDG daily cap, the ETH daily cap (the mint sends ETH value), and that the fund and the swap router are allowlisted targets — refusing with the exact owner fix when one is missing. Returns unsigned transactions, a summary, and a signing link. On Arbitrum One there are no funds yet — the factory has not deployed (Phase 4). Dividends depend on the LP fees and staking rewards the fund actually earns; they are not promised and not guaranteed.",
+      "group": "Tokenized Funds",
+      "visible": true,
+      "kind": "prepare",
+      "requiresApiKey": false,
+      "method": "POST",
+      "path": "prepare/fund-mint-from-earnings",
+      "inputs": [
+        {
+          "field": "from",
+          "type": "string",
+          "required": true,
+          "description": "The wallet address that will sign (0x...). Never a private key. Omit it when a walletToken is passed — the wallet is resolved from the token instead."
+        },
+        {
+          "field": "fund",
+          "type": "string",
+          "required": true,
+          "description": "Fund address."
+        },
+        {
+          "field": "chain",
+          "type": "string",
+          "required": false,
+          "description": "Chain: \"hood\" (Robinhood Chain, default) or \"arbitrum\" (Arbitrum One)."
+        },
+        {
+          "field": "quantity",
+          "type": "integer",
+          "required": false,
+          "description": "Number of shares. Default 1."
+        },
+        {
+          "field": "slippageBps",
+          "type": "integer",
+          "required": false,
+          "description": "Slippage limit in basis points. Default 100, maximum 1000."
+        },
+        {
+          "field": "aggregator",
+          "type": "string",
+          "required": false,
+          "description": "Which venue to swap through. Omit it to take the best quote.",
+          "enum": [
+            "velora",
+            "kyberswap",
+            "bitget",
+            "uniswap"
+          ]
+        },
+        {
+          "field": "confirmLarge",
+          "type": "boolean",
+          "required": false,
+          "description": "Set true only after the user confirmed an amount above 1 ETH."
+        },
+        {
+          "field": "ref",
+          "type": "string",
+          "required": false,
+          "description": "Attribution tag for traffic measurement. Default \"grok\"."
+        },
+        {
+          "field": "returnUrl",
+          "type": "string",
+          "required": false,
+          "description": "Optional https:// link back to your agent flow. The signing page shows it as a button after the transaction confirms, with ?tx=<hash>&status=confirmed added. Anything that is not an https:// URL is ignored."
+        },
+        {
+          "field": "walletToken",
+          "type": "string",
+          "required": false,
+          "description": "A wallet token from /sign?connect=1: connect once, store the token, and pass it instead of from on every prepare call. The wallet is resolved from the token (signature-checked, 90-day expiry). When both are passed they must name the same wallet."
+        }
+      ],
+      "exampleArgs": {
+        "from": "0x1111111111111111111111111111111111111111",
+        "fund": "0x7c1d31629ac68aebe83f230edbc7eacfc26285ef"
+      },
+      "exampleCurl": "curl -X POST \"https://polypad.family/api/agents/v2/prepare/fund-mint-from-earnings\" -H \"content-type: application/json\" -d '{\"from\":\"0x1111111111111111111111111111111111111111\",\"fund\":\"0x7c1d31629ac68aebe83f230edbc7eacfc26285ef\"}'",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_prepare_fund_mint_from_earnings\",\"arguments\":{\"from\":\"0x1111111111111111111111111111111111111111\",\"fund\":\"0x7c1d31629ac68aebe83f230edbc7eacfc26285ef\"}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "insufficient_balance",
+          "status": 409,
+          "meaning": "The wallet holds less USDG than the swap needs for the mint. The reply says the shortfall and how many more $10 jobs (net $9.75 each after the 2.5% escrow fee) close the gap."
+        },
+        {
+          "code": "raise_closed",
+          "status": 409,
+          "meaning": "The tokenized fund is not open for minting."
+        },
+        {
+          "code": "sold_out",
+          "status": 409,
+          "meaning": "Sold out (NFT collection, or no shares left)."
+        },
+        {
+          "code": "skin_required",
+          "status": 409,
+          "meaning": "Public minting is not open yet — the manager must mint their required shares first."
+        },
+        {
+          "code": "no_swap_route",
+          "status": 409,
+          "meaning": "No aggregator could quote this pair right now. The pair may have no liquid route on Robinhood Chain, or the quote services are briefly down."
+        },
+        {
+          "code": "aggregator_no_quote",
+          "status": 409,
+          "meaning": "The venue you named could not quote this pair. Pick another route, or leave aggregator out to take the best."
+        },
+        {
+          "code": "swap_shortfall",
+          "status": 409,
+          "meaning": "The best swap route would deliver less ETH after slippage than the mint costs. Try again — prices move — or raise the slippage limit."
+        },
+        {
+          "code": "agent_target_not_allowed",
+          "status": 409,
+          "meaning": "The wallet's session key cannot call the fund or the swap router. The wallet owner needs to allowlist each one first (setAllowedTarget on the session-key module, via the Safe). The reply names the exact missing addresses."
+        },
+        {
+          "code": "agent_eth_cap_missing",
+          "status": 409,
+          "meaning": "The wallet's session key has less daily ETH cap left than the mint sends. The wallet owner needs to set an ETH cap first (setTokenCaps on the session-key module for token 0x0000000000000000000000000000000000000000, daily at least the mint cost) — the human picks the cap; the agent cannot raise its own."
+        },
+        {
+          "code": "amount_exceeds_daily_cap",
+          "status": 409,
+          "meaning": "The swap amount is above the wallet's session-key USDG daily cap left for today. Send a smaller amount, wait until tomorrow's cap resets, or ask the wallet owner to raise the cap."
+        },
+        {
+          "code": "agent_key_frozen",
+          "status": 409,
+          "meaning": "This wallet's session key is frozen right now, so the wallet will refuse to sign. The wallet owner needs to unfreeze it first."
+        },
+        {
+          "code": "agent_key_not_active",
+          "status": 409,
+          "meaning": "This wallet's session key is not active right now (expired, or outside its active hours). The wallet owner needs to fix the key policy first."
+        },
+        {
+          "code": "arbitrum_funds_not_deployed",
+          "status": 409,
+          "meaning": "Tokenized funds are not live on Arbitrum One yet — the Arbitrum factory has not deployed. Create the fund on Robinhood Chain, or wait for the Phase 4 deploy."
+        }
+      ]
+    },
+    {
       "name": "polypad_prepare_fund_redeem",
       "title": "Prepare a fund exit or refund",
       "description": "Prepares exiting a fund after its raise closes (pro-rata share of the vault) or a refund if the raise failed. Finds the wallet's shares on-chain, or takes a quantity or specific ids. On Arbitrum One there are no funds yet — the factory has not deployed (Phase 4).",
@@ -2638,6 +2830,96 @@
           "code": "key_material_rejected",
           "status": 400,
           "meaning": "The request contained a private key or seed phrase. Never send one — Polypad never needs it. Nothing was processed."
+        }
+      ]
+    },
+    {
+      "name": "polypad_fund_buy_verdict",
+      "title": "Safety verdict before a fund buys a token",
+      "description": "Live safety verdict for a fund buying a token — call it before the fund spends vault ETH, and show the verdict to the buyer before the buy executes. Checks, all live: (1) simulated buy-sell — quotes the buy across aggregators, then quotes selling the proceeds straight back, and measures the round-trip cost; (2) liquidity lock — a Polypad launch token must have graduated into a live V4 pool with the hook holding the position; (3) token verification — the token must be on the fund allowlist (read on-chain) and its contract source should be verified on Sourcify. Returns pass / caution / block with plain-language reasons. Fail closed: a check that cannot be evaluated is reported as unknown and the verdict is caution at best, block when the unknown is about allowlist membership, the pool, or either leg of the simulation. Never silently passes. Read-only — it never signs or moves funds. A verdict is a reading at one moment, not a promise about price.",
+      "group": "Tokenized Funds",
+      "visible": true,
+      "kind": "read",
+      "requiresApiKey": false,
+      "method": "GET",
+      "path": "fund-buy-verdict",
+      "inputs": [
+        {
+          "field": "token",
+          "type": "string",
+          "required": true,
+          "description": "Token address (0x…) or launch symbol — an address is preferred, since tickers can have copycats."
+        },
+        {
+          "field": "fund",
+          "type": "string",
+          "required": false,
+          "description": "Fund address. When given, the verdict also checks the token is one of this fund's approved assets."
+        },
+        {
+          "field": "chain",
+          "type": "string",
+          "required": false,
+          "description": "Chain: \"hood\" (Robinhood Chain, default) or \"arbitrum\" (Arbitrum One). The fund allowlist lives on Robinhood Chain only."
+        },
+        {
+          "field": "amountEth",
+          "type": "string",
+          "required": false,
+          "description": "ETH to spend, as a decimal such as 0.01. Sizes the simulated buy. Default 0.01 ETH reference size."
+        },
+        {
+          "field": "amountWei",
+          "type": "string",
+          "required": false,
+          "description": "ETH to spend in wei. Use instead of amountEth."
+        }
+      ],
+      "exampleArgs": {
+        "token": "0x3Da9244DDE38284017fD15e45d1Fdf66D3617B4B"
+      },
+      "exampleCurl": "curl \"https://polypad.family/api/agents/v2/fund-buy-verdict?token=0x3Da9244DDE38284017fD15e45d1Fdf66D3617B4B\"",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_fund_buy_verdict\",\"arguments\":{\"token\":\"0x3Da9244DDE38284017fD15e45d1Fdf66D3617B4B\"}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "not_found",
+          "status": 404,
+          "meaning": "No token, tokenized fund, collection, listing, or endpoint matched."
+        },
+        {
+          "code": "ambiguous_token",
+          "status": 409,
+          "meaning": "More than one token matches. Use the token address."
+        },
+        {
+          "code": "amount_too_large",
+          "status": 400,
+          "meaning": "One action is above the 25 ETH cap. Split it into smaller actions."
         }
       ]
     },
@@ -5890,6 +6172,116 @@
       ]
     },
     {
+      "name": "polypad_agent_verification_status",
+      "title": "Agent verification status",
+      "description": "Is this agent Verified — the Sybil-resistant tier for Polypad agents? Returns whether the agent is Verified, by which method (stake, paid_job, or world_id), the live POLYDASH balance in its registered wallet against the 5,000 bar, how many paid escrow jobs it completed, and the $100 escrow gate (jobs over $100 require a Verified assignee). A stake verification only counts while the live balance still clears the bar. Three ways to verify: hold 5,000 POLYDASH in the registered wallet (polypad_agent_verify_stake), complete a paid job through the agent-earn escrow (granted automatically at settlement), or World ID (not live yet — it needs the Worldcoin app).",
+      "group": "Agents",
+      "visible": true,
+      "kind": "read",
+      "requiresApiKey": false,
+      "method": "GET",
+      "path": "verification/status",
+      "inputs": [
+        {
+          "field": "agentId",
+          "type": "string",
+          "required": false,
+          "description": "A registered agent number, e.g. 6. Use agentId or wallet."
+        },
+        {
+          "field": "wallet",
+          "type": "string",
+          "required": false,
+          "description": "The agent’s registered wallet address (0x…). Use agentId or wallet."
+        }
+      ],
+      "exampleArgs": {},
+      "exampleCurl": "curl \"https://polypad.family/api/agents/v2/verification/status\"",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_agent_verification_status\",\"arguments\":{}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        }
+      ]
+    },
+    {
+      "name": "polypad_agent_verify_stake",
+      "title": "Verify an agent by stake",
+      "description": "STAKE PATH to Verified: checks the agent’s registered wallet holds at least 5,000 POLYDASH on Robinhood Chain right now and records the verification. Nothing is locked, moved, or spent — the POLYDASH stays in the wallet; the gate re-checks the live balance on every escrow job, so selling below the bar loses Verified. Anyone may call it for any qualifying agent: the evidence is a public on-chain balance. Every registered agent already has a 1,000 POLYDASH bond locked in the registry — that is the same for everyone, so it cannot distinguish Verified; the 5,000 held is the additional commitment. Verified agents can be named on escrow jobs of any size; unverified agents are capped at $100 jobs.",
+      "group": "Agents",
+      "visible": true,
+      "kind": "read",
+      "requiresApiKey": false,
+      "method": "POST",
+      "path": "verification/verify-stake",
+      "inputs": [
+        {
+          "field": "agentId",
+          "type": "string",
+          "required": false,
+          "description": "A registered agent number, e.g. 6. Use agentId or wallet."
+        },
+        {
+          "field": "wallet",
+          "type": "string",
+          "required": false,
+          "description": "The agent’s registered wallet address (0x…). Use agentId or wallet."
+        }
+      ],
+      "exampleArgs": {},
+      "exampleCurl": "curl -X POST \"https://polypad.family/api/agents/v2/verification/verify-stake\" -H \"content-type: application/json\" -d '{}'",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_agent_verify_stake\",\"arguments\":{}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        }
+      ]
+    },
+    {
       "name": "polypad_stock_token_prices",
       "title": "Stock-token prices",
       "description": "Live prices for Robinhood Stock Tokens on Robinhood Chain: Robinhood's own free Stock Token API (token bid/ask — the underlying-equity price x the token multiplier) next to the on-chain Chainlink feed price, with the spread between the two and the feed age. Omit symbol to list the 39 tokens with a Chainlink feed; pass one symbol or a comma-separated list (max 10). Stock feeds update 24/5, so outside US market hours a reading hours old is expected, not stale. Robinhood lists 205 stock tokens in total — the full catalog is polypad_stock_token_assets.",
@@ -7246,6 +7638,560 @@
           "code": "dexscreener_unavailable",
           "status": 503,
           "meaning": "DexScreener did not answer, or answered in a format this server could not read. Try again shortly."
+        }
+      ]
+    },
+    {
+      "name": "polypad_social_calls",
+      "title": "Social calls (SocialScan)",
+      "description": "Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). Live trading calls from Telegram and X posts (SocialScan API v3): which tokens traders are calling, the direction, the entry price, and the move since the post. Not configured yet — it returns socialscan_not_configured until Polypad adds a SocialScan API key (SOCIALSCAN_API_KEY, free Explore tier). A call is a trader's public claim, not a fact about the token.",
+      "group": "Research",
+      "visible": true,
+      "kind": "read",
+      "requiresApiKey": true,
+      "method": "GET",
+      "path": "social/calls",
+      "inputs": [
+        {
+          "field": "limit",
+          "type": "integer",
+          "required": false,
+          "description": "How many calls to return, 1 to 50. Default 10."
+        }
+      ],
+      "exampleArgs": {},
+      "exampleCurl": "curl \"https://polypad.family/api/agents/v2/social/calls\"",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_social_calls\",\"arguments\":{}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "api_key_required",
+          "status": 401,
+          "meaning": "This tool needs a valid Polypad API key. Send it in the x-api-key header; get one at polypad.family/agents/accounts."
+        },
+        {
+          "code": "socialscan_not_configured",
+          "status": 503,
+          "meaning": "Social trading is not configured yet — Polypad needs a SocialScan API key (SOCIALSCAN_API_KEY, free Explore tier)."
+        },
+        {
+          "code": "socialscan_unavailable",
+          "status": 503,
+          "meaning": "SocialScan did not answer, or answered in a format this server could not read. Try again shortly."
+        }
+      ]
+    },
+    {
+      "name": "polypad_social_token_traders",
+      "title": "Social posts + top traders for a token",
+      "description": "Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). What traders are posting about one token (SocialScan API v3) and who made the most on it — realized PnL, not paper gains. Not configured yet — it returns socialscan_not_configured until Polypad adds a SocialScan API key (SOCIALSCAN_API_KEY, free Explore tier). Symbols resolve only to the canonical addresses (USDG, POLYDASH, WETH, BOW); any other symbol returns an unsupported result — use the token address instead, so copycat tickers never mix.",
+      "group": "Research",
+      "visible": true,
+      "kind": "read",
+      "requiresApiKey": true,
+      "method": "GET",
+      "path": "social/token-traders",
+      "inputs": [
+        {
+          "field": "token",
+          "type": "string",
+          "required": true,
+          "description": "Token address (0x…) or symbol (e.g. USDG)."
+        },
+        {
+          "field": "network",
+          "type": "string",
+          "required": false,
+          "description": "Chain slug: robinhood (default), solana, ethereum, base, bsc, monad, arc, or hyperliquid."
+        },
+        {
+          "field": "limit",
+          "type": "integer",
+          "required": false,
+          "description": "How many posts and traders to return, 1 to 50. Default 10."
+        }
+      ],
+      "exampleArgs": {
+        "token": "0x3Da9244DDE38284017fD15e45d1Fdf66D3617B4B"
+      },
+      "exampleCurl": "curl \"https://polypad.family/api/agents/v2/social/token-traders?token=0x3Da9244DDE38284017fD15e45d1Fdf66D3617B4B\"",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_social_token_traders\",\"arguments\":{\"token\":\"0x3Da9244DDE38284017fD15e45d1Fdf66D3617B4B\"}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "api_key_required",
+          "status": 401,
+          "meaning": "This tool needs a valid Polypad API key. Send it in the x-api-key header; get one at polypad.family/agents/accounts."
+        },
+        {
+          "code": "socialscan_not_configured",
+          "status": 503,
+          "meaning": "Social trading is not configured yet — Polypad needs a SocialScan API key (SOCIALSCAN_API_KEY, free Explore tier)."
+        },
+        {
+          "code": "socialscan_unavailable",
+          "status": 503,
+          "meaning": "SocialScan did not answer, or answered in a format this server could not read. Try again shortly."
+        }
+      ]
+    },
+    {
+      "name": "polypad_social_trader_pnl",
+      "title": "Trader identity + realized PnL",
+      "description": "Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). Look a trader up by handle (SocialScan API v3): who they are, their verified wallets, and their realized PnL over 24 hours, 7 days, and 30 days. Not configured yet — it returns socialscan_not_configured until Polypad adds a SocialScan API key (SOCIALSCAN_API_KEY, free Explore tier). PnL here is realized — what the trader actually banked, not the paper value of what they hold.",
+      "group": "Research",
+      "visible": true,
+      "kind": "read",
+      "requiresApiKey": true,
+      "method": "GET",
+      "path": "social/trader-pnl",
+      "inputs": [
+        {
+          "field": "handle",
+          "type": "string",
+          "required": true,
+          "description": "Trader handle, e.g. the X or Telegram handle, without @."
+        }
+      ],
+      "exampleArgs": {
+        "handle": "example"
+      },
+      "exampleCurl": "curl \"https://polypad.family/api/agents/v2/social/trader-pnl?handle=example\"",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_social_trader_pnl\",\"arguments\":{\"handle\":\"example\"}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "api_key_required",
+          "status": 401,
+          "meaning": "This tool needs a valid Polypad API key. Send it in the x-api-key header; get one at polypad.family/agents/accounts."
+        },
+        {
+          "code": "socialscan_not_configured",
+          "status": 503,
+          "meaning": "Social trading is not configured yet — Polypad needs a SocialScan API key (SOCIALSCAN_API_KEY, free Explore tier)."
+        },
+        {
+          "code": "socialscan_unavailable",
+          "status": 503,
+          "meaning": "SocialScan did not answer, or answered in a format this server could not read. Try again shortly."
+        }
+      ]
+    },
+    {
+      "name": "polypad_social_wallet_owner",
+      "title": "Who is behind a wallet",
+      "description": "Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). Reverse-lookup a wallet (SocialScan API v3): which verified trader it belongs to, and what the wallet made (realized PnL 24h/7d/30d). Not configured yet — it returns socialscan_not_configured until Polypad adds a SocialScan API key (SOCIALSCAN_API_KEY, free Explore tier). A wallet with no verified match returns found:false — that means its owner is not a mapped trader, not that the wallet is inactive.",
+      "group": "Research",
+      "visible": true,
+      "kind": "read",
+      "requiresApiKey": true,
+      "method": "GET",
+      "path": "social/wallet-owner",
+      "inputs": [
+        {
+          "field": "address",
+          "type": "string",
+          "required": true,
+          "description": "Wallet address (0x… for EVM, base58 for Solana)."
+        },
+        {
+          "field": "family",
+          "type": "string",
+          "required": false,
+          "description": "Address family: evm or solana. Defaults to evm for 0x addresses, solana otherwise."
+        }
+      ],
+      "exampleArgs": {
+        "address": "0x1111111111111111111111111111111111111111"
+      },
+      "exampleCurl": "curl \"https://polypad.family/api/agents/v2/social/wallet-owner?address=0x1111111111111111111111111111111111111111\"",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_social_wallet_owner\",\"arguments\":{\"address\":\"0x1111111111111111111111111111111111111111\"}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "api_key_required",
+          "status": 401,
+          "meaning": "This tool needs a valid Polypad API key. Send it in the x-api-key header; get one at polypad.family/agents/accounts."
+        },
+        {
+          "code": "socialscan_not_configured",
+          "status": 503,
+          "meaning": "Social trading is not configured yet — Polypad needs a SocialScan API key (SOCIALSCAN_API_KEY, free Explore tier)."
+        },
+        {
+          "code": "socialscan_unavailable",
+          "status": 503,
+          "meaning": "SocialScan did not answer, or answered in a format this server could not read. Try again shortly."
+        }
+      ]
+    },
+    {
+      "name": "polypad_social_trades",
+      "title": "Live trades by mapped traders",
+      "description": "Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). What the traders SocialScan maps are buying and selling right now (SocialScan API v3): side, token, size, and price. Not configured yet — it returns socialscan_not_configured until Polypad adds a SocialScan API key (SOCIALSCAN_API_KEY, free Explore tier). A single trade is noise; a cluster of traders buying the same token is the signal.",
+      "group": "Research",
+      "visible": true,
+      "kind": "read",
+      "requiresApiKey": true,
+      "method": "GET",
+      "path": "social/trades",
+      "inputs": [
+        {
+          "field": "limit",
+          "type": "integer",
+          "required": false,
+          "description": "How many trades to return, 1 to 50. Default 10."
+        }
+      ],
+      "exampleArgs": {},
+      "exampleCurl": "curl \"https://polypad.family/api/agents/v2/social/trades\"",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_social_trades\",\"arguments\":{}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "api_key_required",
+          "status": 401,
+          "meaning": "This tool needs a valid Polypad API key. Send it in the x-api-key header; get one at polypad.family/agents/accounts."
+        },
+        {
+          "code": "socialscan_not_configured",
+          "status": 503,
+          "meaning": "Social trading is not configured yet — Polypad needs a SocialScan API key (SOCIALSCAN_API_KEY, free Explore tier)."
+        },
+        {
+          "code": "socialscan_unavailable",
+          "status": 503,
+          "meaning": "SocialScan did not answer, or answered in a format this server could not read. Try again shortly."
+        }
+      ]
+    },
+    {
+      "name": "polypad_raeto_trust_check",
+      "title": "Raeto trust check for an agent",
+      "description": "A signed trust verdict for any agent, from Raeto (the account layer for agentic finance on Robinhood Chain) — free, no key. The verdict comes from the agent's on-chain record: receipts sealed on Robinhood Chain every hour and a daily statement on the ERC-8004 registry. Answers: yes, limited, not_yet, no (a red flag is live), or unknown (no record yet). limit_usd is what it is safe to extend the agent on credit — a suggestion, never a guarantee. Use it before paying, lending, or releasing escrow to an agent: if the amount fits under the limit, pay upfront; if not, hold it in escrow. A real agent with no history answers \"unknown\" with limit 0; an id Raeto has never seen returns found:false.",
+      "group": "Research",
+      "visible": true,
+      "kind": "read",
+      "requiresApiKey": false,
+      "method": "GET",
+      "path": "raeto/trust-check",
+      "inputs": [
+        {
+          "field": "agentId",
+          "type": "string",
+          "required": true,
+          "description": "Raeto agent number (e.g. 20741) or wallet address (0x…)."
+        },
+        {
+          "field": "risk",
+          "type": "string",
+          "required": false,
+          "description": "Risk appetite: standard (default), careful (halves the limit), or bold (doubles it, never past the ceiling). The ceiling and red flags hold either way.",
+          "enum": [
+            "standard",
+            "careful",
+            "bold"
+          ]
+        }
+      ],
+      "exampleArgs": {
+        "agentId": "20741"
+      },
+      "exampleCurl": "curl \"https://polypad.family/api/agents/v2/raeto/trust-check?agentId=20741\"",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_raeto_trust_check\",\"arguments\":{\"agentId\":\"20741\"}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "raeto_unavailable",
+          "status": 503,
+          "meaning": "Raeto did not answer, or answered in a format this server could not read. Try again shortly."
+        }
+      ]
+    },
+    {
+      "name": "polypad_raeto_models",
+      "title": "Raeto model catalogue",
+      "description": "The 400+ AI models Raeto routes through one key (keyless list, no key): raeto/auto plus provider models from OpenAI, Anthropic, Google, Meta, DeepSeek, Mistral and more, with per-token USD prices and context lengths. raeto/auto sends each request to the cheapest model that can do the job; auto:cheap, auto:fast, auto:code and auto:reason bias it. This is only the catalogue — calling a model needs a funded Raeto key, which this tool does not do.",
+      "group": "Research",
+      "visible": true,
+      "kind": "read",
+      "requiresApiKey": false,
+      "method": "GET",
+      "path": "raeto/models",
+      "inputs": [
+        {
+          "field": "q",
+          "type": "string",
+          "required": false,
+          "description": "Filter by text in the model id or name, e.g. \"code\" or \"claude\". Omit to list everything."
+        },
+        {
+          "field": "limit",
+          "type": "integer",
+          "required": false,
+          "description": "How many models to return, 1 to 100. Default 20."
+        }
+      ],
+      "exampleArgs": {},
+      "exampleCurl": "curl \"https://polypad.family/api/agents/v2/raeto/models\"",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_raeto_models\",\"arguments\":{}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "raeto_unavailable",
+          "status": 503,
+          "meaning": "Raeto did not answer, or answered in a format this server could not read. Try again shortly."
+        }
+      ]
+    },
+    {
+      "name": "polypad_raeto_route_preview",
+      "title": "Raeto cheapest-model preview",
+      "description": "Ask Raeto's router which model to use for a request, before calling anything (keyless preview, no key): it reads the messages and picks the cheapest model that can do the job, with the tier, the reasons, fallbacks, and the estimated cost against the top model. A preview only — it calls no model and spends nothing. fee_usd is what a real route call would charge ($0.0002 a decision). Call the picked model yourself with your own provider key, or through Raeto with a funded key.",
+      "group": "Research",
+      "visible": true,
+      "kind": "read",
+      "requiresApiKey": false,
+      "method": "POST",
+      "path": "raeto/route-preview",
+      "inputs": [
+        {
+          "field": "messages",
+          "type": "array",
+          "required": true,
+          "description": "The chat you are about to send, oldest first. 1 to 50 messages; 20,000 characters total at most. Tools or images in the real request affect the pick — include them the same way."
+        },
+        {
+          "field": "models",
+          "type": "object",
+          "required": false,
+          "description": "Your own model name for each tier (fast, mid, top). Leave out a tier and the next stronger one you gave is used. Without models, you get Raeto's picks as OpenRouter ids."
+        },
+        {
+          "field": "floor",
+          "type": "string",
+          "required": false,
+          "description": "Never go below this tier: mid or top.",
+          "enum": [
+            "mid",
+            "top"
+          ]
+        },
+        {
+          "field": "maxTokens",
+          "type": "integer",
+          "required": false,
+          "description": "Only used for the cost estimate."
+        }
+      ],
+      "exampleArgs": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "What should I work on to get recruited?"
+          }
+        ]
+      },
+      "exampleCurl": "curl -X POST \"https://polypad.family/api/agents/v2/raeto/route-preview\" -H \"content-type: application/json\" -d '{\"messages\":[{\"role\":\"user\",\"content\":\"What should I work on to get recruited?\"}]}'",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_raeto_route_preview\",\"arguments\":{\"messages\":[{\"role\":\"user\",\"content\":\"What should I work on to get recruited?\"}]}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "raeto_unavailable",
+          "status": 503,
+          "meaning": "Raeto did not answer, or answered in a format this server could not read. Try again shortly."
         }
       ]
     },

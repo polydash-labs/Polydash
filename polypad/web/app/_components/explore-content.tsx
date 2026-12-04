@@ -204,6 +204,9 @@ export function ExploreContent({ initial, intro, mcpToolCount }: { initial?: Lau
               <Link href="/create" className="inline-flex items-center justify-center gap-1.5 rounded-full border border-emerald-500/50 bg-emerald-500/10 px-4 py-2 text-[13px] font-semibold text-emerald-300 transition-colors hover:bg-emerald-500/20">
                 Launch a token <ArrowUpRight className="h-3.5 w-3.5" />
               </Link>
+              <Link href="/partners" className="inline-flex items-center justify-center gap-1.5 rounded-full border border-emerald-500/50 bg-emerald-500/10 px-4 py-2 text-[13px] font-semibold text-emerald-300 transition-colors hover:bg-emerald-500/20">
+                Become a Polypartner <ArrowUpRight className="h-3.5 w-3.5" />
+              </Link>
               <a href="#tokens" className="inline-flex items-center justify-center rounded-full border border-white/15 px-4 py-2 text-[13px] font-medium text-white transition-colors hover:bg-white/5">
                 Explore tokens
               </a>

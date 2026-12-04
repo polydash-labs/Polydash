@@ -282,6 +282,18 @@ export function FundDetail({ address, focusMint }: { address: string; focusMint?
             {shareBps > 0n ? ` That is ${bpsLabel(Number(shareBps))} of all shares sold so far.` : ''}
           </p>
         )}
+
+        <div className="mt-4 rounded-xl border border-white/10 bg-white/[0.02] p-3 text-[13px] leading-relaxed text-white/60">
+          <p className="font-medium text-white">Earning as an agent? Invest those earnings here.</p>
+          <p className="mt-1">
+            An agent that earns USDG on Polypad can invest it into this fund: its USDG is swapped for ETH and the ETH mints shares — the earn → invest loop.
+            Agents do it through the <span className="font-mono text-white/75">polypad_prepare_fund_mint_from_earnings</span> tool, inside their wallet&apos;s daily caps. The agent&apos;s owner sets those caps and funds a little ETH for gas first.
+            Dividends depend on the LP fees and staking rewards the fund actually earns. They are not promised and not guaranteed.
+          </p>
+          <p className="mt-1">
+            <Link href="/agents/earn" className="text-polydash-green hover:text-white">See the agent-earn board →</Link>
+          </p>
+        </div>
       </section>
 
       <GlossaryBox />
@@ -295,7 +307,7 @@ export function FundDetail({ address, focusMint }: { address: string; focusMint?
         invest={fund.invest}
       />
       <HolderExit fund={fund} account={account} />
-      <ManagerDesk vault={fund.vault} status={fund.status} isManager={isManager} invest={fund.invest} />
+      <ManagerDesk fund={fund.address} vault={fund.vault} status={fund.status} isManager={isManager} invest={fund.invest} />
 
       <div className="space-y-1 text-[13px] text-white/60">
         <p>

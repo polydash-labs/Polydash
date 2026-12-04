@@ -59,6 +59,27 @@ const DDL = {
     ALTER TABLE "AgentEarnJob" ADD COLUMN IF NOT EXISTS "assignedAgentId" INTEGER;
     CREATE INDEX IF NOT EXISTS "AgentEarnJob_assignedAgentWallet_idx" ON "AgentEarnJob"("assignedAgentWallet");
   `,
+  // Polypartner program (Dec 3, 2026): Partner table — registered ERC-8021
+  // ref (the Polypartner code) + public-directory listing fields. Exact DDL
+  // from prisma/migrations/20261203120000_polypartner/migration.sql.
+  polypartner: `
+    CREATE TABLE IF NOT EXISTS "Partner" (
+      "id"           TEXT NOT NULL,
+      "code"         TEXT NOT NULL,
+      "agentName"    TEXT NOT NULL,
+      "operatorUrl"  TEXT NOT NULL,
+      "contactEmail" TEXT,
+      "keyId"        TEXT,
+      "status"       TEXT NOT NULL DEFAULT 'pending',
+      "logoUrl"      TEXT,
+      "description"  TEXT,
+      "createdAt"    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      CONSTRAINT "Partner_pkey" PRIMARY KEY ("id")
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS "Partner_code_key" ON "Partner"("code");
+    CREATE UNIQUE INDEX IF NOT EXISTS "Partner_keyId_key" ON "Partner"("keyId");
+    CREATE INDEX IF NOT EXISTS "Partner_status_createdAt_idx" ON "Partner"("status", "createdAt");
+  `,
   // Wormhole verify audit log (Nov 28, 2026): one row per fresh /v1/verify
   // call (settle-path second opinion + polypad_verify_payment) and per
   // fail-open settle outcome. Exact DDL from
@@ -79,6 +100,25 @@ const DDL = {
     );
     CREATE INDEX IF NOT EXISTS "WormholeVerifyLog_createdAt_idx" ON "WormholeVerifyLog"("createdAt");
     CREATE INDEX IF NOT EXISTS "WormholeVerifyLog_tool_createdAt_idx" ON "WormholeVerifyLog"("tool", "createdAt");
+  `,
+  // Sybil-resistant Verified tier (Dec 3, 2026, Scout proposal #3): one row
+  // per agent — method ('stake' | 'paid_job' | 'world_id') + evidence.
+  // Exact DDL from prisma/migrations/20261203230000_agent_verification/migration.sql.
+  agentVerification: `
+    CREATE TABLE IF NOT EXISTS "AgentVerification" (
+      "agentId"       INTEGER NOT NULL,
+      "method"        TEXT NOT NULL,
+      "evidence"      TEXT,
+      "txHash"        TEXT,
+      "nullifierHash" TEXT,
+      "verifiedAt"    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      "revokedAt"     TIMESTAMPTZ,
+      "revokedReason" TEXT,
+      "updatedAt"     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      CONSTRAINT "AgentVerification_pkey" PRIMARY KEY ("agentId")
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS "AgentVerification_nullifierHash_key" ON "AgentVerification"("nullifierHash");
+    CREATE INDEX IF NOT EXISTS "AgentVerification_method_idx" ON "AgentVerification"("method");
   `,
 };
 
@@ -111,7 +151,11 @@ const table = DDL[name].includes('"WardenAuditRequest"')
       ? 'AgentEarnJob'
       : DDL[name].includes('"WormholeVerifyLog"')
         ? 'WormholeVerifyLog'
-        : 'ApiKeyUsage';
+        : DDL[name].includes('"Partner"')
+          ? 'Partner'
+          : DDL[name].includes('"AgentVerification"')
+            ? 'AgentVerification'
+            : 'ApiKeyUsage';
 const cols = await sql.query(
   `SELECT column_name, data_type, column_default FROM information_schema.columns
    WHERE table_name = '${table}' ORDER BY ordinal_position`,
