@@ -129,7 +129,8 @@ It refuses to print calldata (exits non-zero) unless all of these pass:
 - `new4337.SESSION_KEY_MODULE() == V3` and `SUPPORTED_ENTRYPOINT() == 0x0000000071727De22E5E9d8BAf0edAc6f37da032`
 - the EntryPoint has code, and `V3.setAllowedTarget(wallet, EntryPoint, true)` reverts with `TargetForbidden()`
 - MultiSendCallOnly has code
-- optional `--reviewed-commit <sha>`: git HEAD equals that sha, the work tree is clean, and a local rebuild
+- optional `--reviewed-commit <sha>`: git HEAD equals that sha, the work tree is clean (the untracked `broadcast/`
+  folder that step A writes is ignored), and a local rebuild
   reproduces the pinned V3 hash (`--verify-local-build` does only the rebuild check)
 - optional `--max-utc-seconds-into-day N`: the chain head is at most N seconds after 00:00 UTC
 - per wallet:
