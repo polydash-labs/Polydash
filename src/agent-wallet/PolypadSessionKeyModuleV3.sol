@@ -9,6 +9,7 @@ interface ISafeForModuleV3 {
         external
         returns (bool success);
     function getOwners() external view returns (address[] memory);
+    function isModuleEnabled(address module) external view returns (bool);
 }
 
 enum EnumOperationV3 {
@@ -43,6 +44,17 @@ enum EnumOperationV3 {
 ///            increaseAllowance / decreaseAllowance paths: the spender's
 ///            allowance after the call must not exceed what the module
 ///            charged for (fail-closed if `allowance` cannot be read).
+///         Review round 1 (Polydash Blockchain Security, Dec 5, 2026):
+///         - N4: an enabled Safe module can never be allowlisted
+///           (`setAllowedTarget`) or called (`_execute`), so the key cannot
+///           reach another module's admin functions as the Safe.
+///         - N2 (partial): the deny-list also covers unmetered token
+///           movements (ERC-721/1155 safeTransferFrom, Permit2
+///           transferFrom, ERC-6909 transfer, ERC-777 send, ERC-1363
+///           transferAndCall), and transfer / transferFrom / approve /
+///           increaseAllowance need a NON-ZERO cap on the target (closes
+///           the NFT tokenId-0 path). A full per-target selector allowlist
+///           is deferred to V3.1 (see docs/security/session-key-v3.md).
 ///         The external interface (function names, argument types,
 ///         selectors, events, storage getters) is unchanged from V2, so
 ///         PolypadWalletFactoryV2 and PolypadAgent4337Module work against a
@@ -314,6 +326,11 @@ contract PolypadSessionKeyModuleV3 is ReentrancyGuard {
     /// @notice Allowlist (or remove) a target contract for a Safe.
     function setAllowedTarget(address safe, address target, bool allowed) external onlySafe(safe) {
         if (target == address(0) || target == address(this) || target == safe) revert TargetForbidden();
+        // V3 (review N4): an enabled Safe module must never be a target: the
+        // key could otherwise call that module's admin functions with
+        // msg.sender == the Safe (e.g. rewrite V2's policy). Removal is
+        // always allowed so the owner can clean up.
+        if (allowed && ISafeForModuleV3(safe).isModuleEnabled(target)) revert TargetForbidden();
         allowedTargets[safe][target] = allowed;
         emit AllowedTargetSet(safe, target, allowed);
     }
@@ -498,6 +515,9 @@ contract PolypadSessionKeyModuleV3 is ReentrancyGuard {
         if (!allowedTargets[safe][to]) revert TargetNotAllowed();
         // V3 (H1 fix): selector gate before any accounting.
         _checkSelector(safe, key, to, data);
+        // V3 (review N4): re-checked at execution time, in case the target
+        // was enabled as a module after it was allowlisted.
+        if (ISafeForModuleV3(safe).isModuleEnabled(to)) revert TargetForbidden();
 
         // H-01 fix: pre-charge the movement visible in calldata (see
         // _preCharge), snapshot the Safe's balances of the key's capped
@@ -727,7 +747,26 @@ contract PolypadSessionKeyModuleV3 is ReentrancyGuard {
             || selector == 0x399542e9 // tryBlockAndAggregate(bool,(address,bytes)[])
             || selector == 0xc3077fa9 // blockAndAggregate((address,bytes)[])
             || selector == 0xd2423b51 // batch(bytes[],bool)
-            || selector == 0x8d80ff0a; // multiSend(bytes)
+            || selector == 0x8d80ff0a // multiSend(bytes)
+            // Unmetered token movements (review N2, partial): these move
+            // Safe-held assets on targets the cap cannot see (NFTs,
+            // multi-tokens, Permit2-held allowances, ERC-777/1363 hooks).
+            // On capped tokens strict mode already rejects them.
+            || selector == 0x42842e0e // safeTransferFrom(address,address,uint256) (ERC-721)
+            || selector == 0xb88d4fde // safeTransferFrom(address,address,uint256,bytes) (ERC-721)
+            || selector == 0xf242432a // safeTransferFrom(address,address,uint256,uint256,bytes) (ERC-1155)
+            || selector == 0x2eb2c2d6 // safeBatchTransferFrom (ERC-1155)
+            || selector == 0x36c78516 // Permit2 transferFrom(address,address,uint160,address)
+            || selector == 0x0d58b1db // Permit2 transferFrom((address,address,uint160,address)[])
+            || selector == 0x30f28b7a // Permit2 permitTransferFrom
+            || selector == 0x095bcdb6 // transfer(address,uint256,uint256) (ERC-6909)
+            || selector == 0xfe99049a // transferFrom(address,address,uint256,uint256) (ERC-6909)
+            || selector == 0x9bd9bbc6 // send(address,uint256,bytes) (ERC-777)
+            || selector == 0x62ad1b83 // operatorSend (ERC-777)
+            || selector == 0x1296ee62 // transferAndCall(address,uint256) (ERC-1363)
+            || selector == 0x4000aea0 // transferAndCall(address,uint256,bytes) (ERC-1363 / ERC-677)
+            || selector == 0xd8fbe994 // transferFromAndCall(address,address,uint256) (ERC-1363)
+            || selector == 0xc1d34b89; // transferFromAndCall(address,address,uint256,bytes) (ERC-1363)
     }
 
     /// @notice True for the only selectors accepted when the target is a
@@ -752,6 +791,16 @@ contract PolypadSessionKeyModuleV3 is ReentrancyGuard {
         bytes4 selector = bytes4(data[:4]);
         if (isForbiddenSelector(selector)) revert SelectorForbidden(selector);
         if (cappedToken && !isAllowedTokenSelector(selector)) revert SelectorForbidden(selector);
+        // V3 (review N2, partial): the parsed value-moving selectors
+        // (transfer / transferFrom / approve / increaseAllowance) are only
+        // accepted on a target with a NON-ZERO cap. V2 let them through on
+        // an uncapped target when the amount was 0, which for an ERC-721
+        // means tokenId 0 (transferFrom / approve of NFT #0, uncharged).
+        // decreaseAllowance stays open so the key can revoke spenders.
+        if (
+            selector != 0xa457c2d7 && isAllowedTokenSelector(selector)
+                && tokenCaps[safe][key][to].daily == 0
+        ) revert SelectorForbidden(selector);
     }
 
     /// @notice For the parsed allowance paths, record the spender and the
