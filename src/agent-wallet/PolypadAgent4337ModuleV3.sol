@@ -49,6 +49,11 @@ interface ISessionKeyModuleV2 {
  *         unchanged (owner ops still self-fund as in the canonical module).
  *         No paymaster address is hard-coded, so a paymaster redeploy does
  *         not require redeploying this module.
+ *         Review round 2 (Dec 5, 2026): agent ops are also bounded to
+ *         maxFeePerGas <= 1 gwei and a required prefund <= 0.0005 ETH
+ *         (constants `MAX_AGENT_OP_MAX_FEE_PER_GAS`, `MAX_AGENT_OP_PREFUND`),
+ *         so a key cannot burn an owner-funded deposit or a paymaster budget
+ *         through an inflated gas price. Owner ops are not limited.
  *
  * @dev (original notes follow)
  *
@@ -202,6 +207,24 @@ contract PolypadAgent4337ModuleV3 is IAccount, HandlerContext, CompatibilityFall
     /// @notice V3 (review N1): agent-key ops must be sponsored by a paymaster
     ///         or covered by an existing EntryPoint deposit.
     error AgentOpMustNotPrefund();
+    /// @notice V3 (review round 2): an agent-key op set maxFeePerGas above
+    ///         `MAX_AGENT_OP_MAX_FEE_PER_GAS`.
+    error AgentOpFeeTooHigh(uint256 maxFeePerGas);
+    /// @notice V3 (review round 2): an agent-key op's required prefund
+    ///         ((verification + call + paymaster verification + paymaster
+    ///         postOp + preVerification gas) * maxFeePerGas, the same
+    ///         formula as EntryPoint v0.7) is above `MAX_AGENT_OP_PREFUND`.
+    error AgentOpPrefundTooHigh(uint256 requiredPrefund);
+
+    /// @notice Highest maxFeePerGas an agent-key op may set: 1 gwei, about
+    ///         50x the Robinhood Chain gas price seen on Dec 5, 2026
+    ///         (about 0.02 gwei).
+    uint256 public constant MAX_AGENT_OP_MAX_FEE_PER_GAS = 1 gwei;
+
+    /// @notice Highest required prefund an agent-key op may have: 0.0005 ETH.
+    ///         Bounds what one agent op can cost an owner-funded EntryPoint
+    ///         deposit or a paymaster, whoever pays.
+    uint256 public constant MAX_AGENT_OP_PREFUND = 0.0005 ether;
 
     /**
      * @notice The address of the EntryPoint contract supported by this module.
@@ -271,17 +294,41 @@ contract PolypadAgent4337ModuleV3 is IAccount, HandlerContext, CompatibilityFall
         // The userOp nonce is validated in the entry point (for 0.6.0+), therefore we will not check it again
         validationData = _validateSignatures(userOp);
 
+        // V3 (review round 2): fee and prefund ceilings for agent-key ops,
+        // whoever pays (paymaster, owner deposit). Owner ops are unaffected.
+        bool isAgentOp = _enforceAgentOpLimits(userOp);
+
         // We trust the entry point to set the correct prefund value, based on the operation params
         // We need to perform this even if the signature is not valid, else the simulation function of the entry point will not work.
         if (missingAccountFunds != 0) {
             // V3 (review N1): never pay the prefund from the Safe for an
             // agent-key op. Owner ops are unaffected.
-            (, bool isAgentOp) = _agentKeyFor(userOp);
             if (isAgentOp) revert AgentOpMustNotPrefund();
             // We intentionally ignore errors in paying the missing account funds, as the entry point is responsible for
             // verifying the prefund has been paid. This behaviour matches the reference base account implementation.
             ISafe4337(safeAddress).execTransactionFromModule(SUPPORTED_ENTRYPOINT, missingAccountFunds, "", 0);
         }
+    }
+
+    /**
+     * @dev V3 (review round 2). For an agent-key op, reverts when
+     *      maxFeePerGas > MAX_AGENT_OP_MAX_FEE_PER_GAS or the EntryPoint
+     *      v0.7 required prefund > MAX_AGENT_OP_PREFUND. The fee is checked
+     *      first so the prefund product cannot overflow. Returns whether the
+     *      op is an agent-key op.
+     */
+    function _enforceAgentOpLimits(PackedUserOperation calldata userOp) internal view returns (bool isAgentOp) {
+        (, isAgentOp) = _agentKeyFor(userOp);
+        if (!isAgentOp) return false;
+        uint256 maxFee = userOp.unpackMaxFeePerGas();
+        if (maxFee > MAX_AGENT_OP_MAX_FEE_PER_GAS) revert AgentOpFeeTooHigh(maxFee);
+        uint256 requiredGas =
+            userOp.unpackVerificationGasLimit() + userOp.unpackCallGasLimit() + userOp.preVerificationGas;
+        if (userOp.paymasterAndData.length != 0) {
+            requiredGas += userOp.unpackPaymasterVerificationGasLimit() + userOp.unpackPostOpGasLimit();
+        }
+        uint256 requiredPrefund = requiredGas * maxFee;
+        if (requiredPrefund > MAX_AGENT_OP_PREFUND) revert AgentOpPrefundTooHigh(requiredPrefund);
     }
 
     /**

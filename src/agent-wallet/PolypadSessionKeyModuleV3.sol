@@ -55,6 +55,10 @@ enum EnumOperationV3 {
 ///           increaseAllowance need a NON-ZERO cap on the target (closes
 ///           the NFT tokenId-0 path). A full per-target selector allowlist
 ///           is deferred to V3.1 (see docs/security/session-key-v3.md).
+///         Review round 2 (Dec 5, 2026): the ERC-4337 v0.7 EntryPoint
+///         0x0000000071727De22E5E9d8BAf0edAc6f37da032 is a forbidden target
+///         in `setAllowedTarget` and `_execute` (it holds the Safe's gas
+///         deposit and `withdrawTo` is unmetered).
 ///         The external interface (function names, argument types,
 ///         selectors, events, storage getters) is unchanged from V2, so
 ///         PolypadWalletFactoryV2 and PolypadAgent4337Module work against a
@@ -135,6 +139,12 @@ enum EnumOperationV3 {
 contract PolypadSessionKeyModuleV3 is ReentrancyGuard {
     /// @notice Sentinel address used as prevOwner for a single-owner Safe.
     address internal constant SENTINEL_OWNERS = address(0x1);
+
+    /// @notice ERC-4337 v0.7 EntryPoint on Robinhood Chain. Forbidden as a
+    ///         target (review round 2): an allowlisted EntryPoint would let
+    ///         the key call `withdrawTo(attacker, amount)` on the Safe's
+    ///         EntryPoint deposit with no cap or charge.
+    address internal constant ENTRYPOINT_V07 = 0x0000000071727De22E5E9d8BAf0edAc6f37da032;
 
     /// @notice Timelock for backup-key owner rotation (2 days, matching the
     ///         fund two-day wait language). Unchanged from v1.
@@ -325,7 +335,9 @@ contract PolypadSessionKeyModuleV3 is ReentrancyGuard {
 
     /// @notice Allowlist (or remove) a target contract for a Safe.
     function setAllowedTarget(address safe, address target, bool allowed) external onlySafe(safe) {
-        if (target == address(0) || target == address(this) || target == safe) revert TargetForbidden();
+        if (target == address(0) || target == address(this) || target == safe || target == ENTRYPOINT_V07) {
+            revert TargetForbidden();
+        }
         // V3 (review N4): an enabled Safe module must never be a target: the
         // key could otherwise call that module's admin functions with
         // msg.sender == the Safe (e.g. rewrite V2's policy). Removal is
@@ -511,7 +523,7 @@ contract PolypadSessionKeyModuleV3 is ReentrancyGuard {
             if (!_inActiveWindow(policy)) revert OutsideActiveHours();
         }
         if (operation != EnumOperationV3.Call) revert DelegateCallForbidden();
-        if (to == address(this) || to == safe) revert TargetForbidden();
+        if (to == address(this) || to == safe || to == ENTRYPOINT_V07) revert TargetForbidden();
         if (!allowedTargets[safe][to]) revert TargetNotAllowed();
         // V3 (H1 fix): selector gate before any accounting.
         _checkSelector(safe, key, to, data);
