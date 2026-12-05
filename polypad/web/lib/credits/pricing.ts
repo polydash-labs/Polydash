@@ -8,22 +8,31 @@
  *   — already the site's ETH price source (launches, staking, creator
  *   fees). ETH is a major asset with a correct Coinbase price; the
  *   CoinGecko-POLYDASH problem does not apply to ETH.
- * - POLYDASH/USD: StateView.getSlot0 on the POLYDASH/WETH V4 pool, the
- *   same math as lib/total-tvl.ts. Fallback when the StateView read fails:
- *   the facilitator's Dexscreener price (same pool, on-chain-derived).
- *   NEVER CoinGecko for POLYDASH (its simple-price was ~2,790x too high).
- *   When both sources fail the top-up fails with 'price_unavailable' —
- *   never credit at a guessed price.
+ * - POLYDASH/USD: ONE shared live read — StateView.getSlot0 on the
+ *   POLYDASH/WETH V4 pool, the same math as lib/total-tvl.ts. It is the
+ *   only source: staking (lib/staking/server.ts) and x402
+ *   (lib/x402/facilitator.ts) both read it through getPolydashUsdForTopup,
+ *   so every POLYDASH dollar figure on the site comes from the same live
+ *   pool price. NEVER CoinGecko for POLYDASH (its simple-price was ~2,790x
+ *   too high) and NEVER DexScreener — it returns ZERO pairs for POLYDASH
+ *   (unindexed, verified live Dec 3, 2026), so it is not a price source
+ *   at all. When the pool read fails, the last good cached pool price is
+ *   returned; when there is no cached price the read returns 0, which
+ *   every caller treats as "price unavailable" — never as a real $0.
+ *   The top-up quote fails with 'price_unavailable' instead of crediting
+ *   at a guessed price.
  *
  * All money math after the initial price rounding is integer bigint:
  * prices are carried at 12 dp, USD values at 6 dp, cents are floored.
  */
-import { createPublicClient, formatUnits, http, parseAbi, type Address, type PublicClient } from "viem";
+import { createPublicClient, fallback, formatUnits, http, parseAbi, type Address, type PublicClient } from "viem";
 import { robinhoodChain } from "@/lib/chain";
 import { getEthUsd } from "@/lib/eth-price";
-import { POLYDASH_ADDRESS } from "@/lib/x402/constants";
 
 const RPC_URL = process.env.NEXT_PUBLIC_RPC_URL ?? "https://rpc.mainnet.chain.robinhood.com";
+// drpc is the fallback RPC for the pool read: the main RPC is 429-sensitive
+// under load, and a rate-limited price read must not take the price down.
+const DRPC_URL = "https://robinhood.drpc.org";
 
 // Uniswap V4 POLYDASH/WETH pool (1% fee, no hook). PoolManager.getSlot0
 // reverts on this chain, so the price is read from StateView — same as
@@ -75,17 +84,37 @@ export function topupPublicClient(): PublicClient {
   }) as PublicClient;
 }
 
+/**
+ * Client for the pool-price read when the caller passes none: the
+ * configured RPC first, drpc as the fallback — a 429 on the main RPC
+ * must not take the price down. Callers that pass their own client
+ * (staking, x402) keep their own transport.
+ */
+function poolPriceClient(): PublicClient {
+  return createPublicClient({
+    chain: robinhoodChain,
+    transport: fallback(
+      [http(RPC_URL, { timeout: 8_000 }), http(DRPC_URL, { timeout: 8_000 })],
+      { rank: false },
+    ),
+  }) as PublicClient;
+}
+
 let poolPriceCache: { price: number; at: number } | null = null;
 const POOL_PRICE_TTL_MS = 60_000;
 
 /**
- * POLYDASH/USD from the on-chain V4 pool via StateView. 0 when the price
- * cannot be read. 60 s cache.
+ * POLYDASH/USD from the on-chain V4 pool via StateView — the ONE live
+ * price read for staking, x402 and top-ups. 60 s fresh cache; when a
+ * fresh read fails, the last good cached price is returned instead, so
+ * a flaky RPC never turns a live dollar figure into a zero. Returns 0
+ * only when no good price has ever been read — callers treat 0 as
+ * "price unavailable", never as a real $0.
  */
 export async function getPolydashUsdFromPool(client?: PublicClient): Promise<number> {
   try {
     if (poolPriceCache && Date.now() - poolPriceCache.at < POOL_PRICE_TTL_MS) return poolPriceCache.price;
-    const c = client ?? topupPublicClient();
+    const c = client ?? poolPriceClient();
     const [slot0, ethUsd] = await Promise.all([
       c.readContract({ address: STATE_VIEW, abi: stateViewAbi, functionName: "getSlot0", args: [POLYDASH_WETH_POOL_ID] }),
       getEthUsd(),
@@ -104,29 +133,14 @@ export async function getPolydashUsdFromPool(client?: PublicClient): Promise<num
 }
 
 /**
- * POLYDASH/USD from Dexscreener (same pool, on-chain-derived) — the
- * fallback when the StateView read fails. Same endpoint the x402
- * facilitator uses. 0 when unavailable.
+ * POLYDASH/USD: the live pool price, with the last good cached pool
+ * price as the only fallback. 0 when no good price has ever been read —
+ * callers treat 0 as "price unavailable". There is no aggregator
+ * fallback: DexScreener returns zero pairs for POLYDASH (unindexed),
+ * and a stale aggregator read must never stand in for the live price.
  */
-export async function getPolydashUsdFromDexscreener(): Promise<number> {
-  try {
-    const res = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${POLYDASH_ADDRESS}`, {
-      cache: "no-store",
-      signal: AbortSignal.timeout(3_000),
-    });
-    const price = Number((await res.json())?.pairs?.[0]?.priceUsd);
-    if (!Number.isFinite(price) || price <= 0) throw new Error("bad price");
-    return price;
-  } catch {
-    return 0;
-  }
-}
-
-/** POLYDASH/USD: StateView pool price first, Dexscreener fallback. 0 when both fail. */
 export async function getPolydashUsdForTopup(client?: PublicClient): Promise<number> {
-  const pool = await getPolydashUsdFromPool(client);
-  if (pool > 0) return pool;
-  return getPolydashUsdFromDexscreener();
+  return getPolydashUsdFromPool(client);
 }
 
 export type TopupAsset = "ETH" | "POLYDASH";

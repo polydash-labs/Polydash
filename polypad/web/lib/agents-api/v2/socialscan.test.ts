@@ -1,11 +1,10 @@
 // SocialScan social-trading tools — unit tests.
 // Run from the repo root:  npx tsx lib/agents-api/v2/socialscan.test.ts
 // No network, no DB: global fetch is stubbed in every test. The response
-// shapes follow the SocialScan API v3 docs (docs.socialscan.sh overview
-// table + the API page's worked examples: items[] with kind/id/canonical,
-// posts carrying asset/direction/entry/move-since, PnL by 24h/7d/30d) —
-// they are NOT yet verified against a live key, so the fixtures are the
-// documented shape, and live verification is pending SOCIALSCAN_API_KEY.
+// shapes follow the published SocialScan API v3 OpenAPI spec
+// (https://api.socialscan.sh/v3/openapi.json, generated from the running
+// service) — every answer is an envelope { kind, id, canonical, sources }.
+// Amounts are { value: string (integer base units), decimals, currency }.
 // Gating: the tools are keyed (requiresApiKey) and env-gated — no service
 // key means socialscan_not_configured for a valid (Pro) caller, and the
 // runTool choke point refuses free-tier callers first (see keyed-tools
@@ -13,6 +12,10 @@
 // POLYDASH, WETH, BOW); an unknown symbol returns an unsupported result,
 // never a search — v3 has no token search, and a search could not tell
 // copycat tickers apart.
+// Live end-to-end verification of the views is still pending a caller Pro
+// key (no pp_live_ key is stored anywhere; the MCP tools refuse free-tier
+// callers before the handler). The fixtures below are the spec shapes, so
+// a live payload that matches the spec parses to the same fields.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -83,45 +86,167 @@ const QI = '0x00000000000000000000000000000000000000aa';
 
 // --- fixtures ---------------------------------------------------------------
 
+function amount(value: string, decimals = 6, currency = 'USD') {
+  return { value, decimals, currency, priceAsOf: '2026-12-03T10:00:00.000Z' };
+}
+
+// Real v3 shape: CallCollection { items: QuotedCallPostEnvelope[] }.
+// Worked-example values from socialscan.sh/api: Qwerty @Quanterty, $QI,
+// entry $0.0042, +182% since the post.
 function callsFixture() {
   return {
     items: [
       {
-        trader: 'Qwerty', handle: 'Quanterty', platform: 'x',
-        asset: 'QI', tokenAddress: QI, direction: 'Long',
-        entryPrice: 0.0042, priceAtCall: 0.0042, moveSince: 182,
-        postedAt: '2026-12-03T10:00:00.000Z',
-        text: '$QI dev wallet has not sold once and volume doubled since noon. Long here.',
-        url: 'https://x.com/Quanterty/status/1',
+        kind: 'post',
+        id: 'pst_01m5qhsejnzq00000000000001',
+        canonical: {
+          platform: 'twitter',
+          market: 'spot',
+          url: 'https://x.com/Quanterty/status/1',
+          author: { trader: 'tdr_01m5qhsejnzq', handle: 'Quanterty', name: 'Qwerty', avatarUrl: null },
+          token: { id: 'tok_robinhood_0x00000000000000000000000000000000000000aa', symbol: 'QI', name: 'QI Token', imageUrl: null },
+          body: '$QI dev wallet has not sold once and volume doubled since noon. Long here.',
+          postedAt: '2026-12-03T10:00:00.000Z',
+          analyzedAt: '2026-12-03T10:00:30.000Z',
+          calls: [
+            {
+              token: { id: 'tok_robinhood_0x00000000000000000000000000000000000000aa', symbol: 'QI' },
+              symbol: 'QI',
+              action: 'buy',
+              sentiment: 'bullish',
+              confidence: 92,
+              market: 'spot',
+              entry: amount('4200'),
+              price: amount('4200'),
+              priceNow: amount('11844'),
+              changePct: 182,
+              outcome: null,
+            },
+          ],
+        },
+        sources: {},
       },
       {
-        trader: 'Levis', platform: 'telegram',
-        asset: 'QI', tokenAddress: QI, direction: 'Long',
-        entryPrice: 0.0038, moveSince: 95,
-        postedAt: '2026-12-03T09:00:00.000Z',
-        text: 'Dev wallet has not sold once. Adding on every dip.',
+        kind: 'post',
+        id: 'pst_01m5qhsejnzq00000000000002',
+        canonical: {
+          platform: 'telegram',
+          market: 'spot',
+          url: null,
+          author: { trader: 'tdr_02n6ri00000000000000000000', handle: 'LevisNFT', name: 'Levis', avatarUrl: null },
+          token: { id: 'tok_robinhood_0x00000000000000000000000000000000000000aa', symbol: 'QI', name: 'QI Token', imageUrl: null },
+          body: 'Dev wallet has not sold once. Adding on every dip.',
+          postedAt: '2026-12-03T09:00:00.000Z',
+          analyzedAt: '2026-12-03T09:00:30.000Z',
+          calls: [
+            {
+              token: { id: 'tok_robinhood_0x00000000000000000000000000000000000000aa', symbol: 'QI' },
+              symbol: 'QI',
+              action: 'buy',
+              sentiment: 'bullish',
+              confidence: 88,
+              market: 'spot',
+              entry: amount('3800'),
+              price: amount('3800'),
+              priceNow: amount('7410'),
+              changePct: 95,
+              outcome: null,
+            },
+          ],
+        },
+        sources: {},
       },
     ],
+    hasMore: false,
+    nextCursor: null,
   };
 }
 
+// Real v3 shape: PostCollection { items: PostEnvelope[] } — same canonical
+// block as a call post, no calls array; the position carries side/entry.
 function tokenPostsFixture() {
   return {
     items: [
       {
-        trader: 'Levis', platform: 'x', asset: 'QI', direction: 'Long',
-        entryPrice: 0.0042, moveSince: 182, postedAt: '2026-12-03T10:00:00.000Z',
-        text: 'Called before the pump.',
+        kind: 'post',
+        id: 'pst_01m5qhsejnzq00000000000003',
+        canonical: {
+          platform: 'twitter',
+          market: 'perp',
+          url: 'https://x.com/LevisNFT/status/2',
+          author: { trader: 'tdr_02n6ri00000000000000000000', handle: 'LevisNFT', name: 'Levis', avatarUrl: null },
+          token: { id: 'tok_robinhood_0x00000000000000000000000000000000000000aa', symbol: 'QI', name: 'QI Token', imageUrl: null },
+          body: 'Called before the pump.',
+          postedAt: '2026-12-03T10:00:00.000Z',
+          firstSeenAt: '2026-12-03T10:00:05.000Z',
+          revision: 0,
+          likeCount: 12,
+          position: {
+            market: 'perp',
+            side: 'long',
+            leverage: 1,
+            entryPrice: amount('4200'),
+            status: 'open',
+            pnl: { percent: 182 },
+          },
+        },
+        sources: {},
       },
     ],
+    hasMore: false,
+    nextCursor: null,
   };
 }
 
+// Real v3 shape: TokenTradersDocument { token, window, sort, from, to,
+// items[] } — identity at trader.canonical.display, PnL is the window's
+// realized Amount; there is NO pnl.{24h,7d,30d} and NO winRate here.
 function tokenTradersFixture() {
   return {
+    token: 'tok_robinhood_0x5fc5360d0400a0fd4f2af552add042d716f1d168',
+    window: '24h',
+    sort: 'realized',
+    from: '2026-12-02T00:00:00.000Z',
+    to: '2026-12-03T00:00:00.000Z',
     items: [
-      { id: 'tdr_01m5qh', handle: 'Qwerty', pnl: { '24h': 12000, '7d': 1240000, '30d': 2400000 }, trades: 42, winRate: 0.61 },
-      { id: 'tdr_02n6ri', handle: 'Dxrant', pnl: { '24h': 3000, '7d': 386200, '30d': 900000 }, trades: 31, winRate: 0.55 },
+      {
+        rank: 1,
+        trader: {
+          kind: 'trader',
+          id: 'tdr_01m5qhsejnzq',
+          canonical: {
+            display: { handle: 'Quanterty', name: 'Qwerty', avatarUrl: null },
+            platforms: ['twitter'],
+            walletAvailable: true,
+          },
+        },
+        realized: amount('12000000000'),
+        volume: amount('500000000000'),
+        buyVolume: amount('300000000000'),
+        sellVolume: amount('200000000000'),
+        buys: 25,
+        sells: 17,
+        trades: 42,
+      },
+      {
+        rank: 2,
+        trader: {
+          kind: 'trader',
+          id: 'tdr_02n6ri00000000000000000000',
+          canonical: {
+            display: { handle: 'Dxrant', name: 'Dxrant', avatarUrl: null },
+            platforms: ['twitter'],
+            walletAvailable: true,
+          },
+        },
+        realized: amount('3000000000'),
+        volume: amount('120000000000'),
+        buyVolume: amount('70000000000'),
+        sellVolume: amount('50000000000'),
+        buys: 18,
+        sells: 13,
+        trades: 31,
+      },
     ],
   };
 }
@@ -139,33 +264,177 @@ function lookupFixture() {
   };
 }
 
+// Real v3 shape: PnlDocument { trader, status, wallets, windows: { '24h' |
+// '7d' | '30d' | 'all': { realized, unrealized, total, volume: Amount } },
+// unrealized, asOf, stale }. No trade counts, no win rate.
 function traderPnlFixture() {
-  return { '24h': 12000, '7d': 1240000, '30d': 2400000, realizedPnl: 2400000, trades: 42, winRate: 0.61 };
-}
-
-function traderWalletsFixture() {
+  const window = (realized: string, total: string, volume: string) => ({
+    origin: 'computed',
+    status: 'ready',
+    realized: amount(realized),
+    unrealized: amount('1000000000'),
+    total: amount(total),
+    volume: amount(volume),
+  });
   return {
-    items: [
-      { family: 'evm', address: '0x1111111111111111111111111111111111111111', label: 'main', verified: true },
-      { family: 'evm', address: '0x2222222222222222222222222222222222222222', label: 'hidden', verified: true },
-    ],
+    trader: 'tdr_01m5qhsejnzq',
+    status: 'ready',
+    retryAfterSeconds: null,
+    wallets: ['wal_evm_0x1111111111111111111111111111111111111111', 'wal_evm_0x2222222222222222222222222222222222222222'],
+    windows: {
+      '24h': window('12000000000', '13000000000', '90000000000'),
+      '7d': window('1240000000000', '1241000000000', '5000000000000'),
+      '30d': window('2400000000000', '2401000000000', '9000000000000'),
+    },
+    unrealized: amount('1000000000'),
+    asOf: '2026-12-03T00:00:00.000Z',
+    stale: false,
   };
 }
 
+// Real v3 shape: WalletCollection { items: WalletEnvelope[] } — family,
+// address, labels and owners all under canonical.
+function traderWalletsFixture() {
+  const wallet = (address: string, label: string) => ({
+    kind: 'wallet',
+    id: `wal_evm_${address}`,
+    canonical: {
+      family: 'evm',
+      address,
+      firstSeenAt: '2026-11-01T00:00:00.000Z',
+      lastSeenAt: '2026-12-03T00:00:00.000Z',
+      labels: [{ label, platform: 'twitter', observedAt: '2026-12-03T00:00:00.000Z' }],
+      owners: [{ trader: 'tdr_01m5qhsejnzq', tier: 'proven', links: [] }],
+    },
+    sources: {},
+  });
+  return {
+    items: [
+      wallet('0x1111111111111111111111111111111111111111', 'main'),
+      wallet('0x2222222222222222222222222222222222222222', 'hidden'),
+    ],
+    hasMore: false,
+    nextCursor: null,
+  };
+}
+
+// Real v3 shape: WalletEnvelope — owners carry trader id + tier only, NO
+// handle; the handle comes from GET /v3/traders/{traderId}.
 function walletOwnerFixture() {
-  return { id: 'tdr_01m5qhsejnzq', handle: 'Quanterty', labels: ['KOL'] };
+  return {
+    kind: 'wallet',
+    id: 'wal_evm_0x1111111111111111111111111111111111111111',
+    canonical: {
+      family: 'evm',
+      address: '0x1111111111111111111111111111111111111111',
+      firstSeenAt: '2026-11-01T00:00:00.000Z',
+      lastSeenAt: '2026-12-03T00:00:00.000Z',
+      labels: [{ label: 'KOL', platform: 'twitter', observedAt: '2026-12-03T00:00:00.000Z' }],
+      owners: [
+        {
+          trader: 'tdr_01m5qhsejnzq',
+          tier: 'proven',
+          links: [
+            { platform: 'twitter', method: 'svm_dual_proof', firstVerifiedAt: '2026-11-01T00:00:00.000Z', lastVerifiedAt: '2026-12-03T00:00:00.000Z' },
+          ],
+        },
+      ],
+    },
+    sources: {},
+  };
 }
 
+// The trader record the wallet-owner tool reads for the owner's handle.
+function traderFixture() {
+  return {
+    kind: 'trader',
+    id: 'tdr_01m5qhsejnzq',
+    canonical: {
+      display: { handle: 'Quanterty', name: 'Qwerty', avatarUrl: null },
+      platforms: ['twitter'],
+      walletAvailable: true,
+    },
+    sources: {},
+  };
+}
+
+// Real v3 shape: WalletPnlDocument — same windows shape as PnlDocument.
 function walletPnlFixture() {
-  return { '24h': 500, '7d': 54000, '30d': 210000, realizedPnl: 210000, trades: 18, winRate: 0.58 };
+  const window = (realized: string, total: string) => ({
+    origin: 'computed',
+    status: 'ready',
+    realized: amount(realized),
+    unrealized: amount('100000000'),
+    total: amount(total),
+    volume: amount('10000000000'),
+  });
+  return {
+    status: 'ready',
+    retryAfterSeconds: null,
+    wallets: ['wal_evm_0x1111111111111111111111111111111111111111'],
+    windows: {
+      '24h': window('500000000', '600000000'),
+      '7d': window('54000000000', '55000000000'),
+      '30d': window('210000000000', '212000000000'),
+    },
+    unrealized: amount('100000000'),
+    asOf: '2026-12-03T00:00:00.000Z',
+    stale: false,
+  };
 }
 
+// Real v3 shape: TradeCollection { items: TradeEnvelope[] } — everything
+// under canonical, including the owner { trader, handle, tier }.
+// Worked-example values from socialscan.sh/api: Qwerty bought 412K $QI
+// for $8.2K; zeus sold 1.2M $SIB for $14.9K (rounded to $14K here).
 function tradesFixture() {
   return {
     items: [
-      { trader: 'Qwerty', side: 'buy', asset: 'QI', tokenAddress: QI, amountUsd: 8200, price: 0.0042, at: '2026-12-03T10:00:00.000Z', txHash: '0xabc0000000000000000000000000000000000000000000000000000000000001' },
-      { trader: 'zeus', side: 'sell', asset: 'SIB', tokenAddress: '0x00000000000000000000000000000000000000bb', amountUsd: 14000, price: 0.0011, at: '2026-12-03T10:00:04.000Z' },
+      {
+        kind: 'trade',
+        id: 'trd_01m5qhsejnzq00000000000001',
+        canonical: {
+          market: 'spot',
+          network: 'solana',
+          txHash: '0xabc0000000000000000000000000000000000000000000000000000000000001',
+          blockNumber: 123456789,
+          executedAt: '2026-12-03T10:00:00.000Z',
+          wallet: 'wal_svm_11111111111111111111111111111111',
+          side: 'buy',
+          token: 'tok_solana_QI',
+          quantity: amount('412000000000', 6, 'tok_solana_QI'),
+          quoteToken: 'tok_solana_USDC',
+          quoteQuantity: amount('8200000000'),
+          platform: 'twitter',
+          verification: 'chain',
+          owner: { trader: 'tdr_01m5qhsejnzq', handle: 'Quanterty', tier: 'proven' },
+        },
+        sources: {},
+      },
+      {
+        kind: 'trade',
+        id: 'trd_01m5qhsejnzq00000000000002',
+        canonical: {
+          market: 'spot',
+          network: 'solana',
+          txHash: null,
+          blockNumber: 123456790,
+          executedAt: '2026-12-03T10:00:04.000Z',
+          wallet: 'wal_svm_22222222222222222222222222222222',
+          side: 'sell',
+          token: 'tok_solana_SIB',
+          quantity: amount('1200000000000', 6, 'tok_solana_SIB'),
+          quoteToken: 'tok_solana_USDC',
+          quoteQuantity: amount('14000000000'),
+          platform: 'twitter',
+          verification: 'chain',
+          owner: { trader: 'tdr_03o7sj00000000000000000000', handle: 'zeus', tier: 'account' },
+        },
+        sources: {},
+      },
     ],
+    hasMore: false,
+    nextCursor: null,
   };
 }
 
@@ -215,11 +484,34 @@ test('socialCalls returns live calls with direction, entry, and move-since', asy
   assert.equal(out.showing, 2);
   const calls = out.calls as Record<string, unknown>[];
   assert.equal(calls[0]?.trader, 'Qwerty');
+  assert.equal(calls[0]?.handle, 'Quanterty');
+  assert.equal(calls[0]?.traderId, 'tdr_01m5qhsejnzq');
+  assert.equal(calls[0]?.asset, 'QI');
+  assert.equal(calls[0]?.direction, 'buy');
+  assert.equal(calls[0]?.sentiment, 'bullish');
+  assert.equal(calls[0]?.entryPrice, 0.0042);
+  assert.equal(calls[0]?.priceNow, 0.011844);
+  assert.equal(calls[0]?.moveSincePct, 182);
+  assert.equal(calls[0]?.callCount, 1);
+  assert.equal(calls[1]?.platform, 'telegram');
+  assert.equal(calls[1]?.entryPrice, 0.0038);
+  assert.equal(calls[1]?.moveSincePct, 95);
+});
+
+test('socialCalls still parses the old flat shape (backward-compatible fallback)', async () => {
+  fetchImpl = async () => json(200, {
+    items: [
+      { trader: 'Qwerty', handle: 'Quanterty', platform: 'x', asset: 'QI', direction: 'Long', entryPrice: 0.0042, moveSince: 182, postedAt: '2026-12-03T10:00:00.000Z', text: 'Long here.', url: 'https://x.com/Quanterty/status/1' },
+    ],
+  });
+  const out = await socialCalls(ctx(), {});
+  const calls = out.calls as Record<string, unknown>[];
+  assert.equal(calls[0]?.trader, 'Qwerty');
+  assert.equal(calls[0]?.handle, 'Quanterty');
   assert.equal(calls[0]?.asset, 'QI');
   assert.equal(calls[0]?.direction, 'Long');
   assert.equal(calls[0]?.entryPrice, 0.0042);
   assert.equal(calls[0]?.moveSincePct, 182);
-  assert.equal(calls[1]?.platform, 'telegram');
 });
 
 test('socialCalls limit slices the list', async () => {
@@ -241,13 +533,31 @@ test('socialTokenTraders address input calls the token posts + traders endpoints
   assert.equal(out.ok, true);
   assert.equal(out.chain, 'robinhood');
   assert.equal(out.token, USDG.toLowerCase());
+  assert.equal(out.window, '24h');
   assert.equal((out.posts as unknown[]).length, 1);
   assert.equal((out.topTraders as unknown[]).length, 2);
+  const posts = out.posts as Record<string, unknown>[];
+  assert.equal(posts[0]?.handle, 'LevisNFT');
+  assert.equal(posts[0]?.asset, 'QI');
+  assert.equal(posts[0]?.direction, 'long');
+  assert.equal(posts[0]?.entryPrice, 0.0042);
+  assert.equal(posts[0]?.moveSincePct, 182);
   const traders = out.topTraders as Record<string, unknown>[];
-  assert.equal(traders[0]?.handle, 'Qwerty');
-  assert.equal(traders[0]?.pnlUsd7d, 1240000);
-  assert.equal(traders[0]?.pnlUsd30d, 2400000);
+  assert.equal(traders[0]?.handle, 'Quanterty');
+  assert.equal(traders[0]?.name, 'Qwerty');
+  assert.equal(traders[0]?.rank, 1);
+  // The endpoint returns ONE window's realized PnL — it lands in the
+  // matching slot only; the other windows stay null, never a repeat.
+  assert.equal(traders[0]?.realizedUsd, 12000);
+  assert.equal(traders[0]?.pnlUsd24h, 12000);
+  assert.equal(traders[0]?.pnlUsd7d, null);
+  assert.equal(traders[0]?.pnlUsd30d, null);
+  assert.equal(traders[0]?.volumeUsd, 500000);
+  assert.equal(traders[0]?.trades, 42);
+  assert.equal(traders[0]?.winRate, null);
   assert.equal(traders[1]?.handle, 'Dxrant');
+  assert.equal(traders[1]?.pnlUsd24h, 3000);
+  assert.equal(traders[1]?.trades, 31);
 });
 
 test('socialTokenTraders symbol USDG resolves to the canonical address, never a search', async () => {
@@ -317,13 +627,49 @@ test('socialTraderPnl looks a handle up, then reads PnL + wallets', async () => 
   assert.equal(out.found, true);
   assert.equal(out.traderId, 'tdr_01m5qhsejnzq');
   assert.equal(out.handle, 'Quanterty');
-  assert.equal((out.wallets as unknown[]).length, 2);
+  const wallets = out.wallets as Record<string, unknown>[];
+  assert.equal(wallets.length, 2);
+  assert.equal(wallets[0]?.family, 'evm');
+  assert.equal(wallets[0]?.address, '0x1111111111111111111111111111111111111111');
+  assert.deepEqual(wallets[0]?.labels, ['main']);
+  assert.equal(wallets[0]?.verified, true);
   const pnl = out.pnl as Record<string, unknown>;
+  assert.equal(pnl.pnlStatus, 'ready');
   assert.equal(pnl.pnlUsd24h, 12000);
   assert.equal(pnl.pnlUsd7d, 1240000);
   assert.equal(pnl.pnlUsd30d, 2400000);
-  assert.equal(pnl.trades, 42);
+  assert.equal(pnl.totalPnlUsd24h, 13000);
+  assert.equal(pnl.unrealizedPnlUsd, 1000);
+  // Trade counts and win rate are not in the PnL document — null, not guessed.
+  assert.equal(pnl.trades, null);
+  assert.equal(pnl.winRate, null);
   assert.equal(fetchCalls.length, 3, 'lookup + pnl + wallets, one call each');
+});
+
+test('socialTraderPnl pending status notes the retry instead of inventing figures', async () => {
+  fetchImpl = async (call) => {
+    if (call.url.includes('/lookup')) return json(200, lookupFixture());
+    if (call.url.includes('/pnl')) {
+      return json(200, {
+        trader: 'tdr_01m5qhsejnzq',
+        status: 'pending',
+        retryAfterSeconds: 45,
+        wallets: [],
+        windows: {},
+        unrealized: null,
+        asOf: null,
+        stale: false,
+      });
+    }
+    return json(200, { items: [], hasMore: false, nextCursor: null });
+  };
+  const out = await socialTraderPnl(ctx(), { handle: 'Quanterty' });
+  assert.equal(out.found, true);
+  const pnl = out.pnl as Record<string, unknown>;
+  assert.equal(pnl.pnlStatus, 'pending');
+  assert.equal(pnl.pnlUsd24h, null);
+  assert.match(String(out.note), /still computing/);
+  assert.match(String(out.note), /45 seconds/);
 });
 
 test('socialTraderPnl unknown handle returns found:false, not an error', async () => {
@@ -354,6 +700,11 @@ test('socialWalletOwner resolves an EVM wallet to its trader + PnL', async () =>
       assert.match(call.url, new RegExp(`/v3/wallets/evm/${addr}/pnl`));
       return json(200, walletPnlFixture());
     }
+    if (call.url.includes('/v3/traders/tdr_01m5qhsejnzq')) {
+      // The wallet envelope names owners by trader id only — the handle
+      // comes from this best-effort trader lookup.
+      return json(200, traderFixture());
+    }
     assert.match(call.url, new RegExp(`/v3/wallets/evm/${addr}$`));
     return json(200, walletOwnerFixture());
   };
@@ -361,10 +712,14 @@ test('socialWalletOwner resolves an EVM wallet to its trader + PnL', async () =>
   assert.equal(out.ok, true);
   assert.equal(out.found, true);
   assert.equal(out.family, 'evm');
+  assert.equal(out.traderId, 'tdr_01m5qhsejnzq');
+  assert.equal(out.tier, 'proven');
   assert.equal(out.handle, 'Quanterty');
   assert.deepEqual(out.labels, ['KOL']);
+  assert.equal(fetchCalls.length, 3, 'owner + pnl + trader lookup, one call each');
   const pnl = out.pnl as Record<string, unknown>;
   assert.equal(pnl.pnlUsd7d, 54000);
+  assert.equal(pnl.trades, null);
 });
 
 test('socialWalletOwner unmapped wallet returns found:false, not an error', async () => {
@@ -401,34 +756,13 @@ test('socialTrades returns mapped traders buys and sells', async () => {
   assert.equal(out.showing, 2);
   const trades = out.trades as Record<string, unknown>[];
   assert.equal(trades[0]?.side, 'buy');
+  assert.equal(trades[0]?.handle, 'Quanterty');
+  assert.equal(trades[0]?.tier, 'proven');
+  assert.equal(trades[0]?.quantity, 412000);
   assert.equal(trades[0]?.amountUsd, 8200);
   assert.equal(trades[1]?.side, 'sell');
-});
-
-// --- temporary debug (remove with the debug branch) -----------------------
-
-test('TEMPORARY DEBUG: socialCalls debugRaw returns pruned upstream payload + status', async () => {
-  fetchImpl = async (call) => {
-    if (call.url.includes('/capabilities')) return json(200, { platforms: { x: { calls: ['handle'] } } });
-    return json(200, { items: [{ trader: 'A', extra: 'x'.repeat(300) }, { trader: 'B' }, { trader: 'C' }] });
-  };
-  const out = await socialCalls(ctx(), { debugRaw: true }) as Record<string, unknown>;
-  assert.equal(out.debug, true);
-  const calls = out.calls as Record<string, unknown>[];
-  assert.equal(calls.length, 2);
-  assert.equal(calls[0]?.upstreamStatus, 200);
-  const raw = calls[0]?.raw as Record<string, unknown>;
-  assert.equal((raw.items as unknown[]).length, 2, 'arrays prune to 2 items');
-  assert.equal(((raw.items as Record<string, unknown>[])[0]?.extra as string).length, 201, 'long strings truncate to 200 + ellipsis');
-});
-
-test('TEMPORARY DEBUG: socialTrades debugRaw passes a 401 through as data, not a throw', async () => {
-  fetchImpl = async () => json(401, { error: 'plan_upgrade_required', message: 'Live trades need Growth' });
-  const out = await socialTrades(ctx(), { debugRaw: true }) as Record<string, unknown>;
-  assert.equal(out.debug, true);
-  const calls = out.calls as Record<string, unknown>[];
-  assert.equal(calls[0]?.upstreamStatus, 401);
-  assert.equal((calls[0]?.raw as Record<string, unknown>)?.error, 'plan_upgrade_required');
+  assert.equal(trades[1]?.handle, 'zeus');
+  assert.equal(trades[1]?.amountUsd, 14000);
 });
 
 // --- errors -----------------------------------------------------------------
@@ -466,7 +800,13 @@ test('registry: all five social tools exist, are keyed reads with GET social pat
   // on, longbow/morpho/stock-token flags off.
   process.env.WORMHOLE_VERIFY_ENABLED = 'true';
   process.env.PAY_AGENT_ENABLED = 'true';
-  assert.equal(TOOLS.length, 84);
+  // Floor, not an exact count: other agents land tools in this tree
+  // concurrently (the Dec 3 evening builds took 84 -> 88, a Kraken landing
+  // took 88 -> 91 while this file was being edited), and an exact total
+  // goes stale on every unrelated landing — see dexscreener.test.ts,
+  // which already asserts >= for the same reason. The social tools'
+  // own registration is asserted exactly below.
+  assert.ok(TOOLS.length >= 88, `expected at least 88 tools, got ${TOOLS.length}`);
   const expect: Record<string, { method: string; path: string }> = {
     polypad_social_calls: { method: 'GET', path: 'social/calls' },
     polypad_social_token_traders: { method: 'GET', path: 'social/token-traders' },
@@ -483,7 +823,7 @@ test('registry: all five social tools exist, are keyed reads with GET social pat
     assert.equal(t?.requiresApiKey, true, `${name} must require a Polypad API key`);
     assert.equal(visibleTools().some((x) => x.name === name), true, `${name} must be visible (keyed, not flag-gated)`);
   }
-  assert.equal(visibleToolCount(), 64);
+  assert.ok(visibleToolCount() >= 68, `expected at least 68 visible tools, got ${visibleToolCount()}`);
 });
 
 test('runTool: polypad_social_calls refuses a free-tier caller before the handler', async () => {

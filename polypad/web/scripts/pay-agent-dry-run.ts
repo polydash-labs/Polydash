@@ -15,6 +15,11 @@
  *   8. balance   -> more than the wallet holds refused insufficient_balance
  *   9. polydash  -> POLYDASH by symbol prepares a POLYDASH transfer;
  *                   unknown token refused; amountUsd is USDG-only
+ *  10. priced     -> BOW (a fund token with a live price) prepares at the
+ *                   live price with the USD value + live score; over
+ *                   $25,000 worth refused; over $1,000 worth needs
+ *                   confirmLarge; RNJ (no live price) refused; a price
+ *                   outage refuses with price_unavailable
  * Exit code 0 only if every scenario passes.
  */
 process.env.DATABASE_URL = '';
@@ -31,6 +36,7 @@ const REGISTRY = '0x514e352A12F3DB3d4cA649dD328776390e1725eF';
 const SCORE = '0x1F7ebaAf16aEAa2F519D2Cc69B6091f908C6C92b';
 const USDG = '0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168';
 const POLYDASH = '0x319525528f42167eF7fC18b77b889958080568e4';
+const BOW = '0x451b42A15100C340CA12F7c66DE06fac5EA2D751';
 const MODULE = '0xB8A927dfd18D87f5a041706b14424CBBA59Db270';
 const SENDER = '0x0E03f180C18352Cc96704242A88aA20578E3750E';
 const QUANT = '0x825E0D093D584b3dc0E28AFC1Bebf39a95B693Da';
@@ -43,6 +49,26 @@ const AGENTS = [
 
 let senderBalance = 30_000n * 10n ** 6n;
 let senderPolydashBalance = 2_000_000n * 10n ** 18n;
+let senderBowBalance = 20_000_000n * 10n ** 18n;
+/** When true the stubbed DexScreener endpoint throws — a price outage. */
+let priceDown = false;
+
+/** The DexScreener token endpoint, stubbed: BOW at the live Dec 4 price
+ * ($0.002398), no pairs for any other token. The priced-token prepare
+ * reads its live price from this endpoint. */
+function stubPriceFetch() {
+  (globalThis as Record<string, unknown>).fetch = async (url: string) => {
+    const u = String(url);
+    if (!u.includes('api.dexscreener.com/latest/dex/tokens/')) throw new Error(`dry run: unexpected fetch ${u}`);
+    if (priceDown) throw new Error('mock: DexScreener down');
+    const addr = u.split('/').pop()?.toLowerCase() ?? '';
+    const pairs = addr === BOW.toLowerCase()
+      ? [{ chainId: 'robinhood', dexId: 'uniswap', labels: ['v4'], pairAddress: '0xdba909ac1600a59685928cf317fb953d518d405b4748371889e3cb2932adf4c2', baseToken: { address: BOW, symbol: 'BOW', name: 'Longbow' }, quoteToken: { address: '0x117cc2133c37B721F49dE2A7a74833232B3B4C0C', symbol: 'SPY', name: 'SPDR S&P 500 ETF Trust' }, priceUsd: '0.002398', priceNative: '0.0000033', volume: { h24: 43310.21 }, liquidity: { usd: 124512.37 } }]
+      : [];
+    const text = JSON.stringify({ schemaVersion: '1.0.0', pairs });
+    return { ok: true, status: 200, headers: { get: () => null }, text: async () => text, json: async () => JSON.parse(text) as unknown };
+  };
+}
 
 function mockClient(): PublicClient {
   const readContract = async (args: { address: string; functionName: string; args?: unknown[] }) => {
@@ -65,6 +91,7 @@ function mockClient(): PublicClient {
     }
     if (addr === USDG.toLowerCase() && fn === 'balanceOf') return senderBalance;
     if (addr === POLYDASH.toLowerCase() && fn === 'balanceOf') return senderPolydashBalance;
+    if (addr === BOW.toLowerCase() && fn === 'balanceOf') return senderBowBalance;
     if (addr === MODULE.toLowerCase()) {
       if (fn === 'agentKeyOf') return '0x0000000000000000000000000000000000000000';
       if (fn === 'getPolicy') return { key: '0x0', expiry: 0n, startHour: 0, endHour: 24, exists: false };
@@ -150,6 +177,24 @@ async function main(): Promise<void> {
   await expectCode('polydash: unknown token refused', callPay({ from: SENDER, recipient: 'Quant Trader', token: 'NOPE', amountToken: '10' }), 'token_not_supported');
   await expectCode('polydash: amountUsd is USDG-only', callPay({ from: SENDER, recipient: 'Quant Trader', token: 'POLYDASH', amountUsd: '10' }), 'invalid_params');
   await expectCode('polydash: over per-payment cap refused', callPay({ from: SENDER, recipient: 'Quant Trader', token: 'POLYDASH', amountToken: '1000001' }), 'amount_too_large');
+
+  // 10. Priced fund token (Dec 4 extension): BOW prepares at the live
+  // price, with the USD value and the live recipient score inline.
+  stubPriceFetch();
+  const bow = (await callPay({ from: SENDER, recipient: 'Quant Trader', token: 'BOW', amountToken: '100' })) as Record<string, unknown>;
+  const bowTxs = bow.transactions as { to: string; data: string; value: string }[];
+  check('bow: one unsigned BOW transfer', bow.ok === true && bowTxs.length === 1 && bowTxs[0].to.toLowerCase() === BOW.toLowerCase() && bowTxs[0].data.slice(0, 10) === '0xa9059cbb' && bowTxs[0].value === '0', `to=${bowTxs[0]?.to}`);
+  check('bow: live price + USD value + live score', bow.tokenPriceUsd === 0.002398 && bow.amountUsdValue === '0.24' && (bow.recipient as { score: number }).score === 432, `price=${bow.tokenPriceUsd} usd=${bow.amountUsdValue} score=${(bow.recipient as { score: number }).score}`);
+  check('bow: signing link carries tk=BOW', ((bow.signing as { url: string }).url ?? '').includes('tk=BOW'), (bow.signing as { url: string }).url ?? '');
+  check('bow: the tool lists 53 payable tokens with caps', Array.isArray(bow.payableTokens) && bow.payableTokens.length === 53 && (bow.payableTokens as { symbol: string }[]).some((t) => t.symbol === 'BOW'), `count=${(bow.payableTokens as unknown[])?.length}`);
+  await expectCode('bow: 11,000,000 BOW ($26,378) over the $25,000 cap', callPay({ from: SENDER, recipient: 'Quant Trader', token: 'BOW', amountToken: '11000000' }), 'amount_too_large');
+  await expectCode('bow: 5,000,000 BOW ($11,990) needs confirmLarge', callPay({ from: SENDER, recipient: 'Quant Trader', token: 'BOW', amountToken: '5000000' }), 'confirm_large_required');
+  const bowBig = (await callPay({ from: SENDER, recipient: 'Quant Trader', token: 'BOW', amountToken: '5000000', confirmLarge: true })) as Record<string, unknown>;
+  check('bow: 5,000,000 BOW with confirmLarge passes', bowBig.ok === true && bowBig.amountUsdValue === '11990.00', `usd=${bowBig.amountUsdValue}`);
+  await expectCode('rnj: no live price, refused', callPay({ from: SENDER, recipient: 'Quant Trader', token: 'RNJ', amountToken: '10' }), 'token_not_supported');
+  priceDown = true;
+  await expectCode('bow: price outage refuses price_unavailable', callPay({ from: SENDER, recipient: 'Quant Trader', token: 'BOW', amountToken: '100' }), 'price_unavailable');
+  priceDown = false;
 
   const failed = results.filter((r) => !r.ok);
   console.log(`\n${results.length - failed.length}/${results.length} scenarios passed. $0 spent, no network, no transactions sent.`);

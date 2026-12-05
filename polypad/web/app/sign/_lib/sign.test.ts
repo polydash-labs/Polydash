@@ -133,6 +133,16 @@ test('pay-agent link with tk=NOPE is rejected', () => {
   assert.equal(l.ok, false);
 });
 
+test('pay-agent link with tk=BOW parses on Hood, and is rejected on Arbitrum (BOW is Hood-only)', () => {
+  const l = parseSignLink(new URLSearchParams(`v=1&a=pay-agent&to=${WALLET}&amt=100000000000000000000&tk=BOW&f=${WALLET}&ref=grok&h=abcdef012345`));
+  assert.equal(l.ok, true);
+  if (!l.ok) return;
+  assert.equal(l.chain, 'hood');
+  assert.equal(l.body.token, 'BOW');
+  const arb = parseSignLink(new URLSearchParams(`v=1&a=pay-agent&to=${WALLET}&amt=100000000000000000000&tk=BOW&ch=arbitrum&f=${WALLET}&ref=grok&h=abcdef012345`));
+  assert.equal(arb.ok, false);
+});
+
 // --- step checks ------------------------------------------------------------
 
 test('checkSteps accepts an Arbitrum prepare whose step targets the API allowlist', () => {
@@ -322,4 +332,92 @@ test('morpho links require ch=arbitrum and a 64-hex marketId', () => {
   assert.equal(hood.ok, false);
   const badMid = swapLink(`v=1&a=morpho-supply&mid=0x1234&amt=100000000&ch=arbitrum&f=${WALLET}&ref=grok&h=abcdef012345`);
   assert.equal(badMid.ok, false);
+});
+
+// --- agent-earn links -----------------------------------------------------------
+
+const EARN_JOB = '0xcc0dfb1d1e1ca31267b757fb60250843c313e10aa53837d05f5be9b74fb656e0';
+
+test('earn-lock link parses: path agent-earn-create-job, body carries jobId', () => {
+  const l = swapLink(`v=1&a=earn-lock&job=${EARN_JOB}&f=${WALLET}&ref=grok&h=abcdef012345`);
+  assert.equal(l.ok, true);
+  if (!l.ok) return;
+  assert.equal(l.path, 'agent-earn-create-job');
+  assert.equal(l.body.jobId, EARN_JOB);
+  assert.equal(l.chain, 'hood');
+});
+
+test('earn-claim link parses: path agent-earn-claim, body carries jobId', () => {
+  const l = swapLink(`v=1&a=earn-claim&job=${EARN_JOB}&f=${WALLET}&ref=grok&h=abcdef012345`);
+  assert.equal(l.ok, true);
+  if (!l.ok) return;
+  assert.equal(l.path, 'agent-earn-claim');
+  assert.equal(l.body.jobId, EARN_JOB);
+  assert.equal(l.chain, 'hood');
+});
+
+test('earn links reject a short job id, and a 64-hex value in any other field still trips the key guard', () => {
+  const short = swapLink(`v=1&a=earn-claim&job=0x1234&f=${WALLET}&ref=grok&h=abcdef012345`);
+  assert.equal(short.ok, false);
+  const smuggled = swapLink(`v=1&a=earn-claim&job=${EARN_JOB}&note=${EARN_JOB}&f=${WALLET}&ref=grok&h=abcdef012345`);
+  assert.equal(smuggled.ok, false);
+  if (!smuggled.ok) assert.equal(smuggled.keyMaterial, true);
+});
+
+// --- staking links -----------------------------------------------------------
+
+const PD_POOL = '0x0F50043E172B8652bb786C4F14f30c415E5760AB';
+const POLYDASH_TOK = '0x319525528f42167eF7fC18b77b889958080568e4';
+
+test('stake-stake link parses: path stake, body carries pool + decimal amount', () => {
+  const l = swapLink(`v=1&a=stake-stake&pool=${PD_POOL}&amt=100&f=${WALLET}&ref=grok&h=abcdef012345`);
+  assert.equal(l.ok, true);
+  if (!l.ok) return;
+  assert.equal(l.path, 'stake');
+  assert.equal(l.body.pool, PD_POOL);
+  assert.equal(l.body.amount, '100');
+  assert.equal(l.chain, 'hood');
+});
+
+test('stake-unstake link parses: all=true rebuilds, shares ride as base units', () => {
+  const all = swapLink(`v=1&a=stake-unstake&pool=${PD_POOL}&all=true&f=${WALLET}&ref=grok&h=abcdef012345`);
+  assert.equal(all.ok, true);
+  if (!all.ok) return;
+  assert.equal(all.path, 'stake-unstake');
+  assert.equal(all.body.all, true);
+  const shares = swapLink(`v=1&a=stake-unstake&pool=${PD_POOL}&amt=1000000000000000000000&f=${WALLET}&ref=grok&h=abcdef012345`);
+  assert.equal(shares.ok, true);
+  if (!shares.ok) return;
+  assert.equal(shares.body.shares, '1000000000000000000000');
+});
+
+test('stake-claim link parses: path stake-claim, body carries pool', () => {
+  const l = swapLink(`v=1&a=stake-claim&pool=${PD_POOL}&f=${WALLET}&ref=grok&h=abcdef012345`);
+  assert.equal(l.ok, true);
+  if (!l.ok) return;
+  assert.equal(l.path, 'stake-claim');
+  assert.equal(l.body.pool, PD_POOL);
+});
+
+test('stake-create-pool link parses: short params map to the full create body', () => {
+  const l = swapLink(`v=1&a=stake-create-pool&st=${POLYDASH_TOK}&rt=${POLYDASH_TOK}&ramt=1000000&d=365&fee=100&n=Test%20Pool&stt=2026-12-10T00:00:00.000Z&f=${WALLET}&ref=grok&h=abcdef012345`);
+  assert.equal(l.ok, true);
+  if (!l.ok) return;
+  assert.equal(l.path, 'stake-create-pool');
+  assert.equal(l.body.stakeToken, POLYDASH_TOK);
+  assert.equal(l.body.rewardToken, POLYDASH_TOK);
+  assert.equal(l.body.rewardAmount, '1000000');
+  assert.equal(l.body.durationDays, 365);
+  assert.equal(l.body.claimFeeBps, 100);
+  assert.equal(l.body.name, 'Test Pool');
+  assert.equal(l.body.startTime, '2026-12-10T00:00:00.000Z');
+});
+
+test('staking links reject a bad pool, a zero amount, and an out-of-range fee', () => {
+  const badPool = swapLink(`v=1&a=stake-stake&pool=0x1234&amt=100&f=${WALLET}&ref=grok&h=abcdef012345`);
+  assert.equal(badPool.ok, false);
+  const zero = swapLink(`v=1&a=stake-stake&pool=${PD_POOL}&amt=0&f=${WALLET}&ref=grok&h=abcdef012345`);
+  assert.equal(zero.ok, false);
+  const badFee = swapLink(`v=1&a=stake-create-pool&st=${POLYDASH_TOK}&rt=${POLYDASH_TOK}&ramt=100&d=365&fee=600&n=Test&stt=2026-12-10T00:00:00.000Z&f=${WALLET}&ref=grok&h=abcdef012345`);
+  assert.equal(badFee.ok, false);
 });

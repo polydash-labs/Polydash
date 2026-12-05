@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { usePathname } from 'next/navigation';
 import { MessageCircle, Send, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -42,6 +43,7 @@ function renderText(text: string) {
 }
 
 export function SiteAssistant() {
+  const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [input, setInput] = useState('');
@@ -92,6 +94,10 @@ export function SiteAssistant() {
       setBusy(false);
     }
   };
+
+  // The white-label embed (/embed/*) runs on other people's sites: no
+  // Polypad chrome, no assistant bubble — the widget is the host's own UI.
+  if (pathname?.startsWith('/embed')) return null;
 
   return (
     <>

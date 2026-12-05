@@ -128,8 +128,9 @@ export interface VerifyResult {
 // POLYDASH (unindexed — verified live Dec 3, 2026), so the price fell back
 // to a frozen cache or 0 after restart and /stake showed "Value
 // unavailable". The pool read is the same source lib/total-tvl.ts and the
-// credits top-up already use. DexScreener survives only as the fallback
-// inside getPolydashUsdForTopup, for if the StateView read fails.
+// credits top-up already use. There is no aggregator fallback any more:
+// when the StateView read fails, getPolydashUsdForTopup returns the last
+// good cached pool price, and 0 (unavailable) when there is none.
 //
 // Do NOT use CoinGecko's simple-price API for this token: it returned
 // $0.00054081 on 2026-11-17 while the on-chain price was $0.000000194

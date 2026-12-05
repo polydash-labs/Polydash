@@ -73,6 +73,41 @@ export default async function HomePage() {
             </Link>
           </div>
         </section>
+        <section className="mx-auto max-w-container bg-black px-5 py-10 text-white sm:px-8">
+          <p className={KICKER}>White-label staking</p>
+          <h2 className={H2}>Add staking to your site in one line.</h2>
+          <p className={SUB}>
+            Paste one snippet onto any site and your visitors can stake, withdraw, and claim — using Polypad&apos;s pools and backend. Your site never holds anyone&apos;s money, and any pool created through it shows up on Polypad&apos;s staking page too.
+          </p>
+          <ul className="mt-8 grid gap-3 sm:grid-cols-3">
+            <li className={EMERALD_CARD}>
+              <p className="text-[13px] leading-relaxed text-white/70">
+                <span className="font-semibold text-white">One line of code</span> — copy the snippet, paste it on your page, done.
+              </p>
+            </li>
+            <li className={EMERALD_CARD}>
+              <p className="text-[13px] leading-relaxed text-white/70">
+                <span className="font-semibold text-white">Your visitors&apos; wallets</span> — they connect their own wallet and sign everything themselves.
+              </p>
+            </li>
+            <li className={EMERALD_CARD}>
+              <p className="text-[13px] leading-relaxed text-white/70">
+                <span className="font-semibold text-white">Pools show up everywhere</span> — a pool made through your site is listed on Polypad too.
+              </p>
+            </li>
+          </ul>
+          <div className="mt-5 flex flex-wrap items-center gap-4">
+            <Link
+              href="/stake/add"
+              className={CTA_PRIMARY}
+            >
+              Add staking to your site
+            </Link>
+            <Link href="/stake" className="text-[13px] text-white/60 transition-colors hover:text-white">
+              See live staking pools
+            </Link>
+          </div>
+        </section>
         <div className="mx-auto max-w-container px-5 pb-16 pt-6 sm:px-8 sm:pb-20">
           <NftLaunchSection />
         </div>

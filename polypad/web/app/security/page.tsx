@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { TrustShell, TrustSection, ExtLink, EmailLink } from '@/components/trust/trust-shell';
 import { CONTACT_EMAIL, trustMetadata } from '@/lib/trust';
+import { INTERIM_GUARDED_CONTRACTS, INTERIM_MAX_USDG_PER_JOB, NO_INDEPENDENT_REVIEW_LINE } from '@/lib/agents-api/v2/h1-interim';
 
 export const metadata: Metadata = trustMetadata({
   title: 'Security | Polypad',
@@ -99,6 +100,21 @@ export default function SecurityPage() {
           Sourcify verification: 26 of 27 tokenized fund contracts verified — see the{' '}
           <Link href="/contracts" className="text-[#00E676] hover:underline">Contracts page</Link>.
         </p>
+      </TrustSection>
+
+      <TrustSection title="Contracts waiting on an independent review">
+        <p>
+          These Robinhood Chain contracts can be reached through Polypad&apos;s agent tools. Neither has had an independent review yet. Every
+          escrow and staking prepare summary says so, and agent-earn jobs are capped at {INTERIM_MAX_USDG_PER_JOB} USDG per job until the review is done.
+        </p>
+        <ul className="mt-3 list-disc space-y-1 pl-5">
+          {INTERIM_GUARDED_CONTRACTS.map((c) => (
+            <li key={c.address}>
+              {c.name}:{' '}
+              <ExtLink href={`https://robinhoodchain.blockscout.com/address/${c.address}`}>{c.address}</ExtLink>. {NO_INDEPENDENT_REVIEW_LINE}
+            </li>
+          ))}
+        </ul>
       </TrustSection>
 
       <TrustSection title="Known issues">

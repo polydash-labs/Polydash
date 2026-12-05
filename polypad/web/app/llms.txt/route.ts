@@ -1,20 +1,11 @@
-import { defaultCtx } from '@/lib/agents-api/v2/core';
-import { buildLlmsTxt } from '@/lib/agents-api/v2/discovery';
-import { launchTerms } from '@/lib/agents-api/v2/launch-terms';
-import { publicTools } from '@/lib/agents-api/v2/tools';
+import { LLMS_TXT_TEMPLATE } from '@/lib/discovery/static-docs';
+import { toolCounts } from '@/lib/agents-api/v2/tools';
 
-export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-/** GET /llms.txt — plain-text summary and key links. Launch numbers are included only when the live chain read succeeds. */
 export async function GET() {
-  let terms = null;
-  try {
-    terms = await launchTerms(defaultCtx(), publicTools().map((t) => t.name));
-  } catch {
-    terms = null;
-  }
-  return new Response(buildLlmsTxt(terms), {
-    headers: { 'content-type': 'text/plain; charset=utf-8', 'access-control-allow-origin': '*', 'cache-control': 'public, max-age=300, s-maxage=300' },
+  const body = LLMS_TXT_TEMPLATE.split('__TOOL_COUNT__').join(String(toolCounts().public));
+  return new Response(body, {
+    headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=300, s-maxage=300', 'access-control-allow-origin': '*' },
   });
 }

@@ -710,9 +710,9 @@ export interface WalletPrices {
 }
 
 /** Live prices for the checking-account view, from /api/agents/wallets/prices
- * (ETH/USD Coinbase spot; POLYDASH/USD on-chain V4 pool, Dexscreener fallback;
- * USDG = $1). A price of 0 means "unavailable right now" — the UI must show
- * that, never a guessed price. */
+ * (ETH/USD Coinbase spot; POLYDASH/USD the one live on-chain V4 pool price.
+ * A null polydashUsd from the API means "unavailable right now" and is
+ * normalised to 0 here — the UI must show that, never a guessed price. */
 export function useWalletPrices() {
   return useQuery({
     queryKey: ['agent-wallets', 'prices'],

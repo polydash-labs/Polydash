@@ -422,6 +422,19 @@ export function StakeExplore({ initialOverview }: { initialOverview?: PoolsRespo
         </div>
       </section>
 
+      {/* White-label staking — the /stake/add page, linked from the staking page itself. */}
+      <section className="mt-10">
+        <div className={cn(EMERALD_CARD, 'flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between')}>
+          <div>
+            <p className="text-[15px] font-semibold text-white">Add staking to your site</p>
+            <p className="mt-1 max-w-xl text-[13px] leading-relaxed text-white/70">Paste one line onto any site and your visitors can stake, withdraw, and claim using Polypad&apos;s pools. Your site never holds anyone&apos;s money — and pools created through it show up here automatically.</p>
+          </div>
+          <Link href="/stake/add" className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-full bg-emerald-400 px-4 text-[13px] font-semibold text-black transition-colors hover:bg-emerald-300">
+            Add staking to your site <ArrowRight className="h-4 w-4" />
+          </Link>
+        </div>
+      </section>
+
       <div className="mt-10"><HowItWorks /></div>
 
       {/* How staking works — flow diagram */}

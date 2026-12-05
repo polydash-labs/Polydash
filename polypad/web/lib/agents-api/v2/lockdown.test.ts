@@ -140,8 +140,9 @@ test('the anonymous count drops by exactly 4 with all flags on', async () => {
   console.log(`# flags on: full list ${all}, anonymous list ${all - 4}`);
 });
 
-test('meta_ads is annotated readOnlyHint: false; every other tool keeps readOnlyHint: true', () => {
-  for (const t of listTools(true)) assert.equal(t.annotations.readOnlyHint, t.name !== 'polypad_meta_ads', t.name);
+test('readOnlyHint follows the tool kind: reads true, prepares (including meta_ads) false', () => {
+  // Live annotates readOnlyHint from the tool kind (Dec 4, 2026 fix), so every prepare is false.
+  for (const t of listTools(true)) assert.equal(t.annotations.readOnlyHint, TOOLS.find((x) => x.name === t.name)!.kind === 'read', t.name);
 });
 
 // --- model_ask: Pro key passes, caps enforced before upstream ----------------------

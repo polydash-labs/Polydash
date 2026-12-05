@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { centsFromUsd6, getPolydashUsdForTopup, getPolydashUsdFromPool, isFresh, polydashWethFromSqrtPrice, usd6FromWei } from './pricing';
+import { centsFromUsd6, getPolydashUsdForTopup, getPolydashUsdFromPool, isFresh, polydashWethFromSqrtPrice, quoteTopup, usd6FromWei } from './pricing';
 
 const ETHER = 10n ** 18n;
 const Q96 = 2n ** 96n;
@@ -114,26 +114,28 @@ test('isFresh: a block timestamp in the future counts as fresh (current behaviou
 });
 
 // ---------------------------------------------------------------------------
-// On-chain POLYDASH price path (Defect 2 fix): StateView.getSlot0 on the
-// POLYDASH/WETH V4 pool, NOT DexScreener (which returns zero pairs for
-// POLYDASH). These tests run in file order — node:test runs them
-// sequentially — because getPolydashUsdFromPool keeps a 60 s module cache:
-// the failure tests must run before the success test populates it.
+// On-chain POLYDASH price path: StateView.getSlot0 on the POLYDASH/WETH V4
+// pool is the ONLY price source — there is no DexScreener fallback (it
+// returns zero pairs for POLYDASH). These tests run in file order —
+// node:test runs them sequentially — because getPolydashUsdFromPool keeps
+// a 60 s module cache: the no-cache failure tests must run before the
+// success test populates it, and the cached-fallback tests after it.
 // ---------------------------------------------------------------------------
 
 /** ETH/USD the stubbed Coinbase spot price returns ($, Dec 3 2026 live). */
 const STUB_ETH_USD = 1606.835;
 
-/** Stub global fetch: Coinbase spot -> STUB_ETH_USD, Dexscreener -> dexPriceUsd (null = zero pairs). */
-function stubFetch(dexPriceUsd: number | null) {
+/**
+ * Stub global fetch: Coinbase spot -> STUB_ETH_USD. Any other fetch —
+ * including DexScreener — throws, so a test fails loudly if the price
+ * path ever calls an aggregator again.
+ */
+function stubFetch() {
   const orig = globalThis.fetch;
   globalThis.fetch = (async (url: unknown) => {
     const u = String(url);
     if (u.includes('api.coinbase.com')) {
       return { json: async () => ({ data: { amount: String(STUB_ETH_USD) } }) } as unknown as Response;
-    }
-    if (u.includes('api.dexscreener.com')) {
-      return { json: async () => ({ pairs: dexPriceUsd == null ? [] : [{ priceUsd: String(dexPriceUsd) }] }) } as unknown as Response;
     }
     throw new Error(`unexpected fetch in test: ${u}`);
   }) as unknown as typeof fetch;
@@ -145,16 +147,26 @@ function throwingClient() {
 }
 
 test('getPolydashUsdFromPool: StateView failure returns 0 (no stale cache yet)', async () => {
-  const restore = stubFetch(null);
+  const restore = stubFetch();
   try {
     assert.equal(await getPolydashUsdFromPool(throwingClient()), 0);
   } finally { restore(); }
 });
 
-test('getPolydashUsdForTopup: pool failure falls back to the Dexscreener price', async () => {
-  const restore = stubFetch(0.00000025);
+test('getPolydashUsdForTopup: pool failure with no cache returns 0 and never calls DexScreener', async () => {
+  // stubFetch throws on any DexScreener fetch, so this test fails if an
+  // aggregator fallback is ever reintroduced. 0 here means "price
+  // unavailable" — every caller treats it that way, never as a real $0.
+  const restore = stubFetch();
   try {
-    assert.equal(await getPolydashUsdForTopup(throwingClient()), 0.00000025);
+    assert.equal(await getPolydashUsdForTopup(throwingClient()), 0);
+  } finally { restore(); }
+});
+
+test('quoteTopup: POLYDASH quote fails price_unavailable when the pool read fails and there is no cache', async () => {
+  const restore = stubFetch();
+  try {
+    assert.deepEqual(await quoteTopup('POLYDASH', ETHER, throwingClient()), { ok: false, reason: 'price_unavailable' });
   } finally { restore(); }
 });
 
@@ -171,11 +183,43 @@ test('getPolydashUsdFromPool: live pool sqrtPriceX96 prices POLYDASH at dust sca
   const liveSqrt = 6014548335736676659588664903425884n;
   const slot0 = { sqrtPriceX96: liveSqrt, tick: 224758, protocolFee: 0, lpFee: 0 };
   const client = { readContract: async () => slot0 } as never;
-  const restore = stubFetch(null);
+  const restore = stubFetch();
   try {
     const price = await getPolydashUsdFromPool(client);
     // Same order as the documented ~$0.000000194 (Nov 17) — dust, not dollars.
     assert.ok(price > 0 && price < 1e-5, `expected dust-scale price, got ${price}`);
     assert.ok(Math.abs(price - 2.7882031340139e-7) / 2.7882031340139e-7 < 0.01, `expected ~2.788e-7, got ${price}`);
+  } finally { restore(); }
+});
+
+test('getPolydashUsdFromPool: pool failure returns the last good cached price, not 0', async () => {
+  // Runs after the live test above populated the 60 s module cache: the
+  // RPC is down, but the last good pool price is served instead of a
+  // zero — the dollar figures keep showing the last live price while
+  // the pool read is unavailable.
+  const restore = stubFetch();
+  try {
+    const price = await getPolydashUsdFromPool(throwingClient());
+    assert.ok(Math.abs(price - 2.7882031340139e-7) / 2.7882031340139e-7 < 0.01, `expected cached ~2.788e-7, got ${price}`);
+  } finally { restore(); }
+});
+
+test('getPolydashUsdForTopup: pool failure returns the last good cached price, not 0', async () => {
+  const restore = stubFetch();
+  try {
+    const price = await getPolydashUsdForTopup(throwingClient());
+    assert.ok(Math.abs(price - 2.7882031340139e-7) / 2.7882031340139e-7 < 0.01, `expected cached ~2.788e-7, got ${price}`);
+  } finally { restore(); }
+});
+
+test('quoteTopup: POLYDASH quote succeeds at the last good cached price when the pool read fails', async () => {
+  const restore = stubFetch();
+  try {
+    const q = await quoteTopup('POLYDASH', 10n ** 24n, throwingClient());
+    assert.equal(q.ok, true);
+    if (q.ok) {
+      assert.ok(Math.abs(q.priceUsd - 2.7882031340139e-7) / 2.7882031340139e-7 < 0.01, `expected cached ~2.788e-7, got ${q.priceUsd}`);
+      assert.equal(q.cents, 27); // 1M POLYDASH at ~$2.788e-7 = ~$0.279 -> 27c
+    }
   } finally { restore(); }
 });
