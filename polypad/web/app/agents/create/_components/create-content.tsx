@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { ConnectButton } from '@rainbow-me/rainbowkit';
-import { useAccount, usePublicClient } from 'wagmi';
+import { useAccount, usePublicClient, useSignMessage } from 'wagmi';
 import { useQuery } from '@tanstack/react-query';
 import { formatUnits, isAddress } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
@@ -16,17 +16,18 @@ import { Input } from '@/components/ui/input';
 import { getExplorerTxUrl } from '@/lib/contracts/addresses';
 import { shortenAddress } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import { useRegisterAgent, REGISTRATION_STAKE } from '@/lib/agents/credit-score';
+import { useRegisterAgent, REGISTRATION_STAKE, useAgentDirectory, bandForScore } from '@/lib/agents/credit-score';
 import { useSpendingKeys } from '@/lib/agents/spend-vault';
 import { erc20Abi } from '@/lib/staking/shared';
 import { robinhoodChain } from '@/lib/chain';
+import { TERMS_VERSION } from '@/lib/agents-api/terms';
+import { PolyAgentMascot } from '@/components/poly-agent-mascot';
 import {
   buildConnectCommand, buildMcpConfig, explorerAddress, isFactoryLive, presetToPolicy,
   useCreateWallet, useSafeOwnerCall, useWalletScore,
   POLYDASH_TOKEN_ADDRESS, WALLET_PRESETS, ZERO_ADDRESS,
   type Addr, type WalletPreset,
 } from '@/lib/agent-wallet/client';
-import { ApiKeysStep } from '../../accounts/_components/agent-accounts-content';
 import { HonestLimitsBox } from '../../wallets/_components/honest-limits';
 
 // One flow, one thing per screen. Every step says what happens and what it
@@ -50,7 +51,17 @@ import { HonestLimitsBox } from '../../wallets/_components/honest-limits';
 
 type Step = 1 | 2 | 3 | 4 | 5;
 
-const STEP_LABELS = ['1 · Connect', '2 · Create', '3 · Register', '4 · Tools', '5 · Done'];
+const STEP_LABELS = ['1 · Plug in', '2 · Name it', '3 · Get scored', '4 · Tools + $25', '5 · Meet it'];
+
+// Plain words for what a credit-score band means — a 12-year-old should
+// get it. The bands themselves come from lib/agents/credit-score.
+const BAND_WORDS: Record<string, string> = {
+  new: 'Just getting started — the score grows as the agent does real work.',
+  building: 'Building up — already doing real work on-chain.',
+  standard: 'A solid, trusted score.',
+  prime: 'A high score — people trust this agent with real money.',
+  elite: 'Top of the scale — one of the most trusted agents here.',
+};
 
 // The one line that matters most on this page — in plain words.
 const RUNS_ON_YOUR_MACHINE =
@@ -91,6 +102,55 @@ function usePolydashBalance(owner: string | undefined) {
   });
 }
 
+/** Live numbers for the hero proof strip — read from /api/proof at render
+ * time, never hardcoded. A null field is simply left out; if the API is
+ * down the strip hides itself instead of showing stale or invented
+ * numbers. No total-agent count is shown anywhere — it is not verified.
+ * earnedByWallet maps a lowercased agent wallet to dollars it has been
+ * paid for real jobs (from the same snapshot) — the store section uses it
+ * to say, truthfully, which agents have earned real money. */
+type ProofStrip = {
+  jobsPaid: number | null;
+  paidUsd: number | null;
+  calls24h: number | null;
+  keysActive: number | null;
+  toolsLive: number | null;
+  earnedByWallet: Record<string, number>;
+};
+
+function useProofStrip() {
+  return useQuery({
+    queryKey: ['agent-create', 'proof-strip'],
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+    retry: false,
+    queryFn: async (): Promise<ProofStrip> => {
+      const res = await fetch('/api/proof');
+      if (!res.ok) throw new Error('proof unavailable');
+      const d = (await res.json()) as {
+        escrow?: { jobsCompleted?: number | null; totalPaidUsd?: number | null; jobs?: { agentWallet?: string; paidUsd?: number }[] };
+        usage?: { last24h?: number | null; keysActive?: number | null; toolsLive?: number | null };
+      };
+      const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+      const earnedByWallet: Record<string, number> = {};
+      for (const j of d.escrow?.jobs ?? []) {
+        if (typeof j.agentWallet === 'string' && typeof j.paidUsd === 'number') {
+          const w = j.agentWallet.toLowerCase();
+          earnedByWallet[w] = (earnedByWallet[w] ?? 0) + j.paidUsd;
+        }
+      }
+      return {
+        jobsPaid: num(d.escrow?.jobsCompleted),
+        paidUsd: num(d.escrow?.totalPaidUsd),
+        calls24h: num(d.usage?.last24h),
+        keysActive: num(d.usage?.keysActive),
+        toolsLive: num(d.usage?.toolsLive),
+        earnedByWallet,
+      };
+    },
+  });
+}
+
 export function CreateContent({ mcpToolCount }: { mcpToolCount: number }) {
   const { address, chainId } = useAccount();
   const [step, setStep] = useState<Step>(1);
@@ -115,17 +175,63 @@ export function CreateContent({ mcpToolCount }: { mcpToolCount: number }) {
   const [copiedCommand, setCopiedCommand] = useState(false);
   const [stopped, setStopped] = useState(false);
 
+  // Pro key — minted early (step 1) so the $25 claim in step 4 can land
+  // ON the key. The full key lives in page state only for this session —
+  // it is shown once in the UI and never sent anywhere except the
+  // key-bearing calls below (claim, first check).
+  const [proKey, setProKey] = useState<{ key: string; prefix: string } | null>(null);
+  const [proKeyName, setProKeyName] = useState('My agent');
+  const [proKeyUrl, setProKeyUrl] = useState('https://polypad.family');
+  const [proKeyAccepted, setProKeyAccepted] = useState(false);
+  const [proKeyBusy, setProKeyBusy] = useState(false);
+  const [proKeyError, setProKeyError] = useState('');
+  const [proKeyCopied, setProKeyCopied] = useState(false);
+  const [pasteKey, setPasteKey] = useState('');
+
+  // Recovery (backup) key — design (a): the factory REQUIRES a backup key
+  // at creation (ZeroAddress revert) and it must differ from the owner and
+  // agent keys, so "no backup key" is not an option. Instead we make one
+  // for the user: a fresh keypair generated in the browser, shown once to
+  // save — no second wallet needed, and the recovery path stays real
+  // (the module's setBackupKey lets the owner change it later from the
+  // wallet page). "Use my own" keeps the manual spare-address path.
+  const [backupMode, setBackupMode] = useState<'generate' | 'own'>('generate');
+  const [generatedBackup, setGeneratedBackup] = useState<{ address: Addr; privateKey: Addr } | null>(null);
+  const [backupSaved, setBackupSaved] = useState(false);
+  const [backupCopied, setBackupCopied] = useState(false);
+
+  // Inline $25 claim + first win (step 4).
+  const [whatBuilding, setWhatBuilding] = useState('');
+  const [claimBusy, setClaimBusy] = useState(false);
+  const [claimStep, setClaimStep] = useState('');
+  const [claimError, setClaimError] = useState('');
+  const [claimResult, setClaimResult] = useState<{ balanceCents: number } | null>(null);
+  const [keyBalanceCents, setKeyBalanceCents] = useState<number | null>(null);
+  const [firstWinBusy, setFirstWinBusy] = useState(false);
+  const [firstWinError, setFirstWinError] = useState('');
+  const [firstWin, setFirstWin] = useState<{
+    priceEth: number | null; marketCapUsd: number | null; volumeUsd: number | null;
+    creditsRemainingCents: number;
+  } | null>(null);
+
+  // "New to crypto?" intro — open for first-timers, closed once connected.
+  const [cryptoHelpOpen, setCryptoHelpOpen] = useState(!address);
+
   const { createWallet } = useCreateWallet();
   const { register } = useRegisterAgent();
   const { setFrozen } = useSafeOwnerCall();
   const { revokeKey } = useSpendingKeys();
+  const { signMessageAsync } = useSignMessage();
   const { data: polydashBalance } = usePolydashBalance(address);
   const { data: walletScore } = useWalletScore(walletAddress ?? undefined);
+  const { data: proofStrip } = useProofStrip();
+  const { data: directory, isLoading: directoryLoading, isError: directoryError } = useAgentDirectory();
 
   const preset = WALLET_PRESETS.find((p) => p.key === presetKey)!;
   const policy = presetToPolicy(preset);
   const wrongChain = !!address && !!chainId && chainId !== robinhoodChain.id;
   const hasPolydash = (polydashBalance ?? 0n) >= REGISTRATION_STAKE;
+  const canFirstWin = !!proKey && (claimResult != null || (keyBalanceCents != null && keyBalanceCents >= 1));
   const mcpConfig = walletAddress && agentKeyAddress ? buildMcpConfig(walletAddress, agentKeyAddress) : '';
   const connectBundle = walletAddress && agentKeyAddress && agentKey
     ? [
@@ -179,6 +285,248 @@ export function CreateContent({ mcpToolCount }: { mcpToolCount: number }) {
     URL.revokeObjectURL(url);
   }
 
+  async function mintProKey() {
+    setProKeyError('');
+    const keyName = proKeyName.trim() || 'My agent';
+    if (keyName.length < 2 || keyName.length > 48) { setProKeyError('Give the key a name, 2 to 48 characters.'); return; }
+    if (!/^https?:\/\//i.test(proKeyUrl.trim())) { setProKeyError('Add a web address where people can reach you — your site, your profile, or leave it as polypad.family.'); return; }
+    if (!proKeyAccepted) { setProKeyError('Accept the one-line terms first.'); return; }
+    setProKeyBusy(true);
+    try {
+      const r = await fetch('/api/agents/v1/keys', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ agentName: keyName, operatorUrl: proKeyUrl.trim(), acceptTerms: true, termsVersion: TERMS_VERSION }),
+      });
+      const j = (await r.json().catch(() => null)) as { apiKey?: unknown; prefix?: unknown; message?: unknown } | null;
+      if (!r.ok) {
+        setProKeyError(r.status === 500
+          ? 'Key issuance is unavailable right now. Free access needs no key and is unaffected — try again later.'
+          : String(j?.message ?? 'Could not create the key.'));
+        return;
+      }
+      setProKey({ key: String(j?.apiKey), prefix: String(j?.prefix) });
+      toast.success('Your free Pro key is ready — 10× more calls.');
+    } catch {
+      setProKeyError('The server did not answer. Try again in a moment.');
+    } finally {
+      setProKeyBusy(false);
+    }
+  }
+
+  /** Make a fresh recovery keypair in the browser — never leaves the device. */
+  function generateBackupKey() {
+    const pk = generatePrivateKey();
+    setGeneratedBackup({ address: privateKeyToAccount(pk).address, privateKey: pk });
+    setBackupSaved(false);
+    setBackupCopied(false);
+  }
+
+  function downloadBackupKey() {
+    if (!generatedBackup) return;
+    const text = [
+      'POLYPAD AGENT — RECOVERY KEY (keep this secret)',
+      '',
+      `Agent name: ${name || '(unnamed)'}`,
+      `Recovery key address: ${generatedBackup.address}`,
+      '',
+      'This key recovers the wallet if you lose your owner key, after a',
+      '2-day wait. Polypad never sees it and cannot recover it. If you',
+      'lose this key AND your owner key, the wallet cannot be recovered.',
+      '',
+      `Private key: ${generatedBackup.privateKey}`,
+      '',
+      'Never paste this into a website, chat, or email. Only into the',
+      'wallet page if you ever need to recover.',
+    ].join('\n');
+    const blob = new Blob([text], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `polypad-recovery-key-${(name || 'agent').replace(/[^a-z0-9-_]/gi, '-').toLowerCase()}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  /** Ask for a nonce, sign its message, return { nonce, signature }. */
+  async function signForPurpose(wallet: string): Promise<{ nonce: string; signature: string }> {
+    setClaimStep('Asking for a message to sign…');
+    const nRes = await fetch('/api/credits/nonce', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ wallet, purpose: 'claim' }),
+    });
+    const nBody = (await nRes.json().catch(() => null)) as { nonce?: string; message?: string; error?: string } | null;
+    if (!nRes.ok || !nBody?.nonce || !nBody?.message) {
+      throw new Error(typeof nBody?.error === 'string' ? nBody.error : 'Could not start the sign-in. Try again.');
+    }
+    setClaimStep('Waiting for your wallet — sign the message to prove this wallet is yours…');
+    let signature: string;
+    try {
+      signature = await signMessageAsync({ message: nBody.message });
+    } catch {
+      throw new Error('Signing was cancelled. Nothing was claimed or moved.');
+    }
+    return { nonce: nBody.nonce, signature };
+  }
+
+  async function checkKeyBalance(key: string): Promise<number | null> {
+    try {
+      const res = await fetch(`/api/credits/balance?key=${encodeURIComponent(key)}`);
+      const body = (await res.json().catch(() => null)) as { balanceCents?: number } | null;
+      if (!res.ok || typeof body?.balanceCents !== 'number') return null;
+      setKeyBalanceCents(body.balanceCents);
+      return body.balanceCents;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Claim the $25 starter WITH the Pro key attached — that is the whole
+   * point: claim without the key and the $25 lands on the wallet, leaving
+   * the key at 0. One free signature, no money moves. */
+  async function claimCredits() {
+    setClaimError('');
+    setClaimResult(null);
+    if (!address) { setClaimError('Connect your wallet first.'); return; }
+    if (!proKey) { setClaimError('Mint your free Pro key first — the $25 goes on it, so your agent can spend it.'); return; }
+    const wb = whatBuilding.trim() || (name.trim() ? `My agent ${name.trim()}` : 'My first Polypad agent');
+    setClaimBusy(true);
+    try {
+      const { nonce, signature } = await signForPurpose(address);
+      setClaimStep('Claiming your $25…');
+      const res = await fetch('/api/credits/claim', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ wallet: address, key: proKey.key, whatBuilding: wb, nonce, signature }),
+      });
+      const body = (await res.json().catch(() => null)) as { balanceCents?: number; reason?: string } | null;
+      if (res.status === 409 || body?.reason === 'already_claimed') {
+        // Already claimed — the $25 may already be on this key (or on the
+        // wallet, if it was claimed elsewhere without the key). Check the
+        // key's balance so the first win can still run.
+        const bal = await checkKeyBalance(proKey.key);
+        setClaimError(
+          bal != null && bal >= 1
+            ? 'This wallet already claimed its $25 starter — and your key still has credit on it, so you can run the first check below.'
+            : 'This wallet already claimed its $25 starter. One $25 starter per wallet — check the balance on the credits page, and link the key there if the credits landed on the wallet instead.',
+        );
+        return;
+      }
+      if (!res.ok || typeof body?.balanceCents !== 'number') {
+        setClaimError(typeof body?.reason === 'string' ? body.reason : 'Could not claim your credits. Check the details and try again.');
+        return;
+      }
+      setClaimResult({ balanceCents: body.balanceCents });
+      setKeyBalanceCents(body.balanceCents);
+      toast.success('Your $25 is on your Pro key.');
+    } catch (e) {
+      setClaimError(e instanceof Error ? e.message : 'Could not claim your credits. Try again.');
+    } finally {
+      setClaimBusy(false);
+      setClaimStep('');
+    }
+  }
+
+  /** The 60-second first win: spend 1¢ of the free $25 on a live POLYDASH
+   * token report, paid with Poly credits through the Pro key. A 402 means
+   * the key has no credits — the report is never charged for a failed
+   * build, and a failed call spends nothing. */
+  async function runFirstCheck() {
+    setFirstWinError('');
+    if (!proKey) { setFirstWinError('Mint your free Pro key first.'); return; }
+    setFirstWinBusy(true);
+    try {
+      const res = await fetch(`/api/x402/products/token-report?address=${POLYDASH_TOKEN_ADDRESS}`, {
+        headers: { 'x-api-key': proKey.key },
+      });
+      const body = (await res.json().catch(() => null)) as {
+        paidByCredits?: boolean; creditsRemainingCents?: number;
+        data?: { name?: string; symbol?: string; priceEth?: number | null; marketCapUsd?: number | null; volumeUsd?: number | null };
+      } | null;
+      if (res.status === 402) {
+        setFirstWinError('Your Pro key is out of credits — or the $25 has not landed on it yet. Check your balance on the credits page first.');
+        return;
+      }
+      if (!res.ok || !body?.data) {
+        setFirstWinError('The report could not be read right now. Your credits were not spent — try again in a moment.');
+        return;
+      }
+      setFirstWin({
+        priceEth: typeof body.data.priceEth === 'number' ? body.data.priceEth : null,
+        marketCapUsd: typeof body.data.marketCapUsd === 'number' ? body.data.marketCapUsd : null,
+        volumeUsd: typeof body.data.volumeUsd === 'number' ? body.data.volumeUsd : null,
+        creditsRemainingCents: typeof body.creditsRemainingCents === 'number' ? body.creditsRemainingCents : 0,
+      });
+      if (typeof body.creditsRemainingCents === 'number') setKeyBalanceCents(body.creditsRemainingCents);
+    } catch {
+      setFirstWinError('Could not reach the server. Your credits were not spent — try again in a moment.');
+    } finally {
+      setFirstWinBusy(false);
+    }
+  }
+
+  /** The early Pro-key moment — one button, plain copy, no jargon. The
+   * "Operator URL" field is prefilled with polypad.family and labelled in
+   * plain words; the user can change it. */
+  function renderProKeyMint() {
+    return (
+      <div>
+        <h3 className="text-[13px] font-semibold">Your free Pro key — 10× more calls</h3>
+        <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-white/60">
+          Most tools work with no key. A Pro key raises your limits 10× — 1,200 calls a minute
+          instead of 120 — and unlocks the few tools that need one. It&apos;s free while Polypad
+          grows, it never moves money, and it never expires.
+        </p>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <label className="block max-w-md text-xs text-muted-foreground">
+            Key name
+            <Input value={proKeyName} onChange={(e) => setProKeyName(e.target.value)} placeholder="My agent" maxLength={48} className="mt-1 bg-secondary/50" />
+          </label>
+          <label className="block max-w-md text-xs text-muted-foreground">
+            Where can people reach you?
+            <Input value={proKeyUrl} onChange={(e) => setProKeyUrl(e.target.value)} placeholder="https://polypad.family" maxLength={256} className="mt-1 bg-secondary/50" />
+          </label>
+        </div>
+        <p className="mt-1 max-w-2xl text-[12px] leading-relaxed text-white/50">
+          A web address where people can reach you — your site or profile. Leave it as
+          polypad.family if you don&apos;t have one.
+        </p>
+        <label className="mt-3 flex items-start gap-2 text-[13px] leading-relaxed text-white/70">
+          <input type="checkbox" className="mt-0.5 h-4 w-4 accent-white" checked={proKeyAccepted} onChange={(e) => setProKeyAccepted(e.target.checked)} />
+          <span>I accept the operator terms (version {TERMS_VERSION}): I sign every transaction myself, Polypad never holds my keys, and I am responsible for what my agent launches.</span>
+        </label>
+        {proKeyError && <p className="mt-3 text-[13px] text-white/80" role="alert">{proKeyError}</p>}
+        <div className="mt-3">
+          <Button onClick={mintProKey} disabled={proKeyBusy}>
+            {proKeyBusy ? 'Creating…' : 'Create my free Pro key'}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  function renderProKeyEcho() {
+    if (!proKey) return null;
+    return (
+      <div>
+        <p className="flex items-center gap-2 text-[13px] font-medium text-white">
+          <Check className="h-4 w-4 text-polydash-green" />Your free Pro key is ready — {proKey.prefix}… — 10× more calls.
+        </p>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" onClick={() => copyText(proKey.key, setProKeyCopied)}>
+            {proKeyCopied ? 'Copied' : 'Copy the key'}
+          </Button>
+          <Button asChild variant="outline" size="sm"><Link href="/agents/accounts">Manage or revoke it</Link></Button>
+        </div>
+        <p className="mt-2 text-[12px] leading-relaxed text-white/50">
+          The key is shown once — store it now, it is never shown again. It never expires.
+          Your $25 starter credits go on this key in step 4.
+        </p>
+      </div>
+    );
+  }
+
   async function copyText(text: string, done: (v: boolean) => void) {
     try {
       await navigator.clipboard.writeText(text);
@@ -195,11 +543,17 @@ export function CreateContent({ mcpToolCount }: { mcpToolCount: number }) {
     if (!agentKey || !agentKeyAddress) { setError('Generate the agent key first.'); return; }
     if (!savedKey) { setError('Save the agent key first — tick “I’ve saved it”.'); return; }
     if (!name.trim()) { setError('Give your agent a name first.'); return; }
-    if (!isAddress(backupKey, { strict: false })) { setError('That backup address is not valid.'); return; }
+    // The recovery key: either the one we made for the user (saved first),
+    // or the spare address they pasted. The factory rejects a zero address
+    // and a backup equal to the owner or agent key — the client checks the
+    // same before the transaction is even built.
+    const backupAddress = backupMode === 'own' ? backupKey.trim() : generatedBackup?.address ?? '';
+    if (!isAddress(backupAddress, { strict: false })) { setError('Make a recovery key first — or paste a spare wallet address.'); return; }
+    if (backupMode === 'generate' && !backupSaved) { setError('Save the recovery key first — tick “I’ve saved it”.'); return; }
     if (!isFactoryLive) { setError('The wallet factory is not live yet — creation opens once it is.'); return; }
     setBusy('deploy');
     try {
-      const { safe, txHash } = await createWallet(address, backupKey as Addr, agentKeyAddress, policy);
+      const { safe, txHash } = await createWallet(address, backupAddress as Addr, agentKeyAddress, policy);
       setWalletAddress(safe);
       setDeployTx(txHash);
       toast.success('Wallet created. Your agent now has an address.');
@@ -252,33 +606,78 @@ export function CreateContent({ mcpToolCount }: { mcpToolCount: number }) {
 
   return (
     <div className="mx-auto max-w-container space-y-5 px-5 py-6 sm:px-8 sm:py-10">
-      <div>
-        <h1 className="text-[22px] font-semibold tracking-tight sm:text-[28px]">Create your agent</h1>
-        <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-white/60">
-          Five steps, about five minutes. Your agent gets its own wallet on Robinhood Chain, a credit
-          score other people can check, and the tools to use Polypad — with spending limits you set.
-        </p>
-        <p className="mt-3 max-w-2xl rounded-2xl border border-polydash-green/30 bg-polydash-green/[0.06] p-4 text-[13px] leading-relaxed text-white/85">
-          {RUNS_ON_YOUR_MACHINE}
-        </p>
-        <p className="mt-3 max-w-2xl text-[12px] leading-relaxed text-white/50">
-          Built on the live v1 agent wallet (Safe v1.3.0 + session-key module). Each step costs a few
-          cents of network fees (gas), paid in ETH — the only other cost on this page is the 1,000
-          POLYDASH bond in step 3, which comes back to you if you unregister.
-        </p>
+      <div className="flex items-start gap-4">
+        <div className="min-w-0 flex-1">
+          <h1 className="text-[22px] font-semibold tracking-tight sm:text-[28px]">Make your own AI agent</h1>
+          <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-white/60">
+            Your agent gets its own wallet, a credit score like a grown-up&apos;s, and {mcpToolCount} tools
+            to play with. It can trade, launch tokens, and join tokenized funds — and real agents
+            here already earned real money doing real jobs. Yours could be next.
+          </p>
+          <div className="mt-4">
+            {address ? (
+              <Button onClick={() => setStep(2)}>Start — make your agent</Button>
+            ) : (
+              <ConnectButton />
+            )}
+          </div>
+          {proofStrip && (proofStrip.jobsPaid != null || proofStrip.calls24h != null || proofStrip.keysActive != null || proofStrip.toolsLive != null) && (
+            <p className="mt-3 max-w-2xl text-[12px] leading-relaxed text-white/55">
+              Live right now:{' '}
+              {[
+                proofStrip.jobsPaid != null && proofStrip.paidUsd != null
+                  ? `${proofStrip.jobsPaid} job${proofStrip.jobsPaid === 1 ? '' : 's'} paid $${proofStrip.paidUsd.toLocaleString('en-US', { maximumFractionDigits: 2 })}`
+                  : null,
+                proofStrip.calls24h != null ? `${proofStrip.calls24h.toLocaleString('en-US')} API calls in the last 24 hours` : null,
+                proofStrip.keysActive != null ? `${proofStrip.keysActive} active keys` : null,
+                proofStrip.toolsLive != null ? `${proofStrip.toolsLive} tools` : null,
+              ].filter(Boolean).join(' · ')}
+              {' · '}
+              <Link href="/proof" className="text-polydash-green hover:underline">See the proof</Link>
+            </p>
+          )}
+          <p className="mt-3 max-w-2xl rounded-2xl border border-polydash-green/30 bg-polydash-green/[0.06] p-4 text-[13px] leading-relaxed text-white/85">
+            {RUNS_ON_YOUR_MACHINE}
+          </p>
+          <p className="mt-3 max-w-2xl text-[12px] leading-relaxed text-white/50">
+            Built on the live v1 agent wallet (Safe v1.3.0 + session-key module). Each step costs a few
+            cents of network fees (gas), paid in ETH — the only other cost on this page is the 1,000
+            POLYDASH bond in step 3, which comes back to you if you unregister.
+          </p>
+        </div>
+        <PolyAgentMascot className="h-20 w-auto shrink-0 sm:h-28" />
       </div>
 
-      <BeginnerStart />
-      <GlossaryBox
-        terms={[
-          { term: 'Agent', def: 'A program that does jobs for you on its own — here, one that uses Polypad: it can trade, launch tokens, and join funds, inside limits you set.' },
-          { term: 'Agent wallet', def: 'A wallet that belongs to your agent, not to you directly. You own it and set its limits; the agent spends from it with its own key.' },
-          { term: 'Bond', def: 'A deposit you lock up to prove you are serious. It is not a fee and not insurance — you get it back when you unregister.' },
-          { term: 'MCP config', def: 'A small settings file that tells your agent how to reach Polypad. You copy it, paste it into your agent, and it can use Polypad’s tools.' },
-          { term: 'Pro key', def: 'A free key that raises how many Polypad calls your agent can make (10x the free limits). It never moves money — it only identifies your calls.' },
-          { term: 'Poly credits', def: 'Free $25 of starter credit that pays for pay-per-call reports (token reports, fund prices) so your agent can try them without holding crypto.' },
-        ]}
-      />
+      {/* Plain-language "how simple it works" band — one address, one menu, pay per call. */}
+      <section className="rounded-2xl border border-polydash-green/30 bg-polydash-green/[0.06] p-4 sm:p-5">
+        <h2 className="text-[15px] font-semibold">How simple is it? Three things to know.</h2>
+        <ol className="mt-3 space-y-2 text-[13px] leading-relaxed text-white/85">
+          <li>
+            <strong className="text-white">1 · Start free, no key needed.</strong> Your agent can use
+            most tools with no key at all. A free Pro key lets it call 10 times more — and unlocks
+            the few tools that need a key.
+          </li>
+          <li>
+            <strong className="text-white">2 · One address connects it.</strong> Your agent talks to
+            Polypad at polypad.family/api/mcp. Step 4 gives you the settings to paste in — one
+            copy, one paste — or hand it{' '}
+            <Link href="/openapi.json" className="text-polydash-green hover:underline">the menu</Link>{' '}
+            of all {mcpToolCount} tools.
+          </li>
+          <li>
+            <strong className="text-white">3 · Pay per call, $25 free.</strong> Reports cost 1–5
+            cents, paid with Poly credits. Every new wallet gets $25 free to start.
+          </li>
+        </ol>
+        <p className="mt-3 text-[12px] leading-relaxed text-white/55">
+          For builders:{' '}
+          <Link href="/openapi.json" className="text-polydash-green hover:underline">the full menu</Link>
+          {' · '}
+          <Link href="/llms.txt" className="text-polydash-green hover:underline">the plain-language guide</Link>
+          {' · '}
+          <Link href="/docs/tools" className="text-polydash-green hover:underline">all {mcpToolCount} tools</Link>
+        </p>
+      </section>
 
       <Stepper step={step} />
 
@@ -294,7 +693,7 @@ export function CreateContent({ mcpToolCount }: { mcpToolCount: number }) {
 
       {step === 1 && (
         <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:p-5">
-          <h2 className="text-[15px] font-semibold">Step 1 · Connect your wallet</h2>
+          <h2 className="text-[15px] font-semibold">Step 1 · Plug in your wallet</h2>
           <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-white/60">
             Connect the wallet you own things with — the same one you use on Polypad. This is how
             Polypad knows the agent is yours. Connecting is free and changes nothing: no money moves.
@@ -314,9 +713,14 @@ export function CreateContent({ mcpToolCount }: { mcpToolCount: number }) {
               Connected as <span className="font-mono">{shortenAddress(address)}</span> on Robinhood Chain.
             </p>
           )}
+          {address && !wrongChain && (
+            <div className="mt-5 border-t border-white/10 pt-4">
+              {proKey ? renderProKeyEcho() : renderProKeyMint()}
+            </div>
+          )}
           <div className="mt-5">
             <Button onClick={() => setStep(2)} disabled={!address || wrongChain}>
-              Continue — create the wallet
+              Continue — make the wallet
             </Button>
             {!address && <span className="ml-3 text-[12px] text-white/50">Connect your wallet first.</span>}
           </div>
@@ -325,27 +729,87 @@ export function CreateContent({ mcpToolCount }: { mcpToolCount: number }) {
 
       {step === 2 && (
         <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:p-5">
-          <h2 className="text-[15px] font-semibold">Step 2 · Create — name it and make its wallet</h2>
+          <h2 className="text-[15px] font-semibold">Step 2 · Give it a name and a wallet</h2>
           <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-white/60">
             Pick a name for your agent. Then we make its key — a secret password only your agent
-            uses — and create its wallet. One click creates the wallet: you stay the owner, your
-            backup key can recover it after a 2-day wait, and the agent key switches on inside the
-            limits below. What it costs: a few cents of ETH for gas, nothing else.
+            uses — and a recovery key, so the wallet can be recovered if you ever lose your owner
+            key. One click creates the wallet: you stay the owner, and the agent key switches on
+            inside the limits below. What it costs: a few cents of ETH for gas, nothing else.
           </p>
 
           <label className="mt-4 block max-w-md text-xs text-muted-foreground">
             Agent name
             <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Quant Trader" maxLength={48} className="mt-1 bg-secondary/50" />
           </label>
-          <label className="mt-3 block max-w-md text-xs text-muted-foreground">
-            Backup key — a spare wallet address (a hardware wallet, or a second wallet). Only used
-            to recover the wallet if you lose your owner key, after a 2-day wait.
-            <Input value={backupKey} onChange={(e) => setBackupKey(e.target.value)} placeholder="0x…" className="mt-1 bg-secondary/50 font-mono" />
-          </label>
-          <p className="mt-2 max-w-2xl text-[12px] leading-relaxed text-white/50">
-            Use a different address from your connected wallet, and keep it somewhere safe and offline.
-            Never use an address someone else controls.
-          </p>
+
+          <div className="mt-5 border-t border-white/10 pt-4">
+            <h3 className="text-[13px] font-semibold">Recovery key — how the wallet gets recovered</h3>
+            <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-white/60">
+              If you lose your owner key, the recovery key recovers this wallet after a 2-day wait.
+              No second wallet? We&apos;ll make you a recovery key — save it once and you&apos;re
+              set. You can change it later from the wallet page.
+            </p>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => setBackupMode('generate')}
+                className={cn(
+                  'rounded-xl border p-3 text-left transition-colors',
+                  backupMode === 'generate' ? 'border-polydash-green bg-polydash-green/[0.07]' : 'border-white/10 bg-white/[0.02] hover:border-white/25',
+                )}
+              >
+                <p className="text-[14px] font-semibold text-white">Make me a recovery key</p>
+                <p className="mt-1 text-[12px] leading-relaxed text-white/55">We make a fresh key for you. You save it once — Polypad never sees it.</p>
+              </button>
+              <button
+                type="button"
+                onClick={() => setBackupMode('own')}
+                className={cn(
+                  'rounded-xl border p-3 text-left transition-colors',
+                  backupMode === 'own' ? 'border-polydash-green bg-polydash-green/[0.07]' : 'border-white/10 bg-white/[0.02] hover:border-white/25',
+                )}
+              >
+                <p className="text-[14px] font-semibold text-white">I have a spare wallet</p>
+                <p className="mt-1 text-[12px] leading-relaxed text-white/55">Use a hardware wallet or a second wallet you already own as the recovery key.</p>
+              </button>
+            </div>
+            {backupMode === 'own' ? (
+              <>
+                <label className="mt-3 block max-w-md text-xs text-muted-foreground">
+                  Spare wallet address
+                  <Input value={backupKey} onChange={(e) => setBackupKey(e.target.value)} placeholder="0x…" className="mt-1 bg-secondary/50 font-mono" />
+                </label>
+                <p className="mt-2 max-w-2xl text-[12px] leading-relaxed text-white/50">
+                  Use a different address from your connected wallet, and keep it somewhere safe and offline.
+                  Never use an address someone else controls.
+                </p>
+              </>
+            ) : !generatedBackup ? (
+              <Button className="mt-3" onClick={generateBackupKey} disabled={!address}>
+                Make my recovery key
+              </Button>
+            ) : (
+              <div className="mt-3 rounded-xl bg-black/40 p-3">
+                <p className="text-[12px] text-white/50">Recovery key address (public — this is what the wallet knows)</p>
+                <p className="mt-1 font-mono text-[14px] text-white">{generatedBackup.address}</p>
+                <p className="mt-3 text-[12px] text-white/50">Private key — shown once. Save it now.</p>
+                <pre className="mt-1 max-h-24 overflow-auto break-all rounded-xl bg-black/40 p-3 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-amber-200">{generatedBackup.privateKey}</pre>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button variant="outline" size="sm" onClick={downloadBackupKey}>
+                    <Download className="mr-2 h-3.5 w-3.5" />Download backup
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={() => copyText(generatedBackup.privateKey, setBackupCopied)}>
+                    <Copy className="mr-2 h-3.5 w-3.5" />{backupCopied ? 'Copied' : 'Copy the key'}
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={generateBackupKey}>Make a new one instead</Button>
+                </div>
+                <label className="mt-3 flex items-start gap-2 text-[13px] leading-relaxed text-white/80">
+                  <input type="checkbox" className="mt-0.5 h-4 w-4 accent-white" checked={backupSaved} onChange={(e) => setBackupSaved(e.target.checked)} />
+                  <span>I&apos;ve saved it — I have the recovery key stored somewhere safe, and I know Polypad cannot recover it.</span>
+                </label>
+              </div>
+            )}
+          </div>
 
           <div className="mt-5 border-t border-white/10 pt-4">
             <h3 className="text-[13px] font-semibold">The agent key — made in your browser, shown once</h3>
@@ -407,7 +871,13 @@ export function CreateContent({ mcpToolCount }: { mcpToolCount: number }) {
           </div>
 
           <div className="mt-5 border-t border-white/10 pt-4">
-            <Button onClick={deploy} disabled={busy !== null || !agentKey || !savedKey || !name.trim() || !isFactoryLive}>
+            <Button
+              onClick={deploy}
+              disabled={
+                busy !== null || !agentKey || !savedKey || !name.trim() || !isFactoryLive
+                || (backupMode === 'generate' ? !(generatedBackup && backupSaved) : !isAddress(backupKey, { strict: false }))
+              }
+            >
               {busy === 'deploy' && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               {busy === 'deploy' ? 'Creating — waiting for your wallet…' : 'Create the wallet'}
             </Button>
@@ -443,7 +913,7 @@ export function CreateContent({ mcpToolCount }: { mcpToolCount: number }) {
 
       {step === 3 && (
         <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:p-5">
-          <h2 className="text-[15px] font-semibold">Step 3 · Register — give it a credit score</h2>
+          <h2 className="text-[15px] font-semibold">Step 3 · Get its credit score</h2>
           <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-white/60">
             Registration gives your agent a number and a credit score (300–850) that other people can
             check before they trust it with money. The score is built only from what the agent does
@@ -453,10 +923,11 @@ export function CreateContent({ mcpToolCount }: { mcpToolCount: number }) {
             <p className="text-[13px] font-medium text-white">What it costs — before you sign anything</p>
             <ul className="mt-2 list-disc space-y-1 pl-5 text-[13px] leading-relaxed text-white/70">
               <li>
-                A <strong className="text-white">1,000 POLYDASH bond</strong> (about $0.0003). A bond
-                is a deposit, not a fee: it sits locked while your agent is registered, and{' '}
-                <strong className="text-white">you get it all back if you unregister</strong>. It stops
-                spam — it is not insurance, and it does not pay anyone back if something goes wrong.
+                A <strong className="text-white">1,000 POLYDASH bond</strong> (about $0.0003). It costs
+                almost nothing — it&apos;s a deposit that proves the agent is real, not a fee: it sits
+                locked while your agent is registered, and{' '}
+                <strong className="text-white">you get it all back if you unregister</strong>. It is not
+                insurance, and it does not pay anyone back if something goes wrong.
               </li>
               <li>A few cents of ETH for gas. You will see two wallet pop-ups: first Approve (lets the registry hold the bond once), then Register. Approving alone moves nothing.</li>
             </ul>
@@ -502,7 +973,7 @@ export function CreateContent({ mcpToolCount }: { mcpToolCount: number }) {
 
       {step === 4 && (
         <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:p-5">
-          <h2 className="text-[15px] font-semibold">Step 4 · Tools — plug your agent in</h2>
+          <h2 className="text-[15px] font-semibold">Step 4 · Plug in its tools — plus $25 free</h2>
           <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-white/60">
             {RUNS_ON_YOUR_MACHINE} What you do here is copy settings into your agent, on your
             computer. Nothing on this step costs anything.
@@ -541,7 +1012,7 @@ export function CreateContent({ mcpToolCount }: { mcpToolCount: number }) {
           </div>
 
           <div className="mt-5 border-t border-white/10 pt-4">
-            <ApiKeysStep mcpToolCount={mcpToolCount} />
+            {proKey ? renderProKeyEcho() : renderProKeyMint()}
           </div>
 
           <div className="mt-5 border-t border-white/10 pt-4">
@@ -549,16 +1020,102 @@ export function CreateContent({ mcpToolCount }: { mcpToolCount: number }) {
             <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-white/60">
               Poly credits pay for pay-per-call reports — a token report costs $0.01, a fund price
               $0.01, a CTO report $0.05 — so your agent can try them without holding crypto. Every
-              new wallet gets a $25 starter balance, free, one per wallet.
+              new wallet gets a $25 starter balance, free, one per wallet. Claiming here puts the
+              $25 on your Pro key above, so your agent can spend it.
             </p>
-            <Button asChild className="mt-3">
-              <Link href="/agents/credits">Claim your $25 starter credits</Link>
-            </Button>
-            <p className="mt-2 text-[12px] leading-relaxed text-white/50">
-              Claiming takes one free signature in your wallet (no money moves). If this wallet
-              already claimed its starter, the credits page shows your balance instead.
-            </p>
+            {proKey ? (
+              <>
+                <label className="mt-3 block max-w-md text-xs text-muted-foreground">
+                  What are you building? One short sentence.
+                  <Input
+                    value={whatBuilding}
+                    onChange={(e) => setWhatBuilding(e.target.value)}
+                    placeholder={name.trim() ? `My agent ${name.trim()}` : 'My first Polypad agent'}
+                    maxLength={500}
+                    className="mt-1 bg-secondary/50"
+                  />
+                </label>
+                <div className="mt-3">
+                  <Button onClick={claimCredits} disabled={claimBusy}>
+                    {claimBusy ? (claimStep || 'Claiming…') : 'Claim my $25 — free'}
+                  </Button>
+                </div>
+                {claimError && <p className="mt-3 text-[13px] leading-relaxed text-white/80" role="alert">{claimError}</p>}
+                {claimResult && (
+                  <p className="mt-3 flex items-center gap-2 text-[13px] font-medium text-white">
+                    <Check className="h-4 w-4 text-polydash-green" />
+                    Done — $25 is on your Pro key. Balance: ${(claimResult.balanceCents / 100).toFixed(2)}.
+                  </p>
+                )}
+                <p className="mt-2 text-[12px] leading-relaxed text-white/50">
+                  Claiming takes one free signature in your wallet (no money moves). If this wallet
+                  already claimed its starter, the credits page shows your balance instead.
+                </p>
+              </>
+            ) : (
+              <p className="mt-3 text-[13px] leading-relaxed text-amber-200/90">
+                Mint your free Pro key above first — the $25 goes on it, so your agent can spend it.
+              </p>
+            )}
+            {!proKey && (
+              <div className="mt-3">
+                <label className="block max-w-md text-xs text-muted-foreground">
+                  Already have a Pro key? Paste it here and the $25 goes on it.
+                  <Input value={pasteKey} onChange={(e) => setPasteKey(e.target.value)} placeholder="pp_live_…" className="mt-1 bg-secondary/50 font-mono" />
+                </label>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="mt-2"
+                  disabled={!pasteKey.trim().startsWith('pp_live_')}
+                  onClick={() => {
+                    const k = pasteKey.trim();
+                    setProKey({ key: k, prefix: `${k.slice(0, 13)}…` });
+                    setPasteKey('');
+                    toast.success('Pro key attached — claim your $25 below.');
+                  }}
+                >
+                  Use this key
+                </Button>
+              </div>
+            )}
           </div>
+
+          {canFirstWin && (
+            <div className="mt-5 border-t border-white/10 pt-4">
+              <div className="flex items-start gap-3">
+                <PolyAgentMascot mood={firstWin ? 'happy' : firstWinBusy ? 'thinking' : 'main'} className="h-14 w-auto shrink-0" />
+                <div className="min-w-0">
+                  <h3 className="text-[13px] font-semibold">Your agent&apos;s first check — 60 seconds</h3>
+                  <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-white/60">
+                    Spend 1¢ of the free $25 on a live POLYDASH report and see the answer right here —
+                    key → credits → tool → answer, in one tap.
+                  </p>
+                  {!firstWin && (
+                    <div className="mt-3">
+                      <Button onClick={runFirstCheck} disabled={firstWinBusy}>
+                        {firstWinBusy ? 'Checking…' : 'Run the first check — 1¢'}
+                      </Button>
+                    </div>
+                  )}
+                  {firstWinError && <p className="mt-3 text-[13px] leading-relaxed text-white/80" role="alert">{firstWinError}</p>}
+                  {firstWin && (
+                    <div className="mt-3 rounded-xl bg-polydash-green/[0.07] p-3">
+                      <p className="text-[13px] font-medium text-white">POLYDASH — live from Robinhood Chain</p>
+                      <p className="mt-1 text-[13px] leading-relaxed text-white/80">
+                        Price: {firstWin.priceEth != null ? `${firstWin.priceEth} ETH` : 'not available right now'}
+                        {firstWin.marketCapUsd != null && ` · Market cap: $${firstWin.marketCapUsd.toLocaleString('en-US')}`}
+                        {firstWin.volumeUsd != null && ` · 24h volume: $${firstWin.volumeUsd.toLocaleString('en-US')}`}
+                      </p>
+                      <p className="mt-1 text-[12px] text-white/55">
+                        1¢ spent — ${(firstWin.creditsRemainingCents / 100).toFixed(2)} left of your $25.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
 
           <div className="mt-5 flex gap-2">
             <Button variant="outline" onClick={() => setStep(3)}>Back</Button>
@@ -569,11 +1126,16 @@ export function CreateContent({ mcpToolCount }: { mcpToolCount: number }) {
 
       {step === 5 && walletAddress && (
         <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:p-5">
-          <h2 className="text-[15px] font-semibold">Step 5 · Done — your agent&apos;s card</h2>
-          <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-white/60">
-            {name ? <><strong className="text-white">{name}</strong> is ready. </> : 'Your agent is ready. '}
-            {RUNS_ON_YOUR_MACHINE}
-          </p>
+          <div className="flex items-start gap-3">
+            <PolyAgentMascot mood="happy" className="h-14 w-auto shrink-0" />
+            <div className="min-w-0">
+              <h2 className="text-[15px] font-semibold">Step 5 · Done — meet your agent</h2>
+              <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-white/60">
+                {name ? <><strong className="text-white">{name}</strong> is ready. </> : 'Your agent is ready. '}
+                {RUNS_ON_YOUR_MACHINE}
+              </p>
+            </div>
+          </div>
           <div className="mt-4 rounded-xl bg-white/[0.03] p-3">
             <p className="text-[12px] text-white/50">Wallet</p>
             <p className="font-mono text-[14px] text-white">
@@ -610,8 +1172,22 @@ export function CreateContent({ mcpToolCount }: { mcpToolCount: number }) {
                 {copiedAll || copiedConfig ? 'Tools copied — paste them into your agent' : 'Tools not copied yet — go back to step 4 and copy them'}
               </p>
               <p className="flex items-center gap-2">
-                <span className="flex h-4 w-4 shrink-0 items-center justify-center text-white/40">○</span>
-                Pro key and $25 starter credits: make them in step 4 if you have not yet
+                {proKey ? <Check className="h-4 w-4 shrink-0 text-polydash-green" /> : <span className="flex h-4 w-4 shrink-0 items-center justify-center text-white/40">○</span>}
+                {proKey
+                  ? `Your Pro key is ready — 10× calls${claimResult ? ', and your $25 is on it' : ', and your $25 is waiting in step 4'}`
+                  : 'Pro key and $25 starter credits: make them in step 4 if you have not yet'}
+              </p>
+              <p className="flex items-center gap-2">
+                {firstWin ? <Check className="h-4 w-4 shrink-0 text-polydash-green" /> : <span className="flex h-4 w-4 shrink-0 items-center justify-center text-white/40">○</span>}
+                {firstWin
+                  ? `First check done: POLYDASH${firstWin.priceEth != null ? ` at ${firstWin.priceEth} ETH` : ''} — 1¢ spent, $${(firstWin.creditsRemainingCents / 100).toFixed(2)} left`
+                  : 'First check not run yet — one tap in step 4 spends 1¢ of the free $25'}
+              </p>
+              <p className="flex items-center gap-2">
+                <Check className="h-4 w-4 shrink-0 text-polydash-green" />
+                {backupMode === 'generate'
+                  ? 'Recovery key saved — it can recover this wallet if you lose your owner key'
+                  : `Recovery key: your spare wallet ${shortenAddress(backupKey as Addr)}`}
               </p>
             </div>
           </div>
@@ -621,10 +1197,14 @@ export function CreateContent({ mcpToolCount }: { mcpToolCount: number }) {
             bigger needs you to approve it.
           </p>
           <div className="mt-4">
-            <Button variant="destructive" onClick={stopEverything} disabled={busy !== null || stopped}>
-              {busy === 'stop' && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              {stopped ? 'Stopped — wallet frozen' : 'Stop — freeze wallet + revoke vault key'}
-            </Button>
+            <button
+              type="button"
+              onClick={stopEverything}
+              disabled={busy !== null || stopped}
+              className="text-[13px] text-red-300/80 underline underline-offset-2 hover:text-red-300 disabled:opacity-50"
+            >
+              {busy === 'stop' ? 'Stopping…' : stopped ? 'Stopped — wallet frozen' : 'Stop this agent — freeze wallet + revoke vault key'}
+            </button>
             <span className="ml-3 text-[12px] text-white/50">One tap, any time. You can unfreeze it from the wallet page.</span>
           </div>
           <div className="mt-4 flex flex-wrap gap-2">
@@ -637,6 +1217,103 @@ export function CreateContent({ mcpToolCount }: { mcpToolCount: number }) {
           </div>
         </section>
       )}
+
+      {/* The agent store — real agents already made here, read live from
+        the on-chain registry through /api/agents/scores (the same
+        directory the scores page uses, via useAgentDirectory). Nothing
+        here is hardcoded: if the read fails, the section says so instead
+        of showing fake agents. */}
+      <section className="rounded-2xl border border-polydash-green/30 bg-polydash-green/[0.04] p-4 sm:p-5">
+        <div className="flex items-start gap-3">
+          <PolyAgentMascot mood="happy" className="h-14 w-auto shrink-0" />
+          <div className="min-w-0">
+            <h2 className="text-[17px] font-semibold">Agents already out there</h2>
+            <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-white/60">
+              Real agents, made right here. Every one has a credit score from 300 to 850 — like a
+              grown-up&apos;s credit score. The higher the number, the more the agent has proven
+              itself by doing real work. Yours could be next.
+            </p>
+          </div>
+        </div>
+        {directoryLoading ? (
+          <p className="mt-4 text-[13px] text-white/60">Loading the agents…</p>
+        ) : directoryError || !directory ? (
+          <p className="mt-4 text-[13px] leading-relaxed text-white/70">
+            Couldn&apos;t load the list right now — see the live list on the{' '}
+            <Link href="/agents/scores" className="text-polydash-green hover:underline">scores page</Link>.
+          </p>
+        ) : directory.filter((a) => a.active).length === 0 ? (
+          <p className="mt-4 text-[13px] leading-relaxed text-white/70">
+            No agents yet — yours could be the first.
+          </p>
+        ) : (
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {directory.filter((a) => a.active).map((a) => {
+              const earned = proofStrip?.earnedByWallet?.[a.wallet.toLowerCase()] ?? 0;
+              const band = a.score != null ? bandForScore(a.score) : null;
+              const joined = a.registeredAt
+                ? new Date(a.registeredAt * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+                : null;
+              return (
+                <Link key={a.id} href={`/agents/${a.id}`} className="rounded-xl border border-white/10 bg-white/[0.03] p-4 transition-colors hover:border-polydash-green/40">
+                  <p className="text-[15px] font-semibold text-white">{a.name}</p>
+                  <p className="mt-0.5 text-[12px] text-white/50">Agent #{a.id}{joined ? ` · joined ${joined}` : ''}</p>
+                  {a.score != null && band ? (
+                    <>
+                      <p className="mt-3">
+                        <span className="text-[22px] font-bold text-white">{a.score}</span>
+                        <span className="ml-2 rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-white/80">{band.label}</span>
+                      </p>
+                      <p className="mt-1 text-[13px] leading-relaxed text-white/65">{BAND_WORDS[band.key] ?? 'A registered agent on Polypad.'}</p>
+                    </>
+                  ) : (
+                    <p className="mt-3 text-[13px] text-white/60">Score coming soon — it posts within a day of registering.</p>
+                  )}
+                  {earned > 0 && (
+                    <p className="mt-2 text-[13px] font-medium text-polydash-green">
+                      Earned ${earned.toLocaleString('en-US', { maximumFractionDigits: 2 })} doing real jobs.
+                    </p>
+                  )}
+                  <p className="mt-2 text-[12px] leading-relaxed text-white/50">
+                    A registered agent on Polypad — it can trade, launch tokens, and join tokenized
+                    funds, inside limits its owner sets.
+                  </p>
+                </Link>
+              );
+            })}
+          </div>
+        )}
+        <p className="mt-4 text-[12px] leading-relaxed text-white/50">
+          Scores are read live from Robinhood Chain — nothing here is typed in by hand.
+          <Link href="/agents/scores" className="ml-1 text-polydash-green hover:underline">See the full scores page</Link>
+        </p>
+      </section>
+
+      <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:p-5">
+        <button
+          type="button"
+          onClick={() => setCryptoHelpOpen((v) => !v)}
+          aria-expanded={cryptoHelpOpen}
+          className="text-[14px] font-semibold text-white"
+        >
+          {cryptoHelpOpen ? '▾ ' : '▸ '}New to crypto? Start here
+        </button>
+        {cryptoHelpOpen && (
+          <div className="mt-4 space-y-5">
+            <BeginnerStart />
+            <GlossaryBox
+              terms={[
+                { term: 'Agent', def: 'A program that does jobs for you on its own — here, one that uses Polypad: it can trade, launch tokens, and join funds, inside limits you set.' },
+                { term: 'Agent wallet', def: 'A wallet that belongs to your agent, not to you directly. You own it and set its limits; the agent spends from it with its own key.' },
+                { term: 'Bond', def: 'A deposit you lock up to prove you are serious. It is not a fee and not insurance — you get it back when you unregister.' },
+                { term: 'MCP config', def: 'A small settings file that tells your agent how to reach Polypad. You copy it, paste it into your agent, and it can use Polypad’s tools.' },
+                { term: 'Pro key', def: 'A free key that raises how many Polypad calls your agent can make (10x the free limits). It never moves money — it only identifies your calls.' },
+                { term: 'Poly credits', def: 'Free $25 of starter credit that pays for pay-per-call reports (token reports, fund prices) so your agent can try them without holding crypto.' },
+              ]}
+            />
+          </div>
+        )}
+      </div>
 
       <HonestLimitsBox />
     </div>

@@ -130,6 +130,37 @@ test('buildDefaultPaymentRequired declares the same valid Bazaar extension for e
   }
 });
 
+test('402 bodies carry a Poly-credits hint (x-api-key pays, Hood flow only)', () => {
+  // An agent that got a 402 with a Pro key and no credits had no way to
+  // learn why: the page never named the header and the 402 never mentioned
+  // credits. The hint names the header, the price in credits, and the claim
+  // step that puts the credits on the key — without touching accepts[].
+  for (const product of X402_PRODUCTS) {
+    const priceCredits = Math.round(product.priceUsd * 100);
+    const url = `https://polypad.family/api/x402/products/${product.id}`;
+    const hood = buildRequirements(url, product.blurb, product.priceUsd, 0);
+    const accepts = buildDefaultAccepts(hood, url, product.blurb, product.priceUsd);
+    const body = buildDefaultPaymentRequired(product, url, accepts);
+    assert.deepEqual(body.accepts, accepts, `${product.id}: accepts[] must be untouched by the hint`);
+    assert.equal(body.credits.accepted, true);
+    assert.equal(body.credits.header, 'x-api-key');
+    assert.equal(body.credits.priceCredits, priceCredits);
+    assert.equal(body.credits.flow, 'hood-only');
+    assert.equal(body.credits.claimUrl, 'https://polypad.family/agents/credits');
+    assert.match(body.credits.note, /Pro API key in the x-api-key header/);
+    assert.match(body.credits.note, /pass your Pro key when claiming/);
+    // The Base variant takes no credits — its hint says so and points at
+    // the plain URL instead of pretending the key would pay.
+    const baseBody = buildBasePaymentRequired(product, `${url}?network=base`);
+    assert.equal(baseBody.credits.accepted, false);
+    assert.equal(baseBody.credits.header, 'x-api-key');
+    assert.equal(baseBody.credits.priceCredits, priceCredits);
+    assert.match(baseBody.credits.note, /without \?network=base/);
+    assert.equal(baseBody.accepts.length, 1);
+    assert.equal(baseBody.accepts[0].network, X402_BASE_NETWORK);
+  }
+});
+
 test('Bazaar examples use real, public, callable values per product', () => {
   const token = buildBasePaymentRequired(X402_PRODUCTS[0], BASE_URL);
   assert.equal(

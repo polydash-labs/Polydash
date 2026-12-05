@@ -99,7 +99,7 @@ export function Phase3Detail({ address, focusMint, v2, v3 }: { address: string; 
   const soldNote = !launched && fund.totalMinted > 0n && (tradeCount ?? 0) === 0 ? soldExplain(fund.totalMinted, fund.managerMinted) : undefined;
   const heldHint = `${fund.outstanding.toString()} ${fund.outstanding === 1n ? 'share' : 'shares'} held now`;
   const nowSec = now > 0 ? now : Math.floor(Date.now() / 1000);
-  const daysLeft = fund.status === P3_STATUS.Raising && fund.raiseDeadline > nowSec ? Math.max(0, Math.ceil((fund.raiseDeadline - nowSec) / 86_400)) : 0;
+  const daysLeft = fund.status === P3_STATUS.Raising && fund.raiseDeadline > nowSec ? Math.max(0, Math.floor((fund.raiseDeadline - nowSec) / 86_400)) : 0;
   const sharesLeft = fund.maxSupply > fund.totalMinted ? fund.maxSupply - fund.totalMinted : 0n;
   // The vault status stays 0 (Raising) on-chain until someone calls
   // failRaise, so a raise whose deadline passed still read "Waiting for the
@@ -140,11 +140,11 @@ export function Phase3Detail({ address, focusMint, v2, v3 }: { address: string; 
         <Stat label="Trades made" value={tradeCount === null ? '…' : tradeCount === 0 ? 'None yet' : String(tradeCount)} hint={launched ? 'Investing' : 'First buy comes after the raise fills'} />
       </div>
       {fund.status === P3_STATUS.Raising && (raiseEnded ? (
-        <p className="text-[13px] text-white/60">Raise ended <SafeDate date={fund.raiseDeadline * 1000} options={{ dateStyle: 'medium' }} localize /> (your local time) — {progress.toFixed(1)}% of the goal, {sharesLeft.toString()} shares unsold.</p>
+        <p className="text-[13px] text-white/60">Raise ended <SafeDate date={fund.raiseDeadline * 1000} options={{ dateStyle: 'medium', timeStyle: 'short' }} timeZone="America/Los_Angeles" /> PT — {progress.toFixed(1)}% of the goal, {sharesLeft.toString()} shares unsold.</p>
       ) : (
         <div className="space-y-1">
           <Progress value={progress} className="h-2" />
-          <p className="text-[13px] text-white/60">{progress.toFixed(1)}% of the goal. {daysLeft} {daysLeft === 1 ? 'day' : 'days'} left · {sharesLeft.toString()} shares left. Raise ends <SafeDate date={fund.raiseDeadline * 1000} options={{ dateStyle: 'medium' }} localize /> (your local time).</p>
+          <p className="text-[13px] text-white/60">{progress.toFixed(1)}% of the goal. {daysLeft} {daysLeft === 1 ? 'day' : 'days'} left · {sharesLeft.toString()} shares left. Raise ends <SafeDate date={fund.raiseDeadline * 1000} options={{ dateStyle: 'medium', timeStyle: 'short' }} timeZone="America/Los_Angeles" /> PT.</p>
         </div>
       ))}
 

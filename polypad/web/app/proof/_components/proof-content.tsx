@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
+import { SafeDate } from '@/components/safe-format';
+import { PolyAgentMascot } from '@/components/poly-agent-mascot';
 import {
   CTA_OUTLINE,
   DARK_CARD,
@@ -126,15 +128,20 @@ export function ProofContent({ snapshot }: { snapshot: ProofSnapshot }) {
         <section className="relative overflow-hidden">
           <div className={HERO_GLOW} />
           <div className={`${SECTION} relative`}>
-            <p className={KICKER}>Proof, not promises</p>
-            <h1 className="mt-3 max-w-3xl text-4xl sm:text-5xl font-bold tracking-tight text-white">
-              Don’t take our word for it. Check the numbers.
-            </h1>
-            <p className="mt-4 max-w-2xl text-[16px] leading-relaxed text-white/60">
-              Every number on this page is counted from the blockchain or from our own usage
-              ledger — and every number links to its source. If a figure can’t be checked,
-              it isn’t on this page. When something reads zero, we show zero.
-            </p>
+            <div className="flex items-start gap-4">
+              <div className="min-w-0 flex-1">
+                <p className={KICKER}>Proof, not promises</p>
+                <h1 className="mt-3 max-w-3xl text-4xl sm:text-5xl font-bold tracking-tight text-white">
+                  Don’t take our word for it. Check the numbers.
+                </h1>
+                <p className="mt-4 max-w-2xl text-[16px] leading-relaxed text-white/60">
+                  Every number on this page is counted from the blockchain or from our own usage
+                  ledger — and every number links to its source. If a figure can’t be checked,
+                  it isn’t on this page. When something reads zero, we show zero.
+                </p>
+              </div>
+              <PolyAgentMascot className="h-20 w-auto shrink-0 sm:h-24" />
+            </div>
             <RefreshButton checkedAt={snapshot.checkedAt} />
             <StatTiles items={tiles} />
           </div>
@@ -241,9 +248,14 @@ export function ProofContent({ snapshot }: { snapshot: ProofSnapshot }) {
                 </p>
                 <p className="mt-1 text-[13px] text-white/60">
                   {fund.raisedEth} ETH raised · {fund.mintPriceEth} ETH per share
-                  {fund.raiseEndsAt
-                    ? ` · raise ends ${new Date(fund.raiseEndsAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`
-                    : ''}
+                  {fund.raiseEndsAt ? (
+                    <>
+                      {' '}
+                      · raise ends <SafeDate date={fund.raiseEndsAt} options={{ dateStyle: 'medium', timeStyle: 'short' }} timeZone="America/Los_Angeles" /> PT
+                    </>
+                  ) : (
+                    ''
+                  )}
                 </p>
                 <p className="mt-3 text-[13px] leading-relaxed text-white/60">
                   Value per share right now: <span className="font-semibold text-white">{fund.navPerShareEth} ETH</span> (total

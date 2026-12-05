@@ -61,7 +61,7 @@ export function V3FundsSection() {
 function V3Row({ fund }: { fund: V3FundSummary }) {
   const status = p3StatusText(fund.status, fund.publicOpen);
   const nowSec = Math.floor(Date.now() / 1000);
-  const daysLeft = fund.raiseDeadline > nowSec ? Math.max(0, Math.ceil((fund.raiseDeadline - nowSec) / 86_400)) : 0;
+  const daysLeft = fund.raiseDeadline > nowSec ? Math.max(0, Math.floor((fund.raiseDeadline - nowSec) / 86_400)) : 0;
   const sharesLeft = fund.maxSupply > fund.totalMinted ? fund.maxSupply - fund.totalMinted : 0n;
   return (
     <Link href={`/funds/${fund.address}`} className={`${EMERALD_CARD} block transition-colors hover:border-emerald-500/40`}>
@@ -82,7 +82,7 @@ function V3Row({ fund }: { fund: V3FundSummary }) {
           </p>
           <p className="mt-1 text-[12px] text-white/45">
             {fund.raiseDeadline > 0 && (
-              <>{daysLeft} {daysLeft === 1 ? 'day' : 'days'} left · {sharesLeft.toString()} shares left · Raise ends <SafeDate date={new Date(fund.raiseDeadline * 1000)} options={{ dateStyle: 'medium' }} localize /><span className="mx-2 text-white/25">·</span></>
+              <>{daysLeft} {daysLeft === 1 ? 'day' : 'days'} left · {sharesLeft.toString()} shares left · Raise ends <SafeDate date={new Date(fund.raiseDeadline * 1000)} options={{ dateStyle: 'medium', timeStyle: 'short' }} timeZone="America/Los_Angeles" /> PT<span className="mx-2 text-white/25">·</span></>
             )}
             Manager <span className="font-mono">{short(fund.manager)}</span>
           </p>

@@ -219,6 +219,46 @@ function resourceMetaFor(product: X402Product, resourceUrl: string) {
 }
 
 /**
+ * Poly-credits hint carried on every 402 for a priced product, so an agent
+ * that got a 402 can see the no-crypto way to pay instead of guessing.
+ *
+ * The header is x-api-key — the same header the rest of the API uses. A Pro
+ * key with enough Poly credits (1 credit = 1 cent) pays for the report from
+ * the key's balance, with no on-chain payment and no signature — but only in
+ * the Hood flow: the ?network=base variant has no credits path, so its
+ * challenge carries accepted: false and points at the plain URL.
+ *
+ * Why this exists: the /x402 page used to promise "pay with Poly credits
+ * from your Pro key" without naming the header, and a 402 body carried no
+ * mention of credits at all — an agent whose key had no credits (e.g. the
+ * $25 starter was claimed without passing the key, so it landed on the
+ * wallet instead of the key) had no way to learn what went wrong. The hint
+ * is inert data on the 402 body: accepts[] is untouched, so registries and
+ * facilitators that read accepts[] see exactly what they saw before.
+ */
+export function creditsHint(product: X402Product, accepted: boolean) {
+  const priceCredits = Math.round(product.priceUsd * 100);
+  const claim = 'Claim $25 free at polypad.family/agents/credits — pass your Pro key when claiming, so the credits land on the key and not just the wallet.';
+  return accepted
+    ? {
+        accepted: true,
+        header: 'x-api-key',
+        priceCredits,
+        flow: 'hood-only',
+        claimUrl: 'https://polypad.family/agents/credits',
+        note: `Send a Pro API key in the x-api-key header and this $${product.priceUsd.toFixed(2)} report is paid from the key's Poly credits (1 credit = 1 cent) — no on-chain payment, no signature. Credits pay in the Hood flow only. ${claim}`,
+      }
+    : {
+        accepted: false,
+        header: 'x-api-key',
+        priceCredits,
+        flow: 'hood-only',
+        claimUrl: 'https://polypad.family/agents/credits',
+        note: `Poly credits do not pay on this Base variant — call the plain product URL (without ?network=base) with a Pro API key in the x-api-key header and enough Poly credits, and this $${product.priceUsd.toFixed(2)} report is paid from the key's credits instead. ${claim}`,
+      };
+}
+
+/**
  * Full 402 body for the Base variant: the USDC requirement plus the
  * top-level resource metadata and the Bazaar discovery extension.
  */
@@ -228,6 +268,7 @@ export function buildBasePaymentRequired(product: X402Product, resourceUrl: stri
     resource: resourceMetaFor(product, resourceUrl),
     accepts: [buildBaseRequirement(resourceUrl, product.blurb, product.priceUsd)],
     extensions: bazaarExtensionFor(product),
+    credits: creditsHint(product, false),
   };
 }
 
@@ -254,6 +295,7 @@ export function buildDefaultPaymentRequired(
     resource: resourceMetaFor(product, resourceUrl),
     accepts,
     extensions: bazaarExtensionFor(product),
+    credits: creditsHint(product, true),
   };
 }
 

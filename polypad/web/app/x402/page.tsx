@@ -32,7 +32,12 @@ export default function X402Page() {
               <p className="mt-1 max-w-[640px] text-[13px] leading-relaxed text-white/60">
                 No crypto in your wallet? Pay with Poly credits from your Pro key instead of USDG or
                 POLYDASH — 1 credit = 1 cent, so a token report or fund NAV check costs 1 credit and
-                a CTO report costs 5. Claim $25 free, or buy more with ETH or POLYDASH.
+                a CTO report costs 5. Send your Pro key in the{' '}
+                <span className="font-mono text-[13px] text-white">x-api-key</span> header and the report is
+                paid from the key&apos;s credits — no on-chain payment, no signature. Credits pay in the
+                Hood flow only. When you claim the $25 free starter, pass your Pro key with the claim,
+                so the credits land on the key and not just the wallet — claiming without the key leaves
+                the key&apos;s balance at 0. Or buy more with ETH or POLYDASH.
               </p>
               <p className="mt-4">
                 <Link href="/agents/credits" className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-emerald-300 hover:underline">
