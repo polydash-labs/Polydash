@@ -168,11 +168,17 @@ contract PolypadSessionKeyModuleV3Invariants is SessionKeyV3Base {
         }
     }
 
+    /// @notice Review round 1 (N5): the attacker may legitimately RECEIVE a
+    ///         capped, charged transfer (the fuzzer can pick
+    ///         transfer(attacker, x) as a "random" selector). The property is
+    ///         therefore: the attacker never holds an allowance on the Safe,
+    ///         its gains never exceed what the module charged, and no
+    ///         deny-listed call was ever accepted.
     /// forge-config: default.invariant.runs = 128
     /// forge-config: default.invariant.depth = 64
-    function invariant_attackerNeverGetsAllowanceOrFunds() public view {
+    function invariant_attackerAllowanceZero_gainsWithinCharged() public view {
         assertEq(usdg.allowance(safeV3, attacker), 0);
-        assertEq(usdg.balanceOf(attacker), 0);
+        assertLe(usdg.balanceOf(attacker), _totalCharged());
         assertEq(handler.forbiddenAccepted(), 0);
     }
 }

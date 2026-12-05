@@ -52,7 +52,7 @@ contract PolypadSessionKeyModuleV3Test is SessionKeyV3Base {
     // Global deny-list
     // ------------------------------------------------------------------
 
-    function _forbidden() internal pure returns (bytes4[26] memory s) {
+    function _forbidden() internal pure returns (bytes4[41] memory s) {
         s = [
             bytes4(0xd73dd623),
             0x66188463,
@@ -79,12 +79,28 @@ contract PolypadSessionKeyModuleV3Test is SessionKeyV3Base {
             0x399542e9,
             0xc3077fa9,
             0xd2423b51,
-            0x8d80ff0a
+            0x8d80ff0a,
+            // review round 1 (N2 partial): unmetered token movements
+            0x42842e0e,
+            0xb88d4fde,
+            0xf242432a,
+            0x2eb2c2d6,
+            0x36c78516,
+            0x0d58b1db,
+            0x30f28b7a,
+            0x095bcdb6,
+            0xfe99049a,
+            0x9bd9bbc6,
+            0x62ad1b83,
+            0x1296ee62,
+            0x4000aea0,
+            0xd8fbe994,
+            0xc1d34b89
         ];
     }
 
     function test_forbiddenSelectors_listed() public view {
-        bytes4[26] memory s = _forbidden();
+        bytes4[41] memory s = _forbidden();
         for (uint256 i = 0; i < s.length; i++) {
             assertTrue(moduleV3.isForbiddenSelector(s[i]));
             assertFalse(moduleV3.isAllowedTokenSelector(s[i]));
@@ -96,7 +112,7 @@ contract PolypadSessionKeyModuleV3Test is SessionKeyV3Base {
     /// @notice Every deny-listed selector reverts on the capped token AND on
     ///         a non-token allowlisted target (covers uncapped tokens).
     function test_forbiddenSelectors_revert_anyTarget() public {
-        bytes4[26] memory s = _forbidden();
+        bytes4[41] memory s = _forbidden();
         address[2] memory targets = [address(usdg), address(pingTarget)];
         for (uint256 t = 0; t < 2; t++) {
             for (uint256 i = 0; i < s.length; i++) {
@@ -253,6 +269,34 @@ contract PolypadSessionKeyModuleV3Test is SessionKeyV3Base {
         );
     }
 
+    /// @notice Review round 1 (N2 partial): parsed value-moving selectors
+    ///         need a non-zero cap on the target, even for amount 0.
+    function test_uncappedTarget_parsedSelectors_zeroAmount_reverts() public {
+        AllowanceZooToken other = new AllowanceZooToken();
+        other.mint(safeV3, 1e12);
+        _ownerExec(safeV3, address(moduleV3), abi.encodeCall(moduleV3.setAllowedTarget, (safeV3, address(other), true)));
+        bytes4[4] memory sels = [bytes4(0xa9059cbb), 0x23b872dd, 0x095ea7b3, 0x39509351];
+        for (uint256 i = 0; i < 4; i++) {
+            bytes memory data = sels[i] == 0x23b872dd
+                ? abi.encodeWithSelector(sels[i], safeV3, address(puller), uint256(0))
+                : abi.encodeWithSelector(sels[i], address(puller), uint256(0));
+            vm.prank(agentKey);
+            vm.expectRevert(abi.encodeWithSelector(PolypadSessionKeyModuleV3.SelectorForbidden.selector, sels[i]));
+            moduleV3.execute(safeV3, address(other), 0, data, EnumOperationV3.Call);
+        }
+        // decreaseAllowance stays open for revocation
+        _execV3(address(other), 0, abi.encodeWithSelector(0xa457c2d7, address(puller), uint256(0)));
+    }
+
+    /// @notice Review round 1 (N4): an enabled module can't be allowlisted.
+    function test_enabledModule_cannotBeAllowlisted() public {
+        (address[] memory mods,) = Safe(payable(safeV3)).getModulesPaginated(address(1), 10);
+        address m4337 = mods[0];
+        vm.prank(safeV3);
+        vm.expectRevert(PolypadSessionKeyModuleV3.TargetForbidden.selector);
+        moduleV3.setAllowedTarget(safeV3, m4337, true);
+    }
+
     // ------------------------------------------------------------------
     // Fuzz: any selector, any amount, attacker then pulls everything it can.
     // ------------------------------------------------------------------
@@ -275,7 +319,7 @@ contract PolypadSessionKeyModuleV3Test is SessionKeyV3Base {
     /// @notice Same, but with the five dangerous families pinned so the
     ///         fuzzer always exercises them (random bytes4 rarely hits).
     function testFuzz_knownBypassSelectors_neverGrantUnchargedAllowance(uint8 which, uint256 amount) public {
-        bytes4[26] memory s = _forbidden();
+        bytes4[41] memory s = _forbidden();
         bytes4 selector = s[which % s.length];
         bytes memory data =
             selector == 0xac9650d8 ? _wrappedMulticall(amount) : abi.encodeWithSelector(selector, attacker, amount);
