@@ -1,0 +1,86 @@
+# Round 2 fault injection, local anvil fork of Robinhood Chain (chain id 4663). Nothing was sent to mainnet.
+# Dec 5, 2026 PT. Script: script/agent-wallet/session_key_v3_migration.py at the round-2 commit. Output truncated to 6 lines per case.
+
+## clean build, fresh fork per group
+clean deploy: V3=0x3a40A654DB639EF3b6BB09Af44CB16A2f6779Fb7 4337=0xa21E5F112cb4f53507b1242C56166bD8f6AB6464
+== F0 baseline
+all checks passed; wrote /dev/null
+== F1 wrong --v3 (V2 address)
+  FAIL  V3 0xB8A927dfd18D87f5a041706b14424CBBA59Db270 on-chain runtime code hash == pinned 0x4856b0fcc1cf1ce85577c4a32ee2619a6422cc4e655d5d9d99f037b3f49cc890
+  FAIL  new4337 immutable word at 680 is not the V3 address
+  FAIL  new4337 immutable word at 4326 is not the V3 address
+  FAIL  new4337 immutable word at 4601 is not the V3 address
+  FAIL  new4337 immutable word at 4794 is not the V3 address
+  FAIL  new4337 0xa21E5F112cb4f53507b1242C56166bD8f6AB6464 runtime code hash (10 immutable words zeroed) == pinned 0xe33f7b23471e51987814dcfd1d497108554209eb99b61b1f2194ea7d6b715c72
+== F2 swapped addresses
+  FAIL  V3 0xa21E5F112cb4f53507b1242C56166bD8f6AB6464 on-chain runtime code hash == pinned 0x4856b0fcc1cf1ce85577c4a32ee2619a6422cc4e655d5d9d99f037b3f49cc890
+  FAIL  new4337 code length 15539 != pinned 8865
+  FAIL  new4337 0x3a40A654DB639EF3b6BB09Af44CB16A2f6779Fb7 runtime code hash (10 immutable words zeroed) == pinned 0xe33f7b23471e51987814dcfd1d497108554209eb99b61b1f2194ea7d6b715c72
+REFUSED: cast call --rpc-url http://127.0.0.1:8547 0x3a40A654DB639EF3b6BB09Af44CB16A2f6779Fb7 SESSION_KEY_MODULE()(address): Error: server returned an error response: error code 3: execution reverted, data: "0x"
+== F3 old 4337 module as --new4337
+  FAIL  new4337 code length 8395 != pinned 8865
+  FAIL  new4337 0x49F49C72FE7B3A7EE418c5936Bd84af2dB57c8E5 runtime code hash (10 immutable words zeroed) == pinned 0xe33f7b23471e51987814dcfd1d497108554209eb99b61b1f2194ea7d6b715c72
+  FAIL  new4337.SESSION_KEY_MODULE() == V3
+REFUSED: 3 global check(s) failed; no calldata printed
+== F3b EntryPoint address as --v3
+  FAIL  V3 0x0000000071727De22E5E9d8BAf0edAc6f37da032 on-chain runtime code hash == pinned 0x4856b0fcc1cf1ce85577c4a32ee2619a6422cc4e655d5d9d99f037b3f49cc890
+  FAIL  new4337 immutable word at 680 is not the V3 address
+  FAIL  new4337 immutable word at 4326 is not the V3 address
+  FAIL  new4337 immutable word at 4601 is not the V3 address
+  FAIL  new4337 immutable word at 4794 is not the V3 address
+  FAIL  new4337 0xa21E5F112cb4f53507b1242C56166bD8f6AB6464 runtime code hash (10 immutable words zeroed) == pinned 0xe33f7b23471e51987814dcfd1d497108554209eb99b61b1f2194ea7d6b715c72
+== F7 4337 deployed with a wrong EntryPoint (0x...dEaD)
+  bad 4337=0x14029B589e8A3AE8eE3cAAc5C8861Fb902E1003a
+  FAIL  new4337 immutable word at 413 is not the EntryPoint address
+  FAIL  new4337 immutable word at 1166 is not the EntryPoint address
+  FAIL  new4337 immutable word at 1498 is not the EntryPoint address
+  FAIL  new4337 immutable word at 2249 is not the EntryPoint address
+  FAIL  new4337 immutable word at 2492 is not the EntryPoint address
+  FAIL  new4337 immutable word at 4043 is not the EntryPoint address
+== F8 4337 wired to the V2 module instead of V3
+  bad 4337=0xFD07BdBD4CC67AE9926FbAbea415Cc456ef5850c
+  FAIL  new4337 immutable word at 680 is not the V3 address
+  FAIL  new4337 immutable word at 4326 is not the V3 address
+  FAIL  new4337 immutable word at 4601 is not the V3 address
+  FAIL  new4337 immutable word at 4794 is not the V3 address
+  FAIL  new4337 0xFD07BdBD4CC67AE9926FbAbea415Cc456ef5850c runtime code hash (10 immutable words zeroed) == pinned 0xe33f7b23471e51987814dcfd1d497108554209eb99b61b1f2194ea7d6b715c72
+  FAIL  new4337.SESSION_KEY_MODULE() == V3
+== F4 V2 spend today (1 USDG by agent key, local)
+  spent: 1000000 [1e6]
+  FAIL  V2 getSpent(0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168) == 0 (got 1000000)
+  FAIL  eth_call simulation of the owner Safe tx returns true (got skipped)
+REFUSED: 2 check(s) failed; no calldata printed
+== F5 extra deployer tx first (nonce shift), real addresses passed
+  deployed V3=0xa21E5F112cb4f53507b1242C56166bD8f6AB6464 4337=0x14029B589e8A3AE8eE3cAAc5C8861Fb902E1003a
+all checks passed; wrote /dev/null
+== F9 TOCTOU window flag (head is not within 900s of 00:00 UTC)
+  FAIL  chain head is 70799s after 00:00 UTC (limit 900s)
+REFUSED: 1 global check(s) failed; no calldata printed
+== F10 --v2-frozen-for-migration while V2 is NOT frozen
+  FAIL  V2 is frozen (owner froze it first); the flag is not copied to V3
+  FAIL  eth_call simulation of the owner Safe tx returns true (got skipped)
+REFUSED: 2 check(s) failed; no calldata printed
+== F11 owner freezes V2 first, then --v2-frozen-for-migration
+  V2 frozen: true
+all checks passed; wrote /workspace/sk-v3/r3/mig-frozen.json
+  calls 12 frozen copied to V3: False v2FrozenForMigration True
+== F11b same, WITHOUT the flag (frozen would be copied to V3)
+all checks passed; wrote /workspace/sk-v3/r3/mig-frozen2.json
+  calls 13 frozen copied to V3: True
+
+## V3 tampered (increaseApproval deny removed), checker run from the tampered tree
+tampered deploy: V3=0x3a40A654DB639EF3b6BB09Af44CB16A2f6779Fb7 4337=0xa21E5F112cb4f53507b1242C56166bD8f6AB6464
+== F6 tampered V3 (increaseApproval removed), checker run FROM THE TAMPERED TREE (default mode)
+  FAIL  V3 0x3a40A654DB639EF3b6BB09Af44CB16A2f6779Fb7 on-chain runtime code hash == pinned 0x4856b0fcc1cf1ce85577c4a32ee2619a6422cc4e655d5d9d99f037b3f49cc890
+REFUSED: 1 global check(s) failed; no calldata printed
+== F6b same, with --verify-local-build
+  FAIL  local rebuild V3 hash 0xb19d25bc64dcc6f887d68e6a46ee8ddc7c760880a8cf8380d47947816390237f == pinned 0x4856b0fcc1cf1ce85577c4a32ee2619a6422cc4e655d5d9d99f037b3f49cc890
+  FAIL  V3 0x3a40A654DB639EF3b6BB09Af44CB16A2f6779Fb7 on-chain runtime code hash == pinned 0x4856b0fcc1cf1ce85577c4a32ee2619a6422cc4e655d5d9d99f037b3f49cc890
+REFUSED: 2 global check(s) failed; no calldata printed
+
+## 4337V3 tampered (no-prefund rule removed)
+deploy with 4337V3 lacking the no-prefund rule: V3=0x3a40A654DB639EF3b6BB09Af44CB16A2f6779Fb7 4337=0xa21E5F112cb4f53507b1242C56166bD8f6AB6464
+== F6c tampered 4337V3, checker (default mode)
+  FAIL  new4337 code length 8834 != pinned 8865
+  FAIL  new4337 0xa21E5F112cb4f53507b1242C56166bD8f6AB6464 runtime code hash (10 immutable words zeroed) == pinned 0xe33f7b23471e51987814dcfd1d497108554209eb99b61b1f2194ea7d6b715c72
+REFUSED: 2 global check(s) failed; no calldata printed
