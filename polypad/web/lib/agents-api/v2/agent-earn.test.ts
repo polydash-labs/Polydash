@@ -325,6 +325,7 @@ test('create: poster without enough USDG is refused before anything is built', a
 test('create: happy path prepares approve + lock, with the earn-lock signing link', async () => {
   resetMock();
   const out = await callCreate(createInput()) as Record<string, unknown>;
+  assert.equal(((out as { summary: { risks: string[] } }).summary.risks)[0], 'This contract has not had an independent review.');
   const txs = out.transactions as Record<string, unknown>[];
   assert.equal(txs.length, 2);
   assert.equal(txs[0].kind, 'approve');

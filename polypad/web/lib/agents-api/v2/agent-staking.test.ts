@@ -388,6 +388,7 @@ test('positions: a wallet with nothing staked reports zeros honestly', async () 
 test('stake: happy path with short allowance returns approve + stake', async () => {
   resetMock();
   const out = await callStake({ from: WALLET, pool: PD_POOL, amount: '100' });
+  assert.equal(((out as { summary: { risks: string[] } }).summary.risks)[0], 'This contract has not had an independent review.');
   assert.equal(out.action, 'stake-stake');
   const steps = txs(out);
   assert.equal(steps.length, 2);

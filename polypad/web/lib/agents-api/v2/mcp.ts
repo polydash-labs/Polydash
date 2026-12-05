@@ -100,7 +100,7 @@ async function runToolSafe(ctx: Ctx, tool: Tool, args: Record<string, unknown>, 
     // card with the required fields and an example instead of an error.
     if (empty && e.status >= 400 && e.status < 500 && ![401, 403, 429].includes(e.status)) {
       recordUsage({ keyId: keyId ?? FREE_KEY_ID, tool: tool.name, kind: kindOf(tool), status: 'needs_input' });
-      const card = needsInputCard(tool, scrub(e.message));
+      const card = needsInputCard(tool, e.code === 'ambiguous_token' ? undefined : scrub(e.message));
       return { ok: true as const, payload: toolResultPayload(card), raw: card };
     }
     const status = usageStatusFor(e);
