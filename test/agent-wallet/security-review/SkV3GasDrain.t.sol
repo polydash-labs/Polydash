@@ -83,18 +83,39 @@ contract SkV3GasDrainTest is Test {
         token.mint(safe, 10 ether);
     }
 
+    uint256 internal constant LIVE_GAS_PRICE = 0.02 gwei; // about the Robinhood Chain price on Dec 5, 2026
+
     function _op(uint256 gasPrice, bytes memory paymasterAndData, uint256 amount)
         internal
         view
         returns (PackedUserOperation[] memory ops)
     {
+        return _opGas(gasPrice, 1_000_000, 1_000_000, 500_000, paymasterAndData, amount);
+    }
+
+    function _opGas(
+        uint256 gasPrice,
+        uint256 verifGas,
+        uint256 callGas,
+        uint256 preVerGas,
+        bytes memory paymasterAndData,
+        uint256 amount
+    ) internal view returns (PackedUserOperation[] memory ops) {
         PackedUserOperation memory op;
         op.sender = safe;
         op.nonce = ep.getNonce(safe, 0);
-        op.accountGasLimits = bytes32((uint256(1_000_000) << 128) | 1_000_000);
-        op.preVerificationGas = 500_000;
+        op.accountGasLimits = bytes32((verifGas << 128) | callGas);
+        op.preVerificationGas = preVerGas;
         op.gasFees = bytes32((gasPrice << 128) | gasPrice);
         op.paymasterAndData = paymasterAndData;
+        op.callData = _callData(amount);
+        op.signature = abi.encodePacked(uint48(0), uint48(0));
+        op.signature = _sign(op);
+        ops = new PackedUserOperation[](1);
+        ops[0] = op;
+    }
+
+    function _callData(uint256 amount) internal view returns (bytes memory) {
         bytes memory inner = abi.encodeCall(
             module.executeVia4337,
             (
@@ -106,12 +127,16 @@ contract SkV3GasDrainTest is Test {
                 EnumOperationV3.Call
             )
         );
-        op.callData = abi.encodeCall(I4337Hash.executeUserOp, (address(module), 0, inner, 0));
-        op.signature = abi.encodePacked(uint48(0), uint48(0));
+        return abi.encodeCall(I4337Hash.executeUserOp, (address(module), 0, inner, 0));
+    }
+
+    function _sign(PackedUserOperation memory op) internal view returns (bytes memory) {
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(agentPk, I4337Hash(agent4337).getOperationHash(op));
-        op.signature = abi.encodePacked(uint48(0), uint48(0), r, s, v);
-        ops = new PackedUserOperation[](1);
-        ops[0] = op;
+        return abi.encodePacked(uint48(0), uint48(0), r, s, v);
+    }
+
+    function _expectAA23(bytes memory inner) internal {
+        vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOpWithRevert.selector, 0, "AA23 reverted", inner));
     }
 
     /// Original Security test, against the DEPLOYED 4337 module source: the drain works.
@@ -128,26 +153,33 @@ contract SkV3GasDrainTest is Test {
         assertEq(spentEth, 0);
     }
 
-    /// Same op against PolypadAgent4337ModuleV3: validation reverts, the Safe loses nothing.
+    /// Review N1: a self-funded agent op at a normal gas price needs the Safe to pay the
+    /// prefund. The V3 module refuses; the Safe loses nothing.
     function test_selfFundedAgentOp_drainsEthViaGasPrice_FIXED() public {
         _setUp(true);
-        PackedUserOperation[] memory ops = _op(1000 gwei, "", 0);
+        PackedUserOperation[] memory ops = _op(LIVE_GAS_PRICE, "", 0);
         uint256 before = safe.balance + ep.balanceOf(safe);
         vm.prank(colludingBundler, colludingBundler);
-        vm.expectRevert(
-            abi.encodeWithSelector(
-                IEntryPoint.FailedOpWithRevert.selector,
-                0,
-                "AA23 reverted",
-                abi.encodeWithSelector(PolypadAgent4337ModuleV3.AgentOpMustNotPrefund.selector)
-            )
-        );
+        _expectAA23(abi.encodeWithSelector(PolypadAgent4337ModuleV3.AgentOpMustNotPrefund.selector));
         ep.handleOps(ops, payable(colludingBundler));
         assertEq(safe.balance + ep.balanceOf(safe), before, "no ETH left the Safe");
         assertEq(colludingBundler.balance, 0);
     }
 
-    /// Repeated attempts at any gas price fail the same way.
+    /// Security's original op (1000 gwei) is now refused at the fee ceiling, before the prefund path.
+    function test_originalDrainOp_1000gwei_refusedByFeeCeiling() public {
+        _setUp(true);
+        PackedUserOperation[] memory ops = _op(1000 gwei, "", 0);
+        uint256 before = safe.balance + ep.balanceOf(safe);
+        vm.prank(colludingBundler, colludingBundler);
+        _expectAA23(abi.encodeWithSelector(PolypadAgent4337ModuleV3.AgentOpFeeTooHigh.selector, 1000 gwei));
+        ep.handleOps(ops, payable(colludingBundler));
+        assertEq(safe.balance + ep.balanceOf(safe), before);
+        assertEq(colludingBundler.balance, 0);
+    }
+
+    /// Any gas price at all never drains the Safe: it either reverts on the fee ceiling,
+    /// the prefund ceiling or the no-prefund rule.
     function testFuzz_selfFundedAgentOp_neverDrains(uint64 gasPriceGwei) public {
         _setUp(true);
         uint256 gp = bound(uint256(gasPriceGwei), 1, 2000) * 1 gwei;
@@ -160,6 +192,107 @@ contract SkV3GasDrainTest is Test {
         assertEq(safe.balance, before);
     }
 
+    /// Review round 2, item 3. Security's residual test (r2 test_r2_ownerDeposit_burnedViaGasPrice_RESIDUAL):
+    /// the owner pre-funded the EntryPoint deposit; the key tries 4 gwei to burn it to a colluding bundler.
+    /// Before: 0.0029 ETH of a 0.01 ETH deposit was lost in one op. Now the op is refused at the ceiling.
+    function test_ownerDeposit_burnViaGasPrice_RESIDUAL_nowBounded() public {
+        _setUp(true);
+        ep.depositTo{value: 0.01 ether}(safe);
+        PackedUserOperation[] memory ops = _op(4 gwei, "", 0);
+        vm.prank(colludingBundler, colludingBundler);
+        _expectAA23(abi.encodeWithSelector(PolypadAgent4337ModuleV3.AgentOpFeeTooHigh.selector, 4 gwei));
+        ep.handleOps(ops, payable(colludingBundler));
+        assertEq(ep.balanceOf(safe), 0.01 ether, "deposit untouched");
+        assertEq(colludingBundler.balance, 0);
+    }
+
+    /// The worst op the ceilings admit (1 gwei, 500,000 gas = exactly 0.0005 ETH prefund) costs
+    /// at most 0.0005 ETH of an owner deposit, and the unused part is refunded to the deposit.
+    function test_ownerDeposit_worstAllowedOp_burnsAtMostPrefundCap() public {
+        _setUp(true);
+        ep.depositTo{value: 0.01 ether}(safe);
+        PackedUserOperation[] memory ops = _opGas(1 gwei, 200_000, 200_000, 100_000, "", 0);
+        vm.prank(colludingBundler, colludingBundler);
+        ep.handleOps(ops, payable(colludingBundler));
+        uint256 burned = 0.01 ether - ep.balanceOf(safe);
+        emit log_named_uint("worst-case burn per op at the ceilings (wei)", burned);
+        assertLe(burned, 0.0005 ether);
+        assertEq(colludingBundler.balance, burned);
+        assertEq(safe.balance, 3 ether, "Safe ETH untouched");
+    }
+
+    /// Boundaries: exactly 1 gwei is accepted, 1 gwei + 1 wei is refused.
+    function test_feeCeiling_boundary() public {
+        _setUp(true);
+        ep.depositTo{value: 0.01 ether}(safe);
+        PackedUserOperation[] memory ops = _opGas(1 gwei + 1, 200_000, 100_000, 100_000, "", 0);
+        vm.prank(colludingBundler, colludingBundler);
+        _expectAA23(abi.encodeWithSelector(PolypadAgent4337ModuleV3.AgentOpFeeTooHigh.selector, 1 gwei + 1));
+        ep.handleOps(ops, payable(colludingBundler));
+        ops = _opGas(1 gwei, 200_000, 100_000, 100_000, "", 0);
+        vm.prank(colludingBundler, colludingBundler);
+        ep.handleOps(ops, payable(colludingBundler));
+    }
+
+    /// Boundaries: a prefund of exactly 0.0005 ETH is accepted, one wei of gas more is refused.
+    function test_prefundCeiling_boundary() public {
+        _setUp(true);
+        ep.depositTo{value: 0.01 ether}(safe);
+        PackedUserOperation[] memory ops = _opGas(1 gwei, 200_000, 200_000, 100_001, "", 0);
+        vm.prank(colludingBundler, colludingBundler);
+        _expectAA23(abi.encodeWithSelector(PolypadAgent4337ModuleV3.AgentOpPrefundTooHigh.selector, 500_001 * 1 gwei));
+        ep.handleOps(ops, payable(colludingBundler));
+        ops = _opGas(1 gwei, 200_000, 200_000, 100_000, "", 0);
+        vm.prank(colludingBundler, colludingBundler);
+        ep.handleOps(ops, payable(colludingBundler));
+    }
+
+    /// Huge gas limits at a low price are also refused (the prefund, not only the price, is bounded),
+    /// and paymaster gas limits count towards the prefund.
+    function test_prefundCeiling_largeGasLimits_andPaymasterGasCounted() public {
+        _setUp(true);
+        ep.depositTo{value: 0.01 ether}(safe);
+        // 2.5M gas at 0.5 gwei = 0.00125 ETH > 0.0005
+        PackedUserOperation[] memory ops = _op(0.5 gwei, "", 0);
+        vm.prank(colludingBundler, colludingBundler);
+        _expectAA23(
+            abi.encodeWithSelector(PolypadAgent4337ModuleV3.AgentOpPrefundTooHigh.selector, 2_500_000 * 0.5 gwei)
+        );
+        ep.handleOps(ops, payable(colludingBundler));
+
+        // 400,000 own gas + 130,000 paymaster gas at 1 gwei = 0.00053 ETH > 0.0005
+        deal(address(pm), 1 ether);
+        pm.depositToEntryPoint(1 ether);
+        pm.setActive(true);
+        pm.setCaps(0.01 ether, 0.1 ether);
+        bytes memory pmd = abi.encodePacked(address(pm), uint128(80_000), uint128(50_000));
+        ops = _opGas(1 gwei, 200_000, 100_000, 100_000, pmd, 0);
+        vm.prank(colludingBundler, colludingBundler);
+        _expectAA23(abi.encodeWithSelector(PolypadAgent4337ModuleV3.AgentOpPrefundTooHigh.selector, 530_000 * 1 gwei));
+        ep.handleOps(ops, payable(colludingBundler));
+    }
+
+    /// The ceilings apply to agent-key ops only: an owner op still self-funds at any price.
+    function test_ownerOp_notLimitedByAgentCeilings() public {
+        _setUp(true);
+        PackedUserOperation memory op;
+        op.sender = safe;
+        op.nonce = ep.getNonce(safe, 0);
+        op.accountGasLimits = bytes32((uint256(1_000_000) << 128) | 1_000_000);
+        op.preVerificationGas = 500_000;
+        op.gasFees = bytes32((uint256(2 gwei) << 128) | 2 gwei);
+        op.callData = abi.encodeCall(I4337Hash.executeUserOp, (makeAddr("dest"), 0.1 ether, "", 0));
+        op.signature = abi.encodePacked(uint48(0), uint48(0));
+        (uint8 v, bytes32 r, bytes32 s2) = vm.sign(0xA11CE, I4337Hash(agent4337).getOperationHash(op));
+        op.signature = abi.encodePacked(uint48(0), uint48(0), r, s2, v);
+        PackedUserOperation[] memory ops = new PackedUserOperation[](1);
+        ops[0] = op;
+        vm.prank(colludingBundler, colludingBundler);
+        ep.handleOps(ops, payable(colludingBundler));
+        assertEq(makeAddr("dest").balance, 0.1 ether, "owner op ran");
+        assertGt(colludingBundler.balance, 0, "Safe paid its own prefund (owner op, unchanged behaviour)");
+    }
+
     /// Sponsored by the Polypad paymaster: the agent op runs, the Safe pays no gas,
     /// and the paymaster's own per-wallet cap bounds the sponsor's exposure.
     function test_agentOp_withPolypadPaymaster_works() public {
@@ -167,9 +300,9 @@ contract SkV3GasDrainTest is Test {
         deal(address(pm), 1 ether);
         pm.depositToEntryPoint(1 ether);
         pm.setActive(true);
-        pm.setCaps(0.01 ether, 0.1 ether); // maxCost of this op at 1 gwei is ~0.0026 ETH
+        pm.setCaps(0.01 ether, 0.1 ether);
         bytes memory pmd = abi.encodePacked(address(pm), uint128(80_000), uint128(50_000));
-        PackedUserOperation[] memory ops = _op(1 gwei, pmd, 1e18);
+        PackedUserOperation[] memory ops = _op(LIVE_GAS_PRICE, pmd, 1e18);
         uint256 before = safe.balance;
         vm.prank(colludingBundler, colludingBundler);
         ep.handleOps(ops, payable(colludingBundler));
@@ -177,8 +310,8 @@ contract SkV3GasDrainTest is Test {
         assertEq(safe.balance, before, "Safe paid no gas");
     }
 
-    /// The paymaster's per-wallet daily cap bounds a high-gas-price agent op.
-    function test_agentOp_withPolypadPaymaster_highGasPrice_boundedByPaymasterCap() public {
+    /// A high gas price is refused by the module ceiling before the paymaster is asked.
+    function test_agentOp_withPolypadPaymaster_highGasPrice_refusedByCeiling() public {
         _setUp(true);
         deal(address(pm), 1 ether);
         pm.depositToEntryPoint(1 ether);
@@ -187,9 +320,10 @@ contract SkV3GasDrainTest is Test {
         bytes memory pmd = abi.encodePacked(address(pm), uint128(80_000), uint128(50_000));
         PackedUserOperation[] memory ops = _op(1000 gwei, pmd, 0);
         vm.prank(colludingBundler, colludingBundler);
-        vm.expectRevert(); // AA33: paymaster CapExceeded
+        _expectAA23(abi.encodeWithSelector(PolypadAgent4337ModuleV3.AgentOpFeeTooHigh.selector, 1000 gwei));
         ep.handleOps(ops, payable(colludingBundler));
         assertEq(safe.balance, 3 ether);
+        assertEq(pm.spentGlobalDaily(block.timestamp / 1 days), 0, "paymaster budget untouched");
     }
 
     /// Owner-funded EntryPoint deposit: an explicit gas budget the owner sized.
@@ -197,7 +331,7 @@ contract SkV3GasDrainTest is Test {
     function test_agentOp_withOwnerDeposit_works() public {
         _setUp(true);
         ep.depositTo{value: 0.01 ether}(safe); // in practice: owner Safe tx EntryPoint.depositTo(safe)
-        PackedUserOperation[] memory ops = _op(1 gwei, "", 1e18);
+        PackedUserOperation[] memory ops = _op(LIVE_GAS_PRICE, "", 1e18);
         vm.prank(colludingBundler, colludingBundler);
         ep.handleOps(ops, payable(colludingBundler));
         assertEq(token.balanceOf(agentKey), 1e18);

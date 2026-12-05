@@ -358,7 +358,7 @@ contract SkV3MigrationFork is Test {
         op.nonce = IEP(EP).getNonce(w, 0);
         op.accountGasLimits = bytes32((uint256(500_000) << 128) | 500_000);
         op.preVerificationGas = 100_000;
-        op.gasFees = bytes32((uint256(1 gwei) << 128) | 1 gwei);
+        op.gasFees = bytes32((uint256(0.1 gwei) << 128) | 0.1 gwei);
         bytes memory inner =
             abi.encodeCall(PolypadSessionKeyModuleV3.executeVia4337, (w, k, USDG, 0, data, EnumOperationV3.Call));
         op.callData = abi.encodeCall(PolypadAgent4337ModuleV3.executeUserOp, (v3, 0, inner, 0));

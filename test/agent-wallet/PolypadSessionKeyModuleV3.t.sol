@@ -6,6 +6,12 @@ import {AllowanceZooToken, LyingApproveToken, MockPuller} from "./v3/SessionKeyV
 import {PolypadSessionKeyModuleV3, EnumOperationV3} from "../../src/agent-wallet/PolypadSessionKeyModuleV3.sol";
 import {Safe} from "safe-contracts/contracts/Safe.sol";
 import {Enum} from "safe-contracts/contracts/common/Enum.sol";
+import {EntryPoint} from "@account-abstraction/contracts/core/EntryPoint.sol";
+
+interface IEntryPointDeposit {
+    function depositTo(address account) external payable;
+    function balanceOf(address account) external view returns (uint256);
+}
 
 /// @notice H1 (increaseApproval bypass) regression + V3 selector policy.
 contract PolypadSessionKeyModuleV3Test is SessionKeyV3Base {
@@ -295,6 +301,57 @@ contract PolypadSessionKeyModuleV3Test is SessionKeyV3Base {
         vm.prank(safeV3);
         vm.expectRevert(PolypadSessionKeyModuleV3.TargetForbidden.selector);
         moduleV3.setAllowedTarget(safeV3, m4337, true);
+    }
+
+    address internal constant EP_V07 = 0x0000000071727De22E5E9d8BAf0edAc6f37da032;
+
+    /// @notice Review round 2: the EntryPoint can never be allowlisted, so
+    ///         the key cannot call withdrawTo on the Safe's gas deposit.
+    function test_entryPoint_cannotBeAllowlisted() public {
+        vm.prank(safeV3);
+        vm.expectRevert(PolypadSessionKeyModuleV3.TargetForbidden.selector);
+        moduleV3.setAllowedTarget(safeV3, EP_V07, true);
+        // no entry for the EntryPoint can ever exist, so `false` is rejected too (nothing to clean up)
+        vm.prank(safeV3);
+        vm.expectRevert(PolypadSessionKeyModuleV3.TargetForbidden.selector);
+        moduleV3.setAllowedTarget(safeV3, EP_V07, false);
+    }
+
+    /// @notice `_execute` rejects the EntryPoint with TargetForbidden (not
+    ///         TargetNotAllowed), so the check holds even if an allowlist
+    ///         entry existed. The real deposit stays untouched.
+    function test_entryPoint_executeBlocked_depositSafe() public {
+        vm.etch(EP_V07, address(new EntryPoint()).code);
+        IEntryPointDeposit(EP_V07).depositTo{value: 1 ether}(safeV3);
+        // force an allowlist entry for EP_V07 by writing the mapping slot directly
+        // (allowedTargets is the mapping at the slot found by the layout helper)
+        bytes32 slot = _allowedTargetsSlot(safeV3, EP_V07);
+        vm.store(address(moduleV3), slot, bytes32(uint256(1)));
+        assertTrue(moduleV3.allowedTargets(safeV3, EP_V07), "test set the entry");
+        vm.prank(agentKey);
+        vm.expectRevert(PolypadSessionKeyModuleV3.TargetForbidden.selector);
+        moduleV3.execute(
+            safeV3,
+            EP_V07,
+            0,
+            abi.encodeWithSignature("withdrawTo(address,uint256)", attacker, 1 ether),
+            EnumOperationV3.Call
+        );
+        assertEq(IEntryPointDeposit(EP_V07).balanceOf(safeV3), 1 ether, "deposit intact");
+        assertEq(attacker.balance, 0);
+    }
+
+    function _allowedTargetsSlot(address safe_, address target_) internal view returns (bytes32) {
+        // brute-force locate the base slot of `allowedTargets` by probing: write via the public setter
+        // on an allowed target and diff is not possible under vm; instead search small base slots.
+        for (uint256 base = 0; base < 40; base++) {
+            bytes32 outer = keccak256(abi.encode(safe_, base));
+            bytes32 inner = keccak256(abi.encode(target_, outer));
+            // probe: the pingTarget entry is known to be allowed for safeV3
+            bytes32 probe = keccak256(abi.encode(address(pingTarget), outer));
+            if (uint256(vm.load(address(moduleV3), probe)) == 1) return inner;
+        }
+        revert("allowedTargets slot not found");
     }
 
     // ------------------------------------------------------------------
