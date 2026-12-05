@@ -18,8 +18,15 @@ import { prisma } from '@/lib/db';
 /** keyId recorded for unkeyed (free-tier) calls. */
 export const FREE_KEY_ID = 'free';
 
-export type UsageKind = 'read' | 'prepare' | 'intent';
-export type UsageStatus = 'ok' | 'error' | 'rate_limited';
+/** 'chat' rows are the site's agent chats (/api/agents/{name}); they are kept out of the tool-call totals. */
+export type UsageKind = 'read' | 'prepare' | 'intent' | 'chat';
+/**
+ * ok: answered. error: a server-side failure (5xx: upstream down, not configured, internal).
+ * client_error: the call was refused for its input or state (4xx: invalid params, not found, conflict, missing key).
+ * needs_input: an MCP call with empty arguments got a usage card (required fields + example) instead of an error.
+ * rate_limited: 429.
+ */
+export type UsageStatus = 'ok' | 'error' | 'client_error' | 'needs_input' | 'rate_limited';
 
 export interface UsageEntry {
   keyId: string;

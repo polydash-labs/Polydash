@@ -40,7 +40,20 @@ export function proxy(req: NextRequest) {
   const path = req.nextUrl.pathname;
   const target = REDIRECTS.find(([re]) => re.test(path))?.[1];
   const res = target ? NextResponse.redirect(new URL(target, req.url), 308) : NextResponse.next();
-  for (const [k, v] of SECURITY_HEADERS) res.headers.set(k, v);
+  // The white-label widget (/embed/*) exists to be framed by OTHER sites:
+  // framing must be allowed there (any origin), while every other page
+  // keeps the deny-everything default. Only the framing directives change —
+  // base-uri/object lockdown and the rest of the headers still apply.
+  const isEmbed = path.startsWith('/embed/');
+  const enforced = isEmbed ? "frame-ancestors *; base-uri 'self'; object-src 'none'" : CSP_ENFORCED;
+  const reportOnly = isEmbed ? CSP_REPORT_ONLY.replace("frame-ancestors 'none'", 'frame-ancestors *') : CSP_REPORT_ONLY;
+  res.headers.set('Content-Security-Policy', enforced);
+  res.headers.set('Content-Security-Policy-Report-Only', reportOnly);
+  if (!isEmbed) res.headers.set('X-Frame-Options', 'DENY');
+  for (const [k, v] of SECURITY_HEADERS) {
+    if (k === 'Content-Security-Policy' || k === 'Content-Security-Policy-Report-Only' || k === 'X-Frame-Options') continue;
+    res.headers.set(k, v);
+  }
   return res;
 }
 

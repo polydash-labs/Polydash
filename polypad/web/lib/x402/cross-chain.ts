@@ -19,6 +19,7 @@
 // cross-chain pay-per-call only makes sense above ~$0.10, and the plan
 // says so honestly instead of hiding the fee.
 
+import { UrlNotAllowed, assertPublicHttpsUrl } from '../net/public-url';
 import {
   createPublicClient,
   http,
@@ -103,7 +104,7 @@ export function publicClientFor(chainId: CrossChainId): PublicClient {
 export function parseCrossChainInput(input: Record<string, unknown>): { url: string; from: string } {
   const url = typeof input.url === 'string' ? input.url.trim() : '';
   const from = typeof input.from === 'string' ? input.from.trim() : '';
-  if (!url || !/^https?:\/\//i.test(url) || url.length > 2048) {
+  if (!url || !/^https:\/\//i.test(url) || url.length > 2048) {
     throw new ApiError(400, 'invalid_params', 'url must be an https:// URL that returns a 402.', { field: 'url' });
   }
   if (!isAddress(from)) {
@@ -204,11 +205,24 @@ export interface Fetched402 {
 
 /** GET a URL and read its 402 answer (body, or the PAYMENT-REQUIRED header). */
 export async function fetch402(url: string): Promise<Fetched402> {
+  // Only public https hosts are fetched (no loopback, private, link-local or
+  // metadata addresses), and redirects are not followed.
+  try {
+    await assertPublicHttpsUrl(url);
+  } catch (e) {
+    if (e instanceof UrlNotAllowed) throw new ApiError(400, 'url_not_allowed', `${e.message} Cross-chain pay needs a public https:// x402 endpoint.`, { field: 'url' });
+    throw e;
+  }
   let res: Response;
   try {
-    res = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8_000) });
+    res = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8_000), redirect: 'manual' });
   } catch (e) {
-    throw new ApiError(502, 'resource_unreachable', `Could not fetch ${url}: ${(e as Error)?.message ?? 'fetch failed'}.`);
+    // The caller's URL did not answer: a problem with that resource, not with Polypad.
+    const timedOut = (e as Error)?.name === 'TimeoutError';
+    throw new ApiError(422, 'resource_unreachable', `Could not reach ${url}${timedOut ? ' within 8 seconds' : ''}. Check the URL is a live x402 endpoint and try again.`, { field: 'url' });
+  }
+  if (res.status >= 300 && res.status < 400) {
+    throw new ApiError(400, 'not_a_402', `The URL answered with a redirect (${res.status}). Pass the final x402 endpoint URL directly.`, { field: 'url' });
   }
   if (res.status !== 402) {
     throw new ApiError(400, 'not_a_402', `The URL did not return a 402 payment challenge (got ${res.status}). Cross-chain pay needs an x402 endpoint.`);

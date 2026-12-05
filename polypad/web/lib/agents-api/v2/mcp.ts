@@ -31,6 +31,7 @@ import { resolveApiKey, type ApiTier, type KeyResolution } from './keys';
 import { FREE_KEY_ID, kindOf, recordUsage } from './usage';
 import { TOOLS, publicTools, runTool, visibleTools, type Tool } from './tools';
 import { isOwnerOnlyTool, isOwnerRequest } from './owner-key';
+import { callerTag, isCapped, isEmptyArgs, logToolError, needsInputCard, noteFailure, resolveToolAlias, suggestTools, usageStatusFor } from './call-health';
 import { SKILLS, findSkillByUri, skillEntry, skillMd, skillUri, SKILL_CACHE_SCOPE, SKILL_TTL_MS } from './skills';
 import {
   approvalElicitation, createTask, expireIfNeeded, findTaskByElicitationId, fundWatchChanged, fundWatchSnapshot,
@@ -39,7 +40,7 @@ import {
 } from './tasks';
 
 export const MCP_PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'] as const;
-export const SERVER_INFO = { name: 'polypad', title: 'Polypad on Robinhood Chain', version: '2.6.0' };
+export const SERVER_INFO = { name: 'polypad', title: 'Polypad on Robinhood Chain', version: '2.7.0' };
 export const INSTRUCTIONS =
   'Polypad is non-custodial. Tools only read data or prepare unsigned transactions. After any prepare_* tool, show the user the summary (what they pay, minimum they receive, fees, risks) BEFORE the signing link, and never ask for a private key or seed phrase. Start with polypad_what_can_i_do. Use polypad_intent for plain-language requests. Wallet addresses only. Skills are available via skills/list (extension io.modelcontextprotocol/skills): read the skill for a job before calling its tools, and follow its steps. Prepare tools called as MCP Tasks pause for human approval (elicitation) before anything is prepared.';
 
@@ -57,7 +58,7 @@ export function listTools(owner = false) {
   // Owner-only internal tools (owner-key.ts) are listed only for an owner-key caller.
   return (owner ? visibleTools() : publicTools()).map((t) => ({
     name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema,
-    annotations: { readOnlyHint: t.readOnlyHint ?? true, destructiveHint: false, idempotentHint: t.kind === 'read', openWorldHint: true, title: t.title },
+    annotations: { readOnlyHint: t.kind === 'read', destructiveHint: false, idempotentHint: t.kind === 'read', openWorldHint: true, title: t.title },
   }));
 }
 
@@ -83,13 +84,29 @@ function isPrepareTool(tool: Tool): boolean {
 
 /** Run a tool and return its payload, or the error body on failure. Never throws. */
 async function runToolSafe(ctx: Ctx, tool: Tool, args: Record<string, unknown>, meta: ReturnType<typeof metaOf>, tier: ApiTier, keyId: string | null) {
+  const caller = callerTag(keyId, meta.ip);
   try {
+    const cap = isCapped(caller, tool.name, args);
+    if (cap.capped) {
+      throw new ApiError(429, 'repeated_failure_cap', `This exact call has failed many times in the last few minutes. Change the arguments, or retry after ${cap.retryAfter} seconds.`, { retry_after: cap.retryAfter });
+    }
     const out = await runTool(ctx, tool, args, meta);
     recordUsage({ keyId: keyId ?? FREE_KEY_ID, tool: tool.name, kind: kindOf(tool), status: 'ok' });
     return { ok: true as const, payload: toolResultPayload(out), raw: out };
   } catch (err) {
     const e = toApiError(err);
-    recordUsage({ keyId: keyId ?? FREE_KEY_ID, tool: tool.name, kind: kindOf(tool), status: e.status === 429 ? 'rate_limited' : 'error' });
+    const empty = isEmptyArgs(args);
+    // An empty-argument call (monitors, probes, an agent exploring) gets a usage
+    // card with the required fields and an example instead of an error.
+    if (empty && e.status >= 400 && e.status < 500 && ![401, 403, 429].includes(e.status)) {
+      recordUsage({ keyId: keyId ?? FREE_KEY_ID, tool: tool.name, kind: kindOf(tool), status: 'needs_input' });
+      const card = needsInputCard(tool, scrub(e.message));
+      return { ok: true as const, payload: toolResultPayload(card), raw: card };
+    }
+    const status = usageStatusFor(e);
+    recordUsage({ keyId: keyId ?? FREE_KEY_ID, tool: tool.name, kind: kindOf(tool), status });
+    const repeat = status === 'rate_limited' ? { wouldCap: false } : noteFailure(caller, tool.name, args);
+    logToolError({ surface: 'mcp', tool: tool.name, code: e.code, httpStatus: e.status, caller, client: meta.client, emptyArgs: empty, wouldCap: repeat.wouldCap });
     const body = errorBody(e);
     return { ok: false as const, payload: { content: [{ type: 'text', text: JSON.stringify(body, null, 2) }], structuredContent: body, isError: true }, raw: body, errorMessage: e.message };
   }
@@ -230,8 +247,15 @@ export async function handleRpc(msg: Rpc, req: Request, ctx: Ctx, key: KeyResolu
     case 'tools/list': return ok(msg.id, { tools: listTools(isOwnerRequest(req)) });
     case 'tools/call': {
       const name = msg.params?.name;
-      const tool = TOOLS.find((t) => t.name === name);
-      if (!tool) return fail(msg.id, -32602, `Unknown tool: ${typeof name === 'string' ? name.slice(0, 64) : ''}`);
+      const shownNames = publicTools().map((t) => t.name);
+      const alias = typeof name === 'string' && !TOOLS.some((t) => t.name === name) ? resolveToolAlias(name, shownNames) : null;
+      const tool = TOOLS.find((t) => t.name === (alias ?? name));
+      if (!tool) {
+        const asked = typeof name === 'string' ? scrub(name).slice(0, 64) : '';
+        const suggestions = asked ? suggestTools(asked, shownNames) : [];
+        logToolError({ surface: 'mcp', tool: `unknown:${asked}`, code: 'unknown_tool', httpStatus: 404, caller: callerTag(key.tier === 'pro' ? key.keyId : null, metaOf(req, {}, tier, null).ip), client: null });
+        return fail(msg.id, -32602, `Unknown tool: ${asked}.${suggestions.length ? ` Did you mean ${suggestions.join(', ')}?` : ''} tools/list returns every tool.`);
+      }
       // Keyed-service tools refuse before a task can even be created: a free-tier
       // caller must not be able to start a task or an elicitation for one of them.
       // runTool enforces the same check again at execution time (defense in depth),

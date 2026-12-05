@@ -5,6 +5,8 @@ import {
 } from '@/lib/agents/tools';
 import { buildFactsForAddress } from '@/lib/buildact/view';
 import { getAllHolderProtections, getHolderProtections, type HolderProtections } from '@/lib/holder-protections';
+import { blockedTermFrom, learnBlockedTerm, neutralizeBlockedTerms } from '@/lib/agents/upstream-terms';
+import { FREE_KEY_ID, recordUsage } from '@/lib/agents-api/v2/usage';
 
 const TIER_RANK: Record<string, number> = { gold: 3, silver: 2, bronze: 1 };
 const hpFacts = (hp: HolderProtections | null) => hp ? {
@@ -27,6 +29,12 @@ async function withPoolTiers(pools: unknown) {
 }
 
 export const dynamic = 'force-dynamic';
+
+class ChatError extends Error {
+  status: number;
+  reason: string;
+  constructor(status: number, reason: string, message: string) { super(message); this.status = status; this.reason = reason; }
+}
 
 // In-memory per-IP rate limit: 1 request per 10 seconds and 30 per UTC day.
 const GAP_MS = 10_000;
@@ -95,38 +103,70 @@ export async function POST(req: Request, { params }: { params: Promise<{ name: s
   const apiKey = /^[\x21-\x7e]+$/.test(rawKey) ? rawKey : '';
   // Log presence/length only, never the value or any part of it.
   console.log(`agent ${agent.id} chat: AGENTS_LIVE=${live ?? 'unset'} keyPresent=${!!apiKey} keyLength=${rawKey.length}`);
-  if (live !== 'true' || !apiKey) return NextResponse.json({ reply: COMING_SOON_REPLY });
+  if (live !== 'true' || !apiKey) {
+    // Not configured: keep the coming-soon reply for the UI, but with a real status and reason.
+    console.error(`agent ${agent.id} chat failed:`, live !== 'true' ? 'agents_not_live' : 'upstream_key_missing');
+    recordUsage({ keyId: FREE_KEY_ID, tool: `site_agent_chat:${agent.id}`, kind: 'chat', status: 'error' });
+    return NextResponse.json({ error: COMING_SOON_REPLY, reply: COMING_SOON_REPLY, reason: live !== 'true' ? 'agents_not_live' : 'upstream_key_missing' }, { status: 503 });
+  }
+
+  // Every string sent upstream is neutralized first: the Swarms API refuses
+  // requests containing some terms (see upstream-terms.ts).
+  const callUpstream = async (fullTask: string) => fetch('https://api.swarms.world/v1/agent/completions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey },
+    signal: AbortSignal.timeout(60_000),
+    body: JSON.stringify({
+      agent_config: {
+        agent_name: agent.name, description: neutralizeBlockedTerms(agent.description), system_prompt: neutralizeBlockedTerms(agent.systemPrompt),
+        model_name: 'gpt-4o-mini', max_loops: 1, max_tokens: agent.id === 'poly-agent' ? 900 : 600, temperature: 0.3,
+      },
+      task: neutralizeBlockedTerms(fullTask),
+      history: history.map((m: { role: string; content: string }) => ({ role: m.role, content: neutralizeBlockedTerms(m.content) })),
+    }),
+  });
+  const upstreamError = async (res: Response) => {
+    const errBody: any = await res.json().catch(() => null);
+    const msg = errBody?.error?.message ?? errBody?.detail ?? errBody?.message ?? '';
+    return String(typeof msg === 'string' ? msg : JSON.stringify(msg)).slice(0, 200);
+  };
 
   try {
     const ctx = await toolContext(agent.id, task, tokenAddress);
     const fullTask = Object.keys(ctx).length ? `${task}\n\nTool results:\n${JSON.stringify(ctx).slice(0, 12000)}` : task;
-    const res = await fetch('https://api.swarms.world/v1/agent/completions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey },
-      signal: AbortSignal.timeout(60_000),
-      body: JSON.stringify({
-        agent_config: {
-          agent_name: agent.name, description: agent.description, system_prompt: agent.systemPrompt,
-          model_name: 'gpt-4o-mini', max_loops: 1, max_tokens: agent.id === 'poly-agent' ? 900 : 600, temperature: 0.3,
-        },
-        task: fullTask,
-        history,
-      }),
-    });
+    let res = await callUpstream(fullTask);
+    if (res.status === 400) {
+      // A term the upstream does not allow: learn it and retry once without it.
+      const msg = await upstreamError(res);
+      const term = blockedTermFrom(msg);
+      if (term && learnBlockedTerm(term)) {
+        console.warn(`agent ${agent.id} chat: upstream blocked a term, retrying without it`);
+        res = await callUpstream(fullTask);
+      } else {
+        throw new ChatError(502, 'upstream_rejected', `upstream 400${msg ? `: ${msg}` : ''}`);
+      }
+    }
     if (!res.ok) {
-      const errBody: any = await res.json().catch(() => null);
-      const msg = errBody?.error?.message ?? errBody?.detail ?? errBody?.message ?? '';
-      throw new Error(`upstream ${res.status}${msg ? `: ${String(typeof msg === 'string' ? msg : JSON.stringify(msg)).slice(0, 200)}` : ''}`);
+      const msg = await upstreamError(res);
+      const reason = res.status === 401 || res.status === 403 ? 'upstream_auth' : res.status === 429 ? 'upstream_rate_limited' : res.status === 400 ? 'upstream_rejected' : 'upstream_error';
+      throw new ChatError(res.status === 429 ? 503 : 502, reason, `upstream ${res.status}${msg ? `: ${msg}` : ''}`);
     }
     const data = await res.json();
     const outputs: any[] = Array.isArray(data?.outputs) ? data.outputs : [];
     const last = [...outputs].reverse().find((o) => (o?.role ?? '').toLowerCase() !== 'user' && o?.content);
     let reply = typeof last?.content === 'string' ? last.content : last?.content ? JSON.stringify(last.content) : '';
-    if (!reply) throw new Error('empty reply');
+    if (!reply) throw new ChatError(502, 'upstream_empty', 'empty reply');
     if (agent.id === 'polyforge') reply = stripUrls(reply);
+    recordUsage({ keyId: FREE_KEY_ID, tool: `site_agent_chat:${agent.id}`, kind: 'chat', status: 'ok' });
     return NextResponse.json({ reply });
   } catch (e: any) {
-    console.error(`agent ${agent.id} chat failed:`, e?.name === 'TimeoutError' ? 'timeout' : e?.message);
-    return NextResponse.json({ reply: 'The agent could not answer right now. Please try again in a moment, or use the tools above.' });
+    const err = e instanceof ChatError ? e
+      : e?.name === 'TimeoutError' ? new ChatError(504, 'upstream_timeout', 'timeout')
+      : new ChatError(502, 'chat_failed', e?.message ?? 'unknown');
+    console.error(`agent ${agent.id} chat failed:`, err.reason, err.message);
+    recordUsage({ keyId: FREE_KEY_ID, tool: `site_agent_chat:${agent.id}`, kind: 'chat', status: 'error' });
+    // A real error status and reason (not 200), so outages show in pulse and monitors.
+    const text = 'The agent could not answer right now. Please try again in a moment, or use the tools above.';
+    return NextResponse.json({ error: text, reply: text, reason: err.reason }, { status: err.status, headers: { 'x-polypad-chat-error': err.reason } });
   }
 }

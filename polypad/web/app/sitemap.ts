@@ -19,6 +19,7 @@ const STATIC_PATHS: Array<{ path: string; priority: number; changefreq: 'daily' 
   { path: '/agents', priority: 0.9, changefreq: 'weekly' },
   { path: '/terminal', priority: 0.8, changefreq: 'daily' },
   { path: '/stake', priority: 0.8, changefreq: 'weekly' },
+  { path: '/stake/add', priority: 0.6, changefreq: 'monthly' },
   { path: '/build', priority: 0.8, changefreq: 'weekly' },
   { path: '/proof', priority: 0.8, changefreq: 'daily' },
   { path: '/agents/earn', priority: 0.8, changefreq: 'weekly' },

@@ -4,7 +4,7 @@ import { TrustShell } from '@/components/trust/trust-shell';
 import { trustMetadata } from '@/lib/trust';
 import { ToolReference } from './_components/tool-reference';
 import reference from '@/lib/agents-api/v2/tools-reference.json';
-import { visibleToolCount, visibleTools } from '@/lib/agents-api/v2/tools';
+import { publicTools, visibleToolCount } from '@/lib/agents-api/v2/tools';
 
 export const metadata: Metadata = trustMetadata({
   title: 'Agent API tool reference | Polypad',
@@ -15,12 +15,12 @@ export const metadata: Metadata = trustMetadata({
 export default function ToolsPage() {
   // Live MCP tool count, from the tool registry (tools/list returns the same
   // number) — never a hardcoded literal. The list below shows exactly those
-  // tools: visibility comes from visibleTools() at runtime, NOT from the
+  // tools: visibility comes from publicTools() at runtime, NOT from the
   // generated reference's `visible` flag, which is stale (it was generated
   // with the feature flags off, so it hides 23 live tools). Re-run
   // `npm run docs:tools` after the registry changes to refresh the reference.
   const mcpToolCount = visibleToolCount();
-  const shownNames = new Set(visibleTools().map((t) => t.name));
+  const shownNames = new Set(publicTools().map((t) => t.name));
   const shownTools = reference.tools.filter((t) => shownNames.has(t.name));
   return (
     <TrustShell

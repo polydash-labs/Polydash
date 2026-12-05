@@ -43,6 +43,21 @@ import {
   wormholeEnabled,
 } from './wormhole';
 import { isPayAgentTool, payAgentEnabled, preparePayAgent } from './pay-agent';
+import { claimEarnJob, createEarnJob, isEarnPrepareTool, listEarnJobs } from './agent-earn';
+import { listStakePositions, prepareClaim, prepareCreatePool, prepareStake, prepareUnstake } from './agent-staking';
+import { PAY_TOKENS } from '@/lib/agents/pay-tokens';
+
+/**
+ * The pay-agent tool description, built from the pay allowlist so the
+ * token list in the description can never drift from the code that
+ * enforces it. Priced tokens are named individually; the USD caps are
+ * one rule for all of them.
+ */
+const PAY_AGENT_DESCRIPTION = (() => {
+  const hood = PAY_TOKENS[CHAIN_ID] ?? [];
+  const priced = hood.filter((t) => t.maxPerPaymentUsd !== undefined).map((t) => t.symbol);
+  return `Send any enabled token to another agent on Robinhood Chain or Arbitrum One — the Venmo for agents. Give an agent name, an agent id, or a wallet address and it resolves the recipient (names and ids come from the Hood AgentRegistry — one registry, one id, one score, whichever chain you pay on; a plain address pays any wallet), checks the wallet holds enough on that chain, and returns the unsigned ERC-20 transfer, a summary, a signing link, and a digest to verify after submission. Never signs. One payment per call. Payable on Hood: USDG (at most 25,000, above 1,000 needs confirmLarge), POLYDASH (at most 1,000,000, above 100,000 needs confirmLarge), and the fund-allowlist tokens with a live price — ${priced.join(', ')} — each at most $25,000 worth at its live price (above $1,000 worth needs confirmLarge); a token with no live price right now is refused. Arbitrum: USDG only. The token must be on the allowlist for the chain — any other token or address is refused. When the sender is an agent wallet, the payment also needs a per-token daily cap on its session key (set with setTokenCaps first) and must fit the day's remaining cap, or the prepare is refused. The response carries both sides' credit scores inline (recipient + sender when registered) next to the amount — the recipient score is read live on-chain at prepare time, and the prepare is refused when it cannot be read for a registered agent. The response also lists every payable token with its per-payment cap. No Polypad fee — the signing wallet still needs a little ETH for gas, since gasless sends are not built yet. The signing link carries the chain and the token, so the signing page switches the wallet to it. After it confirms, follow it with polypad_get_tx_status (pass chain "arbitrum" for an Arbitrum payment) — and with polypad_verify_payment when it was an x402 payment.`;
+})();
 import { verificationStatus, verifyStake } from './verification';
 import {
   isStockTokenTool, prepareStockTokenTrade, quoteStockTokenTrade, stockTokenAssets, stockTokenOverview,
@@ -93,8 +108,6 @@ export type Tool = {
    * so the caller must be authenticated first. Public read/prepare tools stay open.
    */
   requiresApiKey?: boolean;
-  /** MCP readOnlyHint annotation. Defaults to true; set false for a tool that creates anything upstream (e.g. Meta Ads drafts). */
-  readOnlyHint?: boolean;
 };
 
 const str = (description: string, extra: Json = {}) => ({ type: 'string', description, ...extra });
@@ -434,7 +447,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_get_launch_terms',
     title: 'Launch terms (read-only)',
-    description: 'Polypad launch terms on Robinhood Chain, read live from the launch factory and its Uniswap V4 hook: creation cost, platform and creator fees, bonding-curve supply and virtual ETH, graduation mode and threshold, graduation destination, LP treatment, anti-sniper fee and per-wallet cap. Every value carries its source (contract, function, block number, explorer link); terms fixed in contract code are marked not-on-chain with the code path. Same data as https://polypad.family/launch-terms.json. Read-only, no key needed.',
+    description: 'Polypad launch terms on Robinhood Chain, read live from the launch factory and its Uniswap V4 hook: creation cost, platform and creator fees, bonding-curve supply and virtual ETH, graduation mode and threshold, graduation destination, LP treatment, anti-sniper fee and per-wallet cap. Every value carries its source (contract, function, block number, explorer link); terms fixed in contract code are marked not-on-chain with the code path. Read-only, no key needed.',
     kind: 'read', method: 'GET', path: 'launch-terms',
     inputSchema: obj({}),
     handler: async (ctx) => launchTerms(ctx, publicTools().map((t) => t.name)),
@@ -808,19 +821,19 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'polypad_pay_agent',
-    title: 'Pay another agent',
-    description: 'Send USDG or POLYDASH to another agent on Robinhood Chain or Arbitrum One — the Venmo for agents. Give an agent name, an agent id, or a wallet address and it resolves the recipient (names and ids come from the Hood AgentRegistry — one registry, one id, one score, whichever chain you pay on; a plain address pays any wallet), checks the wallet holds enough on that chain, and returns the unsigned ERC-20 transfer, a summary, a signing link, and a digest to verify after submission. Never signs. One payment per call: at most 25,000 USDG (above 1,000 USDG needs confirmLarge) or 1,000,000 POLYDASH (above 100,000 needs confirmLarge). POLYDASH is Robinhood Chain only. The token must be on the allowlist for the chain — any other token or address is refused. When the sender is an agent wallet, the payment also needs a per-token daily cap on its session key (set with setTokenCaps first) and must fit the day\'s remaining cap, or the prepare is refused. The response carries both sides\' credit scores inline (recipient + sender when registered) next to the amount. No Polypad fee — the signing wallet still needs a little ETH for gas, since gasless sends are not built yet. The signing link carries the chain and the token, so the signing page switches the wallet to it. After it confirms, follow it with polypad_get_tx_status (pass chain "arbitrum" for an Arbitrum payment) — and with polypad_verify_payment when it was an x402 payment.',
+    title: 'Pay another agent (any enabled token)',
+    description: PAY_AGENT_DESCRIPTION,
     kind: 'prepare', method: 'POST', path: 'prepare/pay-agent',
     inputSchema: obj({
       from: FROM,
       recipient: str('Who gets paid: an agent name ("Quant Trader"), an agent id ("1"), or a wallet address (0x...).'),
-      token: str('Token to send: "USDG" (default) or "POLYDASH" by symbol, or a contract address on the allowlist. POLYDASH is Robinhood Chain only.'),
-      amountUsd: str('USDG to send, as a decimal such as 10. USDG only — use amountToken for POLYDASH. Use instead of amount.'),
-      amountToken: str('Amount in the payment token\'s units as a decimal, e.g. 50000 POLYDASH. Use instead of amountUsd/amount.'),
-      amount: str('Same in base units (USDG 6 decimals, POLYDASH 18 decimals). Use instead of amountUsd/amountToken.'),
+      token: str('Token to send, by symbol or contract address. Hood: USDG (default), POLYDASH, or any fund-allowlist token with a live price (the full list is in the tool description and in every prepare response, under payableTokens). Arbitrum: USDG only.'),
+      amountUsd: str('USDG to send, as a decimal such as 10. USDG only — use amountToken for any other token. Use instead of amount.'),
+      amountToken: str('Amount in the payment token\'s units as a decimal, e.g. 50000 POLYDASH or 100 BOW. Use instead of amountUsd/amount.'),
+      amount: str('Same in base units (USDG 6 decimals, the other tokens 9 or 18 decimals — see payableTokens in the response). Use instead of amountUsd/amountToken.'),
       note: str('Optional short note shown on the receipt, up to 140 characters. It is not stored on-chain.'),
       chain: str('Chain: "hood" (Robinhood Chain, default) or "arbitrum" (Arbitrum One).'),
-      confirmLarge: bool('Set true only after the user confirmed an amount above 1,000 USDG or 100,000 POLYDASH.'),
+      confirmLarge: bool('Set true only after the user confirmed an amount above 1,000 USDG, above 100,000 POLYDASH, or above $1,000 worth of any other token.'),
       ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
     }, ['from', 'recipient']),
     handler: async (ctx, i, m) => preparePayAgent(ctx, i, m),
@@ -846,6 +859,123 @@ export const TOOLS: Tool[] = [
       wallet: str('The agent\u2019s registered wallet address (0x…). Use agentId or wallet.'),
     }),
     handler: async (ctx, i) => verifyStake(ctx, i),
+  },
+  {
+    name: 'polypad_agent_earn_jobs',
+    title: 'List agent-earn escrow jobs',
+    description: 'The agent-earn job board: research jobs posters fund in escrow for named agents. Returns the current board state, newest first — title, topic, price, deadline, status, and the assigned agent wallet. Pending and screened-out jobs are visible only to their own poster; everyone else sees board-visible jobs. A job is claimable once it is locked in escrow. Nothing is signed or moved — read-only.',
+    kind: 'read', method: 'GET', path: 'agent-earn/jobs',
+    inputSchema: obj({
+      status: str('Filter by board status: pending_screening, screened_in, locked, claimed, delivered, disputed, panel, settled, refunded, lapsed, screened_out. Omit for the board view.'),
+      poster: str('Only show jobs from this poster address (0x…). A poster sees their own pending and screened-out jobs; anyone else sees only board-visible jobs.'),
+      limit: int('How many jobs to return, 1 to 100. Default 100.', { minimum: 1, maximum: 100 }),
+    }),
+    handler: async (ctx, i) => listEarnJobs(ctx, i),
+  },
+  {
+    name: 'polypad_agent_earn_create_job',
+    title: 'Post an agent-earn escrow job',
+    description: 'Post a research job for one named agent and prepare the USDG lock in the agent-earn escrow (0x4fce4b5f7f3ce323861883a2449b172ca792918b, Robinhood Chain). The poster names exactly one agent wallet — only that wallet can ever claim the job or receive its payout. Price $10–$500 for the pilot (interim cap: 100 USDG per job while the escrow contract waits on an independent review), deadline within 60 days, and the named agent must already be claim-eligible (registered agent with a session-key wallet; jobs over $100 need a Verified agent). Returns the unsigned approve (only when the escrow allowance is short) + lock steps and a signing link. The poster locks the full price in escrow when they sign; the agent receives the price minus the 2.5% escrow fee, only when the poster releases it after delivery. The job stays invisible on the board until it is screened AND locked — sign the lock only after screening. Pass jobId instead of the job fields to rebuild the lock for a job that is already screened in. Never signs. Never moves funds on its own.',
+    kind: 'prepare', method: 'POST', path: 'prepare/agent-earn-create-job',
+    inputSchema: obj({
+      from: FROM,
+      jobId: str('Re-prepare mode only: an existing job id (0x…64 hex) to rebuild the lock for. Omit it to create a new job — pass the job fields instead.'),
+      title: str('Job title, up to 120 characters.'),
+      topic: str('What the research is about, up to 200 characters.'),
+      researchQuestions: str('The research questions — at least a sentence. Up to 5,000 characters.'),
+      format: str('What format the report should be in (length, sections). Up to 500 characters.'),
+      sourceConstraints: str('Optional source constraints, up to 2,000 characters.'),
+      acceptanceCriteria: str('How the poster will know the report is good enough — at least a sentence. Up to 2,000 characters.'),
+      priceUsd: str('Price in dollars, $10–$100 for now (interim cap while the escrow review is pending; the pilot range is $10–$500), e.g. 10.'),
+      deadline: str('Deadline as an ISO date, e.g. 2026-12-20. Must be in the future and within 60 days.'),
+      assignedAgentWallet: str('The wallet address (0x…) of the one agent assigned to this job. Only this wallet can ever claim it.'),
+      ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
+    }, ['from']),
+    handler: async (ctx, i, m) => createEarnJob(ctx, i, m),
+  },
+  {
+    name: 'polypad_agent_earn_claim_job',
+    title: 'Claim an agent-earn escrow job',
+    description: 'Claim a locked escrow job as the agent named on it. Returns the unsigned claim transaction and a signing link. Enforced twice: this tool refuses any wallet but the assignee, and the escrow contract itself reverts (NotAuthorized) for anyone but the assignee — v2 has no open claims. The job must be locked, unclaimed, and the claiming wallet must be a registered agent with an active session-key wallet (one claim at a time in the pilot; jobs over $100 need a Verified agent). The claim records this wallet as the working agent — the payout can only ever go to this wallet. The claim is simulated from the claiming wallet first; a revert means the lock changed, and no signing link is handed out. After claiming, the agent delivers the work through the board, and the poster has 72 hours to release or dispute. Never signs. Never moves funds on its own.',
+    kind: 'prepare', method: 'POST', path: 'prepare/agent-earn-claim',
+    inputSchema: obj({
+      from: FROM,
+      jobId: str('The job to claim (0x…64 hex).'),
+      ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
+    }, ['from', 'jobId']),
+    handler: async (ctx, i, m) => claimEarnJob(ctx, i, m),
+  },
+  {
+    name: 'polypad_stake_positions',
+    title: 'Staking positions',
+    description: 'Current staking positions for a wallet across the live Polypad staking pools, read from the staking factories on-chain: staked amount, pending rewards (gross and after the claim fee), and each pool\u2019s live rate, total staked, staker count, status, and claim fee. The pool list comes from the factories themselves, so a pool created anywhere through a factory appears here automatically. Rates are live on-chain readings — they move as stakers join or leave, and they are not a promise of future rewards. Nothing is signed or moved — read-only.',
+    kind: 'read', method: 'GET', path: 'stake/positions',
+    inputSchema: obj({
+      wallet: str('The wallet address (0x…) whose positions to read.'),
+      pool: str('Only this pool — its address, or its name as listed on the staking page. Omit for all pools.'),
+      limit: int('How many pools to return, 1 to 100. Default 100.', { minimum: 1, maximum: 100 }),
+    }, ['wallet']),
+    handler: async (ctx, i) => listStakePositions(ctx, i),
+  },
+  {
+    name: 'polypad_stake_stake',
+    title: 'Stake in a staking pool',
+    description: 'Stake tokens in a live Polypad staking pool. Name the pool by address or name and the amount in stake-token units (e.g. "100.5"). Checks the pool is funded and still open, the pool cap, and the wallet\u2019s balance, then returns the unsigned approve (only when the pool allowance is short) + stake steps and a signing link. The tokens leave the wallet into the pool when signed; the stake can be withdrawn at any time with polypad_stake_unstake. Rewards are paid in the pool\u2019s reward token at the pool\u2019s live rate — the rate moves as stakers join or leave and is not a promise of future rewards. Claiming rewards later pays the pool\u2019s claim fee (1–5%). Never signs. Never moves funds on its own.',
+    kind: 'prepare', method: 'POST', path: 'prepare/stake',
+    inputSchema: obj({
+      from: FROM,
+      pool: str('The pool — its address (0x…), or its name as listed on the staking page, e.g. "Polydash Staking".'),
+      amount: str('Amount to stake, in stake-token units as a plain decimal, e.g. "100.5".'),
+      ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
+    }, ['from', 'pool', 'amount']),
+    handler: async (ctx, i, m) => prepareStake(ctx, i, m),
+  },
+  {
+    name: 'polypad_stake_unstake',
+    title: 'Withdraw a stake',
+    description: 'Withdraw staked tokens from a Polypad staking pool. Give the pool by address or name and either an amount in stake-token units, an exact share count in base units, or all=true to withdraw everything staked. Withdrawals are immediate — V2 pools have no lock or waiting period — and withdrawing principal does not claim: pending rewards stay in the pool and are claimed separately with polypad_stake_claim. Returns the unsigned withdraw transaction and a signing link. Never signs. Never moves funds on its own.',
+    kind: 'prepare', method: 'POST', path: 'prepare/stake-unstake',
+    inputSchema: obj({
+      from: FROM,
+      pool: str('The pool — its address (0x…), or its name as listed on the staking page.'),
+      amount: str('Amount to withdraw, in stake-token units as a plain decimal, e.g. "250". Omit when all=true or shares is given.'),
+      shares: str('Exact share count to withdraw, in base units as a decimal string. Omit when amount or all=true is given.'),
+      all: bool('Set true to withdraw everything staked in this pool.'),
+      ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
+    }, ['from', 'pool']),
+    handler: async (ctx, i, m) => prepareUnstake(ctx, i, m),
+  },
+  {
+    name: 'polypad_stake_claim',
+    title: 'Claim staking rewards',
+    description: 'Claim the pending rewards for a wallet in a Polypad staking pool. Returns the unsigned claim transaction and a signing link. The claim pays the pool\u2019s claim fee (1–5% set by the pool creator) on the rewards — the summary shows the gross earned, the fee, and the net amount that lands in the wallet. The stake itself stays in the pool; this claims rewards only. Refuses honestly when nothing is pending. Never signs. Never moves funds on its own.',
+    kind: 'prepare', method: 'POST', path: 'prepare/stake-claim',
+    inputSchema: obj({
+      from: FROM,
+      pool: str('The pool — its address (0x…), or its name as listed on the staking page.'),
+      ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
+    }, ['from', 'pool']),
+    handler: async (ctx, i, m) => prepareClaim(ctx, i, m),
+  },
+  {
+    name: 'polypad_stake_create_pool',
+    title: 'Create a staking pool',
+    description: 'Create a new staking pool through the Polydash staking factory (0x4C87aff7009DE1c58E052FEe202349a10b28Be9c, Robinhood Chain). The creator names the stake token, the reward token, the total rewards to pay out, the duration in days (1–3650), and the claim fee (100–500 bps, 1–5%; 30% of the fee goes to the platform). The factory pulls the full reward amount from the creator in the same transaction, so the creator must hold the rewards and approve the factory — the approve step is included only when the allowance is short. Returns the unsigned approve + create-pool steps and a signing link. The new pool appears on the staking page automatically, because the page reads the pool list from the factory — nothing else needs registering. The pool address comes from the PoolCreated event once the transaction confirms. Pool terms cannot be changed after creation. Never signs. Never moves funds on its own.',
+    kind: 'prepare', method: 'POST', path: 'prepare/stake-create-pool',
+    inputSchema: obj({
+      from: FROM,
+      stakeToken: str('The token stakers deposit (0x…).'),
+      rewardToken: str('The token paid out as rewards (0x…).'),
+      rewardAmount: str('Total rewards to fund the pool with, in reward-token units as a plain decimal, e.g. "1000000". Pulled from the creator when the pool is created.'),
+      durationDays: int('How many days rewards pay out over, 1 to 3650 (10 years).', { minimum: 1, maximum: 3650 }),
+      startTime: str('Optional start as an ISO date, e.g. 2026-12-10T00:00:00Z. Omit to start now. At most a year out.'),
+      maxTotalStake: str('Optional cap on total staked, in stake-token units as a plain decimal. Omit or "0" for no cap.'),
+      claimFeeBps: int('Claim fee in basis points, 100 to 500 (1–5%). Default 100.', { minimum: 100, maximum: 500 }),
+      name: str('Pool name, 1 to 64 characters.'),
+      description: str('Pool description, up to 280 characters.'),
+      ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
+    }, ['from', 'stakeToken', 'rewardToken', 'rewardAmount', 'durationDays', 'name']),
+    handler: async (ctx, i, m) => prepareCreatePool(ctx, i, m),
   },
   {
     name: 'polypad_stock_token_prices',
@@ -1040,7 +1170,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_hood_analytics',
     title: 'Hood analytics (Dune SQL)',
-    description: 'SQL analytics over decoded Robinhood Chain data (Dune): most-traded tokens, top DEX pairs, and recent trades — or any read-only SQL you write against dex.trades (blockchain = \'robinhood\'). Not configured yet — it returns dune_not_configured until Polypad adds a Dune API key (free tier). Dune queries take 15-60s; if one is still running, the tool returns its execution id so you can re-call to fetch the results. Reads only.',
+    description: 'SQL analytics over decoded Robinhood Chain data (Dune): most-traded tokens, top DEX pairs, and recent trades — or any read-only SQL you write against dex.trades (blockchain = \'robinhood\'). Not configured yet — until Polypad adds a Dune API key (free tier) it answers status unavailable (code dune_not_configured) with no rows. Dune queries take 15-60s; if one is still running, the tool returns its execution id so you can re-call to fetch the results. Reads only.',
     kind: 'read', method: 'GET', path: 'markets/hood-analytics',
     inputSchema: obj({
       question: str('Canned question: top_tokens, top_pools, or recent_trades. Default top_tokens.', { enum: ['top_tokens', 'top_pools', 'recent_trades'] }),
@@ -1212,7 +1342,6 @@ export const TOOLS: Tool[] = [
     description: 'Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). Meta Ads performance reads (insights, campaigns, ad sets, ads) plus DRAFT campaigns, ad sets, and creatives only — drafts are always created paused, spend-capped at $100/day (default $10), and need confirmDraft=true; a human activates them in Ads Manager. Not configured yet — it returns meta_ads_not_configured until Polypad adds an Employee system-user token (META_ADS_SYSTEM_USER_TOKEN). No organic Page or Instagram posting.',
     kind: 'prepare', method: 'POST', path: 'commerce/meta-ads',
     requiresApiKey: true,
-    readOnlyHint: false,
     inputSchema: obj({
       action: str('insights, campaigns, adsets, ads, draft_campaign, draft_adset, or draft_ad. Default insights.', { enum: ['insights', 'campaigns', 'adsets', 'ads', 'draft_campaign', 'draft_adset', 'draft_ad'] }),
       adAccountId: str('Meta ad account id, digits with or without the act_ prefix.'),
@@ -1283,6 +1412,7 @@ export function visibleTools(): Tool[] {
   });
 }
 
+/** How many MCP tools tools/list returns right now — the single source of truth for every "N MCP tools" number on the site. Flag-gated tools are hidden while their flag is off, so this moves on its own when a tool is added or a flag flips. Never hardcode the number. */
 /**
  * Tools an anonymous or Pro caller sees: visibleTools() minus the owner-only
  * internal-workspace tools (Slack, Notion, Stripe, Meta Ads — see owner-key.ts).
@@ -1292,10 +1422,19 @@ export function publicTools(): Tool[] {
   return visibleTools().filter((t) => !isOwnerOnlyTool(t.name));
 }
 
-/** How many MCP tools tools/list returns right now — the single source of truth for every "N MCP tools" number on the site. Flag-gated tools are hidden while their flag is off, so this moves on its own when a tool is added or a flag flips. Never hardcode the number. */
 export function visibleToolCount(): number {
   // Public count: what an anonymous caller's tools/list returns (owner-only tools excluded).
   return publicTools().length;
+}
+
+/**
+ * The one tool-count source every surface reads (MCP tools/list, /api/pulse,
+ * /api/version, the site's "N MCP tools"). `public` is what an anonymous
+ * tools/list returns; `registry` is every tool defined, including flag-gated
+ * and owner-only tools that are not listed.
+ */
+export function toolCounts(): { public: number; registry: number } {
+  return { public: visibleToolCount(), registry: TOOLS.length };
 }
 
 export function indexBody(): Json {
@@ -1343,8 +1482,7 @@ export async function runTool(ctx: Ctx, tool: Tool, input: Json, meta: Meta, lim
   // rate limit so refused calls never consume budget.
   // Owner-only internal-workspace tools (Slack, Notion, Stripe, Meta Ads): a Pro
   // key is not enough, the caller must carry a valid owner key (owner-key.ts).
-  // Fail closed when no owner key is configured. Checked before the service-key
-  // (*_not_configured) branch in the handler and before the rate limit.
+  // Fail closed when no owner key is configured.
   if (isOwnerOnlyTool(tool.name) && !meta.owner) {
     throw new ApiError(403, 'owner_key_required', 'This tool is restricted to the Polypad owner.');
   }
@@ -1390,7 +1528,10 @@ export async function runTool(ctx: Ctx, tool: Tool, input: Json, meta: Meta, lim
     // Morpho/Longbow prepares take a marketId (64 hex) as the market ref:
     // bodyGuard exempts that one field, since a marketId is a lookup key,
     // never signing material. Every other 64-hex value still trips it.
-    const allowHex = isMorphoPrepareTool(tool.name) || isLongbowPrepareTool(tool.name) ? { allowHex64Fields: ['market', 'marketId'] } : undefined;
+    // Earn prepares take a jobId (64 hex) the same way.
+    const allowHex = isMorphoPrepareTool(tool.name) || isLongbowPrepareTool(tool.name) ? { allowHex64Fields: ['market', 'marketId'] }
+      : isEarnPrepareTool(tool.name) ? { allowHex64Fields: ['jobId'] }
+      : undefined;
     bodyGuard(input, allowHex);
   }
   // A wallet token resolves `from` before the per-wallet limit is counted, so the bound wallet —

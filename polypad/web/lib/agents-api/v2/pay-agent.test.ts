@@ -31,6 +31,8 @@ const REGISTRY = '0x514e352A12F3DB3d4cA649dD328776390e1725eF';
 const SCORE = '0x1F7ebaAf16aEAa2F519D2Cc69B6091f908C6C92b';
 const USDG = '0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168';
 const POLYDASH = '0x319525528f42167eF7fC18b77b889958080568e4';
+const BOW = '0x451b42A15100C340CA12F7c66DE06fac5EA2D751';
+const RNJ = '0x66e3F409c0bf871b26977a85f7287839748699dD';
 const ARB_USDG = '0x004B506865409877C9fA29bfb1ebA929984B9bbC';
 const MODULE = '0xB8A927dfd18D87f5a041706b14424CBBA59Db270';
 const IDENTITY = '0x8004A169FB4a3325136EB29fA0ceB6D2e539a432';
@@ -39,6 +41,8 @@ const SENDER = '0x0E03f180C18352Cc96704242A88aA20578E3750E';
 const QUANT = '0x825E0D093D584b3dc0E28AFC1Bebf39a95B693Da';
 const TEST_AGENT = '0x1111111111111111111111111111111111111111';
 const TEST_AGENT_TWO = '0x2222222222222222222222222222222222222222';
+/** A wallet that is not a registered agent — a plain-wallet recipient. */
+const PLAIN_WALLET = '0x4444444444444444444444444444444444444444';
 const SESSION_KEY = '0x3333333333333333333333333333333333333333';
 
 type AgentRow = { id: number; name: string; wallet: string; score: number };
@@ -58,6 +62,11 @@ const mock = {
     [SENDER.toLowerCase(), 2_000_000n * 10n ** 18n],
     [QUANT.toLowerCase(), 2_000_000n * 10n ** 18n],
   ]),
+  /** BOW balances (18 decimals) — the priced-token test token. */
+  bowBalances: new Map<string, bigint>([
+    [SENDER.toLowerCase(), 20_000_000n * 10n ** 18n],
+    [QUANT.toLowerCase(), 20_000_000n * 10n ** 18n],
+  ]),
   arbBalances: new Map<string, bigint>([[SENDER.toLowerCase(), 30_000n * 10n ** 6n]]),
   sessionKey: SESSION_KEY as string | null,
   frozen: false,
@@ -67,14 +76,21 @@ const mock = {
   tokenCaps: new Map<string, bigint>([
     [USDG.toLowerCase(), 5_000n * 10n ** 6n],
     [POLYDASH.toLowerCase(), 1_000_000n * 10n ** 18n],
+    // BOW: the session-key cap for the priced-token tests. $25,000 worth
+    // at $0.002398 is ~10.4M BOW, so a 20M BOW cap never binds there.
+    [BOW.toLowerCase(), 20_000_000n * 10n ** 18n],
   ]),
-  /** Tokens the mock session key has a cap for (policyTokens). Pilot-like: both. */
-  policyTokens: [USDG, POLYDASH] as string[],
+  /** Tokens the mock session key has a cap for (policyTokens). Pilot-like: all three. */
+  policyTokens: [USDG, POLYDASH, BOW] as string[],
   /** Spent today so far, in the token's base units (getSpent). */
   spentToday: 0n,
   simulateOk: true,
   /** When true the Hood registry read throws — a Hood RPC outage. */
   failRegistry: false,
+  /** When true the AgentScore read throws — a score-read outage. */
+  failScore: false,
+  /** When true the DexScreener token endpoint throws — a price-feed outage. */
+  priceDown: false,
 };
 
 function agentTuple(a: AgentRow) {
@@ -105,6 +121,7 @@ function mockClient(): PublicClient {
       }
     }
     if (addr === SCORE.toLowerCase() && fn === 'scores') {
+      if (mock.failScore) throw new Error('mock: score read down');
       const hit = AGENTS.find((x) => x.id === Number(a[0]));
       if (!hit) throw new Error('score not found');
       return scoreTuple(hit);
@@ -114,6 +131,9 @@ function mockClient(): PublicClient {
     }
     if (addr === POLYDASH.toLowerCase() && fn === 'balanceOf') {
       return mock.polydashBalances.get(String(a[0]).toLowerCase()) ?? 0n;
+    }
+    if (addr === BOW.toLowerCase() && fn === 'balanceOf') {
+      return mock.bowBalances.get(String(a[0]).toLowerCase()) ?? 0n;
     }
     if (addr === MODULE.toLowerCase()) {
       if (fn === 'agentKeyOf') return mock.sessionKey ?? '0x0000000000000000000000000000000000000000';
@@ -183,6 +203,10 @@ function resetMock() {
     [SENDER.toLowerCase(), 2_000_000n * 10n ** 18n],
     [QUANT.toLowerCase(), 2_000_000n * 10n ** 18n],
   ]);
+  mock.bowBalances = new Map([
+    [SENDER.toLowerCase(), 20_000_000n * 10n ** 18n],
+    [QUANT.toLowerCase(), 20_000_000n * 10n ** 18n],
+  ]);
   mock.arbBalances = new Map([[SENDER.toLowerCase(), 30_000n * 10n ** 6n]]);
   mock.sessionKey = SESSION_KEY;
   mock.frozen = false;
@@ -191,13 +215,53 @@ function resetMock() {
   mock.tokenCaps = new Map([
     [USDG.toLowerCase(), 5_000n * 10n ** 6n],
     [POLYDASH.toLowerCase(), 1_000_000n * 10n ** 18n],
+    [BOW.toLowerCase(), 20_000_000n * 10n ** 18n],
   ]);
-  mock.policyTokens = [USDG, POLYDASH];
+  mock.policyTokens = [USDG, POLYDASH, BOW];
   mock.spentToday = 0n;
   mock.simulateOk = true;
   mock.failRegistry = false;
+  mock.failScore = false;
+  mock.priceDown = false;
   process.env.PAY_AGENT_ENABLED = 'true';
 }
+
+// --- DexScreener fetch stub -------------------------------------------------
+// The priced-token prepare reads its live price from the DexScreener token
+// endpoint (getTokenUsdPrice). The stub answers BOW at the live Dec 4
+// price ($0.002398, top Hood pair) and no pairs for any other token, so a
+// price read for an unpriced token fails closed. mock.priceDown makes the
+// endpoint throw, for the price_unavailable test.
+const origFetch = globalThis.fetch;
+test.beforeEach(() => {
+  (globalThis as Record<string, unknown>).fetch = async (url: string) => {
+    const u = String(url);
+    if (u.includes('api.dexscreener.com/latest/dex/tokens/')) {
+      if (mock.priceDown) throw new Error('mock: DexScreener down');
+      const addr = u.split('/').pop()?.toLowerCase() ?? '';
+      const pairs = addr === BOW.toLowerCase()
+        ? [{
+            chainId: 'robinhood',
+            dexId: 'uniswap',
+            labels: ['v4'],
+            pairAddress: '0xdba909ac1600a59685928cf317fb953d518d405b4748371889e3cb2932adf4c2',
+            baseToken: { address: BOW, symbol: 'BOW', name: 'Longbow' },
+            quoteToken: { address: '0x117cc2133c37B721F49dE2A7a74833232B3B4C0C', symbol: 'SPY', name: 'SPDR S&P 500 ETF Trust' },
+            priceUsd: '0.002398',
+            priceNative: '0.0000033',
+            volume: { h24: 43310.21 },
+            liquidity: { usd: 124512.37 },
+          }]
+        : [];
+      const text = JSON.stringify({ schemaVersion: '1.0.0', pairs });
+      return { ok: true, status: 200, headers: { get: () => null }, text: async () => text, json: async () => JSON.parse(text) as unknown };
+    }
+    return origFetch(url);
+  };
+});
+test.afterEach(() => {
+  (globalThis as Record<string, unknown>).fetch = origFetch;
+});
 
 const META = { client: 'test', tier: 'free' as const, keyId: null, ref: 'test' };
 const payTool = TOOLS.find((t) => t.name === 'polypad_pay_agent')!;
@@ -212,10 +276,11 @@ function payInput(over: Record<string, unknown> = {}) {
 
 // --- flag gating ------------------------------------------------------------
 
-test('flag: tool is registered (89 total, incl. polypad_get_launch_terms) but hidden and refused while the flag is off', async () => {
+test('flag: tool is registered (91 total) but hidden and refused while the flag is off', async () => {
   resetMock();
   process.env.PAY_AGENT_ENABLED = 'false';
-  assert.equal(TOOLS.length, 89);
+  // 91 in-tree (Dec 2: 88; +3 agent-earn board tools, Dec 3 strategy build).
+  assert.equal(TOOLS.length, 97); // +1 polypad_get_launch_terms (Dec 5, 2026)
   assert.equal(TOOLS.some((t) => t.name === 'polypad_pay_agent'), true);
   assert.equal(payTool.path, 'prepare/pay-agent');
   assert.equal(payTool.kind, 'prepare');
@@ -582,4 +647,92 @@ test('arbitrum: insufficient Arbitrum USDG balance refuses', async () => {
   resetMock();
   mock.arbBalances.set(SENDER.toLowerCase(), 5n * 10n ** 6n);
   await assert.rejects(callPay(payInput({ chain: 'arbitrum', amountUsd: '10' }), arbCtx()), (e: unknown) => (e as { code?: string }).code === 'insufficient_balance');
+});
+
+// --- any enabled token (Dec 4 extension): priced fund tokens -----------
+
+test('priced token: BOW prepares by symbol at the live price, with the USD value and the live recipient score', async () => {
+  resetMock();
+  const r = (await callPay(payInput({ token: 'BOW', amountToken: '100' }))) as Record<string, unknown>;
+  assert.equal(r.ok, true);
+  assert.equal((r.recipient as { score: number }).score, 432);
+  assert.equal(r.tokenPriceUsd, 0.002398);
+  assert.equal(r.amountUsdValue, '0.24');
+  const lines = (r.summary as { headline: string; lines: string[] });
+  assert.match(lines.headline, /Pay 100 BOW to Quant Trader/);
+  assert.match(lines.lines.join('\n'), /Worth about \$0\.24 at the live BOW price/);
+  // the tool lists every payable token with its per-payment cap
+  const payable = r.payableTokens as { symbol: string; maxPerPayment: string; confirmLarge: string }[];
+  assert.equal(payable.length, 53);
+  const bow = payable.find((t) => t.symbol === 'BOW')!;
+  assert.equal(bow.maxPerPayment, '$25,000 worth at the live price');
+  assert.equal(bow.confirmLarge, '$1,000 worth at the live price');
+  const usdg = payable.find((t) => t.symbol === 'USDG')!;
+  assert.equal(usdg.maxPerPayment, '25,000 USDG');
+  const polydash = payable.find((t) => t.symbol === 'POLYDASH')!;
+  assert.equal(polydash.maxPerPayment, '1,000,000 POLYDASH');
+  // RNJ is not payable: no live price, so it is not in the list
+  assert.equal(payable.some((t) => t.symbol === 'RNJ'), false);
+});
+
+test('priced token: BOW by contract address prepares; the $25,000-worth cap and the $1,000 confirm threshold are enforced', async () => {
+  resetMock();
+  const byAddress = (await callPay(payInput({ token: BOW, amountToken: '100' }))) as Record<string, unknown>;
+  assert.equal(byAddress.ok, true);
+  assert.equal(byAddress.tokenPriceUsd, 0.002398);
+  // 11,000,000 BOW = $26,378 at $0.002398 — over the $25,000 cap
+  await assert.rejects(callPay(payInput({ token: 'BOW', amountToken: '11000000' })), (e: unknown) => (e as { code?: string }).code === 'amount_too_large');
+  // 5,000,000 BOW = $11,990 — under the cap, over the $1,000 confirm threshold
+  await assert.rejects(callPay(payInput({ token: 'BOW', amountToken: '5000000' })), (e: unknown) => (e as { code?: string }).code === 'confirm_large_required');
+  const big = (await callPay(payInput({ token: 'BOW', amountToken: '5000000', confirmLarge: true }))) as Record<string, unknown>;
+  assert.equal(big.ok, true);
+  assert.equal(big.amountUsdValue, '11990.00');
+});
+
+test('priced token: a payment refuses when no live price can be read', async () => {
+  resetMock();
+  // the price feed itself is down
+  mock.priceDown = true;
+  await assert.rejects(callPay(payInput({ token: 'BOW', amountToken: '100' })), (e: unknown) => (e as { code?: string }).code === 'price_unavailable');
+  // and a token with no live pairs right now (the stub prices BOW only)
+  mock.priceDown = false;
+  await assert.rejects(callPay(payInput({ token: 'PONS', amountToken: '100' })), (e: unknown) => (e as { code?: string }).code === 'price_unavailable');
+});
+
+test('unlisted token: RNJ and WETH are refused, and the error lists the 53 payable tokens', async () => {
+  resetMock();
+  for (const token of ['RNJ', RNJ, '0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73']) {
+    await assert.rejects(callPay(payInput({ token, amountToken: '10' })), (e: unknown) => {
+      const err = e as { code?: string; extra?: { supported?: { symbol: string }[] } };
+      return err.code === 'token_not_supported' && err.extra?.supported?.length === 53 && err.extra.supported.some((s) => s.symbol === 'BOW');
+    });
+  }
+});
+
+test('score fail-closed: a registered recipient whose score cannot be read refuses; a plain wallet still pays', async () => {
+  resetMock();
+  mock.failScore = true;
+  await assert.rejects(callPay(payInput({ token: 'BOW', amountToken: '100' })), (e: unknown) => (e as { code?: string }).code === 'score_unavailable');
+  // a plain wallet has no score to read, so it still prepares
+  const plain = (await callPay(payInput({ recipient: PLAIN_WALLET, token: 'BOW', amountToken: '100' }))) as Record<string, unknown>;
+  assert.equal(plain.ok, true);
+  assert.equal((plain.recipient as { agentId: number | null }).agentId, null);
+});
+
+test('usdCapToBase: USD caps resolve to base units in exact integer math', async () => {
+  const { usdCapToBase } = await import('./pay-agent');
+  assert.equal(
+    usdCapToBase(25_000, 0.002398, 18),
+    (25_000n * 10n ** 18n * 1_000_000_000_000n) / 2_398_000_000n,
+  );
+  // a price too small to price reliably refuses instead of dividing by zero
+  assert.throws(() => usdCapToBase(25_000, 1e-13, 18), (e: unknown) => (e as { code?: string }).code === 'price_unavailable');
+});
+
+test('static-cap tokens carry no live price in the response', async () => {
+  resetMock();
+  const r = (await callPay(payInput({ amountUsd: '10' }))) as Record<string, unknown>;
+  assert.equal(r.ok, true);
+  assert.equal(r.tokenPriceUsd, null);
+  assert.equal(r.amountUsdValue, null);
 });

@@ -660,11 +660,18 @@ async function duneResults(executionId: string): Promise<Record<string, unknown>
 
 export async function duneAnalytics(ctx: Ctx, input: Record<string, unknown>): Promise<Record<string, unknown>> {
   if (!duneConfigured()) {
-    throw new ApiError(
-      503,
-      'dune_not_configured',
-      'Hood analytics is not configured yet — Polypad needs a Dune API key (free tier). Until Jon adds DUNE_API_KEY, this tool cannot query Dune.',
-    );
+    // Not configured is a known state, not a failed call: answer with an
+    // explicit 'unavailable' result (no rows, nothing guessed) and point to
+    // tools that work today.
+    return {
+      ok: true,
+      status: 'unavailable',
+      code: 'dune_not_configured',
+      message: 'Hood analytics is not available yet: Polypad has not added a Dune API key. No rows are returned and nothing is estimated.',
+      rows: [],
+      tryInstead: ['polypad_dexscreener_pools', 'polypad_list_tokens', 'polypad_stats'],
+      source: 'Dune (official API), not configured',
+    };
   }
   void ctx;
   const limit = optUint(input.limit, 'limit', 20, 1, 100);
