@@ -201,7 +201,7 @@ export function FundDetail({ address, focusMint }: { address: string; focusMint?
         <Progress value={progress} className="h-2 bg-white/10" />
         {fund.raiseDeadline > 0 && (
           <p className="mt-2 text-[12px] text-white/55">
-            Raise ends <SafeDate date={fund.raiseDeadline * 1000} options={{ dateStyle: 'medium' }} localize /> (your local time).
+            Raise ends <SafeDate date={fund.raiseDeadline * 1000} options={{ dateStyle: 'medium', timeStyle: 'short' }} timeZone="America/Los_Angeles" /> PT.
           </p>
         )}
         {dust > 0n && (

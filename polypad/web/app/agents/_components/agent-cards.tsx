@@ -8,6 +8,7 @@
  */
 import type { ReactNode } from 'react';
 import { cn } from '@/lib/utils';
+import { PolyAgentMascot } from '@/components/poly-agent-mascot';
 
 /** The card itself: large radius, dark fill, generous padding. */
 export function AgentCard({
@@ -64,7 +65,8 @@ export function AgentStat({
   );
 }
 
-/** The page hero: huge title + one plain lede sentence. */
+/** The page hero: huge title + one plain lede sentence + the Poly Agent
+ * character (decorative only — a static image, no click, no chat). */
 export function PageHero({
   title,
   lede,
@@ -75,10 +77,13 @@ export function PageHero({
   crumb?: ReactNode;
 }) {
   return (
-    <div>
-      {crumb ? <p className="text-[14px] font-semibold text-polydash-green">{crumb}</p> : null}
-      <h1 className="mt-3 text-[36px] font-extrabold leading-[1.05] tracking-[-0.03em] sm:text-[52px]">{title}</h1>
-      {lede ? <p className="mt-3 max-w-2xl text-[17px] leading-relaxed text-white/60 sm:text-[18px]">{lede}</p> : null}
+    <div className="flex items-start gap-4">
+      <div className="min-w-0 flex-1">
+        {crumb ? <p className="text-[14px] font-semibold text-polydash-green">{crumb}</p> : null}
+        <h1 className="mt-3 text-[36px] font-extrabold leading-[1.05] tracking-[-0.03em] sm:text-[52px]">{title}</h1>
+        {lede ? <p className="mt-3 max-w-2xl text-[17px] leading-relaxed text-white/60 sm:text-[18px]">{lede}</p> : null}
+      </div>
+      <PolyAgentMascot className="h-20 w-auto shrink-0 sm:h-24" />
     </div>
   );
 }

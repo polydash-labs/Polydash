@@ -1,0 +1,143 @@
+{
+  "font_links": [],
+  "font_faces": [
+    {
+      "family": "Geist Mono",
+      "src": "url(\"../media/5ce348bf30bf5439-s.31988l_ccedte.woff2\") format(\"woff2\")",
+      "weight": "100 900",
+      "style": "normal"
+    },
+    {
+      "family": "Geist Mono Fallback",
+      "src": "local(\"Arial\")",
+      "weight": null,
+      "style": null
+    },
+    {
+      "family": "baseSansMono",
+      "src": "url(\"../media/BaseSansMono_Thin-s.p.32xwu405astd7.woff2\") format(\"woff2\")",
+      "weight": "100",
+      "style": "normal"
+    },
+    {
+      "family": "baseSansMono",
+      "src": "url(\"../media/BaseSansMono_Light-s.p.3abbi0d07k88-.woff2\") format(\"woff2\")",
+      "weight": "300",
+      "style": "normal"
+    },
+    {
+      "family": "baseSansMono",
+      "src": "url(\"../media/BaseSansMono_Regular-s.p.3hr5tgo3eq-3v.woff2\") format(\"woff2\")",
+      "weight": "400",
+      "style": "normal"
+    },
+    {
+      "family": "baseSansMono",
+      "src": "url(\"../media/BaseSansMono_Medium-s.p.1kq5036_mgfkv.woff2\") format(\"woff2\")",
+      "weight": "500",
+      "style": "normal"
+    },
+    {
+      "family": "baseSansMono Fallback",
+      "src": "local(\"Arial\")",
+      "weight": null,
+      "style": null
+    },
+    {
+      "family": "doto",
+      "src": "url(\"../media/doto-s.p.2a1o3rk3wk8a3.ttf\") format(\"truetype\")",
+      "weight": null,
+      "style": null
+    },
+    {
+      "family": "doto Fallback",
+      "src": "local(\"Arial\")",
+      "weight": null,
+      "style": null
+    },
+    {
+      "family": "baseSansRounded",
+      "src": "url(\"../media/BaseSansRounded_Medium-s.p.3__2jz97w1d8f.woff2\") format(\"woff2\")",
+      "weight": "500",
+      "style": "normal"
+    },
+    {
+      "family": "baseSansRounded Fallback",
+      "src": "local(\"Arial\")",
+      "weight": null,
+      "style": null
+    },
+    {
+      "family": "baseSans",
+      "src": "url(\"../media/BaseSans_Thin-s.p.1mv_k21onizun.woff\") format(\"woff\")",
+      "weight": "100",
+      "style": "normal"
+    },
+    {
+      "family": "baseSans",
+      "src": "url(\"../media/BaseSans_Light-s.p.05g_d3kqyzcxh.woff\") format(\"woff\")",
+      "weight": "300",
+      "style": "normal"
+    },
+    {
+      "family": "baseSans",
+      "src": "url(\"../media/BaseSans_Regular-s.p.0ks5onyju8ez1.woff\") format(\"woff\")",
+      "weight": "400",
+      "style": "normal"
+    },
+    {
+      "family": "baseSans",
+      "src": "url(\"../media/BaseSans_Medium-s.p.2yzdp-napu8j6.woff\") format(\"woff\")",
+      "weight": "500",
+      "style": "normal"
+    },
+    {
+      "family": "baseSans",
+      "src": "url(\"../media/BaseSans_Bold-s.p.0_zz6d7d87tt2.woff\") format(\"woff\")",
+      "weight": "700",
+      "style": "normal"
+    },
+    {
+      "family": "baseSans",
+      "src": "url(\"../media/BaseSans_Black-s.p.1ybjlz9ffmf57.woff\") format(\"woff\")",
+      "weight": "900",
+      "style": "normal"
+    },
+    {
+      "family": "baseSans Fallback",
+      "src": "local(\"Arial\")",
+      "weight": null,
+      "style": null
+    },
+    {
+      "family": "baseSansText",
+      "src": "url(\"../media/BaseSans_RegularText-s.p.3fz7j2lmg5139.woff\") format(\"woff\")",
+      "weight": "400",
+      "style": "normal"
+    },
+    {
+      "family": "baseSansText Fallback",
+      "src": "local(\"Arial\")",
+      "weight": null,
+      "style": null
+    },
+    {
+      "family": "googleSansFlex",
+      "src": "url(\"../media/GoogleSansFlex-s.p.14ujpu1rnrt1z.ttf\") format(\"truetype\")",
+      "weight": "300 800",
+      "style": null
+    },
+    {
+      "family": "googleSansFlex Fallback",
+      "src": "local(\"Arial\")",
+      "weight": null,
+      "style": null
+    }
+  ],
+  "body_font_family": "googleSansFlex, \"googleSansFlex Fallback\", Arial, Helvetica, sans-serif",
+  "font_family_names": [
+    "googleSansFlex",
+    "baseSans",
+    "CoinbaseSans"
+  ]
+}

@@ -10,6 +10,7 @@ import { PolyCtoPanel } from './polycto-panel';
 import { PolyAgentPanel } from './poly-agent-panel';
 import { PolyForgePanel } from './polyforge-panel';
 import { cn } from '@/lib/utils';
+import { PolyAgentMascot } from '@/components/poly-agent-mascot';
 import {
   CTA_OUTLINE,
   CTA_PRIMARY,
@@ -45,16 +46,21 @@ export function AgentsContent({ initialAgent, initialToken, initialStake, mcpToo
       <section className="relative overflow-hidden border-b border-white/10">
         <div className={HERO_GLOW} />
         <div className="relative mx-auto max-w-6xl px-4 sm:px-6 py-14 sm:py-20">
-          <p className="text-[12px] font-semibold uppercase tracking-[0.18em] text-emerald-400">AI Agents · Robinhood Chain + Arbitrum</p>
-          <h1 className="mt-4 max-w-3xl text-4xl sm:text-6xl font-bold leading-[1.05] tracking-tight">
-            Polypad{' '}
-            <span className="bg-gradient-to-r from-emerald-300 via-emerald-400 to-green-500 bg-clip-text text-transparent">
-              AI Agents
-            </span>
-          </h1>
-          <p className="mt-5 max-w-2xl text-[16px] sm:text-lg leading-relaxed text-white/70">
-            Open-source agents for launching, analyzing and staking on Robinhood Chain — with Arbitrum live now for prices, quotes, swaps, agent pay, portfolio reads, and Morpho lending markets. Tokenized funds and agent wallets on Arbitrum are coming soon. Non-custodial: you always sign in your own wallet.
-          </p>
+          <div className="flex items-start gap-4">
+            <div className="min-w-0 flex-1">
+              <p className="text-[12px] font-semibold uppercase tracking-[0.18em] text-emerald-400">AI Agents · Robinhood Chain + Arbitrum</p>
+              <h1 className="mt-4 max-w-3xl text-4xl sm:text-6xl font-bold leading-[1.05] tracking-tight">
+                Polypad{' '}
+                <span className="bg-gradient-to-r from-emerald-300 via-emerald-400 to-green-500 bg-clip-text text-transparent">
+                  AI Agents
+                </span>
+              </h1>
+              <p className="mt-5 max-w-2xl text-[16px] sm:text-lg leading-relaxed text-white/70">
+                Open-source agents for launching, analyzing and staking on Robinhood Chain — with Arbitrum live now for prices, quotes, swaps, agent pay, portfolio reads, and Morpho lending markets. Tokenized funds and agent wallets on Arbitrum are coming soon. Non-custodial: you always sign in your own wallet.
+              </p>
+            </div>
+            <PolyAgentMascot className="h-24 w-auto shrink-0 sm:h-32" />
+          </div>
           <div className="mt-8 flex flex-wrap gap-3">
             <Link href="/agents/create" className={CTA_PRIMARY}>
               Create your agent <ArrowRight className="h-4 w-4" />

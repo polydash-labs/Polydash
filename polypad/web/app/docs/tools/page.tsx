@@ -4,7 +4,7 @@ import { TrustShell } from '@/components/trust/trust-shell';
 import { trustMetadata } from '@/lib/trust';
 import { ToolReference } from './_components/tool-reference';
 import reference from '@/lib/agents-api/v2/tools-reference.json';
-import { visibleToolCount } from '@/lib/agents-api/v2/tools';
+import { visibleToolCount, visibleTools } from '@/lib/agents-api/v2/tools';
 
 export const metadata: Metadata = trustMetadata({
   title: 'Agent API tool reference | Polypad',
@@ -15,11 +15,13 @@ export const metadata: Metadata = trustMetadata({
 export default function ToolsPage() {
   // Live MCP tool count, from the tool registry (tools/list returns the same
   // number) — never a hardcoded literal. The list below shows exactly those
-  // tools: the generated reference carries a `visible` flag per tool, so
-  // flag-gated tools stay out of the list while their flag is off. Re-run
+  // tools: visibility comes from visibleTools() at runtime, NOT from the
+  // generated reference's `visible` flag, which is stale (it was generated
+  // with the feature flags off, so it hides 23 live tools). Re-run
   // `npm run docs:tools` after the registry changes to refresh the reference.
   const mcpToolCount = visibleToolCount();
-  const visibleTools = reference.tools.filter((t) => t.visible);
+  const shownNames = new Set(visibleTools().map((t) => t.name));
+  const shownTools = reference.tools.filter((t) => shownNames.has(t.name));
   return (
     <TrustShell
       title="Agent API — tool reference"
@@ -44,6 +46,20 @@ export default function ToolsPage() {
         Contracts are unaudited.
       </p>
       <div className="rounded-2xl border border-polydash-green/30 bg-polydash-green/[0.06] p-4">
+        <p className="text-[14px] font-medium text-white">Machine-readable — for agents, not just humans.</p>
+        <p className="mt-1 text-[13px] leading-relaxed text-white/65">
+          <a href="/openapi.json" className="text-[#00E676] hover:underline">OpenAPI spec</a> — every live
+          tool plus the paid x402 reports, with the <span className="font-mono text-[13px] text-white">x-api-key</span> auth
+          scheme, generated from the same code this page renders.{' '}
+          <a href="/llms.txt" className="text-[#00E676] hover:underline">llms.txt</a> — the plain-language
+          index for agents.{' '}
+          <a href="/.well-known/mcp.json" className="text-[#00E676] hover:underline">MCP discovery</a> — endpoint,
+          auth, and tool count for MCP clients.{' '}
+          <a href="/launch-terms.json" className="text-[#00E676] hover:underline">Launch terms</a> — fees, limits,
+          and graduation, with the numbers from the contracts.
+        </p>
+      </div>
+      <div className="rounded-2xl border border-polydash-green/30 bg-polydash-green/[0.06] p-4">
         <p className="text-[14px] font-medium text-white">Try a read first — no signup, no wallet needed.</p>
         <p className="mt-1 text-[13px] leading-relaxed text-white/65">
           The <a href="/build" className="text-[#00E676] hover:underline">playground on /build</a> calls the live
@@ -52,7 +68,7 @@ export default function ToolsPage() {
         </p>
       </div>
       <GlossaryBox />
-      <ToolReference tools={visibleTools} />
+      <ToolReference tools={shownTools} />
     </TrustShell>
   );
 }

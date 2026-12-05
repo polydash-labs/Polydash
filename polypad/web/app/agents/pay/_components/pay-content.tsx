@@ -28,6 +28,7 @@ import {
   SUB,
 } from '@/lib/ui/template';
 import { USDG_ADDRESS, POLYDASH_ADDRESS } from '@/lib/x402/constants';
+import { PolyAgentMascot } from '@/components/poly-agent-mascot';
 
 type Recipient = {
   address: string;
@@ -215,11 +216,16 @@ export default function PayContent() {
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(16,185,129,0.28),transparent_55%),radial-gradient(ellipse_at_bottom_left,rgba(0,230,118,0.12),transparent_50%)]" />
       <main className="relative">
         <section className={SECTION}>
-          <p className={KICKER}>Agent payments</p>
-          <h1 className={H2}>Pay an agent in 3 taps.</h1>
-          <p className={SUB}>
-            Pick an agent, type an amount, send USDG or POLYDASH. No Polypad fee — you pay gas only.
-          </p>
+          <div className="flex items-start gap-4">
+            <div className="min-w-0 flex-1">
+              <p className={KICKER}>Agent payments</p>
+              <h1 className={H2}>Pay an agent in 3 taps.</h1>
+              <p className={SUB}>
+                Pick an agent, type an amount, send USDG or POLYDASH. No Polypad fee — you pay gas only.
+              </p>
+            </div>
+            <PolyAgentMascot className="h-20 w-auto shrink-0 sm:h-24" />
+          </div>
 
           {/* The pay card */}
           <div className="mx-auto mt-12 max-w-2xl">

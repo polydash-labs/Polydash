@@ -72,6 +72,8 @@ const sections: { title: string; body: string; link?: { href: string; label: str
 
 const API_LINKS: { href: string; label: string }[] = [
   { href: '/docs/tools', label: 'Tool reference' },
+  { href: '/openapi.json', label: 'OpenAPI spec (machine-readable)' },
+  { href: '/llms.txt', label: 'llms.txt — agent index' },
   { href: '/docs/rules', label: 'Rules of the road' },
   { href: '/pricing', label: 'Pricing' },
   { href: '/docs/sign-loop', label: 'Sign loop: prepare → sign → confirm' },

@@ -20,17 +20,19 @@ type SafeDateProps = {
   options?: Intl.DateTimeFormatOptions
   locale?: string
   localize?: boolean
+  /** IANA timezone, e.g. 'America/Los_Angeles'. When set, SSR and client render identically in that zone (overrides `localize`). */
+  timeZone?: string
   className?: string
 }
 
-export function SafeDate({ date, options, locale = DEFAULT_LOCALE, localize = false, className }: SafeDateProps) {
+export function SafeDate({ date, options, locale = DEFAULT_LOCALE, localize = false, timeZone, className }: SafeDateProps) {
   const mounted = useMounted()
   const d = date instanceof Date ? date : new Date(date)
-  const useLocal = localize && mounted
+  const useLocal = localize && mounted && !timeZone
   // toLocaleDateString throws on timeStyle (and toLocaleTimeString on dateStyle),
   // so date+time option mixes render via toLocaleString.
   const text = (options?.timeStyle ? d.toLocaleString : d.toLocaleDateString).call(d, useLocal ? undefined : locale, {
-    timeZone: useLocal ? undefined : DEFAULT_TIME_ZONE,
+    timeZone: timeZone ?? (useLocal ? undefined : DEFAULT_TIME_ZONE),
     ...options,
   })
   return (

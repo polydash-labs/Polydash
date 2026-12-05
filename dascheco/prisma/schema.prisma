@@ -1,0 +1,133 @@
+generator client {
+    provider = "prisma-client-js"
+    binaryTargets = ["native", "linux-musl-arm64-openssl-3.0.x"]
+}
+
+datasource db {
+    provider = "postgresql"
+    url      = env("DATABASE_URL")
+}
+
+model Poll {
+    id          String   @id @default(cuid())
+    title       String
+    description String?
+    options     String[]
+    isActive    Boolean  @default(true)
+    createdAt   DateTime @default(now())
+    startsAt    DateTime?
+    endsAt      DateTime?
+    votes       Vote[]
+}
+
+model Proposal {
+    id            String   @id @default(cuid())
+    serialNumber  Int      @unique @default(autoincrement())
+    title         String
+    description   String?
+    options       String[]
+    duration      String?
+    status        String   @default("pending")
+    submittedBy   String?
+    telegramUser  String?
+    telegramChatId String?
+    createdAt     DateTime @default(now())
+    pollId        String?
+}
+
+model BotState {
+    id        String   @id @default(cuid())
+    key       String   @unique
+    value     String
+    updatedAt DateTime @updatedAt
+}
+
+// Group members the bot has seen (Telegram has no API to list all members), used by /all
+model TelegramMember {
+    chatId    String
+    userId    String
+    username  String?
+    firstName String
+    lastSeen  DateTime @default(now()) @updatedAt
+
+    @@id([chatId, userId])
+    @@index([chatId])
+}
+
+model BuyAlert {
+    id          String   @id @default(cuid())
+    txHash      String   @unique
+    buyer       String
+    tokenAmount String
+    ethAmount   String?
+    usdValue    String?
+    blockNumber Int
+    createdAt   DateTime @default(now())
+}
+
+// ---- Trading rewards ----
+model RewardConfig {
+    id              String   @id @default("singleton")
+    tokenAddress    String?
+    poolAddresses   String[]
+    excludeAddresses String[]
+    payoutAddress   String?
+    encryptedKey    String?
+    updatedAt       DateTime @updatedAt
+}
+
+model RewardRound {
+    id              String   @id @default(cuid())
+    tokenAddress    String
+    windowStart     DateTime
+    windowEnd       DateTime
+    fromBlock       Int
+    toBlock         Int
+    tokenDecimals   Int      @default(18)
+    tokenSymbol     String   @default("TOKEN")
+    totalVolume     String   @default("0")
+    totalAmountWei  String   @default("0")
+    marketAddresses String[]
+    status          String   @default("draft") // draft | live | closed
+    publishedAt     DateTime?
+    closedAt        DateTime?
+    createdAt       DateTime @default(now())
+    allocations     RewardAllocation[]
+}
+
+model RewardAllocation {
+    id          String   @id @default(cuid())
+    roundId     String
+    wallet      String
+    buyVolume   String
+    sellVolume  String
+    volume      String
+    buyCount    Int      @default(0)
+    sellCount   Int      @default(0)
+    amountWei   String   @default("0")
+    status      String   @default("unclaimed") // unclaimed | processing | claimed
+    claimTx     String?
+    claimedAt   DateTime?
+    round       RewardRound @relation(fields: [roundId], references: [id], onDelete: Cascade)
+
+    @@unique([roundId, wallet])
+    @@index([wallet])
+}
+
+model RewardSubscriber {
+    id        String   @id @default(cuid())
+    email     String   @unique
+    createdAt DateTime @default(now())
+}
+
+model Vote {
+    id            String   @id @default(cuid())
+    pollId        String
+    walletAddress String
+    optionIndex   Int
+    votingPower   Float    @default(1)
+    createdAt     DateTime @default(now())
+    poll          Poll     @relation(fields: [pollId], references: [id], onDelete: Cascade)
+
+    @@unique([pollId, walletAddress])
+}
