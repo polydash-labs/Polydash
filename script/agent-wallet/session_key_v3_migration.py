@@ -20,7 +20,7 @@ standalone via_ir artifact for V3 and the hash check would refuse it).
 
 Optional commit pin (the commit cannot contain its own hash, so it is a flag):
   --reviewed-commit <full sha>   require `git rev-parse HEAD` == sha and a clean
-                                 work tree, and (--verify-local-build, implied)
+                                 work tree (broadcast/ is ignored), and (--verify-local-build, implied)
                                  that a local rebuild reproduces the pinned V3 hash.
 Without it the on-chain-code-vs-pinned-hash comparison is the gate.
 
@@ -222,7 +222,10 @@ def main():
     check(int(sh("chain-id", "--rpc-url", rpc)) == CHAIN_ID, f"chain id == {CHAIN_ID}")
     if a.reviewed_commit:
         head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-        dirty = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True).stdout.strip()
+        # `forge script --broadcast` (step A) writes broadcast/DeploySessionKeyV3.s.sol/, which is not tracked and
+        # does not affect the build, so it is excluded from the clean-tree check.
+        dirty = subprocess.run(["git", "status", "--porcelain", "--", ".", ":(exclude)broadcast"],
+                               capture_output=True, text=True).stdout.strip()
         check(head.lower() == a.reviewed_commit.lower(), f"git HEAD {head[:12]} == reviewed commit {a.reviewed_commit[:12]}")
         check(dirty == "", "git work tree is clean" + (f" ({len(dirty.splitlines())} changed paths)" if dirty else ""))
     if a.reviewed_commit or a.verify_local_build:
