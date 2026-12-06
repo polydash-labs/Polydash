@@ -494,7 +494,7 @@ function Settings() {
       </div>
       <div className="panel">
         <h3>Updates</h3>
-        <p>The tray build checks the Polyagent updater manifest. The key in this repo is a placeholder until you replace it.</p>
+        <p>The installed app checks the Polyagent updater manifest. If that file is not published yet, the check stays quiet.</p>
         <button className="ghost" type="button" onClick={() => { void agent.checkUpdates().then(setUpdate).catch((error: Error) => setUpdate(error.message)); }}>Check for updates</button>
         {update && <p>{update}</p>}
       </div>

@@ -48,16 +48,31 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           npm install --omit=dev --prefix computer-host
-      - name: Require the updater signing key
+      - name: Updater signing
+        id: updater
         shell: bash
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            echo "TAURI_SIGNING_PRIVATE_KEY is not set. Updater artifacts must be signed, so this job stops."
-            exit 1
+          set -euo pipefail
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] && [ -n "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" ]; then
+            delim="POLYAGENTSIGN_${GITHUB_RUN_ID}_${GITHUB_RUN_ATTEMPT}"
+            {
+              echo "TAURI_SIGNING_PRIVATE_KEY<<$delim"
+              printf '%s\n' "$TAURI_SIGNING_PRIVATE_KEY"
+              echo "$delim"
+              echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD<<$delim"
+              printf '%s\n' "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD"
+              echo "$delim"
+            } >> "$GITHUB_ENV"
+            echo "config_arg=" >> "$GITHUB_OUTPUT"
+            echo "Updater signing is enabled."
+          else
+            python3 -c "import json,pathlib; pathlib.Path('apps/polyagent-desktop/src-tauri/tauri.no-updater.conf.json').write_text(json.dumps({'bundle':{'createUpdaterArtifacts': False}}, indent=2)+chr(10))"
+            echo "config_arg=--config src-tauri/tauri.no-updater.conf.json" >> "$GITHUB_OUTPUT"
+            echo "Updater signing is off. One of the Tauri signing secrets is empty, so this build will not produce latest.json."
           fi
-          echo "Updater signing key is present."
       - name: Choose Apple and Windows signing
         shell: bash
         env:
@@ -154,8 +169,6 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: apps/polyagent-desktop
           tagName: polyagent-v__VERSION__
@@ -163,7 +176,7 @@ jobs:
           releaseBody: "Desktop installers. See apps/polyagent-desktop/README.md for what this build includes. Wallet writes are off. The Windows build is unsigned unless Azure Trusted Signing secrets are set."
           releaseDraft: false
           prerelease: false
-          args: ${{ matrix.args }} ${{ steps.azure.outputs.config_arg }}
+          args: ${{ matrix.args }} ${{ steps.updater.outputs.config_arg }} ${{ steps.azure.outputs.config_arg }}
 
   manifest:
     name: Updater manifest
@@ -179,6 +192,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           tag="polyagent-v${{ steps.version.outputs.version }}"
+          if [ "$(gh release view "$tag" --json assets --jq '[.assets[].name | select(. == "latest.json")] | length')" = "0" ]; then
+            echo "No latest.json on $tag. Updater signing was off, so this job does nothing."
+            exit 0
+          fi
           gh release download "$tag" -p latest.json
           if gh release view polyagent-stable >/dev/null 2>&1; then
             gh release upload polyagent-stable latest.json --clobber

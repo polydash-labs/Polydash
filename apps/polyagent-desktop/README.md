@@ -173,7 +173,7 @@ Names only. Create them under the repository's Actions secrets. None of these va
 | `AZURE_SIGNING_PROFILE` | Certificate profile name. |
 | `AZURE_SIGNING_ENDPOINT` | Optional. Defaults to `https://wus2.codesigning.azure.net`. |
 
-`GITHUB_TOKEN` is provided by Actions. The release workflow forwards Apple, Windows certificate, and Azure Trusted Signing variables only when those secrets are non-empty. An empty secret is not the same as an unset one: Tauri would try to import it and fail. Without the Apple secrets the macOS job builds an unsigned universal `.dmg`. Without the Azure secrets (or a Windows certificate) the Windows job builds an unsigned `.msi` and NSIS `.exe`. Linux is unchanged. Updater artifacts are still signed with `TAURI_SIGNING_PRIVATE_KEY`, and that secret is required. Nothing in the workflow file contains a certificate or a key.
+`GITHUB_TOKEN` is provided by Actions. The release workflow forwards Apple, Windows certificate, and Azure Trusted Signing variables only when those secrets are non-empty. An empty secret is not the same as an unset one: Tauri would try to import it and fail. Without the Apple secrets the macOS job builds an unsigned universal `.dmg`. Without the Azure secrets (or a Windows certificate) the Windows job builds an unsigned `.msi` and NSIS `.exe`. Linux is unchanged. Updater artifacts are signed only when both `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` are non-empty. If either is missing, the build sets `bundle.createUpdaterArtifacts` to false and does not publish `latest.json`. The public key stays in the app so a later signed release can still update these installs. Nothing in the workflow file contains a certificate or a key.
 
 ## Tests and a local release build
 
