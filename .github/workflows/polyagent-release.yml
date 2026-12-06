@@ -110,6 +110,46 @@ jobs:
           else
             echo "Linux build does not use Apple or Windows signing."
           fi
+      - name: Windows Azure Trusted Signing
+        id: azure
+        if: matrix.platform == 'windows-latest'
+        shell: bash
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ secrets.AZURE_SIGNING_PROFILE }}
+          AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+        run: |
+          set -euo pipefail
+          ready=1
+          for name in AZURE_CLIENT_ID AZURE_CLIENT_SECRET AZURE_TENANT_ID AZURE_SIGNING_ACCOUNT AZURE_SIGNING_PROFILE; do
+            if [ -z "${!name}" ]; then
+              ready=0
+            fi
+          done
+          if [ "$ready" != 1 ]; then
+            echo "Azure Trusted Signing secrets are absent. Building unsigned Windows installers."
+            echo "config_arg=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          delim="POLYAGENTSIGN_${GITHUB_RUN_ID}_${GITHUB_RUN_ATTEMPT}"
+          forward() {
+            {
+              echo "$1<<$delim"
+              printf '%s\n' "$2"
+              echo "$delim"
+            } >> "$GITHUB_ENV"
+          }
+          forward AZURE_CLIENT_ID "$AZURE_CLIENT_ID"
+          forward AZURE_CLIENT_SECRET "$AZURE_CLIENT_SECRET"
+          forward AZURE_TENANT_ID "$AZURE_TENANT_ID"
+          export SIGN_ENDPOINT="${AZURE_SIGNING_ENDPOINT:-https://wus2.codesigning.azure.net}"
+          cargo install artifact-signing-cli --locked
+          python -c "import json,os,pathlib; cmd='artifact-signing-cli -e %s -a %s -c %s -d Polyagent %%1' % (os.environ['SIGN_ENDPOINT'], os.environ['AZURE_SIGNING_ACCOUNT'], os.environ['AZURE_SIGNING_PROFILE']); pathlib.Path('apps/polyagent-desktop/src-tauri/tauri.windows-sign.conf.json').write_text(json.dumps({'bundle':{'windows':{'signCommand':cmd}}}, indent=2)+chr(10))"
+          echo "config_arg=--config src-tauri/tauri.windows-sign.conf.json" >> "$GITHUB_OUTPUT"
+          echo "Azure Trusted Signing is enabled."
       - name: Publish installers
         uses: tauri-apps/tauri-action@v0
         env:
@@ -120,10 +160,10 @@ jobs:
           projectPath: apps/polyagent-desktop
           tagName: polyagent-v__VERSION__
           releaseName: "Polyagent v__VERSION__"
-          releaseBody: "Desktop installers. See apps/polyagent-desktop/README.md for what this build includes. Wallet writes are off."
+          releaseBody: "Desktop installers. See apps/polyagent-desktop/README.md for what this build includes. Wallet writes are off. The Windows build is unsigned unless Azure Trusted Signing secrets are set."
           releaseDraft: false
           prerelease: false
-          args: ${{ matrix.args }}
+          args: ${{ matrix.args }} ${{ steps.azure.outputs.config_arg }}
 
   manifest:
     name: Updater manifest

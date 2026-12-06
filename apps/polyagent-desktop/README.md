@@ -164,10 +164,16 @@ Names only. Create them under the repository's Actions secrets. None of these va
 | `APPLE_ID` | Apple ID email used for notarization. |
 | `APPLE_PASSWORD` | App-specific password for notarization. |
 | `APPLE_TEAM_ID` | Ten-character Apple team id. |
-| `WINDOWS_CERTIFICATE` | Base64 of the Authenticode `.pfx`. |
-| `WINDOWS_CERTIFICATE_PASSWORD` | Password for the `.pfx`. |
+| `WINDOWS_CERTIFICATE` | Base64 of the Authenticode `.pfx`. Optional. |
+| `WINDOWS_CERTIFICATE_PASSWORD` | Password for the `.pfx`. Optional. |
+| `AZURE_CLIENT_ID` | Azure Artifact Signing app registration. Optional. Windows signing stays off unless this and the other Azure secrets are set. |
+| `AZURE_CLIENT_SECRET` | Client secret for that app registration. |
+| `AZURE_TENANT_ID` | Azure tenant id. |
+| `AZURE_SIGNING_ACCOUNT` | Artifact Signing account name. |
+| `AZURE_SIGNING_PROFILE` | Certificate profile name. |
+| `AZURE_SIGNING_ENDPOINT` | Optional. Defaults to `https://wus2.codesigning.azure.net`. |
 
-`GITHUB_TOKEN` is provided by Actions. The release workflow forwards Apple and Windows certificate variables only when those secrets are non-empty. An empty secret is not the same as an unset one: Tauri would try to import it and fail. Without the Apple secrets the macOS job builds an unsigned universal `.dmg`. Without the Windows secrets the Windows job builds an unsigned `.msi` and NSIS `.exe`. Linux is unchanged. Updater artifacts are still signed with `TAURI_SIGNING_PRIVATE_KEY`, and that secret is required. Nothing in the workflow file contains a certificate or a key.
+`GITHUB_TOKEN` is provided by Actions. The release workflow forwards Apple, Windows certificate, and Azure Trusted Signing variables only when those secrets are non-empty. An empty secret is not the same as an unset one: Tauri would try to import it and fail. Without the Apple secrets the macOS job builds an unsigned universal `.dmg`. Without the Azure secrets (or a Windows certificate) the Windows job builds an unsigned `.msi` and NSIS `.exe`. Linux is unchanged. Updater artifacts are still signed with `TAURI_SIGNING_PRIVATE_KEY`, and that secret is required. Nothing in the workflow file contains a certificate or a key.
 
 ## Tests and a local release build
 

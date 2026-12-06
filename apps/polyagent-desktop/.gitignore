@@ -1,4 +1,5 @@
 src-tauri/target/
+src-tauri/tauri.windows-sign.conf.json
 src-tauri/gen/schemas/
 dist/
 .vite/
