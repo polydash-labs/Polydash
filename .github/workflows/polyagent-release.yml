@@ -1,0 +1,100 @@
+name: Polyagent release
+
+on:
+  push:
+    tags:
+      - "polyagent-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    name: Build ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            args: --target universal-apple-darwin
+          - platform: ubuntu-22.04
+            args: ""
+          - platform: windows-latest
+            args: ""
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/polyagent-desktop/pnpm-lock.yaml
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - name: Linux packages for Tauri
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - name: Install
+        working-directory: apps/polyagent-desktop
+        run: |
+          pnpm install --frozen-lockfile
+          npm install --omit=dev --prefix computer-host
+      - name: Publish installers
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        with:
+          projectPath: apps/polyagent-desktop
+          tagName: polyagent-v__VERSION__
+          releaseName: "Polyagent v__VERSION__"
+          releaseBody: "Desktop installers. See apps/polyagent-desktop/README.md for what this build includes. Wallet writes are off."
+          releaseDraft: false
+          prerelease: false
+          args: ${{ matrix.args }}
+
+  manifest:
+    name: Updater manifest
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read version
+        id: version
+        run: echo "version=$(jq -r .version apps/polyagent-desktop/src-tauri/tauri.conf.json)" >> "$GITHUB_OUTPUT"
+      - name: Publish latest.json without replacing the repo Latest release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag="polyagent-v${{ steps.version.outputs.version }}"
+          gh release download "$tag" -p latest.json
+          if gh release view polyagent-stable >/dev/null 2>&1; then
+            gh release upload polyagent-stable latest.json --clobber
+          else
+            gh release create polyagent-stable latest.json \
+              --latest=false \
+              --title "Polyagent updater manifest" \
+              --notes "Updater JSON only. Installers are attached to polyagent-v* releases."
+          fi
+          previous=$(gh release list --limit 30 --json tagName,isDraft,isPrerelease \
+            --jq '[.[] | select(.isDraft|not) | select(.isPrerelease|not) | select(.tagName | startswith("polyagent") | not)][0].tagName')
+          if [ -n "$previous" ] && [ "$previous" != "null" ]; then
+            gh release edit "$previous" --latest
+          fi

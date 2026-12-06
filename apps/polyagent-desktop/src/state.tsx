@@ -1,0 +1,774 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { runTurn } from "./lib/agent";
+import { classifyToolCall, readWalletBuildFlag, walletWritesEnabled, type ApprovalDecision } from "./lib/approvals";
+import { BUILTIN_TOOLS, executeBuiltin, isBuiltin } from "./lib/builtins";
+import { COMPUTER_SETUP_MESSAGE, E2bDesktopComputer, SetupComputer, type CloudComputer, type ComputerStatus } from "./lib/computer";
+import { MemoryStore, type ConversationRecord, type MemoryRecord, type RoutineRecord, type StoredMessage } from "./lib/memory";
+import {
+  createPolypadClient,
+  defaultPolypadServer,
+  httpMcp,
+  listHttpTools,
+  POLYPAD_MCP_URL,
+  polypadErrorText,
+  rpcMessage,
+  toolsFromList,
+  type McpServerConfig,
+  type McpTool,
+} from "./lib/mcp";
+import { checkForUpdate, computerCall, inTauri, keychainDelete, keychainGet, keychainHas, keychainSet, notify, readDatabase, stdioRequest, stdioStart, stdioStop, writeDatabase } from "./lib/platform";
+import { systemPrompt } from "./lib/prompt";
+import { parseCron, routineDue } from "./lib/routines";
+import {
+  addUsage,
+  buildChatRequest,
+  defaultProvider,
+  EMPTY_USAGE,
+  estimateCost,
+  formatUsd,
+  getProvider,
+  streamChat,
+  type ChatMessage,
+  type PriceRate,
+  type ToolCall,
+  type ToolDefinition,
+  type Usage,
+} from "./lib/router";
+
+export type ViewId = "chat" | "computer" | "memory" | "routines" | "wallet" | "tools" | "settings";
+
+export interface Settings {
+  providerId: string;
+  model: string;
+  customBaseUrl: string;
+  walletWrites: boolean;
+  usdPerMillionInput: number;
+  usdPerMillionOutput: number;
+  arbitrumRpc: string;
+}
+
+interface CatalogTool extends McpTool {
+  serverId: string;
+  publicName: string;
+}
+
+interface PendingApproval {
+  decision: ApprovalDecision;
+  name: string;
+  args: unknown;
+  approve: () => void;
+  deny: () => void;
+}
+
+const DEFAULT_SETTINGS: Settings = {
+  providerId: defaultProvider().id,
+  model: "",
+  customBaseUrl: "",
+  walletWrites: false,
+  usdPerMillionInput: 0,
+  usdPerMillionOutput: 0,
+  arbitrumRpc: "",
+};
+
+interface AgentApi {
+  booting: boolean;
+  bootError: string | null;
+  preview: boolean;
+  view: ViewId;
+  setView: (view: ViewId) => void;
+  conversations: ConversationRecord[];
+  activeId: string | null;
+  messages: StoredMessage[];
+  draft: string;
+  busy: boolean;
+  error: string | null;
+  taskUsage: Usage;
+  rate: PriceRate;
+  provider: ReturnType<typeof getProvider>;
+  modelLabel: string;
+  pending: PendingApproval | null;
+  send: (text: string) => Promise<void>;
+  openConversation: (id: string) => void;
+  newChat: () => void;
+  deleteConversation: (id: string) => void;
+  memories: MemoryRecord[];
+  saveMemory: (input: { id?: string; title: string; body: string }) => void;
+  deleteMemory: (id: string) => void;
+  routines: RoutineRecord[];
+  saveRoutine: (input: { id?: string; name: string; cron: string; prompt: string }) => string | null;
+  setRoutineEnabled: (id: string, enabled: boolean) => void;
+  deleteRoutine: (id: string) => void;
+  runRoutineNow: (id: string) => Promise<void>;
+  servers: McpServerConfig[];
+  tools: CatalogTool[];
+  toolError: string | null;
+  refreshTools: () => Promise<void>;
+  saveServer: (server: McpServerConfig) => void;
+  deleteServer: (id: string) => void;
+  computerStatus: ComputerStatus;
+  screenshot: string | null;
+  refreshComputer: () => Promise<void>;
+  startComputer: () => Promise<void>;
+  stopComputer: () => Promise<void>;
+  computerShell: (command: string) => Promise<string>;
+  settings: Settings;
+  updateSettings: (patch: Partial<Settings>) => void;
+  saveKey: (account: string, secret: string) => Promise<void>;
+  clearKey: (account: string) => Promise<void>;
+  keyStatus: Record<string, boolean>;
+  refreshKeyStatus: () => Promise<void>;
+  walletWrites: boolean;
+  checkUpdates: () => Promise<string>;
+  costLabel: string;
+  burst: number;
+}
+
+const Ctx = createContext<AgentApi | null>(null);
+
+export function useAgent(): AgentApi {
+  const value = useContext(Ctx);
+  if (!value) throw new Error("Polyagent is not ready.");
+  return value;
+}
+
+export function PolyagentProvider({ children }: { children: ReactNode }) {
+  const storeRef = useRef<MemoryStore | null>(null);
+  const settingsRef = useRef<Settings>(DEFAULT_SETTINGS);
+  const busyRef = useRef(false);
+  const toolsRef = useRef<CatalogTool[]>([]);
+  const serversRef = useRef<McpServerConfig[]>([]);
+  const [booting, setBooting] = useState(true);
+  const [bootError, setBootError] = useState<string | null>(null);
+  const [view, setView] = useState<ViewId>("chat");
+  const [conversations, setConversations] = useState<ConversationRecord[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<StoredMessage[]>([]);
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [taskUsage, setTaskUsage] = useState<Usage>(EMPTY_USAGE);
+  const [pending, setPending] = useState<PendingApproval | null>(null);
+  const [memories, setMemories] = useState<MemoryRecord[]>([]);
+  const [routines, setRoutines] = useState<RoutineRecord[]>([]);
+  const [servers, setServers] = useState<McpServerConfig[]>([]);
+  const [tools, setTools] = useState<CatalogTool[]>([]);
+  const [toolError, setToolError] = useState<string | null>(null);
+  const [computerStatus, setComputerStatus] = useState<ComputerStatus>({
+    status: "needs_key",
+    message: COMPUTER_SETUP_MESSAGE,
+  });
+  const [screenshot, setScreenshot] = useState<string | null>(null);
+  const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
+  const [keyStatus, setKeyStatus] = useState<Record<string, boolean>>({});
+  const [burst, setBurst] = useState(0);
+  const activeRef = useRef<string | null>(null);
+
+  const persist = useCallback(() => {
+    const store = storeRef.current;
+    if (!store) return;
+    void writeDatabase(store.export());
+  }, []);
+
+  const reloadLists = useCallback(() => {
+    const store = storeRef.current;
+    if (!store) return;
+    setConversations(store.listConversations());
+    setMemories(store.listMemories());
+    setRoutines(store.listRoutines());
+    const parsed = store.listMcpServers().map(parseServer);
+    serversRef.current = parsed;
+    setServers(parsed);
+    if (activeRef.current) setMessages(store.listMessages(activeRef.current));
+  }, []);
+
+  const computer = useMemo<CloudComputer>(() => {
+    if (!inTauri()) return new SetupComputer(`${COMPUTER_SETUP_MESSAGE} Open the desktop app to run the sandbox host.`);
+    return new E2bDesktopComputer({ call: computerCall });
+  }, []);
+
+  const refreshKeyStatus = useCallback(async () => {
+    const provider = getProvider(settingsRef.current.providerId);
+    const accounts = [provider.keyAccount, "polypad", "e2b", "wallet:owner", "wallet:token"];
+    const pairs = await Promise.all(accounts.map(async (account) => [account, await keychainHas(account)] as const));
+    setKeyStatus(Object.fromEntries(pairs));
+  }, []);
+
+  const refreshComputer = useCallback(async () => {
+    setComputerStatus(await computer.status());
+  }, [computer]);
+
+  const ask = useCallback((name: string, args: unknown, decision: ApprovalDecision) => {
+    if (!decision.requiresApproval) return Promise.resolve(true);
+    return new Promise<boolean>((resolve) => {
+      setPending({
+        decision,
+        name,
+        args,
+        approve: () => {
+          setBurst((count) => count + 1);
+          setPending(null);
+          resolve(true);
+        },
+        deny: () => {
+          setPending(null);
+          resolve(false);
+        },
+      });
+      void notify("Polyagent needs approval", `${decision.kind}: ${name}`);
+      setView("chat");
+    });
+  }, []);
+
+  const loadTools = useCallback(async () => {
+    const catalog: CatalogTool[] = [];
+    const errors: string[] = [];
+    for (const server of serversRef.current.filter((item) => item.enabled)) {
+      try {
+        const listed = await listServerTools(server);
+        for (const tool of listed) {
+          catalog.push({ ...tool, serverId: server.id, publicName: publicToolName(server.id, tool.name) });
+        }
+      } catch (err) {
+        errors.push(`${server.name}: ${err instanceof Error ? err.message : "unreachable"}`);
+      }
+    }
+    toolsRef.current = catalog;
+    setTools(catalog);
+    setToolError(errors.length ? errors.join(" ") : null);
+  }, []);
+
+  const runPrompt = useCallback(async (conversationId: string) => {
+    const store = storeRef.current;
+    if (!store) return;
+    busyRef.current = true;
+    setBusy(true);
+    setError(null);
+    setTaskUsage(EMPTY_USAGE);
+    const settingsNow = settingsRef.current;
+    const provider = getProvider(settingsNow.providerId);
+    try {
+      const prior = store.listMessages(conversationId);
+      const history = prior.map(storedToChat);
+      const toolDefs: ToolDefinition[] = [
+        ...BUILTIN_TOOLS,
+        ...toolsRef.current.map((tool) => ({
+          name: tool.publicName,
+          description: tool.description,
+          parameters: tool.inputSchema,
+        })),
+      ];
+      const writes = walletWritesEnabled(readWalletBuildFlag(import.meta.env), settingsNow.walletWrites);
+      const result = await runTurn({
+        messages: [
+          { role: "system", content: systemPrompt({ memories: store.listMemories(), walletWrites: writes }) },
+          ...history,
+        ],
+        tools: toolDefs,
+        complete: async (chat, toolsForModel) => {
+          const key = await keychainGet(provider.keyAccount);
+          if (!key) throw new Error(`Add a ${provider.label} API key in Settings.`);
+          const request = buildChatRequest({
+            provider,
+            model: settingsNow.model,
+            customBaseUrl: settingsNow.customBaseUrl,
+            messages: chat,
+            tools: toolsForModel,
+          });
+          let streamed = "";
+          const collected = await streamChat({
+            url: request.url,
+            apiKey: key,
+            body: request.body,
+            onDelta: (delta) => {
+              if (!delta.content) return;
+              streamed += delta.content;
+              if (activeRef.current === conversationId) setDraft(streamed);
+            },
+          });
+          if (activeRef.current === conversationId) setDraft("");
+          return collected;
+        },
+        approve: async (call, decision, args) => ask(call.name, args, decision),
+        classify: (call, args) => {
+          if (isBuiltin(call.name)) return classifyToolCall({ name: call.name, arguments: args });
+          const tool = toolsRef.current.find((item) => item.publicName === call.name);
+          return classifyToolCall({
+            name: tool?.name ?? call.name,
+            description: tool?.description,
+            readOnlyHint: tool?.readOnlyHint,
+            arguments: args,
+          });
+        },
+        execute: async (call, args) => {
+          const builtin = await executeBuiltin(call.name, args, {
+            memory: store,
+            computer,
+            onScreenshot: (image) => setScreenshot(image),
+          });
+          if (builtin != null) {
+            reloadLists();
+            persist();
+            return builtin;
+          }
+          const tool = toolsRef.current.find((item) => item.publicName === call.name);
+          if (!tool) return `Unknown tool ${call.name}.`;
+          const server = serversRef.current.find((item) => item.id === tool.serverId);
+          if (!server) return "That tool's server is gone.";
+          return callServerTool(server, tool.name, args);
+        },
+      });
+      const added = result.messages.slice(1 + prior.length);
+      const lastAssistant = [...added].reverse().find((message) => message.role === "assistant");
+      for (const message of added) {
+        if (message.role === "system") continue;
+        const role = message.role === "tool" || message.role === "assistant" || message.role === "user" ? message.role : "assistant";
+        store.appendMessage({
+          conversationId,
+          role,
+          content: message.content,
+          toolCalls: message.toolCalls ? JSON.stringify(message.toolCalls) : null,
+          toolCallId: message.toolCallId ?? null,
+          promptTokens: message === lastAssistant ? result.usage.promptTokens : 0,
+          completionTokens: message === lastAssistant ? result.usage.completionTokens : 0,
+        });
+      }
+      setTaskUsage(result.usage);
+      reloadLists();
+      persist();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The turn failed.");
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+      setDraft("");
+    }
+  }, [ask, computer, persist, reloadLists]);
+
+  const send = useCallback(async (text: string) => {
+    const store = storeRef.current;
+    const trimmed = text.trim();
+    if (!store || !trimmed || busyRef.current) return;
+    let id = activeRef.current;
+    if (!id) {
+      const created = store.createConversation(trimmed.slice(0, 48));
+      id = created.id;
+      activeRef.current = id;
+      setActiveId(id);
+    }
+    store.appendMessage({ conversationId: id, role: "user", content: trimmed });
+    reloadLists();
+    persist();
+    await runPrompt(id);
+  }, [persist, reloadLists, runPrompt]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const initSqlJs = (await import("sql.js")).default;
+        const wasmUrl = (await import("sql.js/dist/sql-wasm.wasm?url")).default as string;
+        const SQL = await initSqlJs({ locateFile: () => wasmUrl });
+        const bytes = await readDatabase();
+        const db = bytes ? new SQL.Database(bytes) : new SQL.Database();
+        const store = MemoryStore.open(db as never);
+        ensurePolypad(store);
+        if (cancelled) return;
+        storeRef.current = store;
+        const loaded = readSettings(store);
+        settingsRef.current = loaded;
+        setSettings(loaded);
+        reloadLists();
+        const existing = store.listConversations()[0];
+        if (existing) {
+          activeRef.current = existing.id;
+          setActiveId(existing.id);
+          setMessages(store.listMessages(existing.id));
+        }
+        setBooting(false);
+        void refreshKeyStatus();
+        void refreshComputer();
+        void loadTools();
+      } catch (err) {
+        if (!cancelled) {
+          setBootError(err instanceof Error ? err.message : "Could not open the local database.");
+          setBooting(false);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [loadTools, refreshComputer, refreshKeyStatus, reloadLists]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const store = storeRef.current;
+      if (!store || busyRef.current) return;
+      const now = new Date();
+      for (const routine of store.listRoutines()) {
+        if (!routineDue(routine, now)) continue;
+        store.updateRoutine(routine.id, { lastRunAt: now.getTime() });
+        persist();
+        reloadLists();
+        const conversation = store.createConversation(routine.name);
+        activeRef.current = conversation.id;
+        setActiveId(conversation.id);
+        store.appendMessage({ conversationId: conversation.id, role: "user", content: routine.prompt });
+        reloadLists();
+        void runPrompt(conversation.id).then(() => {
+          const latest = store.listMessages(conversation.id).filter((message) => message.role === "assistant").at(-1);
+          setBurst((count) => count + 1);
+          void notify(routine.name, latest?.content || "Routine finished.");
+        });
+        break;
+      }
+    }, 20_000);
+    return () => window.clearInterval(timer);
+  }, [persist, reloadLists, runPrompt]);
+
+  const api = useMemo<AgentApi>(() => {
+    const provider = getProvider(settings.providerId);
+    const rate = { usdPerMillionInput: settings.usdPerMillionInput, usdPerMillionOutput: settings.usdPerMillionOutput };
+    const writes = walletWritesEnabled(readWalletBuildFlag(import.meta.env), settings.walletWrites);
+    return {
+      booting,
+      bootError,
+      preview: !inTauri(),
+      view,
+      setView,
+      conversations,
+      activeId,
+      messages,
+      draft,
+      busy,
+      error,
+      taskUsage,
+      rate,
+      provider,
+      modelLabel: settings.model.trim() || provider.defaultModel || "custom",
+      pending,
+      send,
+      openConversation: (id) => {
+        activeRef.current = id;
+        setActiveId(id);
+        setMessages(storeRef.current?.listMessages(id) ?? []);
+        setView("chat");
+      },
+      newChat: () => {
+        activeRef.current = null;
+        setActiveId(null);
+        setMessages([]);
+        setDraft("");
+        setView("chat");
+      },
+      deleteConversation: (id) => {
+        storeRef.current?.deleteConversation(id);
+        if (activeRef.current === id) {
+          activeRef.current = null;
+          setActiveId(null);
+          setMessages([]);
+        }
+        reloadLists();
+        persist();
+      },
+      memories,
+      saveMemory: (input) => {
+        const store = storeRef.current;
+        if (!store) return;
+        if (input.id) store.updateMemory(input.id, { title: input.title, body: input.body });
+        else store.createMemory(input);
+        reloadLists();
+        persist();
+      },
+      deleteMemory: (id) => {
+        storeRef.current?.deleteMemory(id);
+        reloadLists();
+        persist();
+      },
+      routines,
+      saveRoutine: (input) => {
+        try {
+          parseCron(input.cron);
+          const store = storeRef.current;
+          if (!store) return "Memory is not open.";
+          if (input.id) store.updateRoutine(input.id, input);
+          else store.createRoutine(input);
+          reloadLists();
+          persist();
+          return null;
+        } catch (err) {
+          return err instanceof Error ? err.message : "Could not save the routine.";
+        }
+      },
+      setRoutineEnabled: (id, enabled) => {
+        storeRef.current?.updateRoutine(id, { enabled });
+        reloadLists();
+        persist();
+      },
+      deleteRoutine: (id) => {
+        storeRef.current?.deleteRoutine(id);
+        reloadLists();
+        persist();
+      },
+      runRoutineNow: async (id) => {
+        const routine = storeRef.current?.listRoutines().find((item) => item.id === id);
+        if (!routine || busyRef.current) return;
+        storeRef.current?.updateRoutine(id, { lastRunAt: Date.now() });
+        const conversation = storeRef.current!.createConversation(routine.name);
+        activeRef.current = conversation.id;
+        setActiveId(conversation.id);
+        setView("chat");
+        storeRef.current!.appendMessage({ conversationId: conversation.id, role: "user", content: routine.prompt });
+        reloadLists();
+        persist();
+        await runPrompt(conversation.id);
+        setBurst((count) => count + 1);
+      },
+      servers,
+      tools,
+      toolError,
+      refreshTools: loadTools,
+      saveServer: (server) => {
+        storeRef.current?.upsertMcpServer({
+          id: server.id,
+          name: server.name,
+          transport: server.transport,
+          enabled: server.enabled,
+          config: JSON.stringify({
+            url: server.url ?? "",
+            command: server.command ?? "",
+            args: server.args ?? [],
+            env: server.env ?? {},
+          }),
+        });
+        reloadLists();
+        persist();
+        void loadTools();
+      },
+      deleteServer: (id) => {
+        if (id === "polypad") return;
+        storeRef.current?.deleteMcpServer(id);
+        void stdioStop(id);
+        reloadLists();
+        persist();
+      },
+      computerStatus,
+      screenshot,
+      refreshComputer,
+      startComputer: async () => {
+        const current = await computer.status();
+        if (current.status === "needs_key") {
+          setComputerStatus(current);
+          setError(current.message);
+          return;
+        }
+        const decision = classifyToolCall({ name: "computer_start" });
+        const allowed = await ask("computer_start", {}, decision);
+        if (!allowed) return;
+        setComputerStatus(await computer.start());
+      },
+      stopComputer: async () => setComputerStatus(await computer.stop()),
+      computerShell: async (command) => {
+        const decision = classifyToolCall({ name: "computer_shell", arguments: { command } });
+        const allowed = await ask("computer_shell", { command }, decision);
+        if (!allowed) return "Denied.";
+        const result = await computer.shell(command);
+        return `$ ${command}\n${result.stdout}${result.stderr ? `\n${result.stderr}` : ""}\nexit ${result.exitCode}`;
+      },
+      settings,
+      updateSettings: (patch) => {
+        const next = { ...settingsRef.current, ...patch };
+        settingsRef.current = next;
+        setSettings(next);
+        writeSettings(storeRef.current, next);
+        persist();
+        void refreshKeyStatus();
+      },
+      saveKey: async (account, secret) => {
+        await keychainSet(account, secret);
+        await refreshKeyStatus();
+      },
+      clearKey: async (account) => {
+        await keychainDelete(account);
+        await refreshKeyStatus();
+      },
+      keyStatus,
+      refreshKeyStatus,
+      walletWrites: writes,
+      checkUpdates: checkForUpdate,
+      costLabel: rate.usdPerMillionInput > 0 || rate.usdPerMillionOutput > 0 ? formatUsd(estimateCost(taskUsage, rate)) : "rate not set",
+      burst,
+    };
+  }, [
+    ask,
+    booting,
+    bootError,
+    burst,
+    busy,
+    computer,
+    computerStatus,
+    conversations,
+    draft,
+    error,
+    keyStatus,
+    loadTools,
+    memories,
+    messages,
+    pending,
+    persist,
+    refreshComputer,
+    refreshKeyStatus,
+    reloadLists,
+    routines,
+    runPrompt,
+    screenshot,
+    send,
+    servers,
+    settings,
+    taskUsage,
+    toolError,
+    tools,
+    view,
+    activeId,
+  ]);
+
+  return <Ctx.Provider value={api}>{children}</Ctx.Provider>;
+}
+
+function readSettings(store: MemoryStore): Settings {
+  const num = (key: string) => Number(store.getSetting(key) ?? "0") || 0;
+  return {
+    providerId: store.getSetting("providerId") || DEFAULT_SETTINGS.providerId,
+    model: store.getSetting("model") || "",
+    customBaseUrl: store.getSetting("customBaseUrl") || "",
+    walletWrites: store.getSetting("walletWrites") === "true",
+    usdPerMillionInput: num("usdPerMillionInput"),
+    usdPerMillionOutput: num("usdPerMillionOutput"),
+    arbitrumRpc: store.getSetting("arbitrumRpc") || "",
+  };
+}
+
+function writeSettings(store: MemoryStore | null, settings: Settings) {
+  if (!store) return;
+  store.setSetting("providerId", settings.providerId);
+  store.setSetting("model", settings.model);
+  store.setSetting("customBaseUrl", settings.customBaseUrl);
+  store.setSetting("walletWrites", settings.walletWrites ? "true" : "false");
+  store.setSetting("usdPerMillionInput", String(settings.usdPerMillionInput));
+  store.setSetting("usdPerMillionOutput", String(settings.usdPerMillionOutput));
+  store.setSetting("arbitrumRpc", settings.arbitrumRpc);
+}
+
+function ensurePolypad(store: MemoryStore) {
+  if (store.listMcpServers().some((server) => server.id === "polypad")) return;
+  const server = defaultPolypadServer();
+  store.upsertMcpServer({
+    id: server.id,
+    name: server.name,
+    transport: server.transport,
+    enabled: true,
+    config: JSON.stringify({ url: server.url }),
+  });
+}
+
+function parseServer(row: { id: string; name: string; transport: string; config: string; enabled: boolean }): McpServerConfig {
+  let config: { url?: string; command?: string; args?: string[]; env?: Record<string, string> } = {};
+  try {
+    config = JSON.parse(row.config) as typeof config;
+  } catch {
+    config = {};
+  }
+  return {
+    id: row.id,
+    name: row.name,
+    transport: row.transport === "stdio" ? "stdio" : "http",
+    url: config.url,
+    command: config.command,
+    args: config.args,
+    env: config.env,
+    enabled: row.enabled,
+    builtin: row.id === "polypad",
+  };
+}
+
+function storedToChat(message: StoredMessage): ChatMessage {
+  let toolCalls: ToolCall[] | undefined;
+  if (message.toolCalls) {
+    try {
+      toolCalls = JSON.parse(message.toolCalls) as ToolCall[];
+    } catch {
+      toolCalls = undefined;
+    }
+  }
+  return {
+    role: message.role,
+    content: message.content,
+    toolCallId: message.toolCallId ?? undefined,
+    toolCalls,
+  };
+}
+
+function publicToolName(serverId: string, name: string): string {
+  if (serverId === "polypad") return name;
+  return `${serverId}__${name}`.replace(/[^\w.-]/g, "_").slice(0, 64);
+}
+
+async function listServerTools(server: McpServerConfig): Promise<McpTool[]> {
+  if (server.id === "polypad" || server.url === POLYPAD_MCP_URL) {
+    const client = createPolypadClient({
+      apiKey: await keychainGet("polypad"),
+      walletToken: await keychainGet("wallet:token"),
+    });
+    const listed = (await client.listTools()) as Array<Record<string, unknown>>;
+    return toolsFromList(listed);
+  }
+  if (server.transport === "http" && server.url) return listHttpTools({ url: server.url });
+  if (server.transport === "stdio" && server.command) {
+    await stdioStart(server.id, server.command, server.args ?? [], server.env ?? {});
+    await stdioRequest(server.id, rpcMessage("initialize", {
+      protocolVersion: "2025-11-25",
+      capabilities: {},
+      clientInfo: { name: "polyagent", version: "0.1.0" },
+    }));
+    const listed = (await stdioRequest(server.id, rpcMessage("tools/list"))) as { result?: { tools?: Array<Record<string, unknown>> } };
+    return toolsFromList(listed.result?.tools ?? []);
+  }
+  return [];
+}
+
+async function callServerTool(server: McpServerConfig, name: string, args: Record<string, unknown>): Promise<string> {
+  if (server.id === "polypad" || server.url === POLYPAD_MCP_URL) {
+    const client = createPolypadClient({
+      apiKey: await keychainGet("polypad"),
+      walletToken: await keychainGet("wallet:token"),
+    });
+    try {
+      const result = await client.callTool(name, args);
+      return JSON.stringify(result, null, 2);
+    } catch (error) {
+      return polypadErrorText(error);
+    }
+  }
+  if (server.transport === "stdio") {
+    const response = (await stdioRequest(server.id, rpcMessage("tools/call", { name, arguments: args }))) as {
+      result?: unknown;
+      error?: { message?: string };
+    };
+    if (response.error) return response.error.message || "Tool error";
+    return JSON.stringify(response.result ?? {}, null, 2);
+  }
+  if (!server.url) return "This server has no URL.";
+  const called = await httpMcp({
+    url: server.url,
+    message: rpcMessage("tools/call", { name, arguments: args }),
+  });
+  if (called.body.error) return called.body.error.message || "Tool error";
+  return JSON.stringify(called.body.result ?? {}, null, 2);
+}
+
+export function usageOf(messages: StoredMessage[]): Usage {
+  return messages.reduce(
+    (total, message) => addUsage(total, { promptTokens: message.promptTokens, completionTokens: message.completionTokens }),
+    EMPTY_USAGE,
+  );
+}

@@ -1,0 +1,179 @@
+# Polyagent desktop
+
+A personal agent for one computer: chat, MCP tools, an E2B desktop sandbox, a local SQLite memory, cron routines, and a read-only view of an Arbitrum ERC-4337 agent wallet.
+
+The web download page lives in [`../polyagent-web`](../polyagent-web).
+
+## Requirements
+
+- Node.js 22+
+- pnpm 10+
+- Rust stable (1.77 or newer; current Tauri plugins are happier on the latest stable)
+- On Linux, a Secret Service daemon (GNOME Keyring or KWallet) for the keychain, plus the Tauri system packages:
+
+```bash
+sudo apt update
+sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file \
+  libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+```
+
+macOS needs Xcode command line tools. Windows needs the WebView2 runtime, which is already on Windows 11, and Visual Studio Build Tools with the C++ workload.
+
+## Setup
+
+From this directory:
+
+```bash
+pnpm install
+pnpm test
+pnpm tauri dev
+```
+
+`pnpm install` also installs the E2B host in `computer-host/` (plain npm, so the sandbox driver is a normal `node_modules` tree). The first Rust build downloads crates and takes a few minutes.
+
+`pnpm dev` runs the Vite UI in a browser on port 1420. That preview keeps keys in tab memory only. Stdio MCP servers, the tray, the global hotkey, and the cloud-computer host run under `pnpm tauri dev`.
+
+## Environment
+
+There is one build flag, and it is not a secret:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `VITE_POLYAGENT_WALLET_WRITES` | unset | Must be the exact string `on` before the Settings checkbox can enable wallet writes. |
+
+Do not put API keys in `.env`. The Settings screen writes them to the OS keychain under the service name `polyagent`.
+
+| Keychain account | What it is |
+| --- | --- |
+| `provider:xai` | xAI API key. Same pattern for `provider:openai`, `provider:openrouter`, and `provider:custom`. |
+| `polypad` | Optional Polypad API key for the keyed MCP tools. Reads work without it. |
+| `e2b` | E2B API key for the cloud computer. |
+| `wallet:token` | Optional Polypad wallet-binding token from `/sign?connect=1`. |
+| `wallet:owner` | Reserved. Normal builds never ask for an owner private key. |
+
+Provider keys are sent only to that provider's base URL. The Polypad key is sent only to `https://polypad.family`. The E2B key is sent only to E2B, from the Node host, not from the webview.
+
+## Models
+
+The router defaults to xAI Grok (`https://api.x.ai/v1`, model `grok-4`). OpenAI, OpenRouter, and a custom OpenAI-compatible base URL are the same request shape. Change the provider in Settings. A model override replaces the default model name.
+
+The header shows prompt and completion tokens for the current turn and the open chat. Dollar figures appear only after you type USD per million tokens in Settings. Those rates are yours; the app does not ship a price list.
+
+## Tools
+
+Polypad is connected out of the box through the `polypad-agent` package (npm 2.1.0) to the MCP endpoint in this repo:
+
+`https://polypad.family/api/mcp`
+
+The server identifies itself as 2.7.0 in `polypad/web/lib/agents-api/v2/mcp.ts`. The tool list is loaded live with `tools/list`. Polypad prepares unsigned transactions on Robinhood Chain (chain id 4663). The app never asks for a seed phrase, and it refuses tool arguments that look like a private key.
+
+Add another server in the Tools panel. HTTP uses streamable HTTP JSON-RPC. stdio is a process the app spawns; the command is an executable plus arguments, not a shell string. The child inherits your environment plus any variables you save on that server.
+
+## Cloud computer
+
+`E2bDesktopComputer` implements the `CloudComputer` interface in `src/lib/computer.ts`. The Node host in `computer-host/host.mjs` is the only place that imports `@e2b/desktop`. Tauri keeps the E2B key in the environment of that process.
+
+With no key, the panel says so and does not pretend a desktop is running. Starting a sandbox is treated as a spend and opens the approval dialog, because E2B can charge the account.
+
+## Memory and routines
+
+SQLite (via sql.js) stores notes, chats, routines, settings, and MCP servers. The installed app writes `polyagent.sqlite` in the OS app-data directory. Notes are listed in the Memory panel and included in the system prompt. There is no hidden memory.
+
+Routines are five-field cron expressions in local time (`minute hour day month weekday`). They run while the window is open or hidden to the tray. Closing the window hides it. Quit is on the tray menu. A routine that needs approval brings the window forward and waits.
+
+The global hotkey is Meta+Shift+P (Command+Shift+P on macOS).
+
+## Wallet
+
+Reads use the Arbitrum One contracts:
+
+| Contract | Address |
+| --- | --- |
+| PolypadWalletFactoryV2 | `0x50658989D62971F121B24626384BDFcbEAa72C3a` |
+| PolypadAgent4337Module | `0x6b3d7D96e2ECF30bCe0fE7139c81bAb3bDaaE2D3` |
+| PolypadSessionKeyModuleV2 | `0x92F77eD424Fa6f3b6300E5B949780CC72589B06a` |
+| PolypadPaymaster | `0xA99A794f5dC091e49e6B243971d1CDaa7ae5B935` |
+
+Staking and token launches stay on Robinhood Chain (4663). The wallet panel does not point those reads at Arbitrum.
+
+Writes are off. [PR #66](https://github.com/polydash-labs/Polydash/pull/66) fixes a session-key spend-cap bypass and is not deployed. `walletWritesEnabled` in `src/lib/approvals.ts` returns true only when `VITE_POLYAGENT_WALLET_WRITES` is `on` and the Settings toggle is on. Leave both alone until that fix is on chain. The code that encodes `createWallet` throws while the flag is off, which the unit tests cover.
+
+## Approvals
+
+`src/lib/approvals.ts` classifies each tool call. Reads pass. Sends, posts, spends, and signs open a dialog, as do unmarked tools, file writes, browser navigation, and non-read-only shell. The dialog is the gate inside `runTurn`. Tests cover the classifier and a denied spend that must not execute.
+
+## Updater
+
+`tauri.conf.json` has `createUpdaterArtifacts: true` and a minisign public key. **That key is a placeholder.** The matching private key was not committed. Update checks will reject signatures until you replace the public key with one you generated.
+
+On a machine you control:
+
+```bash
+pnpm tauri signer generate -w ~/.tauri/polyagent.key
+```
+
+1. Put the contents of `~/.tauri/polyagent.key.pub` into `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`.
+2. Put the contents of the private key file in the GitHub secret `TAURI_SIGNING_PRIVATE_KEY`.
+3. If you set a password, put it in `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
+4. Commit only the public key.
+
+The updater endpoint is:
+
+`https://github.com/polydash-labs/Polydash/releases/download/polyagent-stable/latest.json`
+
+It is not `releases/latest`, because this repository also publishes contract releases. The release workflow copies `latest.json` onto the `polyagent-stable` release and then marks the newest non-Polyagent release as GitHub's Latest again.
+
+## Release
+
+Push a tag when `src-tauri/tauri.conf.json` `version` matches it:
+
+```bash
+git tag polyagent-v0.1.0
+git push origin polyagent-v0.1.0
+```
+
+Or run the **Polyagent release** workflow with `workflow_dispatch`. It builds, on `tauri-apps/tauri-action`:
+
+- macOS universal (`--target universal-apple-darwin`)
+- Windows x64
+- Linux x64, on Ubuntu 22.04
+
+Artifacts go to a GitHub Release named `polyagent-v<version>`. This workflow does not run on a pull request.
+
+### Secrets Jonathan adds
+
+Names only. Create them under the repository's Actions secrets. None of these values belong in git.
+
+| Secret | Used for |
+| --- | --- |
+| `TAURI_SIGNING_PRIVATE_KEY` | Minisign private key. Required. Updater artifacts are not produced without it. |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Password for that key. Leave the secret empty if the key has none. |
+| `APPLE_CERTIFICATE` | Base64 of the Developer ID Application `.p12`. |
+| `APPLE_CERTIFICATE_PASSWORD` | Password for the `.p12`. |
+| `APPLE_SIGNING_IDENTITY` | Certificate common name, for example `Developer ID Application: Your Name (TEAMID)`. |
+| `APPLE_ID` | Apple ID email used for notarization. |
+| `APPLE_PASSWORD` | App-specific password for notarization. |
+| `APPLE_TEAM_ID` | Ten-character Apple team id. |
+| `WINDOWS_CERTIFICATE` | Base64 of the Authenticode `.pfx`. |
+| `WINDOWS_CERTIFICATE_PASSWORD` | Password for the `.pfx`. |
+
+`GITHUB_TOKEN` is provided by Actions. Without the Apple secrets the macOS build is unsigned. Without the Windows secrets the Windows build is unsigned. The workflow still uploads the installers. Signing happens when those secrets exist; nothing in the workflow file contains a certificate or a key.
+
+## Tests and a local release build
+
+```bash
+pnpm test
+pnpm build
+```
+
+A full installer build needs a throwaway updater key because `createUpdaterArtifacts` is on. Generate one, point the env vars at it, build, and delete it. Do not commit that key. CI does the same and does not publish the artifacts.
+
+```bash
+pnpm exec tauri signer generate -w /tmp/polyagent-ci.key -f --ci --password ci-placeholder
+export TAURI_SIGNING_PRIVATE_KEY="$(cat /tmp/polyagent-ci.key)"
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=ci-placeholder
+pnpm tauri build
+rm -f /tmp/polyagent-ci.key
+```
+
+Linux output is under `src-tauri/target/release/bundle/`.

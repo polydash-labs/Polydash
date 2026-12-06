@@ -1,0 +1,77 @@
+name: Polyagent
+
+on:
+  pull_request:
+    paths:
+      - "apps/polyagent-desktop/**"
+      - "apps/polyagent-web/**"
+      - ".github/workflows/polyagent.yml"
+      - ".github/workflows/polyagent-release.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/polyagent-desktop/**"
+      - "apps/polyagent-web/**"
+      - ".github/workflows/polyagent.yml"
+      - ".github/workflows/polyagent-release.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    name: Download site
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/polyagent-web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/polyagent-web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - run: pnpm build
+
+  desktop:
+    name: Desktop tests and Linux build
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: apps/polyagent-desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/polyagent-desktop/pnpm-lock.yaml
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Linux packages for Tauri
+        working-directory: .
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - run: pnpm install --frozen-lockfile
+      - name: Computer host dependencies
+        run: npm install --omit=dev --prefix computer-host
+      - run: pnpm test
+      - name: Throwaway updater key
+        run: |
+          pnpm exec tauri signer generate -w "$RUNNER_TEMP/polyagent.key" -f --ci --password ci-placeholder
+          # The key file is multi-line. Pass the path. Tauri accepts a path for builds,
+          # and a heredoc breaks when the key text contains the delimiter.
+          echo "TAURI_SIGNING_PRIVATE_KEY=$RUNNER_TEMP/polyagent.key" >> "$GITHUB_ENV"
+          echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=ci-placeholder" >> "$GITHUB_ENV"
+      - name: Linux installer
+        run: pnpm tauri build

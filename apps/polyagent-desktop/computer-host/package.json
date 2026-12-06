@@ -1,0 +1,10 @@
+{
+  "name": "polyagent-computer-host",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Node host that drives one E2B desktop sandbox for Polyagent. Not published.",
+  "dependencies": {
+    "@e2b/desktop": "2.5.0"
+  }
+}

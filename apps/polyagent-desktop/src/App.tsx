@@ -1,0 +1,482 @@
+import { useState } from "react";
+import { ApprovalDialog } from "./components/ApprovalDialog";
+import { Confetti, Mascot } from "./components/Mascot";
+import { Markdown } from "./components/Markdown";
+import { getProvider, PROVIDERS } from "./lib/router";
+import { AGENT_WALLET, predictWalletAddress, readWallet, SESSION_KEY_FIX_PR, type WalletView } from "./lib/wallet";
+import { POLYPAD_MCP_URL, POLYPAD_MCP_VERSION, type McpServerConfig } from "./lib/mcp";
+import { useAgent, usageOf, type ViewId } from "./state";
+
+const NAV: Array<{ id: ViewId; label: string }> = [
+  { id: "chat", label: "Chat" },
+  { id: "computer", label: "Computer" },
+  { id: "memory", label: "Memory" },
+  { id: "routines", label: "Routines" },
+  { id: "wallet", label: "Wallet" },
+  { id: "tools", label: "Tools" },
+  { id: "settings", label: "Settings" },
+];
+
+export function App() {
+  const agent = useAgent();
+  if (agent.booting) return <div className="boot">Opening your local database…</div>;
+  if (agent.bootError) return <div className="boot">{agent.bootError}</div>;
+  return (
+    <div className="app">
+      <aside className="sidebar">
+        <div className="brand">
+          <div className="mark"><img src="/mascot.webp" alt="" width={40} height={40} /></div>
+          <div>
+            <h1>Polyagent</h1>
+            <p>Live on Arbitrum and Robinhood Chain</p>
+          </div>
+        </div>
+        <nav className="nav">
+          {NAV.map((item) => (
+            <button key={item.id} className={agent.view === item.id ? "active" : ""} type="button" onClick={() => agent.setView(item.id)}>
+              {item.label}
+            </button>
+          ))}
+        </nav>
+        <div className="conv-head">
+          <span>Chats</span>
+          <button className="icon-btn" type="button" onClick={agent.newChat}>New</button>
+        </div>
+        <div className="conv">
+          {agent.conversations.map((conversation) => (
+            <button key={conversation.id} className={conversation.id === agent.activeId ? "active" : ""} type="button" onClick={() => agent.openConversation(conversation.id)}>
+              <span>{conversation.title}</span>
+              <span className="icon-btn" onClick={(event) => { event.stopPropagation(); agent.deleteConversation(conversation.id); }}>×</span>
+            </button>
+          ))}
+        </div>
+      </aside>
+      <main className="main">
+        {agent.preview && <div className="banner quiet">Browser preview. Keys stay in this tab’s memory. The installed app keeps them in the OS keychain and can run stdio tools, the tray, and the cloud computer.</div>}
+        {agent.error && <div className="banner">{agent.error}</div>}
+        {agent.view === "chat" && <Chat />}
+        {agent.view === "computer" && <Computer />}
+        {agent.view === "memory" && <Memory />}
+        {agent.view === "routines" && <Routines />}
+        {agent.view === "wallet" && <Wallet />}
+        {agent.view === "tools" && <Tools />}
+        {agent.view === "settings" && <Settings />}
+      </main>
+      <Confetti token={agent.burst} />
+      {agent.pending && (
+        <ApprovalDialog
+          decision={agent.pending.decision}
+          name={agent.pending.name}
+          args={agent.pending.args}
+          onApprove={agent.pending.approve}
+          onDeny={agent.pending.deny}
+        />
+      )}
+    </div>
+  );
+}
+
+function Chat() {
+  const agent = useAgent();
+  const [text, setText] = useState("");
+  const historyUsage = usageOf(agent.messages);
+  return (
+    <>
+      <header className="topbar">
+        <div>
+          <h2>{agent.conversations.find((item) => item.id === agent.activeId)?.title ?? "New chat"}</h2>
+          <div className="sub">{agent.provider.label} · {agent.modelLabel} · {agent.tools.length} MCP tools</div>
+        </div>
+        <div className="meter">
+          <span className="pill">turn <b>{agent.taskUsage.promptTokens + agent.taskUsage.completionTokens}</b> tok</span>
+          <span className="pill">chat <b>{historyUsage.promptTokens + historyUsage.completionTokens}</b> tok</span>
+          <span className="pill">est. <b>{agent.costLabel}</b></span>
+        </div>
+      </header>
+      <div className="stage">
+        {agent.messages.length === 0 && !agent.draft && (
+          <div className="empty">
+            <Mascot mood="idle" />
+            <h3>Hey. What should we do?</h3>
+            <p>I can browse Polypad, keep notes, and run a computer. I will ask before I send, post, spend, or sign.</p>
+            <div className="cards">
+              <div className="card"><strong>Tools</strong><span>Polypad MCP {POLYPAD_MCP_VERSION} is connected at {POLYPAD_MCP_URL}. Add any other stdio or HTTP server.</span></div>
+              <div className="card"><strong>Computer</strong><span>An E2B desktop sandbox, per install. It stays off until you add a key and start it.</span></div>
+              <div className="card"><strong>Memory</strong><span>Notes live in a local SQLite file you can read and edit.</span></div>
+              <div className="card"><strong>Wallet</strong><span>Read an Arbitrum agent wallet. Writes are off until the session-key fix ships.</span></div>
+            </div>
+          </div>
+        )}
+        {agent.messages.map((message) => (
+          <article key={message.id} className={message.role === "user" ? "msg user" : "msg"}>
+            <div className="who who-row">
+              {message.role === "assistant" && <Mascot size={28} />}
+              <span>{message.role === "tool" ? "Tool" : message.role === "user" ? "You" : "Polyagent"}</span>
+            </div>
+            {message.role === "tool" ? <div className="tool">{message.content}</div> : <Markdown text={message.content || "…"} />}
+          </article>
+        ))}
+        {agent.draft && (
+          <article className="msg">
+            <div className="who who-row"><Mascot mood="think" size={28} /><span>Polyagent</span></div>
+            <Markdown text={agent.draft} />
+          </article>
+        )}
+        {agent.busy && !agent.draft && (
+          <div className="thinking">
+            <Mascot mood="think" size={48} />
+            <span>Thinking…</span>
+          </div>
+        )}
+      </div>
+      <div className="composer">
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            const next = text;
+            setText("");
+            void agent.send(next);
+          }}
+        >
+          <textarea
+            value={text}
+            placeholder={agent.keyStatus[agent.provider.keyAccount] ? "Message Polyagent" : `Add a ${agent.provider.label} API key in Settings`}
+            onChange={(event) => setText(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                const next = text;
+                setText("");
+                void agent.send(next);
+              }
+            }}
+          />
+          <button className="primary" type="submit" disabled={agent.busy || !text.trim() || !agent.keyStatus[agent.provider.keyAccount]}>Send</button>
+        </form>
+        <div className="hint">Enter to send. Shift+Enter for a new line. Meta+Shift+P hides the window to the tray. Set token rates in Settings to turn the meter into a dollar estimate.</div>
+      </div>
+    </>
+  );
+}
+
+function Computer() {
+  const agent = useAgent();
+  const [command, setCommand] = useState("pwd");
+  const [output, setOutput] = useState("");
+  const status = agent.computerStatus;
+  return (
+    <div className="stage">
+      <div className="panel">
+        <h3>Cloud computer</h3>
+        <p>One E2B desktop sandbox for this install. Shell, files, and a browser, plus a live view. It does not start until you approve it.</p>
+        <p className={status.status === "error" ? "error" : ""}>
+          {status.status === "running" ? `Running · ${status.sandboxId}` : status.message}
+        </p>
+        <div className="row">
+          <button className="primary" type="button" onClick={() => void agent.startComputer()}>Start</button>
+          <button className="ghost" type="button" onClick={() => void agent.stopComputer()}>Stop</button>
+          <button className="ghost" type="button" onClick={() => void agent.refreshComputer()}>Refresh</button>
+        </div>
+      </div>
+      {status.status === "running" && status.liveViewUrl && (
+        <div className="panel">
+          <h3>Live view</h3>
+          <iframe className="live" title="Cloud computer" src={status.liveViewUrl} />
+        </div>
+      )}
+      <div className="panel">
+        <h3>Shell</h3>
+        <form className="row" onSubmit={(event) => { event.preventDefault(); void agent.computerShell(command).then(setOutput); }}>
+          <input value={command} onChange={(event) => setCommand(event.target.value)} aria-label="Shell command" />
+          <button className="primary" type="submit">Run</button>
+        </form>
+        {output && <pre className="tool">{output}</pre>}
+      </div>
+      {agent.screenshot && (
+        <div className="panel">
+          <h3>Latest screenshot</h3>
+          <img className="shot" alt="Cloud computer screenshot" src={`data:image/png;base64,${agent.screenshot}`} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Memory() {
+  const agent = useAgent();
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const [editing, setEditing] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const shown = query.trim() ? agent.memories.filter((memory) => `${memory.title} ${memory.body}`.toLowerCase().includes(query.toLowerCase())) : agent.memories;
+  return (
+    <div className="stage">
+      <div className="panel">
+        <h3>{editing ? "Edit note" : "New note"}</h3>
+        <p>Everything saved here is in the prompt and in this list. Nothing is hidden.</p>
+        <label className="field">Title<input value={title} onChange={(event) => setTitle(event.target.value)} /></label>
+        <label className="field">Note<textarea value={body} onChange={(event) => setBody(event.target.value)} /></label>
+        <div className="row">
+          <button className="primary" type="button" onClick={() => {
+            agent.saveMemory({ id: editing ?? undefined, title, body });
+            setTitle(""); setBody(""); setEditing(null);
+          }}>Save</button>
+          {editing && <button className="ghost" type="button" onClick={() => { setEditing(null); setTitle(""); setBody(""); }}>Cancel</button>}
+        </div>
+      </div>
+      <div className="panel">
+        <label className="field">Search<input value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+        <div className="list">
+          {shown.map((memory) => (
+            <div className="item" key={memory.id}>
+              <div>
+                <strong>{memory.title}</strong>
+                <div>{memory.body}</div>
+              </div>
+              <div className="row">
+                <button className="ghost" type="button" onClick={() => { setEditing(memory.id); setTitle(memory.title); setBody(memory.body); }}>Edit</button>
+                <button className="danger" type="button" onClick={() => agent.deleteMemory(memory.id)}>Delete</button>
+              </div>
+            </div>
+          ))}
+          {shown.length === 0 && <p>No notes yet.</p>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Routines() {
+  const agent = useAgent();
+  const [name, setName] = useState("");
+  const [cron, setCron] = useState("0 9 * * 1-5");
+  const [prompt, setPrompt] = useState("");
+  const [formError, setFormError] = useState<string | null>(null);
+  return (
+    <div className="stage">
+      <div className="panel">
+        <h3>Scheduled prompt</h3>
+        <p>Five-field cron, local time. Routines run while Polyagent is open or sitting in the tray. They use the same approval dialog as chat.</p>
+        <label className="field">Name<input value={name} onChange={(event) => setName(event.target.value)} /></label>
+        <label className="field">Cron<input value={cron} onChange={(event) => setCron(event.target.value)} /></label>
+        <label className="field">Prompt<textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} /></label>
+        {formError && <p className="error">{formError}</p>}
+        <button className="primary" type="button" onClick={() => setFormError(agent.saveRoutine({ name, cron, prompt }))}>Save routine</button>
+      </div>
+      <div className="panel">
+        {agent.routines.map((routine) => (
+          <div className="item" key={routine.id}>
+            <div>
+              <strong>{routine.name}</strong>
+              <div className="mono">{routine.cron} · {routine.enabled ? "on" : "off"}</div>
+              <div>{routine.prompt}</div>
+            </div>
+            <div className="row">
+              <button className="ghost" type="button" onClick={() => agent.setRoutineEnabled(routine.id, !routine.enabled)}>{routine.enabled ? "Pause" : "Resume"}</button>
+              <button className="ghost" type="button" onClick={() => void agent.runRoutineNow(routine.id)}>Run now</button>
+              <button className="danger" type="button" onClick={() => agent.deleteRoutine(routine.id)}>Delete</button>
+            </div>
+          </div>
+        ))}
+        {agent.routines.length === 0 && <p>No routines yet.</p>}
+      </div>
+    </div>
+  );
+}
+
+function Wallet() {
+  const agent = useAgent();
+  const [address, setAddress] = useState("");
+  const [owner, setOwner] = useState("");
+  const [salt, setSalt] = useState("0");
+  const [view, setView] = useState<WalletView | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="stage">
+      <div className="panel">
+        <h3>Agent wallet</h3>
+        <p>ERC-4337 wallet on Arbitrum One. Polypad launches and staking stay on Robinhood Chain. Reads use a public RPC. Writes are {agent.walletWrites ? "enabled for this build" : "off"}.</p>
+        <p className="mono">Factory {AGENT_WALLET.factory}</p>
+        <label className="field">Safe address<input value={address} onChange={(event) => setAddress(event.target.value)} placeholder="0x…" /></label>
+        <button className="primary" type="button" disabled={busy} onClick={() => {
+          setBusy(true);
+          setNote(null);
+          void readWallet({ address, rpcUrl: agent.settings.arbitrumRpc }).then(setView).catch((error: Error) => setNote(error.message)).finally(() => setBusy(false));
+        }}>Read wallet</button>
+        <label className="field">Predict from owner + salt<input value={owner} onChange={(event) => setOwner(event.target.value)} placeholder="Owner 0x…" /></label>
+        <label className="field">Salt nonce<input value={salt} onChange={(event) => setSalt(event.target.value)} /></label>
+        <button className="ghost" type="button" onClick={() => {
+          setBusy(true);
+          void predictWalletAddress({ owner, saltNonce: BigInt(salt || "0"), rpcUrl: agent.settings.arbitrumRpc })
+            .then((predicted) => { setAddress(predicted); setNote(`Predicted ${predicted}. It may not be deployed yet.`); })
+            .catch((error: Error) => setNote(error.message))
+            .finally(() => setBusy(false));
+        }}>Predict address</button>
+        {note && <p>{note}</p>}
+      </div>
+      {view && (
+        <div className="panel">
+          <h3>{view.isPolypadWallet ? "Polypad wallet" : "Not a factory wallet"}</h3>
+          <p>{view.ethBalance} ETH · threshold {view.threshold}</p>
+          <p className="mono">Owners {view.owners.join(", ") || "none (not a Safe, or the call failed)"}</p>
+          <p className="mono">Agent key {view.agentKey ?? "none"} · frozen {String(view.frozen)}</p>
+          {view.policy && (
+            <p>Daily cap ${view.policy.dailyCap} · spent ${view.policy.dailySpent} · active {String(view.policy.active)} · hours {view.policy.startHour}-{view.policy.endHour}</p>
+          )}
+          {view.identityUri && <p><a href={view.identityUri}>{view.identityUri}</a></p>}
+          <p className="mono">Cap token {view.factory.capToken}</p>
+        </div>
+      )}
+      <div className="panel">
+        <h3>Writes</h3>
+        <p>PR <a href={SESSION_KEY_FIX_PR}>#66</a> fixes a session-key spend-cap bypass and is not deployed. Creating or signing a wallet stays off in normal builds. A local build can turn the gate on with <span className="mono">VITE_POLYAGENT_WALLET_WRITES=on</span> and the Settings toggle. Even then, sign and broadcast wait for the approval dialog.</p>
+      </div>
+    </div>
+  );
+}
+
+function Tools() {
+  const agent = useAgent();
+  const [draft, setDraft] = useState<McpServerConfig>({
+    id: "",
+    name: "",
+    transport: "http",
+    url: "",
+    command: "",
+    args: [],
+    enabled: true,
+  });
+  return (
+    <div className="stage">
+      <div className="panel">
+        <h3>MCP servers</h3>
+        <p>Polypad ({POLYPAD_MCP_VERSION}) is built in via the polypad-agent SDK. Add another HTTP or stdio server below. The tool list is whatever the server returns.</p>
+        {agent.toolError && <p className="error">{agent.toolError}</p>}
+        <button className="ghost" type="button" onClick={() => void agent.refreshTools()}>Refresh tools</button>
+        <div className="list">
+          {agent.servers.map((server) => (
+            <div className="item" key={server.id}>
+              <div>
+                <strong>{server.name}</strong>
+                <div className="mono">{server.transport} · {server.url || server.command} · {server.enabled ? "on" : "off"}</div>
+              </div>
+              <div className="row">
+                <button className="ghost" type="button" onClick={() => agent.saveServer({ ...server, enabled: !server.enabled })}>{server.enabled ? "Disable" : "Enable"}</button>
+                {!server.builtin && <button className="danger" type="button" onClick={() => agent.deleteServer(server.id)}>Remove</button>}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="panel">
+        <h3>Add a server</h3>
+        <label className="field">Name<input value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
+        <label className="field">Transport
+          <select value={draft.transport} onChange={(event) => setDraft({ ...draft, transport: event.target.value as "http" | "stdio" })}>
+            <option value="http">HTTP</option>
+            <option value="stdio">stdio</option>
+          </select>
+        </label>
+        {draft.transport === "http" ? (
+          <label className="field">URL<input value={draft.url} onChange={(event) => setDraft({ ...draft, url: event.target.value })} placeholder="https://example.com/mcp" /></label>
+        ) : (
+          <label className="field">Command<input value={draft.command} onChange={(event) => setDraft({ ...draft, command: event.target.value })} placeholder="python" /></label>
+        )}
+        <button className="primary" type="button" onClick={() => {
+          const id = draft.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "server";
+          agent.saveServer({ ...draft, id, args: draft.transport === "stdio" ? (draft.command?.split(" ").slice(1) ?? []) : [], command: draft.transport === "stdio" ? draft.command?.split(" ")[0] : draft.command });
+          setDraft({ id: "", name: "", transport: "http", url: "", command: "", args: [], enabled: true });
+        }}>Add</button>
+      </div>
+      <div className="panel">
+        <h3>Tools in the prompt ({agent.tools.length})</h3>
+        <div className="list">
+          {agent.tools.slice(0, 40).map((tool) => (
+            <div key={`${tool.serverId}:${tool.name}`} className="item">
+              <div>
+                <strong className="mono">{tool.publicName}</strong>
+                <div>{tool.description.slice(0, 180)}</div>
+              </div>
+              <span className="mono">{tool.readOnlyHint ? "read" : "ask"}</span>
+            </div>
+          ))}
+          {agent.tools.length > 40 && <p>And {agent.tools.length - 40} more.</p>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Settings() {
+  const agent = useAgent();
+  const provider = getProvider(agent.settings.providerId);
+  const [key, setKey] = useState("");
+  const [polypad, setPolypad] = useState("");
+  const [e2b, setE2b] = useState("");
+  const [update, setUpdate] = useState<string | null>(null);
+  return (
+    <div className="stage">
+      <div className="panel">
+        <img className="wordmark" src="/wordmark.webp" alt="Polyagent" />
+        <p className="about-copy">Live on Arbitrum and Robinhood Chain. polyagent.cloud</p>
+      </div>
+      <div className="panel">
+        <h3>Model</h3>
+        <label className="field">Provider
+          <select value={agent.settings.providerId} onChange={(event) => agent.updateSettings({ providerId: event.target.value, model: "" })}>
+            {PROVIDERS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+          </select>
+        </label>
+        <label className="field">Model override<input value={agent.settings.model} placeholder={provider.defaultModel || "model name"} onChange={(event) => agent.updateSettings({ model: event.target.value })} /></label>
+        {agent.settings.providerId === "custom" && (
+          <label className="field">Base URL<input value={agent.settings.customBaseUrl} placeholder="https://host/v1" onChange={(event) => agent.updateSettings({ customBaseUrl: event.target.value })} /></label>
+        )}
+        <p>{agent.keyStatus[provider.keyAccount] ? <span className="ok">API key saved in the keychain.</span> : "No API key saved."}</p>
+        <label className="field">{provider.label} API key
+          <input type="password" value={key} autoComplete="off" onChange={(event) => setKey(event.target.value)} placeholder="Paste once. It is not shown again." />
+        </label>
+        <div className="row">
+          <button className="primary" type="button" onClick={() => { void agent.saveKey(provider.keyAccount, key).then(() => setKey("")); }}>Save key</button>
+          <button className="ghost" type="button" onClick={() => void agent.clearKey(provider.keyAccount)}>Remove key</button>
+        </div>
+      </div>
+      <div className="panel">
+        <h3>Cost meter</h3>
+        <p>Token counts are from the provider. Dollars are an estimate from the rates you type here. Polyagent does not invent a price.</p>
+        <div className="row">
+          <label className="field">USD / 1M input tokens<input type="number" value={agent.settings.usdPerMillionInput} onChange={(event) => agent.updateSettings({ usdPerMillionInput: Number(event.target.value) })} /></label>
+          <label className="field">USD / 1M output tokens<input type="number" value={agent.settings.usdPerMillionOutput} onChange={(event) => agent.updateSettings({ usdPerMillionOutput: Number(event.target.value) })} /></label>
+        </div>
+      </div>
+      <div className="panel">
+        <h3>Polypad and E2B</h3>
+        <p>Optional. Polypad reads work without a key. A Polypad API key unlocks the keyed tools. The E2B key starts the cloud computer.</p>
+        <label className="field">Polypad API key {agent.keyStatus.polypad ? "(saved)" : "(not set)"}
+          <input type="password" value={polypad} autoComplete="off" onChange={(event) => setPolypad(event.target.value)} />
+        </label>
+        <button className="ghost" type="button" onClick={() => { void agent.saveKey("polypad", polypad).then(() => setPolypad("")); }}>Save Polypad key</button>
+        <label className="field">E2B API key {agent.keyStatus.e2b ? "(saved)" : "(not set)"}
+          <input type="password" value={e2b} autoComplete="off" onChange={(event) => setE2b(event.target.value)} />
+        </label>
+        <button className="ghost" type="button" onClick={() => { void agent.saveKey("e2b", e2b).then(() => setE2b("")); }}>Save E2B key</button>
+      </div>
+      <div className="panel">
+        <h3>Wallet writes</h3>
+        <p>Default off. The in-app toggle does nothing unless this build was started with the compile flag. See the Wallet panel for why.</p>
+        <label className="row">
+          <input type="checkbox" checked={agent.settings.walletWrites} onChange={(event) => agent.updateSettings({ walletWrites: event.target.checked })} />
+          Allow wallet writes in this app
+        </label>
+        <p>{agent.walletWrites ? "Writes are on." : "Writes are off."}</p>
+        <label className="field">Arbitrum RPC override<input value={agent.settings.arbitrumRpc} placeholder="https://arb1.arbitrum.io/rpc" onChange={(event) => agent.updateSettings({ arbitrumRpc: event.target.value })} /></label>
+      </div>
+      <div className="panel">
+        <h3>Updates</h3>
+        <p>The tray build checks the Polyagent updater manifest. The key in this repo is a placeholder until you replace it.</p>
+        <button className="ghost" type="button" onClick={() => { void agent.checkUpdates().then(setUpdate).catch((error: Error) => setUpdate(error.message)); }}>Check for updates</button>
+        {update && <p>{update}</p>}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,171 @@
+/**
+ * Approval tiers. Anything that sends, posts, spends, or signs needs an
+ * explicit yes. Read-only tool calls do not. Computer mutations and
+ * starting a paid sandbox do too: they change state or can incur a charge.
+ */
+import { isPrepareTool } from "polypad-agent";
+
+export type ApprovalKind = "read" | "send" | "post" | "spend" | "sign" | "mutate";
+
+export interface ApprovalDecision {
+  kind: ApprovalKind;
+  requiresApproval: boolean;
+  reason: string;
+}
+
+export interface ToolApprovalInput {
+  name: string;
+  description?: string;
+  readOnlyHint?: boolean;
+  arguments?: unknown;
+}
+
+const SEND = /\b(send|transfer|broadcast|airdrop|submit|webhook|curl|wget|nc|ncat|ssh|scp|sftp)\b/i;
+const POST = /\b(post|publish|tweet|toot|email|e-mail|slack|discord|telegram|comment|message|notify)\b/i;
+const SPEND = /\b(spend|pay|buy|sell|swap|mint|redeem|permit|bridge|fund|stake|unstake|withdraw|deposit|approve)\b/i;
+const SIGN = /\b(sign|signature|userop|useroperation|createwallet|personal_sign|eth_sign|typed.?data)\b/i;
+
+function textOf(input: ToolApprovalInput): string {
+  return `${input.name} ${input.description ?? ""}`.replace(/[_./:-]+/g, " ");
+}
+
+function decision(kind: ApprovalKind, reason: string): ApprovalDecision {
+  return { kind, requiresApproval: kind !== "read", reason };
+}
+
+export function classifyToolCall(input: ToolApprovalInput): ApprovalDecision {
+  const name = input.name.trim();
+  const haystack = textOf(input);
+
+  if (name === "computer_start") {
+    return decision("spend", "Starting a cloud computer can incur E2B charges.");
+  }
+  if (name === "computer_write_file" || name === "memory_write") {
+    return decision("mutate", "This writes data the agent will keep.");
+  }
+  if (name === "computer_browser") {
+    const type = argumentString(input.arguments, "type");
+    if (type === "screenshot") return decision("read", "A screenshot stays on this computer.");
+    return decision("mutate", "Browser actions can navigate, type, and click.");
+  }
+  if (name === "computer_shell") {
+    return classifyShell(argumentString(input.arguments, "command"));
+  }
+  if (name === "wallet_sign" || name === "wallet_broadcast") {
+    return decision(name === "wallet_broadcast" ? "send" : "sign", "Wallet writes move value or signatures.");
+  }
+  if (name === "wallet_prepare") {
+    return decision("spend", "This prepares an agent-wallet transaction.");
+  }
+
+  if (isPrepareTool(name) || name === "polypad_pay_agent" || /^polypad_prepare_/.test(name) || /^polypad_pay_/.test(name)) {
+    return decision("spend", "Polypad prepare tools build a transaction that can move funds once somebody signs.");
+  }
+
+  if (SIGN.test(haystack)) return decision("sign", "This action signs.");
+  if (SPEND.test(haystack)) return decision("spend", "This action can spend or approve value.");
+  if (SEND.test(haystack) && !/^polypad_(list|get|quote|search)/.test(name)) {
+    return decision("send", "This action can send data or a transaction.");
+  }
+  if (POST.test(haystack) && !input.readOnlyHint) {
+    return decision("post", "This action can publish or message.");
+  }
+
+  if (input.readOnlyHint === true) {
+    return decision("read", "The tool is marked read-only.");
+  }
+  if (isObviouslyRead(name)) {
+    return decision("read", "The tool name is a read.");
+  }
+  return decision("sign", "This tool is not marked read-only, so it needs approval.");
+}
+
+function isObviouslyRead(name: string): boolean {
+  return (
+    /(^|_)(list|get|search|quote|status|portfolio|stats|read|lookup|browse)(_|$)/i.test(name) ||
+    name === "polypad_what_can_i_do" ||
+    name === "polypad_intent" ||
+    name === "polypad_token_protections" ||
+    name === "memory_search" ||
+    name === "computer_read_file" ||
+    name === "computer_screenshot" ||
+    name === "computer_status"
+  );
+}
+
+const READONLY_COMMAND = /^(ls|pwd|whoami|id|date|uname|which|file|stat|head|tail|wc|cat|find|rg|du|df|echo|printf|true|false|hostname)(\s|$)/;
+
+export function classifyShell(command: string): ApprovalDecision {
+  const trimmed = command.trim();
+  if (!trimmed) return decision("mutate", "Refusing an empty shell command.");
+  if (/[;&|><`$]/.test(trimmed) || trimmed.includes("\n")) {
+    return decision("send", "Shell metacharacters can hide a send, so this needs approval.");
+  }
+  const lower = trimmed.toLowerCase();
+  if (/^(curl|wget|nc|ncat|ssh|scp|sftp)\b/.test(lower)) {
+    return decision("send", "This command can send data off the computer.");
+  }
+  if (/^(git\s+push|npm\s+publish|pnpm\s+publish|yarn\s+publish|gh\s+(pr|issue|release)\s+(create|comment))\b/.test(lower)) {
+    return decision("post", "This command publishes.");
+  }
+  if (READONLY_COMMAND.test(lower)) {
+    return decision("read", "This is a read-only shell command.");
+  }
+  return decision("mutate", "This shell command can change the computer.");
+}
+
+export function classifyWalletAction(action: "read" | "prepare" | "sign" | "broadcast"): ApprovalDecision {
+  if (action === "read") return decision("read", "Wallet reads do not move funds.");
+  if (action === "prepare") return decision("spend", "This prepares a wallet transaction.");
+  if (action === "broadcast") return decision("send", "This broadcasts a signed transaction.");
+  return decision("sign", "This signs with the owner key.");
+}
+
+const SECRET_KEY = /key|secret|token|password|mnemonic|seed|private/i;
+const HEX_KEY = /^(0x)?[0-9a-fA-F]{64}$/;
+
+export function redactArgs(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => redactArgs(item));
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, inner] of Object.entries(value as Record<string, unknown>)) {
+      out[key] = SECRET_KEY.test(key) ? "••••" : redactArgs(inner);
+    }
+    return out;
+  }
+  if (typeof value === "string" && HEX_KEY.test(value.trim())) return "••••";
+  return value;
+}
+
+export function containsKeyMaterial(value: unknown): boolean {
+  if (typeof value === "string") {
+    if (HEX_KEY.test(value.trim())) return true;
+    const words = value.trim().split(/\s+/);
+    if ((words.length === 12 || words.length === 24) && words.every((word) => /^[a-z]+$/.test(word))) return true;
+    return false;
+  }
+  if (Array.isArray(value)) return value.some((item) => containsKeyMaterial(item));
+  if (value && typeof value === "object") {
+    return Object.entries(value as Record<string, unknown>).some(([key, inner]) => {
+      if (SECRET_KEY.test(key) && typeof inner === "string" && inner.trim().length > 0) return true;
+      return containsKeyMaterial(inner);
+    });
+  }
+  return false;
+}
+
+function argumentString(args: unknown, key: string): string {
+  if (!args || typeof args !== "object") return "";
+  const value = (args as Record<string, unknown>)[key];
+  return typeof value === "string" ? value : "";
+}
+
+/** Wallet-write features stay off unless the build flag is on AND the setting is on. */
+export function walletWritesEnabled(buildFlag: boolean, setting: unknown): boolean {
+  if (buildFlag !== true) return false;
+  return setting === true || setting === "true";
+}
+
+export function readWalletBuildFlag(env: { VITE_POLYAGENT_WALLET_WRITES?: string } | undefined): boolean {
+  return env?.VITE_POLYAGENT_WALLET_WRITES === "on";
+}
