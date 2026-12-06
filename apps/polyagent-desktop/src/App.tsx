@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ApprovalDialog } from "./components/ApprovalDialog";
+import { Connectors } from "./components/Connectors";
 import { Confetti, Mascot } from "./components/Mascot";
 import { Markdown } from "./components/Markdown";
 import { getProvider, PROVIDERS } from "./lib/router";
@@ -14,6 +15,7 @@ const NAV: Array<{ id: ViewId; label: string }> = [
   { id: "routines", label: "Routines" },
   { id: "wallet", label: "Wallet" },
   { id: "tools", label: "Tools" },
+  { id: "connectors", label: "Connectors" },
   { id: "settings", label: "Settings" },
 ];
 
@@ -60,6 +62,7 @@ export function App() {
         {agent.view === "routines" && <Routines />}
         {agent.view === "wallet" && <Wallet />}
         {agent.view === "tools" && <Tools />}
+        {agent.view === "connectors" && <Connectors />}
         {agent.view === "settings" && <Settings />}
       </main>
       <Confetti token={agent.burst} />
@@ -460,6 +463,11 @@ function Settings() {
           <label className="field">USD / 1M input tokens<input type="number" value={agent.settings.usdPerMillionInput} onChange={(event) => agent.updateSettings({ usdPerMillionInput: Number(event.target.value) })} /></label>
           <label className="field">USD / 1M output tokens<input type="number" value={agent.settings.usdPerMillionOutput} onChange={(event) => agent.updateSettings({ usdPerMillionOutput: Number(event.target.value) })} /></label>
         </div>
+      </div>
+      <div className="panel">
+        <h3>Connectors</h3>
+        <p>{agent.servers.filter((server) => server.enabled).length} connected. Tokens for GitHub, Gmail, Drive, Slack, Notion, X, and Vercel stay in the keychain.</p>
+        <button className="ghost" type="button" onClick={() => agent.setView("connectors")}>Open connectors</button>
       </div>
       <div className="panel">
         <h3>Polypad and E2B</h3>
