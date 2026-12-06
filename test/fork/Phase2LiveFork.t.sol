@@ -364,6 +364,10 @@ contract ExitHolder {
         nft.exit(ids);
     }
 
+    function onERC721Received(address, address, uint256, bytes calldata) external pure returns (bytes4) {
+        return this.onERC721Received.selector;
+    }
+
     receive() external payable {
         try vault.withdrawProtocolFee() {
             feeHits = 1;
