@@ -80,7 +80,7 @@ h1 {
 }
 .download strong { display: block; font-size: 18px; }
 .download span, .card p { color: var(--muted); font-size: 14px; }
-.download:hover { border-color: rgba(214, 255, 74, 0.5); }
+.download:hover { border-color: rgba(0, 230, 118, 0.7); }
 .note { color: var(--faint); font-size: 13px; margin-top: 12px; }
 .note a { color: var(--accent); }
 section { padding: 28px 0 8px; }

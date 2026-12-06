@@ -16,6 +16,8 @@ export interface McpTool {
   readOnlyHint?: boolean;
 }
 
+export type ConnectorAuth = "none" | "bearer" | "oauth";
+
 export interface McpServerConfig {
   id: string;
   name: string;
@@ -23,9 +25,16 @@ export interface McpServerConfig {
   url?: string;
   command?: string;
   args?: string[];
+  /** Non-secret environment. Tokens are never stored here. */
   env?: Record<string, string>;
   enabled: boolean;
   builtin?: boolean;
+  auth?: ConnectorAuth;
+  preset?: string;
+  /** Tool names the user turned off. */
+  disabledTools?: string[];
+  /** Env var the stdio server reads. The value lives in the keychain. */
+  secretEnv?: string;
 }
 
 export function defaultPolypadServer(): McpServerConfig {
@@ -144,10 +153,12 @@ export function rpcMessage(method: string, params?: Record<string, unknown>, id?
 
 export async function listHttpTools(input: {
   url: string;
+  headers?: Record<string, string>;
   fetchImpl?: typeof fetch;
 }): Promise<McpTool[]> {
   const init = await httpMcp({
     url: input.url,
+    headers: input.headers,
     fetchImpl: input.fetchImpl,
     message: rpcMessage("initialize", {
       protocolVersion: "2025-11-25",
@@ -158,12 +169,14 @@ export async function listHttpTools(input: {
   if (init.body.error) throw new Error(init.body.error.message || "MCP initialize failed.");
   await httpMcp({
     url: input.url,
+    headers: input.headers,
     fetchImpl: input.fetchImpl,
     sessionId: init.sessionId,
     message: { jsonrpc: "2.0", method: "notifications/initialized" },
   }).catch(() => undefined);
   const listed = await httpMcp({
     url: input.url,
+    headers: input.headers,
     fetchImpl: input.fetchImpl,
     sessionId: init.sessionId,
     message: rpcMessage("tools/list"),

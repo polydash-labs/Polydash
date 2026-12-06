@@ -1,3 +1,4 @@
+import { CONNECTORS } from "@/lib/connectors";
 import { chooseRelease, formatBytes, pickDownloads, RELEASES_PAGE, type GithubRelease } from "@/lib/releases";
 
 export const revalidate = 300;
@@ -34,7 +35,7 @@ export default async function HomePage() {
           Polyagent is a desktop app for one person. It chats with a model, calls tools, keeps notes on your machine, runs routines while it is open, and can read an on-chain agent wallet.
         </p>
       </section>
-      <div className="downloads">
+      <div className="downloads" id="download">
         <Download os="macOS" asset={downloads?.mac ?? null} />
         <Download os="Windows" asset={downloads?.windows ?? null} />
         <Download os="Linux" asset={downloads?.linux ?? null} />
@@ -86,6 +87,20 @@ export default async function HomePage() {
         </div>
       </section>
 
+      <section id="connectors">
+        <h2>Connectors</h2>
+        <p className="lede">The desktop app connects these MCP servers. Tokens stay in the OS keychain. OAuth client ids are not included in the download.</p>
+        <div className="grid">
+          {CONNECTORS.map((item) => (
+            <article className="card" key={item.name}>
+              <h3>{item.name}</h3>
+              <p>{item.detail}</p>
+            </article>
+          ))}
+        </div>
+        <p><a href="/connectors">How connecting works</a></p>
+      </section>
+
       <section>
         <h2>Before you install</h2>
         <div className="split">
@@ -108,10 +123,10 @@ export default async function HomePage() {
 function Download({ os, asset }: { os: string; asset: { name: string; browser_download_url: string; size: number } | null }) {
   if (!asset) {
     return (
-      <div className="download">
+      <a className="download" href={RELEASES_PAGE}>
         <strong>{os}</strong>
-        <span>No installer in the latest Polyagent release.</span>
-      </div>
+        <span>No installer in the latest Polyagent release. See GitHub Releases.</span>
+      </a>
     );
   }
   return (

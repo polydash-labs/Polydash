@@ -4,6 +4,7 @@ import { classifyToolCall, readWalletBuildFlag, walletWritesEnabled, type Approv
 import { BUILTIN_TOOLS, executeBuiltin, isBuiltin } from "./lib/builtins";
 import { COMPUTER_SETUP_MESSAGE, E2bDesktopComputer, SetupComputer, type CloudComputer, type ComputerStatus } from "./lib/computer";
 import { MemoryStore, type ConversationRecord, type MemoryRecord, type RoutineRecord, type StoredMessage } from "./lib/memory";
+import { connectorKeyAccount, enabledTools, persistableConfig } from "./lib/connectors";
 import {
   createPolypadClient,
   defaultPolypadServer,
@@ -35,7 +36,7 @@ import {
   type Usage,
 } from "./lib/router";
 
-export type ViewId = "chat" | "computer" | "memory" | "routines" | "wallet" | "tools" | "settings";
+export type ViewId = "chat" | "computer" | "memory" | "routines" | "wallet" | "tools" | "connectors" | "settings";
 
 export interface Settings {
   providerId: string;
@@ -92,7 +93,7 @@ interface AgentApi {
   newChat: () => void;
   deleteConversation: (id: string) => void;
   memories: MemoryRecord[];
-  saveMemory: (input: { id?: string; title: string; body: string }) => void;
+  saveMemory: (input: { id?: string; title: string; body: string }) => string | null;
   deleteMemory: (id: string) => void;
   routines: RoutineRecord[];
   saveRoutine: (input: { id?: string; name: string; cron: string; prompt: string }) => string | null;
@@ -224,7 +225,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     const errors: string[] = [];
     for (const server of serversRef.current.filter((item) => item.enabled)) {
       try {
-        const listed = await listServerTools(server);
+        const listed = enabledTools(await listServerTools(server), server.disabledTools);
         for (const tool of listed) {
           catalog.push({ ...tool, serverId: server.id, publicName: publicToolName(server.id, tool.name) });
         }
@@ -474,11 +475,16 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       memories,
       saveMemory: (input) => {
         const store = storeRef.current;
-        if (!store) return;
-        if (input.id) store.updateMemory(input.id, { title: input.title, body: input.body });
-        else store.createMemory(input);
+        if (!store) return "Memory is not open.";
+        try {
+          if (input.id) store.updateMemory(input.id, { title: input.title, body: input.body });
+          else store.createMemory(input);
+        } catch (err) {
+          return err instanceof Error ? err.message : "Could not save the note.";
+        }
         reloadLists();
         persist();
+        return null;
       },
       deleteMemory: (id) => {
         storeRef.current?.deleteMemory(id);
@@ -488,6 +494,8 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       routines,
       saveRoutine: (input) => {
         try {
+          if (!input.name.trim()) return "Name is required.";
+          if (!input.prompt.trim()) return "Prompt is required.";
           parseCron(input.cron);
           const store = storeRef.current;
           if (!store) return "Memory is not open.";
@@ -534,12 +542,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
           name: server.name,
           transport: server.transport,
           enabled: server.enabled,
-          config: JSON.stringify({
-            url: server.url ?? "",
-            command: server.command ?? "",
-            args: server.args ?? [],
-            env: server.env ?? {},
-          }),
+          config: persistableConfig(server),
         });
         reloadLists();
         persist();
@@ -667,12 +670,20 @@ function ensurePolypad(store: MemoryStore) {
     name: server.name,
     transport: server.transport,
     enabled: true,
-    config: JSON.stringify({ url: server.url }),
+    config: persistableConfig(server),
   });
 }
 
 function parseServer(row: { id: string; name: string; transport: string; config: string; enabled: boolean }): McpServerConfig {
-  let config: { url?: string; command?: string; args?: string[]; env?: Record<string, string> } = {};
+  let config: {
+    url?: string;
+    command?: string;
+    args?: string[];
+    auth?: McpServerConfig["auth"];
+    preset?: string;
+    disabledTools?: string[];
+    secretEnv?: string;
+  } = {};
   try {
     config = JSON.parse(row.config) as typeof config;
   } catch {
@@ -685,9 +696,12 @@ function parseServer(row: { id: string; name: string; transport: string; config:
     url: config.url,
     command: config.command,
     args: config.args,
-    env: config.env,
     enabled: row.enabled,
     builtin: row.id === "polypad",
+    auth: config.auth ?? (row.id === "polypad" ? "none" : undefined),
+    preset: config.preset || (row.id === "polypad" ? "polypad" : undefined),
+    disabledTools: Array.isArray(config.disabledTools) ? config.disabledTools : [],
+    secretEnv: config.secretEnv,
   };
 }
 
@@ -713,6 +727,21 @@ function publicToolName(serverId: string, name: string): string {
   return `${serverId}__${name}`.replace(/[^\w.-]/g, "_").slice(0, 64);
 }
 
+async function bearerHeaders(server: McpServerConfig): Promise<Record<string, string>> {
+  if (server.auth !== "bearer" && server.auth !== "oauth") return {};
+  const token = await keychainGet(connectorKeyAccount(server.id));
+  if (!token) return {};
+  return { Authorization: `Bearer ${token}` };
+}
+
+async function stdioEnv(server: McpServerConfig): Promise<Record<string, string>> {
+  const env = { ...(server.env ?? {}) };
+  if (!server.secretEnv) return env;
+  const token = await keychainGet(connectorKeyAccount(server.id));
+  if (token) env[server.secretEnv] = token;
+  return env;
+}
+
 async function listServerTools(server: McpServerConfig): Promise<McpTool[]> {
   if (server.id === "polypad" || server.url === POLYPAD_MCP_URL) {
     const client = createPolypadClient({
@@ -722,9 +751,11 @@ async function listServerTools(server: McpServerConfig): Promise<McpTool[]> {
     const listed = (await client.listTools()) as Array<Record<string, unknown>>;
     return toolsFromList(listed);
   }
-  if (server.transport === "http" && server.url) return listHttpTools({ url: server.url });
+  if (server.transport === "http" && server.url) {
+    return listHttpTools({ url: server.url, headers: await bearerHeaders(server) });
+  }
   if (server.transport === "stdio" && server.command) {
-    await stdioStart(server.id, server.command, server.args ?? [], server.env ?? {});
+    await stdioStart(server.id, server.command, server.args ?? [], await stdioEnv(server));
     await stdioRequest(server.id, rpcMessage("initialize", {
       protocolVersion: "2025-11-25",
       capabilities: {},
@@ -760,6 +791,7 @@ async function callServerTool(server: McpServerConfig, name: string, args: Recor
   if (!server.url) return "This server has no URL.";
   const called = await httpMcp({
     url: server.url,
+    headers: await bearerHeaders(server),
     message: rpcMessage("tools/call", { name, arguments: args }),
   });
   if (called.body.error) return called.body.error.message || "Tool error";

@@ -34,8 +34,9 @@ jobs:
           cache: pnpm
           cache-dependency-path: apps/polyagent-desktop/pnpm-lock.yaml
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - name: macOS universal targets
+        if: matrix.platform == 'macos-latest'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - name: Linux packages for Tauri
         if: matrix.platform == 'ubuntu-22.04'
         run: |

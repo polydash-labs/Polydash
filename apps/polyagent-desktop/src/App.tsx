@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ApprovalDialog } from "./components/ApprovalDialog";
+import { Connectors } from "./components/Connectors";
 import { Confetti, Mascot } from "./components/Mascot";
 import { Markdown } from "./components/Markdown";
 import { getProvider, PROVIDERS } from "./lib/router";
@@ -14,6 +15,7 @@ const NAV: Array<{ id: ViewId; label: string }> = [
   { id: "routines", label: "Routines" },
   { id: "wallet", label: "Wallet" },
   { id: "tools", label: "Tools" },
+  { id: "connectors", label: "Connectors" },
   { id: "settings", label: "Settings" },
 ];
 
@@ -60,6 +62,7 @@ export function App() {
         {agent.view === "routines" && <Routines />}
         {agent.view === "wallet" && <Wallet />}
         {agent.view === "tools" && <Tools />}
+        {agent.view === "connectors" && <Connectors />}
         {agent.view === "settings" && <Settings />}
       </main>
       <Confetti token={agent.burst} />
@@ -208,6 +211,7 @@ function Memory() {
   const [body, setBody] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [formError, setFormError] = useState<string | null>(null);
   const shown = query.trim() ? agent.memories.filter((memory) => `${memory.title} ${memory.body}`.toLowerCase().includes(query.toLowerCase())) : agent.memories;
   return (
     <div className="stage">
@@ -216,9 +220,12 @@ function Memory() {
         <p>Everything saved here is in the prompt and in this list. Nothing is hidden.</p>
         <label className="field">Title<input value={title} onChange={(event) => setTitle(event.target.value)} /></label>
         <label className="field">Note<textarea value={body} onChange={(event) => setBody(event.target.value)} /></label>
+        {formError && <p className="error">{formError}</p>}
         <div className="row">
           <button className="primary" type="button" onClick={() => {
-            agent.saveMemory({ id: editing ?? undefined, title, body });
+            const err = agent.saveMemory({ id: editing ?? undefined, title, body });
+            setFormError(err);
+            if (err) return;
             setTitle(""); setBody(""); setEditing(null);
           }}>Save</button>
           {editing && <button className="ghost" type="button" onClick={() => { setEditing(null); setTitle(""); setBody(""); }}>Cancel</button>}
@@ -415,6 +422,13 @@ function Settings() {
   const [polypad, setPolypad] = useState("");
   const [e2b, setE2b] = useState("");
   const [update, setUpdate] = useState<string | null>(null);
+  const [keyError, setKeyError] = useState<string | null>(null);
+  function storeKey(account: string, secret: string, clear: () => void) {
+    void agent.saveKey(account, secret).then(() => {
+      clear();
+      setKeyError(null);
+    }).catch((err: Error) => setKeyError(err.message));
+  }
   return (
     <div className="stage">
       <div className="panel">
@@ -437,9 +451,10 @@ function Settings() {
           <input type="password" value={key} autoComplete="off" onChange={(event) => setKey(event.target.value)} placeholder="Paste once. It is not shown again." />
         </label>
         <div className="row">
-          <button className="primary" type="button" onClick={() => { void agent.saveKey(provider.keyAccount, key).then(() => setKey("")); }}>Save key</button>
+          <button className="primary" type="button" onClick={() => storeKey(provider.keyAccount, key, () => setKey(""))}>Save key</button>
           <button className="ghost" type="button" onClick={() => void agent.clearKey(provider.keyAccount)}>Remove key</button>
         </div>
+        {keyError && <p className="error">{keyError}</p>}
       </div>
       <div className="panel">
         <h3>Cost meter</h3>
@@ -450,16 +465,22 @@ function Settings() {
         </div>
       </div>
       <div className="panel">
+        <h3>Connectors</h3>
+        <p>{agent.servers.filter((server) => server.enabled).length} connected. Tokens for GitHub, Gmail, Drive, Slack, Notion, X, and Vercel stay in the keychain.</p>
+        <button className="ghost" type="button" onClick={() => agent.setView("connectors")}>Open connectors</button>
+      </div>
+      <div className="panel">
         <h3>Polypad and E2B</h3>
         <p>Optional. Polypad reads work without a key. A Polypad API key unlocks the keyed tools. The E2B key starts the cloud computer.</p>
         <label className="field">Polypad API key {agent.keyStatus.polypad ? "(saved)" : "(not set)"}
           <input type="password" value={polypad} autoComplete="off" onChange={(event) => setPolypad(event.target.value)} />
         </label>
-        <button className="ghost" type="button" onClick={() => { void agent.saveKey("polypad", polypad).then(() => setPolypad("")); }}>Save Polypad key</button>
+        <button className="ghost" type="button" onClick={() => storeKey("polypad", polypad, () => setPolypad(""))}>Save Polypad key</button>
         <label className="field">E2B API key {agent.keyStatus.e2b ? "(saved)" : "(not set)"}
           <input type="password" value={e2b} autoComplete="off" onChange={(event) => setE2b(event.target.value)} />
         </label>
-        <button className="ghost" type="button" onClick={() => { void agent.saveKey("e2b", e2b).then(() => setE2b("")); }}>Save E2B key</button>
+        <button className="ghost" type="button" onClick={() => storeKey("e2b", e2b, () => setE2b(""))}>Save E2B key</button>
+        {keyError && <p className="error">{keyError}</p>}
       </div>
       <div className="panel">
         <h3>Wallet writes</h3>
