@@ -13,6 +13,7 @@ import {FundVaultStore} from "../../src/fund/phase2/FundVaultStore.sol";
 import {MockERC20} from "../mocks/MockERC20.sol";
 import {MockFeed, RateRouter} from "../fund/InvestMocks.sol";
 import {ChainlinkNavFeed} from "../../src/fund/phase2/ChainlinkNavFeed.sol";
+import {ForkBlock} from "./ForkBlock.sol";
 
 /// @notice Fork coverage for the Phase 2 invest path. Nothing is broadcast.
 ///         The live Phase 1a factory is read and then checked again so this test cannot rewrite it.
@@ -41,7 +42,7 @@ contract FundInvestForkTest is Test {
     function setUp() public {
         string memory rpc = vm.envOr("FORK_RPC", string(""));
         if (bytes(rpc).length == 0) return;
-        vm.createSelectFork(rpc);
+        ForkBlock.select(vm, rpc);
         on = true;
     }
 

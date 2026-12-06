@@ -9,6 +9,7 @@ import {NftStakingFactory} from "../../src/nftstaking/NftStakingFactory.sol";
 import {CreatorBondFactory} from "../../src/bond/CreatorBondFactory.sol";
 import {CreatorBond} from "../../src/bond/CreatorBond.sol";
 import {IPolydashStakingPoolV2} from "../../src/vesting/IPolydashStakingV2.sol";
+import {ForkBlock} from "./ForkBlock.sol";
 
 /// Read-only fork tests against Robinhood Chain (chainId 4663). Nothing is broadcast; all state
 /// changes happen in the local fork only. Run with: FORK_RPC=https://rpc.mainnet.chain.robinhood.com forge test --match-contract Fork
@@ -23,7 +24,7 @@ contract ForkTest is Test {
     function setUp() public {
         string memory rpc = vm.envOr("FORK_RPC", string(""));
         if (bytes(rpc).length == 0) return;
-        vm.createSelectFork(rpc);
+        ForkBlock.select(vm, rpc);
         on = true;
     }
 

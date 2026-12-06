@@ -10,11 +10,13 @@ import {FundSwapFacet} from "../../src/fund/phase2/FundSwapFacet.sol";
 import {FundNFTInvest} from "../../src/fund/phase2/FundNFTInvest.sol";
 import {FundVaultInvest} from "../../src/fund/phase2/FundVaultInvest.sol";
 import {UniswapV3RouterAdapter} from "../../src/fund/phase2/UniswapV3RouterAdapter.sol";
+import {ForkBlock} from "./ForkBlock.sol";
 
 /// @notice Fork coverage for the real router path: the deployed Uniswap V3 SwapRouter02, reached
 ///         through UniswapV3RouterAdapter, swapping WETH for USDG in the real 500-fee pool, with
 ///         the real USDG/USD and ETH/USD Chainlink feeds pricing the position.
 ///         Nothing is broadcast. Run with FORK_RPC set. Without it, the test returns before any fork.
+///         Pinned with ForkBlock (override FORK_BLOCK; 0 forks at head). The 800 USDG floor stays.
 ///         The USDG/USD feed heartbeat is 24 h, so the allowlist uses maxStale = 1 day; a 1 h bound
 ///         would reject every stablecoin feed on this chain as read (verified 2026-11-09: the
 ///         stablecoin feeds had not updated in ~14 h at check time).
@@ -38,7 +40,7 @@ contract UniswapV3RouterAdapterForkTest is Test {
     function setUp() public {
         string memory rpc = vm.envOr("FORK_RPC", string(""));
         if (bytes(rpc).length == 0) return;
-        vm.createSelectFork(rpc);
+        ForkBlock.select(vm, rpc);
         on = true;
     }
 

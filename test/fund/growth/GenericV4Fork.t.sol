@@ -6,6 +6,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {GenericV4TwapFeed} from "../../../src/fund/growth/GenericV4TwapFeed.sol";
 import {GenericV4RouterAdapter} from "../../../src/fund/growth/GenericV4RouterAdapter.sol";
 import {UniswapV3TwapFeed} from "../../../src/fund/growth/UniswapV3TwapFeed.sol";
+import {ForkBlock} from "../../fork/ForkBlock.sol";
 
 /// @title GenericV4ForkTest (not reviewed, not deployed)
 /// @notice Fork integration for the GENERAL V4 fix: the generic V4 TWAP feed and the
@@ -33,10 +34,9 @@ import {UniswapV3TwapFeed} from "../../../src/fund/growth/UniswapV3TwapFeed.sol"
 ///         holding or a two-hop), so ORBIO is feed + allowlist only here.
 ///         The feed also fails closed: after the observations go stale,
 ///         latestPrice reverts instead of returning a stale price.
-///         Fork: dRPC at latest by default (dRPC serves no historical state).
-///         Override with FORK_RPC / FORK_BLOCK (a very recent block on the official
-///         RPC, which prunes fast). The pinned blocks in older fork tests
-///         (110526500) are no longer served.
+///         Fork: ForkBlock's pin (117476417) by default. The public RPC prunes that
+///         state; dRPC and CI's Alchemy endpoint serve it. FORK_BLOCK=0 forks at head.
+///         The 6-hour USDG/WETH reference window in test_orbio_usdg_feed stays.
 ///         Run: `forge test --match-path test/fund/growth/GenericV4Fork.t.sol -j 1 -vvv`
 interface IFactoryPhase3 {
     struct Params {
@@ -140,12 +140,7 @@ contract GenericV4ForkTest is Test {
 
     function setUp() public {
         string memory rpc = vm.envOr("FORK_RPC", string("https://robinhood.drpc.org"));
-        uint256 blockNum = vm.envOr("FORK_BLOCK", uint256(0));
-        if (blockNum == 0) {
-            vm.createSelectFork(rpc);
-        } else {
-            vm.createSelectFork(rpc, blockNum);
-        }
+        ForkBlock.select(vm, rpc);
         adapter = new GenericV4RouterAdapter(POOL_MANAGER, WETH);
         vm.deal(address(this), 100 ether);
         vm.deal(manager, 10 ether);

@@ -31,7 +31,13 @@ contract Phase4BidHandler is Test {
         uint256 amount = bound(raw, phase4.MIN_BID(), nav);
         uint256 window = bound(dur, 1, 7 days);
         address payer = address(uint160(bound(uint256(uint160(msg.sender)), 1, type(uint160).max - 1)));
-        if (payer == holder || payer == address(phase4) || payer == address(nft)) return;
+        // The fuzzer's sender can be the vault (Dec 1 2026: bid(0, 0) from the vault).
+        // bound(0, MIN_BID, nav) is MIN_BID, and vm.deal sticks when placeBid reverts,
+        // so the vault balance becomes 0.00001 ether. That is this cheat, not a leak.
+        if (
+            payer == holder || payer == address(phase4) || payer == address(nft) || payer == address(nft.vault())
+                || payer == address(this)
+        ) return;
         vm.deal(payer, amount);
         vm.prank(payer);
         try phase4.placeBid{value: amount}(address(nft), 2, uint64(block.timestamp + window)) {} catch {}
@@ -120,6 +126,20 @@ contract FundPhase4InvariantTest is Test {
 
         handler = new Phase4BidHandler(phase4, nft, buyer, address(vault).balance);
         targetContract(address(handler));
+        // Don't call the handler as the vault: bid() deals msg.sender.
+        excludeSender(address(vault));
+        excludeSender(address(nft));
+        excludeSender(address(phase4));
+        excludeSender(address(handler));
+    }
+
+    /// @notice Direct replay of the Dec 1 sequence: sender = vault, calldata bid(0, 0).
+    function test_bid_from_the_vault_does_not_rewrite_its_balance() public {
+        uint256 before = address(vault).balance;
+        vm.prank(address(vault));
+        handler.bid(0, 0);
+        assertEq(address(vault).balance, before);
+        assertEq(address(vault).balance, handler.vaultStart());
     }
 
     function invariant_bid_escrow_is_solvent() public view {

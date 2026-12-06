@@ -26,11 +26,18 @@ jobs:
       # forks at the latest block (no archive reads), but without this the
       # variable is unset in CI and the test fails before it starts.
       ROBINHOOD_RPC_URL: ${{ secrets.FORK_RPC_URL }}
+      # test/fork and GenericV4Fork read this when set. Leave it unset here so
+      # those files use ForkBlock.DEFAULT (117476417). Do not export a global
+      # FORK_BLOCK: NewFactoryDoesNotAffectLivePools has its own pin.
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
       - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          # Pin the release. `stable` moved to 1.10.1 on 2026-11-26 and started
+          # enforcing ERC721 receiver checks that 1.9.0 did not fully exercise.
+          version: v1.10.1
       # Fork tests read historical state from a keyed Alchemy endpoint
       # (FORK_RPC, from the FORK_RPC_URL secret). Cache the RPC responses
       # across runs so cold fork fetches stay fast; the key includes the
@@ -43,6 +50,21 @@ jobs:
           key: foundry-rpc-${{ runner.os }}-${{ github.sha }}
           restore-keys: |
             foundry-rpc-${{ runner.os }}-
+      - name: Confirm pinned fork block
+        # Block 117476417 (2026-11-18). The public Robinhood RPC returns the
+        # header but errors "historical state ... is not available" on state
+        # reads. Alchemy already served older pins (110526500) in this job on
+        # 2026-12-05, so it should serve this one. If this step fails, the
+        # archive fallback that does serve the block is https://robinhood.drpc.org.
+        # Do not point the blocking job at the public RPC, and do not lower the
+        # 800 USDG floor or the 6-hour oracle window to dodge a head-block miss.
+        run: |
+          block=117476417
+          if ! cast codesize 0xd3c6ae470c25989cC8d2876c1855fB570B98894E --rpc-url "$FORK_RPC" --block "$block" >/dev/null; then
+            echo "FORK_RPC_URL cannot serve block $block (Phase 2 factory code)."
+            echo "Public RPC prunes this state. Fallback: https://robinhood.drpc.org"
+            exit 1
+          fi
       - name: Format
         run: forge fmt --check
       - name: Build
@@ -92,24 +114,30 @@ jobs:
             gas-report.txt
             .gas-snapshot
 
-  fork:
-    name: Fork tests (creator contracts)
+  live-smoke:
+    name: Live market smoke
     runs-on: ubuntu-latest
+    # Head-block price and oracle checks move with the market. They must not
+    # fail main. The same tests run pinned (ForkBlock.DEFAULT) in the Foundry job.
+    continue-on-error: true
     env:
-      FOUNDRY_PROFILE: fork
       FORK_RPC: https://rpc.mainnet.chain.robinhood.com
+      # 0 selects the chain head inside ForkBlock.
+      FORK_BLOCK: "0"
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
       - uses: foundry-rs/foundry-toolchain@v1
-      - name: Fork tests
+        with:
+          version: v1.10.1
+      - name: Unpinned head checks
         run: |
           if ! cast block-number --rpc-url "$FORK_RPC" >/dev/null 2>&1; then
-            echo "Robinhood Chain RPC is not reachable. Skipping fork tests."
+            echo "Robinhood Chain RPC is not reachable. Skipping live smoke."
             exit 0
           fi
-          forge test --match-path "test/fork/*" -vvv
+          forge test -vv --match-test "test_live_lifecycle|test_fork_adapter_swaps_weth_for_usdg_in_the_real_pool|test_orbio_usdg_feed"
 
   slither:
     name: Slither (advisory)

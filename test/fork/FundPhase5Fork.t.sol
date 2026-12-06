@@ -2,6 +2,7 @@
 pragma solidity 0.8.24;
 
 import {Test, console2} from "forge-std/Test.sol";
+import {ForkBlock} from "./ForkBlock.sol";
 import {FundFactoryPhase3} from "../../src/fund/phase3/FundFactoryPhase3.sol";
 import {FundNFTPhase3} from "../../src/fund/phase3/FundNFTPhase3.sol";
 import {FundVaultPhase3} from "../../src/fund/phase3/FundVaultPhase3.sol";
@@ -30,7 +31,7 @@ contract FundPhase5ForkTest is Test {
     function setUp() public {
         string memory rpc = vm.envOr("FORK_RPC", string(""));
         if (bytes(rpc).length == 0) return;
-        vm.createSelectFork(rpc);
+        ForkBlock.select(vm, rpc);
         if (block.chainid != 4663) return;
         on = true;
         factoryCode = LIVE_FACTORY.codehash;
