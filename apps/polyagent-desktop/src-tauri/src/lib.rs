@@ -1,8 +1,11 @@
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{mpsc, Mutex};
+use std::thread;
+use std::time::Duration;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Manager, RunEvent, WindowEvent};
@@ -23,6 +26,18 @@ struct ComputerHost {
 struct AppState {
     stdio: Mutex<HashMap<String, StdioSession>>,
     computer: Mutex<Option<ComputerHost>>,
+}
+
+#[derive(Clone, serde::Serialize)]
+struct OauthCallback {
+    code: String,
+    state: String,
+    ticket: String,
+    error: String,
+}
+
+struct OauthWait {
+    rx: Mutex<Option<mpsc::Receiver<Result<OauthCallback, String>>>>,
 }
 
 #[tauri::command]
@@ -275,6 +290,123 @@ fn entry(account: &str) -> Result<keyring::Entry, String> {
     keyring::Entry::new("polyagent", account).map_err(|err| err.to_string())
 }
 
+fn percent_decode(input: &str) -> String {
+    let raw = input.as_bytes();
+    let mut bytes = Vec::with_capacity(raw.len());
+    let mut index = 0;
+    while index < raw.len() {
+        if raw[index] == b'+' {
+            bytes.push(b' ');
+            index += 1;
+        } else if raw[index] == b'%' && index + 2 < raw.len() {
+            let hex = std::str::from_utf8(&raw[index + 1..index + 3]).unwrap_or("");
+            if let Ok(value) = u8::from_str_radix(hex, 16) {
+                bytes.push(value);
+                index += 3;
+                continue;
+            }
+            bytes.push(raw[index]);
+            index += 1;
+        } else {
+            bytes.push(raw[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn query_param(query: &str, key: &str) -> String {
+    for pair in query.split('&') {
+        let mut parts = pair.splitn(2, '=');
+        let name = percent_decode(parts.next().unwrap_or(""));
+        if name == key {
+            return percent_decode(parts.next().unwrap_or(""));
+        }
+    }
+    String::new()
+}
+
+fn read_oauth_callback(mut stream: TcpStream) -> Result<OauthCallback, String> {
+    stream.set_read_timeout(Some(Duration::from_secs(10))).ok();
+    let mut buffer = [0_u8; 8192];
+    let read = stream.read(&mut buffer).map_err(|err| err.to_string())?;
+    let text = String::from_utf8_lossy(&buffer[..read]);
+    let request = text.lines().next().unwrap_or("");
+    let path = request.split_whitespace().nth(1).unwrap_or("/");
+    let query = path.split_once('?').map(|(_, value)| value).unwrap_or("");
+    let callback = OauthCallback {
+        code: query_param(query, "code"),
+        state: query_param(query, "state"),
+        ticket: query_param(query, "ticket"),
+        error: query_param(query, "error"),
+    };
+    let page = if callback.error.is_empty() {
+        "<!doctype html><meta charset=\"utf-8\"><title>Polyagent</title><body style=\"background:#0a0a0a;color:#fff;font-family:sans-serif\"><p>Polyagent is connected. You can close this window.</p>"
+    } else {
+        "<!doctype html><meta charset=\"utf-8\"><title>Polyagent</title><body style=\"background:#0a0a0a;color:#fff;font-family:sans-serif\"><p>Polyagent did not connect. You can close this window.</p>"
+    };
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        page.len(),
+        page
+    );
+    let _ = stream.write_all(response.as_bytes());
+    if callback.code.is_empty() && callback.error.is_empty() {
+        return Err("The browser did not return an authorization code.".into());
+    }
+    Ok(callback)
+}
+
+#[tauri::command]
+fn oauth_loopback_start(state: tauri::State<OauthWait>) -> Result<u16, String> {
+    let listener = TcpListener::bind("127.0.0.1:0").map_err(|err| err.to_string())?;
+    let port = listener.local_addr().map_err(|err| err.to_string())?.port();
+    let (tx, rx) = mpsc::channel();
+    *state.rx.lock().map_err(|err| err.to_string())? = Some(rx);
+    thread::spawn(move || {
+        let result = (|| {
+            let (stream, address) = listener.accept().map_err(|err| err.to_string())?;
+            if !address.ip().is_loopback() {
+                return Err("Rejected a non-local OAuth callback.".into());
+            }
+            read_oauth_callback(stream)
+        })();
+        let _ = tx.send(result);
+    });
+    Ok(port)
+}
+
+#[tauri::command]
+fn oauth_loopback_wait(state: tauri::State<OauthWait>, timeout_ms: u64) -> Result<OauthCallback, String> {
+    let rx = state
+        .rx
+        .lock()
+        .map_err(|err| err.to_string())?
+        .take()
+        .ok_or("No OAuth listener is waiting.")?;
+    let timeout = Duration::from_millis(timeout_ms.clamp(1_000, 300_000));
+    match rx.recv_timeout(timeout) {
+        Ok(result) => result,
+        Err(mpsc::RecvTimeoutError::Timeout) => Err("Timed out waiting for the browser.".into()),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err("The OAuth listener stopped.".into()),
+    }
+}
+
+#[tauri::command]
+fn open_external(url: String) -> Result<(), String> {
+    if !url.starts_with("https://") || url.len() > 4096 {
+        return Err("Refusing to open that URL.".into());
+    }
+    let result = if cfg!(target_os = "windows") {
+        Command::new("cmd").args(["/C", "start", "", &url]).spawn()
+    } else if cfg!(target_os = "macos") {
+        Command::new("open").arg(&url).spawn()
+    } else {
+        Command::new("xdg-open").arg(&url).spawn()
+    };
+    result.map(|_| ()).map_err(|err| err.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -286,6 +418,7 @@ pub fn run() {
             stdio: Mutex::new(HashMap::new()),
             computer: Mutex::new(None),
         })
+        .manage(OauthWait { rx: Mutex::new(None) })
         .invoke_handler(tauri::generate_handler![
             keychain_set,
             keychain_get,
@@ -296,7 +429,10 @@ pub fn run() {
             mcp_stdio_start,
             mcp_stdio_request,
             mcp_stdio_stop,
-            computer_call
+            computer_call,
+            oauth_loopback_start,
+            oauth_loopback_wait,
+            open_external
         ])
         .setup(|app| {
             let show = MenuItem::with_id(app, "show", "Show Polyagent", true, None::<&str>)?;

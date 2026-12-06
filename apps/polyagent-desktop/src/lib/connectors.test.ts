@@ -34,7 +34,8 @@ describe("connectors", () => {
   it("adds a preset without putting the token in the saved config", () => {
     const github = serverFromPreset(CONNECTOR_PRESETS[1]);
     expect(github.id).toBe("github");
-    expect(github.auth).toBe("bearer");
+    expect(github.auth).toBe("broker");
+    expect(github.brokerProvider).toBe("github");
     expect(github.enabled).toBe(false);
     const secret = "ghp_this_must_not_be_stored";
     const saved = persistableConfig(github);

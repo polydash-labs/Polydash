@@ -14,7 +14,7 @@ export default function ConnectorsPage() {
       <p>
         The desktop app talks to these services through MCP, the same client it already uses for Polypad. You add a server, connect it, and turn individual tools on or off. Access tokens are stored in the operating system keychain. They are not in the download and they are not written into the notes database.
       </p>
-      <p>OAuth client ids for Google, Slack, Notion, X, GitHub, and Vercel are not bundled. Connecting those means pasting an access token you already have, or setting the remote URL your own app provides.</p>
+      <p>Notion and Vercel can sign in through the MCP server itself. GitHub, Google, Slack, and X sign in through polyagent.cloud, which holds the OAuth app. The desktop never asks you to paste a token.</p>
       <div className="grid">
         {CONNECTORS.map((item) => (
           <article className="card" key={item.id}>

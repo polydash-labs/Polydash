@@ -67,7 +67,17 @@ Polypad is connected out of the box through the `polypad-agent` package (npm 2.1
 
 The server identifies itself as 2.7.0 in `polypad/web/lib/agents-api/v2/mcp.ts`. The tool list is loaded live with `tools/list`. Polypad prepares unsigned transactions on Robinhood Chain (chain id 4663). The app never asks for a seed phrase, and it refuses tool arguments that look like a private key.
 
-Add another server in the Tools panel. HTTP uses streamable HTTP JSON-RPC. stdio is a process the app spawns; the command is an executable plus arguments, not a shell string. The child inherits your environment plus any variables you save on that server.
+Add another server from Connectors. HTTP uses streamable HTTP JSON-RPC. stdio is a process the app spawns; the command is an executable plus arguments, not a shell string.
+
+## Connectors
+
+Connect opens the system browser. The approval comes back to a loopback page on `127.0.0.1`, and the token is saved in the OS keychain under `connector:<id>`. Nothing is pasted, and the token is not written to SQLite.
+
+Notion (`https://mcp.notion.com/mcp`) and Vercel (`https://mcp.vercel.com`) use the MCP authorization spec: protected-resource metadata, authorization-server metadata, dynamic client registration, and PKCE S256. That path needs no OAuth app from you.
+
+GitHub, Google, Slack, and X do not offer that registration. The desktop calls `https://polyagent.cloud/api/oauth/<provider>/start`, the broker exchanges the code, and it redirects the code to the loopback. The broker does not store the token. Refresh and revoke go back through the broker. If the Vercel project has no client for that provider, the card says **Setup needed**.
+
+Gmail and Google Drive both use the `google` provider, so they share one Google client and one redirect URI. Scopes are listed in the download site README.
 
 ## Cloud computer
 
