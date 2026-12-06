@@ -31,6 +31,7 @@ contract UniswapV3RouterAdapterForkTest is Test {
     address constant ETH_USD = 0x78F3556b67E17Df817D51Ef5a990cDaF09E8d3A9;
     /// @dev Verified on-chain 2026-11-09: WETH / WETH / 18, 39,487.23 total supply, ERC-1967 proxy.
     address constant WETH = 0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73;
+    address constant QUOTER = 0x33e885eD0Ec9bF04EcfB19341582aADCb4c8A9E7;
     address constant FEE_RECIPIENT = 0x9a21c75aC263cC43125E70200636f6397f8776d0;
 
     bool internal on;
@@ -103,13 +104,21 @@ contract UniswapV3RouterAdapterForkTest is Test {
         assertGt(navBefore, 0);
 
         // Buy 0.5 ETH of USDG through the adapter at the 500-fee pool (the deepest pool).
-        // minAmountOut is 800 USDG: the facet rejects a zero minimum.
+        // minAmountOut tracks the live quote: the facet rejects a zero minimum, and a
+        // fixed 800 USDG floor fails once 0.5 ETH buys less than that.
+        (uint256 quoted,,,) = ISwapQuoter(QUOTER)
+            .quoteExactInputSingle(
+                ISwapQuoter.QuoteExactInputSingleParams({
+                    tokenIn: WETH, tokenOut: USDG, amountIn: 0.5 ether, fee: 500, sqrtPriceLimitX96: 0
+                })
+            );
+        assertGt(quoted, 100e6);
+        uint256 minOut = quoted - quoted / 20;
         vm.prank(manager);
-        vault.swap(address(adapter), address(0), USDG, 0.5 ether, 800e6, abi.encode(uint24(500)));
+        vault.swap(address(adapter), address(0), USDG, 0.5 ether, minOut, abi.encode(uint24(500)));
         uint256 usdgHeld = IERC20(USDG).balanceOf(address(vault));
-        // 0.5 ETH at ~$2,131/ETH is ~1,065 USDG. Wide band allows for price moves and fees.
-        assertGt(usdgHeld, 800e6);
-        assertLt(usdgHeld, 1400e6);
+        assertGt(usdgHeld, minOut);
+        assertLt(usdgHeld, quoted + quoted / 20 + 1);
         assertEq(vault.tradeCount(), 1);
         // NAV stays whole: the feed values the USDG near what the ETH was worth.
         assertGt(vault.nav(), (navBefore * 90) / 100);
@@ -123,4 +132,18 @@ contract UniswapV3RouterAdapterForkTest is Test {
         assertGt(vault.nav(), (navBefore * 90) / 100);
         assertLt(vault.nav(), (navBefore * 110) / 100);
     }
+}
+
+interface ISwapQuoter {
+    struct QuoteExactInputSingleParams {
+        address tokenIn;
+        address tokenOut;
+        uint256 amountIn;
+        uint24 fee;
+        uint160 sqrtPriceLimitX96;
+    }
+
+    function quoteExactInputSingle(QuoteExactInputSingleParams memory params)
+        external
+        returns (uint256 amountOut, uint160 sqrtPriceX96After, uint32 initializedTicksCrossed, uint256 gasEstimate);
 }
