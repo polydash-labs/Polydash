@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ApprovalDialog } from "./components/ApprovalDialog";
+import { Confetti, Mascot } from "./components/Mascot";
 import { Markdown } from "./components/Markdown";
 import { getProvider, PROVIDERS } from "./lib/router";
 import { AGENT_WALLET, predictWalletAddress, readWallet, SESSION_KEY_FIX_PR, type WalletView } from "./lib/wallet";
@@ -24,10 +25,10 @@ export function App() {
     <div className="app">
       <aside className="sidebar">
         <div className="brand">
-          <div className="mark">P</div>
+          <div className="mark"><img src="/mascot.webp" alt="" width={40} height={40} /></div>
           <div>
             <h1>Polyagent</h1>
-            <p>Your agent, on your machine</p>
+            <p>Live on Arbitrum and Robinhood Chain</p>
           </div>
         </div>
         <nav className="nav">
@@ -61,6 +62,7 @@ export function App() {
         {agent.view === "tools" && <Tools />}
         {agent.view === "settings" && <Settings />}
       </main>
+      <Confetti token={agent.burst} />
       {agent.pending && (
         <ApprovalDialog
           decision={agent.pending.decision}
@@ -94,8 +96,9 @@ function Chat() {
       <div className="stage">
         {agent.messages.length === 0 && !agent.draft && (
           <div className="empty">
-            <h3>Ask, then watch it work.</h3>
-            <p>Polyagent talks to {agent.provider.label}, calls the Polypad MCP server, and stops for approval before it sends, posts, spends, or signs.</p>
+            <Mascot mood="idle" />
+            <h3>Hey. What should we do?</h3>
+            <p>I can browse Polypad, keep notes, and run a computer. I will ask before I send, post, spend, or sign.</p>
             <div className="cards">
               <div className="card"><strong>Tools</strong><span>Polypad MCP {POLYPAD_MCP_VERSION} is connected at {POLYPAD_MCP_URL}. Add any other stdio or HTTP server.</span></div>
               <div className="card"><strong>Computer</strong><span>An E2B desktop sandbox, per install. It stays off until you add a key and start it.</span></div>
@@ -106,15 +109,24 @@ function Chat() {
         )}
         {agent.messages.map((message) => (
           <article key={message.id} className={message.role === "user" ? "msg user" : "msg"}>
-            <div className="who">{message.role === "tool" ? "Tool" : message.role === "user" ? "You" : "Polyagent"}</div>
+            <div className="who who-row">
+              {message.role === "assistant" && <Mascot size={28} />}
+              <span>{message.role === "tool" ? "Tool" : message.role === "user" ? "You" : "Polyagent"}</span>
+            </div>
             {message.role === "tool" ? <div className="tool">{message.content}</div> : <Markdown text={message.content || "…"} />}
           </article>
         ))}
         {agent.draft && (
           <article className="msg">
-            <div className="who">Polyagent</div>
+            <div className="who who-row"><Mascot mood="think" size={28} /><span>Polyagent</span></div>
             <Markdown text={agent.draft} />
           </article>
+        )}
+        {agent.busy && !agent.draft && (
+          <div className="thinking">
+            <Mascot mood="think" size={48} />
+            <span>Thinking…</span>
+          </div>
         )}
       </div>
       <div className="composer">
@@ -405,6 +417,10 @@ function Settings() {
   const [update, setUpdate] = useState<string | null>(null);
   return (
     <div className="stage">
+      <div className="panel">
+        <img className="wordmark" src="/wordmark.webp" alt="Polyagent" />
+        <p className="about-copy">Live on Arbitrum and Robinhood Chain. polyagent.cloud</p>
+      </div>
       <div className="panel">
         <h3>Model</h3>
         <label className="field">Provider

@@ -26,6 +26,8 @@ No environment variables are required. The page reads the public GitHub releases
 
 Updater files (`.sig`, `latest.json`, `.tar.gz`) are not offered as the download.
 
+The site is meant to be served at [polyagent.cloud](https://polyagent.cloud). Metadata and the canonical URL already point there.
+
 ## Deploy on Vercel
 
 1. Import `polydash-labs/Polydash` as a Vercel project. Do not use the repository root. The Foundry repo is not this site.

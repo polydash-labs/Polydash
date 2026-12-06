@@ -63,15 +63,15 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
             libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
       - run: pnpm install --frozen-lockfile
+      - name: Computer host dependencies
+        run: npm install --omit=dev --prefix computer-host
       - run: pnpm test
       - name: Throwaway updater key
         run: |
           pnpm exec tauri signer generate -w "$RUNNER_TEMP/polyagent.key" -f --ci --password ci-placeholder
-          {
-            echo "TAURI_SIGNING_PRIVATE_KEY<<EOF"
-            cat "$RUNNER_TEMP/polyagent.key"
-            echo "EOF"
-          } >> "$GITHUB_ENV"
+          # The key file is multi-line. Pass the path. Tauri accepts a path for builds,
+          # and a heredoc breaks when the key text contains the delimiter.
+          echo "TAURI_SIGNING_PRIVATE_KEY=$RUNNER_TEMP/polyagent.key" >> "$GITHUB_ENV"
           echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=ci-placeholder" >> "$GITHUB_ENV"
       - name: Linux installer
         run: pnpm tauri build

@@ -120,6 +120,7 @@ interface AgentApi {
   walletWrites: boolean;
   checkUpdates: () => Promise<string>;
   costLabel: string;
+  burst: number;
 }
 
 const Ctx = createContext<AgentApi | null>(null);
@@ -159,6 +160,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
   const [screenshot, setScreenshot] = useState<string | null>(null);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [keyStatus, setKeyStatus] = useState<Record<string, boolean>>({});
+  const [burst, setBurst] = useState(0);
   const activeRef = useRef<string | null>(null);
 
   const persist = useCallback(() => {
@@ -203,6 +205,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
         name,
         args,
         approve: () => {
+          setBurst((count) => count + 1);
           setPending(null);
           resolve(true);
         },
@@ -414,6 +417,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
         reloadLists();
         void runPrompt(conversation.id).then(() => {
           const latest = store.listMessages(conversation.id).filter((message) => message.role === "assistant").at(-1);
+          setBurst((count) => count + 1);
           void notify(routine.name, latest?.content || "Routine finished.");
         });
         break;
@@ -518,6 +522,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
         reloadLists();
         persist();
         await runPrompt(conversation.id);
+        setBurst((count) => count + 1);
       },
       servers,
       tools,
@@ -592,11 +597,13 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       walletWrites: writes,
       checkUpdates: checkForUpdate,
       costLabel: rate.usdPerMillionInput > 0 || rate.usdPerMillionOutput > 0 ? formatUsd(estimateCost(taskUsage, rate)) : "rate not set",
+      burst,
     };
   }, [
     ask,
     booting,
     bootError,
+    burst,
     busy,
     computer,
     computerStatus,

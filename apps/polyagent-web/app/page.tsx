@@ -26,10 +26,14 @@ export default async function HomePage() {
   const downloads = release ? pickDownloads(release.assets) : null;
   return (
     <main>
-      <h1>An agent that asks before it spends.</h1>
-      <p className="lede">
-        Polyagent is a desktop app for one person. It chats with a model, calls tools, keeps notes on your machine, runs routines while it is open, and can read an on-chain agent wallet.
-      </p>
+      <section className="hero">
+        <img className="wordmark" src="/wordmark.webp" alt="Polyagent" width={960} height={900} />
+        <p className="tagline">Live on Arbitrum and Robinhood Chain</p>
+        <h1>An agent that asks before it spends.</h1>
+        <p className="lede">
+          Polyagent is a desktop app for one person. It chats with a model, calls tools, keeps notes on your machine, runs routines while it is open, and can read an on-chain agent wallet.
+        </p>
+      </section>
       <div className="downloads">
         <Download os="macOS" asset={downloads?.mac ?? null} />
         <Download os="Windows" asset={downloads?.windows ?? null} />

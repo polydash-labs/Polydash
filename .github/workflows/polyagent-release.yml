@@ -44,7 +44,9 @@ jobs:
             libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
       - name: Install
         working-directory: apps/polyagent-desktop
-        run: pnpm install --frozen-lockfile
+        run: |
+          pnpm install --frozen-lockfile
+          npm install --omit=dev --prefix computer-host
       - name: Publish installers
         uses: tauri-apps/tauri-action@v0
         env:
