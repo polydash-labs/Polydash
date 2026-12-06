@@ -12,6 +12,7 @@ import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import {PolydashBuybackVault as V} from "../../src/buyback/PolydashBuybackVault.sol";
 import {MockRewardsPool} from "../buyback/Mocks.sol";
 import {PolydashRewardsPool as RP} from "../../src/buyback/PolydashRewardsPool.sol";
+import {ForkBlock} from "./ForkBlock.sol";
 
 interface IFactory {
     function setBuybackConfig(bool, uint256, address) external;
@@ -92,7 +93,7 @@ contract ForkBuyback is Test {
             vm.skip(true);
             return;
         }
-        vm.createSelectFork(rpc);
+        ForkBlock.select(vm, rpc);
         // Deployed contracts (admin nonces 49 and 50, Sourcify verified).
         pool = RP(0x608d106Bb58A804fcd45823e0C6087801dee2aCa);
         v = V(payable(0x35Ad6AC64fb53ED7154b6e6E0Ef84C6E12d7B193));

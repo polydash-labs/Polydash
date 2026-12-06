@@ -10,11 +10,14 @@ import {FundNFTInvest} from "../../src/fund/phase2/FundNFTInvest.sol";
 import {FundVaultInvest} from "../../src/fund/phase2/FundVaultInvest.sol";
 import {FundVaultStore} from "../../src/fund/phase2/FundVaultStore.sol";
 import {UniswapV3RouterAdapter} from "../../src/fund/phase2/UniswapV3RouterAdapter.sol";
+import {IERC721Receiver} from "@openzeppelin/contracts/token/ERC721/IERC721Receiver.sol";
 import {MockERC20} from "../mocks/MockERC20.sol";
 import {MockFeed} from "../fund/InvestMocks.sol";
+import {ForkBlock} from "./ForkBlock.sol";
 
 /// @notice Fork coverage against the live Phase 2 deployment. Nothing is broadcast.
 ///         State changes exist only on the local fork. Run with FORK_RPC set.
+///         Pinned with ForkBlock (override FORK_BLOCK; 0 forks at head).
 contract Phase2LiveForkTest is Test {
     address constant OWNER = 0x9a21c75aC263cC43125E70200636f6397f8776d0;
     address constant FACTORY = 0xd3c6ae470c25989cC8d2876c1855fB570B98894E;
@@ -40,7 +43,7 @@ contract Phase2LiveForkTest is Test {
     function setUp() public {
         string memory rpc = vm.envOr("FORK_RPC", string(""));
         if (bytes(rpc).length == 0) return;
-        vm.createSelectFork(rpc);
+        ForkBlock.select(vm, rpc);
         if (block.chainid != 4663) return;
         on = true;
         factory = FundFactoryInvest(FACTORY);
@@ -342,7 +345,9 @@ contract HostileRouter {
 }
 
 /// @dev Public buyer. On the exit ETH payment it tries to pull the protocol fee. The guard must revert that call.
-contract ExitHolder {
+///      Must accept the safe-mint: Foundry 1.10 checks ERC721 receivers, and without this hook the
+///      lifecycle mint reverts ERC721InvalidReceiver before the swap and exit assertions run.
+contract ExitHolder is IERC721Receiver {
     FundVaultInvest public vault;
     uint256 public feeHits;
 
@@ -358,6 +363,10 @@ contract ExitHolder {
         uint256[] memory ids = new uint256[](1);
         ids[0] = id;
         nft.exit(ids);
+    }
+
+    function onERC721Received(address, address, uint256, bytes calldata) external pure returns (bytes4) {
+        return IERC721Receiver.onERC721Received.selector;
     }
 
     receive() external payable {

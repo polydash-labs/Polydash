@@ -2,6 +2,7 @@
 pragma solidity 0.8.26;
 
 import {Test, console2} from "forge-std/Test.sol";
+import {ForkBlock} from "./ForkBlock.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {PolypadTokenFloorFactory} from "../../src/floorvault/PolypadTokenFloorFactory.sol";
 import {PolypadTokenFloorCollection as C} from "../../src/floorvault/PolypadTokenFloorCollection.sol";
@@ -42,7 +43,7 @@ contract ForkTokenFloor is Test {
             vm.skip(true);
             return;
         }
-        vm.createSelectFork(rpc);
+        ForkBlock.select(vm, rpc);
         // Deployed factory (Sourcify verified); its implementation is 0xFa23E496f7244d1674fA8bE5C42556bd054140EA.
         f = PolypadTokenFloorFactory(0xdD149A1a76363BaAaFEF97c3E8d8cfdD2E7A277c);
         assertEq(f.implementation(), 0xFa23E496f7244d1674fA8bE5C42556bd054140EA);
