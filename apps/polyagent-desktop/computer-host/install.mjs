@@ -4,10 +4,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
-const npm = path.join(path.dirname(process.execPath), process.platform === "win32" ? "npm.cmd" : "npm");
+const npmCli = path.join(path.dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
 
 for (let attempt = 1; attempt <= 3; attempt += 1) {
-  const result = spawnSync(npm, ["install", "--omit=dev"], {
+  const result = spawnSync(process.execPath, [npmCli, "install", "--omit=dev"], {
     cwd: dir,
     stdio: "inherit",
   });
