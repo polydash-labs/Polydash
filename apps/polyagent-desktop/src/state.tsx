@@ -92,7 +92,7 @@ interface AgentApi {
   newChat: () => void;
   deleteConversation: (id: string) => void;
   memories: MemoryRecord[];
-  saveMemory: (input: { id?: string; title: string; body: string }) => void;
+  saveMemory: (input: { id?: string; title: string; body: string }) => string | null;
   deleteMemory: (id: string) => void;
   routines: RoutineRecord[];
   saveRoutine: (input: { id?: string; name: string; cron: string; prompt: string }) => string | null;
@@ -474,11 +474,16 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       memories,
       saveMemory: (input) => {
         const store = storeRef.current;
-        if (!store) return;
-        if (input.id) store.updateMemory(input.id, { title: input.title, body: input.body });
-        else store.createMemory(input);
+        if (!store) return "Memory is not open.";
+        try {
+          if (input.id) store.updateMemory(input.id, { title: input.title, body: input.body });
+          else store.createMemory(input);
+        } catch (err) {
+          return err instanceof Error ? err.message : "Could not save the note.";
+        }
         reloadLists();
         persist();
+        return null;
       },
       deleteMemory: (id) => {
         storeRef.current?.deleteMemory(id);
@@ -488,6 +493,8 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       routines,
       saveRoutine: (input) => {
         try {
+          if (!input.name.trim()) return "Name is required.";
+          if (!input.prompt.trim()) return "Prompt is required.";
           parseCron(input.cron);
           const store = storeRef.current;
           if (!store) return "Memory is not open.";

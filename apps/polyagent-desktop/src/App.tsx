@@ -208,6 +208,7 @@ function Memory() {
   const [body, setBody] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [formError, setFormError] = useState<string | null>(null);
   const shown = query.trim() ? agent.memories.filter((memory) => `${memory.title} ${memory.body}`.toLowerCase().includes(query.toLowerCase())) : agent.memories;
   return (
     <div className="stage">
@@ -216,9 +217,12 @@ function Memory() {
         <p>Everything saved here is in the prompt and in this list. Nothing is hidden.</p>
         <label className="field">Title<input value={title} onChange={(event) => setTitle(event.target.value)} /></label>
         <label className="field">Note<textarea value={body} onChange={(event) => setBody(event.target.value)} /></label>
+        {formError && <p className="error">{formError}</p>}
         <div className="row">
           <button className="primary" type="button" onClick={() => {
-            agent.saveMemory({ id: editing ?? undefined, title, body });
+            const err = agent.saveMemory({ id: editing ?? undefined, title, body });
+            setFormError(err);
+            if (err) return;
             setTitle(""); setBody(""); setEditing(null);
           }}>Save</button>
           {editing && <button className="ghost" type="button" onClick={() => { setEditing(null); setTitle(""); setBody(""); }}>Cancel</button>}
@@ -415,6 +419,13 @@ function Settings() {
   const [polypad, setPolypad] = useState("");
   const [e2b, setE2b] = useState("");
   const [update, setUpdate] = useState<string | null>(null);
+  const [keyError, setKeyError] = useState<string | null>(null);
+  function storeKey(account: string, secret: string, clear: () => void) {
+    void agent.saveKey(account, secret).then(() => {
+      clear();
+      setKeyError(null);
+    }).catch((err: Error) => setKeyError(err.message));
+  }
   return (
     <div className="stage">
       <div className="panel">
@@ -437,9 +448,10 @@ function Settings() {
           <input type="password" value={key} autoComplete="off" onChange={(event) => setKey(event.target.value)} placeholder="Paste once. It is not shown again." />
         </label>
         <div className="row">
-          <button className="primary" type="button" onClick={() => { void agent.saveKey(provider.keyAccount, key).then(() => setKey("")); }}>Save key</button>
+          <button className="primary" type="button" onClick={() => storeKey(provider.keyAccount, key, () => setKey(""))}>Save key</button>
           <button className="ghost" type="button" onClick={() => void agent.clearKey(provider.keyAccount)}>Remove key</button>
         </div>
+        {keyError && <p className="error">{keyError}</p>}
       </div>
       <div className="panel">
         <h3>Cost meter</h3>
@@ -455,11 +467,12 @@ function Settings() {
         <label className="field">Polypad API key {agent.keyStatus.polypad ? "(saved)" : "(not set)"}
           <input type="password" value={polypad} autoComplete="off" onChange={(event) => setPolypad(event.target.value)} />
         </label>
-        <button className="ghost" type="button" onClick={() => { void agent.saveKey("polypad", polypad).then(() => setPolypad("")); }}>Save Polypad key</button>
+        <button className="ghost" type="button" onClick={() => storeKey("polypad", polypad, () => setPolypad(""))}>Save Polypad key</button>
         <label className="field">E2B API key {agent.keyStatus.e2b ? "(saved)" : "(not set)"}
           <input type="password" value={e2b} autoComplete="off" onChange={(event) => setE2b(event.target.value)} />
         </label>
-        <button className="ghost" type="button" onClick={() => { void agent.saveKey("e2b", e2b).then(() => setE2b("")); }}>Save E2B key</button>
+        <button className="ghost" type="button" onClick={() => storeKey("e2b", e2b, () => setE2b(""))}>Save E2B key</button>
+        {keyError && <p className="error">{keyError}</p>}
       </div>
       <div className="panel">
         <h3>Wallet writes</h3>

@@ -108,10 +108,10 @@ export default async function HomePage() {
 function Download({ os, asset }: { os: string; asset: { name: string; browser_download_url: string; size: number } | null }) {
   if (!asset) {
     return (
-      <div className="download">
+      <a className="download" href={RELEASES_PAGE}>
         <strong>{os}</strong>
-        <span>No installer in the latest Polyagent release.</span>
-      </div>
+        <span>No installer in the latest Polyagent release. See GitHub Releases.</span>
+      </a>
     );
   }
   return (
