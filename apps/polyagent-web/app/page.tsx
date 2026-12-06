@@ -52,6 +52,9 @@ export default async function HomePage() {
           </>
         )}
       </p>
+      <p className="note">
+        These macOS and Windows installers are not notarized or SmartScreen-signed. On a Mac, open System Settings, Privacy &amp; Security, then Open Anyway. On Windows, choose More info, then Run anyway.
+      </p>
 
       <section id="features">
         <h2>What it does</h2>
