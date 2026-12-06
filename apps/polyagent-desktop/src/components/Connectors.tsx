@@ -9,15 +9,18 @@ import {
   toggleTool,
 } from "../lib/connectors";
 import type { McpServerConfig } from "../lib/mcp";
-import { keychainHas } from "../lib/platform";
+import { parseConnectorSecret } from "../lib/oauth";
+import { connectServer, revokeConnectorSecret } from "../lib/oauth-flow";
+import { keychainGet, keychainHas, oauthListen, oauthWait, openExternal } from "../lib/platform";
 import { useAgent } from "../state";
 
 export function Connectors() {
   const agent = useAgent();
   const [secrets, setSecrets] = useState<Record<string, boolean>>({});
-  const [token, setToken] = useState<Record<string, string>>({});
+  const [setup, setSetup] = useState<Record<string, boolean>>({});
+  const [busy, setBusy] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>("polypad");
-  const [custom, setCustom] = useState({ name: "", transport: "http" as "http" | "stdio", url: "", command: "", auth: "none" as "none" | "bearer" | "oauth" });
+  const [custom, setCustom] = useState({ name: "", transport: "http" as "http" | "stdio", url: "", command: "", auth: "none" as "none" | "mcp" });
   const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -34,43 +37,48 @@ export function Connectors() {
 
   const added = new Set(agent.servers.map((server) => server.preset ?? server.id));
 
-  function connect(server: McpServerConfig) {
-    const value = (token[server.id] ?? "").trim();
-    if ((server.auth === "bearer" || server.auth === "oauth") && !value && !secrets[server.id]) {
-      setFormError("Paste an access token. It is saved in the OS keychain and not shown again.");
-      return;
-    }
+  async function connect(server: McpServerConfig) {
     setFormError(null);
-    const finish = () => {
-      agent.saveServer({ ...server, enabled: true });
-      setToken((current) => ({ ...current, [server.id]: "" }));
-      void agent.refreshTools();
-    };
-    if (value) {
-      void agent.saveKey(connectorKeyAccount(server.id), value).then(() => {
-        setSecrets((current) => ({ ...current, [server.id]: true }));
-        finish();
-      }).catch((err: Error) => setFormError(err.message));
-      return;
+    setBusy(server.id);
+    try {
+      if (!server.auth || server.auth === "none") {
+        agent.saveServer({ ...server, enabled: true });
+        return;
+      }
+      const outcome = await connectServer(server, { listen: oauthListen, wait: oauthWait, open: openExternal });
+      if (outcome.kind === "setup_needed") {
+        setSetup((current) => ({ ...current, [server.id]: true }));
+        return;
+      }
+      await agent.saveKey(connectorKeyAccount(server.id), JSON.stringify(outcome.secret));
+      setSecrets((current) => ({ ...current, [server.id]: true }));
+      setSetup((current) => ({ ...current, [server.id]: false }));
+      agent.saveServer({ ...server, enabled: true, accountLabel: outcome.account });
+      await agent.refreshTools();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Could not connect.");
+    } finally {
+      setBusy(null);
     }
-    finish();
   }
 
-  function disconnect(server: McpServerConfig) {
-    void agent.clearKey(connectorKeyAccount(server.id));
+  async function disconnect(server: McpServerConfig) {
+    const secret = parseConnectorSecret(await keychainGet(connectorKeyAccount(server.id)));
+    if (secret) await revokeConnectorSecret(secret);
+    await agent.clearKey(connectorKeyAccount(server.id));
     setSecrets((current) => ({ ...current, [server.id]: false }));
-    agent.saveServer({ ...server, enabled: false });
+    agent.saveServer({ ...server, enabled: false, accountLabel: "" });
   }
 
   return (
     <div className="stage">
       <div className="panel">
         <h3>Connectors</h3>
-        <p>Each connector is an MCP server. Tokens stay in the OS keychain. This app does not include vendor OAuth client ids, so connecting Gmail, Drive, Slack, Notion, X, GitHub, or Vercel means pasting an access token or pointing at a URL you control.</p>
+        <p>Connect opens the browser. You approve there, and the app comes back signed in. Tokens stay in the OS keychain.</p>
         {formError && <p className="error">{formError}</p>}
         <div className="cards">
           {CONNECTOR_PRESETS.filter((preset) => !added.has(preset.id)).map((preset) => (
-            <button key={preset.id} className="card" type="button" onClick={() => agent.saveServer(serverFromPreset(preset))}>
+            <button key={preset.id} className="card" type="button" onClick={() => { const server = serverFromPreset(preset); agent.saveServer(server); void connect(server); }}>
               <strong>{preset.name}</strong>
               <span>{preset.blurb}</span>
             </button>
@@ -86,26 +94,25 @@ export function Connectors() {
           <div className="panel" key={server.id}>
             <div className="row">
               <h3>{server.name}</h3>
-              <span className={status === "connected" ? "ok" : ""}>{status === "needs_secret" ? "Needs a token" : status === "connected" ? "Connected" : "Off"}</span>
+              <span className={status === "connected" ? "ok" : ""}>{setup[server.id] ? "Setup needed" : status === "connected" ? "Connected" : "Off"}</span>
             </div>
             <p>{preset?.blurb ?? `${server.transport} connector`}</p>
-            <p className="mono">{server.transport === "stdio" ? server.command : server.url || "No URL yet"}</p>
+            {server.accountLabel && <p>{server.accountLabel}</p>}
+            <p className="mono">{server.transport === "stdio" ? server.command : server.url || "No remote MCP URL yet"}</p>
             <div className="row">
               <button className="ghost" type="button" onClick={() => setOpenId(openId === server.id ? null : server.id)}>
                 {openId === server.id ? "Hide tools" : "Tools"}
               </button>
               {status === "connected" ? (
-                <button className="danger" type="button" onClick={() => disconnect(server)}>Disconnect</button>
+                <>
+                  <button className="ghost" type="button" disabled={busy === server.id} onClick={() => void connect(server)}>Reconnect</button>
+                  <button className="danger" type="button" onClick={() => void disconnect(server)}>Disconnect</button>
+                </>
               ) : (
-                <button className="primary" type="button" onClick={() => connect(server)}>Connect</button>
+                <button className="primary" type="button" disabled={busy === server.id} onClick={() => void connect(server)}>{busy === server.id ? "Waiting for the browser" : "Connect"}</button>
               )}
               {!server.builtin && <button className="ghost" type="button" onClick={() => agent.deleteServer(server.id)}>Remove</button>}
             </div>
-            {status !== "connected" && server.auth !== "none" && (
-              <label className="field">Access token
-                <input type="password" autoComplete="off" value={token[server.id] ?? ""} placeholder="Stored in the keychain. Not shown again." onChange={(event) => setToken((current) => ({ ...current, [server.id]: event.target.value }))} />
-              </label>
-            )}
             {openId === server.id && (
               <div className="list">
                 {tools.length === 0 && <p>No tools yet. Connect, then refresh.</p>}
@@ -140,10 +147,9 @@ export function Connectors() {
           </select>
         </label>
         <label className="field">Auth
-          <select value={custom.auth} onChange={(event) => setCustom({ ...custom, auth: event.target.value as "none" | "bearer" | "oauth" })}>
+          <select value={custom.auth} onChange={(event) => setCustom({ ...custom, auth: event.target.value as "none" | "mcp" })}>
             <option value="none">None</option>
-            <option value="bearer">Bearer token</option>
-            <option value="oauth">OAuth token</option>
+            <option value="mcp">One-click OAuth</option>
           </select>
         </label>
         {custom.transport === "http" ? (

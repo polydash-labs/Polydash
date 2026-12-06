@@ -466,7 +466,7 @@ function Settings() {
       </div>
       <div className="panel">
         <h3>Connectors</h3>
-        <p>{agent.servers.filter((server) => server.enabled).length} connected. Tokens for GitHub, Gmail, Drive, Slack, Notion, X, and Vercel stay in the keychain.</p>
+        <p>{agent.servers.filter((server) => server.enabled).length} connected. Connect opens the browser. Tokens stay in the keychain.</p>
         <button className="ghost" type="button" onClick={() => agent.setView("connectors")}>Open connectors</button>
       </div>
       <div className="panel">

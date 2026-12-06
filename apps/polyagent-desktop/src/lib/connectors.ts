@@ -4,6 +4,7 @@
  * under connectorKeyAccount(id) and never write them into the SQLite config.
  */
 import { POLYPAD_MCP_URL, type ConnectorAuth, type McpServerConfig, type McpTool } from "./mcp";
+import { secretNeedsAuth } from "./oauth";
 
 export interface ConnectorPreset {
   id: string;
@@ -12,6 +13,7 @@ export interface ConnectorPreset {
   transport: "http" | "stdio";
   url: string;
   auth: ConnectorAuth;
+  brokerProvider?: string;
   secretEnv?: string;
   stdioCommand?: string;
   stdioArgs?: string[];
@@ -29,70 +31,65 @@ export const CONNECTOR_PRESETS: readonly ConnectorPreset[] = [
   {
     id: "github",
     name: "GitHub",
-    blurb: "GitHub's remote MCP. A personal access token stays in the keychain.",
+    blurb: "GitHub's remote MCP. Connect opens the browser. No token to paste.",
     transport: "http",
     url: "https://api.githubcopilot.com/mcp/",
-    auth: "bearer",
-    secretEnv: "GITHUB_PERSONAL_ACCESS_TOKEN",
-    stdioCommand: "npx",
-    stdioArgs: ["-y", "@modelcontextprotocol/server-github"],
+    auth: "broker",
+    brokerProvider: "github",
   },
   {
     id: "gmail",
     name: "Gmail",
-    blurb: "Gmail over MCP. Polyagent does not ship an OAuth client. Paste an access token or set your remote URL.",
+    blurb: "Opens Google and requests read-only Gmail. The token stays in the keychain.",
     transport: "http",
     url: "",
-    auth: "oauth",
-    secretEnv: "GMAIL_ACCESS_TOKEN",
+    auth: "broker",
+    brokerProvider: "google",
   },
   {
     id: "gdrive",
     name: "Google Drive",
-    blurb: "Google Drive over MCP. The access token stays in the keychain.",
+    blurb: "Opens Google and requests read-only Drive. The token stays in the keychain.",
     transport: "http",
     url: "",
-    auth: "oauth",
-    secretEnv: "GDRIVE_ACCESS_TOKEN",
-    stdioCommand: "npx",
-    stdioArgs: ["-y", "@modelcontextprotocol/server-gdrive"],
+    auth: "broker",
+    brokerProvider: "google",
   },
   {
     id: "slack",
     name: "Slack",
-    blurb: "Slack's remote MCP. Connect with a token stored in the keychain.",
+    blurb: "Slack's remote MCP. Connect opens Slack. Read scopes only.",
     transport: "http",
     url: "https://mcp.slack.com/mcp",
-    auth: "oauth",
-    secretEnv: "SLACK_BOT_TOKEN",
-    stdioCommand: "npx",
-    stdioArgs: ["-y", "@modelcontextprotocol/server-slack"],
+    auth: "broker",
+    brokerProvider: "slack",
   },
   {
     id: "notion",
     name: "Notion",
-    blurb: "Notion's remote MCP. The OAuth access token stays in the keychain.",
+    blurb: "Notion's hosted MCP. Connect uses the server's own login when it allows it.",
     transport: "http",
     url: "https://mcp.notion.com/mcp",
-    auth: "oauth",
+    auth: "mcp",
+    brokerProvider: "notion",
   },
   {
     id: "x",
     name: "X",
-    blurb: "X over MCP. Add the remote URL your X app provides. The token stays in the keychain.",
+    blurb: "X's remote MCP. Connect opens X. Read scopes only.",
     transport: "http",
-    url: "",
-    auth: "bearer",
-    secretEnv: "X_ACCESS_TOKEN",
+    url: "https://api.x.com/mcp",
+    auth: "broker",
+    brokerProvider: "x",
   },
   {
     id: "vercel",
     name: "Vercel",
-    blurb: "Vercel MCP. A token from your Vercel account stays in the keychain.",
+    blurb: "Vercel's hosted MCP. Connect uses the server's own login when it allows it.",
     transport: "http",
     url: "https://mcp.vercel.com",
-    auth: "bearer",
-    secretEnv: "VERCEL_TOKEN",
+    auth: "mcp",
+    brokerProvider: "vercel",
   },
 ];
 
@@ -118,6 +115,7 @@ export function serverFromPreset(preset: ConnectorPreset): McpServerConfig {
     builtin: preset.id === "polypad",
     auth: preset.auth,
     preset: preset.id,
+    brokerProvider: preset.brokerProvider,
     disabledTools: [],
     secretEnv: preset.secretEnv,
   };
@@ -151,7 +149,7 @@ export function customServer(input: {
 
 export function connectorStatus(server: McpServerConfig, hasSecret: boolean): ConnectorStatus {
   if (!server.enabled) return "off";
-  if ((server.auth === "bearer" || server.auth === "oauth") && !hasSecret) return "needs_secret";
+  if (secretNeedsAuth(server.auth) && !hasSecret) return "needs_secret";
   return "connected";
 }
 
@@ -177,6 +175,8 @@ export function persistableConfig(server: McpServerConfig): string {
     preset: server.preset ?? "",
     disabledTools: server.disabledTools ?? [],
     secretEnv: server.secretEnv ?? "",
+    accountLabel: server.accountLabel ?? "",
+    brokerProvider: server.brokerProvider ?? "",
   });
 }
 

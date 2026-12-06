@@ -16,7 +16,7 @@ export interface McpTool {
   readOnlyHint?: boolean;
 }
 
-export type ConnectorAuth = "none" | "bearer" | "oauth";
+export type ConnectorAuth = "none" | "bearer" | "oauth" | "mcp" | "broker";
 
 export interface McpServerConfig {
   id: string;
@@ -35,6 +35,10 @@ export interface McpServerConfig {
   disabledTools?: string[];
   /** Env var the stdio server reads. The value lives in the keychain. */
   secretEnv?: string;
+  /** Display name from the provider. Not a token. */
+  accountLabel?: string;
+  /** Broker provider id when auth is broker: github, google, slack, x, notion, vercel. */
+  brokerProvider?: string;
 }
 
 export function defaultPolypadServer(): McpServerConfig {

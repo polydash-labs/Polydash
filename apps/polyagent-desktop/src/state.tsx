@@ -5,6 +5,8 @@ import { BUILTIN_TOOLS, executeBuiltin, isBuiltin } from "./lib/builtins";
 import { COMPUTER_SETUP_MESSAGE, E2bDesktopComputer, SetupComputer, type CloudComputer, type ComputerStatus } from "./lib/computer";
 import { MemoryStore, type ConversationRecord, type MemoryRecord, type RoutineRecord, type StoredMessage } from "./lib/memory";
 import { connectorKeyAccount, enabledTools, persistableConfig } from "./lib/connectors";
+import { parseConnectorSecret, secretNeedsAuth, tokenNeedsRefresh } from "./lib/oauth";
+import { refreshConnectorSecret } from "./lib/oauth-flow";
 import {
   createPolypadClient,
   defaultPolypadServer,
@@ -683,6 +685,8 @@ function parseServer(row: { id: string; name: string; transport: string; config:
     preset?: string;
     disabledTools?: string[];
     secretEnv?: string;
+    accountLabel?: string;
+    brokerProvider?: string;
   } = {};
   try {
     config = JSON.parse(row.config) as typeof config;
@@ -702,6 +706,8 @@ function parseServer(row: { id: string; name: string; transport: string; config:
     preset: config.preset || (row.id === "polypad" ? "polypad" : undefined),
     disabledTools: Array.isArray(config.disabledTools) ? config.disabledTools : [],
     secretEnv: config.secretEnv,
+    accountLabel: config.accountLabel,
+    brokerProvider: config.brokerProvider,
   };
 }
 
@@ -727,9 +733,19 @@ function publicToolName(serverId: string, name: string): string {
   return `${serverId}__${name}`.replace(/[^\w.-]/g, "_").slice(0, 64);
 }
 
+async function accessToken(server: McpServerConfig): Promise<string | null> {
+  if (!secretNeedsAuth(server.auth)) return null;
+  const secret = parseConnectorSecret(await keychainGet(connectorKeyAccount(server.id)));
+  if (!secret) return null;
+  if (!tokenNeedsRefresh(secret.expiresAt, Date.now())) return secret.accessToken;
+  const next = await refreshConnectorSecret(secret);
+  if (!next) return null;
+  await keychainSet(connectorKeyAccount(server.id), JSON.stringify(next));
+  return next.accessToken;
+}
+
 async function bearerHeaders(server: McpServerConfig): Promise<Record<string, string>> {
-  if (server.auth !== "bearer" && server.auth !== "oauth") return {};
-  const token = await keychainGet(connectorKeyAccount(server.id));
+  const token = await accessToken(server);
   if (!token) return {};
   return { Authorization: `Bearer ${token}` };
 }
@@ -737,7 +753,7 @@ async function bearerHeaders(server: McpServerConfig): Promise<Record<string, st
 async function stdioEnv(server: McpServerConfig): Promise<Record<string, string>> {
   const env = { ...(server.env ?? {}) };
   if (!server.secretEnv) return env;
-  const token = await keychainGet(connectorKeyAccount(server.id));
+  const token = await accessToken(server);
   if (token) env[server.secretEnv] = token;
   return env;
 }

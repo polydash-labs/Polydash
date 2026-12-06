@@ -33,7 +33,32 @@ The site is meant to be served at [polyagent.cloud](https://polyagent.cloud). Me
 1. Import `polydash-labs/Polydash` as a Vercel project. Do not use the repository root. The Foundry repo is not this site.
 2. Set **Root Directory** to `apps/polyagent-web`.
 3. Framework preset: Next.js. `vercel.json` in this folder sets `"framework": "nextjs"`. Install command `pnpm install`, build command `pnpm build`.
-4. Deploy. There are no required environment variables and no database.
+4. Deploy. Download buttons need no environment variables. Connector login does.
+
+## Connector OAuth broker
+
+`/api/oauth/<provider>/start` and `/callback` sign the desktop into providers that cannot register a public MCP client. `<provider>` is one of `github`, `google`, `slack`, `x`, `notion`, `vercel`. The broker keeps no token database. Set these on the `polyagent-web` Vercel project for Production and Preview. Both the id and the secret must be set or the desktop shows **Setup needed**.
+
+| Env var | Redirect URI to register |
+| --- | --- |
+| `POLYAGENT_OAUTH_GITHUB_CLIENT_ID` / `POLYAGENT_OAUTH_GITHUB_CLIENT_SECRET` | `https://polyagent.cloud/api/oauth/github/callback` |
+| `POLYAGENT_OAUTH_GOOGLE_CLIENT_ID` / `POLYAGENT_OAUTH_GOOGLE_CLIENT_SECRET` | `https://polyagent.cloud/api/oauth/google/callback` |
+| `POLYAGENT_OAUTH_SLACK_CLIENT_ID` / `POLYAGENT_OAUTH_SLACK_CLIENT_SECRET` | `https://polyagent.cloud/api/oauth/slack/callback` |
+| `POLYAGENT_OAUTH_X_CLIENT_ID` / `POLYAGENT_OAUTH_X_CLIENT_SECRET` | `https://polyagent.cloud/api/oauth/x/callback` |
+| `POLYAGENT_OAUTH_NOTION_CLIENT_ID` / `POLYAGENT_OAUTH_NOTION_CLIENT_SECRET` | `https://polyagent.cloud/api/oauth/notion/callback` |
+| `POLYAGENT_OAUTH_VERCEL_CLIENT_ID` / `POLYAGENT_OAUTH_VERCEL_CLIENT_SECRET` | `https://polyagent.cloud/api/oauth/vercel/callback` |
+
+Scopes the broker requests:
+
+- GitHub: `read:user`, `user:email`, `read:org`
+- Google, Gmail connector: `openid`, `email`, `https://www.googleapis.com/auth/gmail.readonly`
+- Google, Drive connector: `openid`, `email`, `https://www.googleapis.com/auth/drive.readonly`
+- Slack user scopes, comma-separated `user_scope`: `channels:history`, `channels:read`, `groups:history`, `groups:read`, `im:history`, `im:read`, `mpim:history`, `mpim:read`, `users:read`, `users:read.email`, `files:read`, `search:read.public`, `reactions:read`
+- X: `tweet.read`, `users.read`, `offline.access`
+- Notion: no scope parameter. The integration's capabilities are whatever you enable on the Notion integration. The authorize request sets `owner=user`.
+- Vercel: `openid`, `email`, `offline_access`
+
+Google's consent screen needs both the Gmail and Drive scopes above, plus `openid` and `email`. The broker sends `access_type=offline` and `prompt=consent` so Google returns a refresh token.
 
 ### Custom domain
 

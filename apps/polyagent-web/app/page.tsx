@@ -89,7 +89,7 @@ export default async function HomePage() {
 
       <section id="connectors">
         <h2>Connectors</h2>
-        <p className="lede">The desktop app connects these MCP servers. Tokens stay in the OS keychain. OAuth client ids are not included in the download.</p>
+        <p className="lede">Connect opens the browser. You approve, and the desktop app comes back signed in. Tokens stay in the OS keychain.</p>
         <div className="grid">
           {CONNECTORS.map((item) => (
             <article className="card" key={item.name}>
