@@ -48,12 +48,19 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           npm install --omit=dev --prefix computer-host
-      - name: Publish installers
-        uses: tauri-apps/tauri-action@v0
+      - name: Require the updater signing key
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "TAURI_SIGNING_PRIVATE_KEY is not set. Updater artifacts must be signed, so this job stops."
+            exit 1
+          fi
+          echo "Updater signing key is present."
+      - name: Choose Apple and Windows signing
+        shell: bash
+        env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -62,6 +69,53 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          # An empty GitHub secret is still an environment variable. Tauri treats that as a
+          # certificate and fails the import. Only forward a value when it is non-empty.
+          forward() {
+            if [ -n "$2" ]; then
+              {
+                echo "$1<<$delim"
+                printf '%s\n' "$2"
+                echo "$delim"
+              } >> "$GITHUB_ENV"
+            fi
+          }
+          delim="POLYAGENTSIGN_${GITHUB_RUN_ID}_${GITHUB_RUN_ATTEMPT}"
+          if [ "${{ matrix.platform }}" = "macos-latest" ]; then
+            if [ -n "$APPLE_CERTIFICATE" ] && [ -n "$APPLE_CERTIFICATE_PASSWORD" ] && [ -n "$APPLE_SIGNING_IDENTITY" ]; then
+              forward APPLE_CERTIFICATE "$APPLE_CERTIFICATE"
+              forward APPLE_CERTIFICATE_PASSWORD "$APPLE_CERTIFICATE_PASSWORD"
+              forward APPLE_SIGNING_IDENTITY "$APPLE_SIGNING_IDENTITY"
+              if [ -n "$APPLE_ID" ] && [ -n "$APPLE_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ]; then
+                forward APPLE_ID "$APPLE_ID"
+                forward APPLE_PASSWORD "$APPLE_PASSWORD"
+                forward APPLE_TEAM_ID "$APPLE_TEAM_ID"
+                echo "Apple signing and notarization are enabled."
+              else
+                echo "Apple certificate is present. Notarization secrets are absent, so notarization is skipped."
+              fi
+            else
+              echo "Apple signing secrets are absent. Building an unsigned universal macOS disk image."
+            fi
+          elif [ "${{ matrix.platform }}" = "windows-latest" ]; then
+            if [ -n "$WINDOWS_CERTIFICATE" ] && [ -n "$WINDOWS_CERTIFICATE_PASSWORD" ]; then
+              forward WINDOWS_CERTIFICATE "$WINDOWS_CERTIFICATE"
+              forward WINDOWS_CERTIFICATE_PASSWORD "$WINDOWS_CERTIFICATE_PASSWORD"
+              echo "Windows signing is enabled."
+            else
+              echo "Windows signing secrets are absent. Building unsigned Windows installers."
+            fi
+          else
+            echo "Linux build does not use Apple or Windows signing."
+          fi
+      - name: Publish installers
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: apps/polyagent-desktop
           tagName: polyagent-v__VERSION__

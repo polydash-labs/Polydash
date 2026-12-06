@@ -167,7 +167,7 @@ Names only. Create them under the repository's Actions secrets. None of these va
 | `WINDOWS_CERTIFICATE` | Base64 of the Authenticode `.pfx`. |
 | `WINDOWS_CERTIFICATE_PASSWORD` | Password for the `.pfx`. |
 
-`GITHUB_TOKEN` is provided by Actions. Without the Apple secrets the macOS build is unsigned. Without the Windows secrets the Windows build is unsigned. The workflow still uploads the installers. Signing happens when those secrets exist; nothing in the workflow file contains a certificate or a key.
+`GITHUB_TOKEN` is provided by Actions. The release workflow forwards Apple and Windows certificate variables only when those secrets are non-empty. An empty secret is not the same as an unset one: Tauri would try to import it and fail. Without the Apple secrets the macOS job builds an unsigned universal `.dmg`. Without the Windows secrets the Windows job builds an unsigned `.msi` and NSIS `.exe`. Linux is unchanged. Updater artifacts are still signed with `TAURI_SIGNING_PRIVATE_KEY`, and that secret is required. Nothing in the workflow file contains a certificate or a key.
 
 ## Tests and a local release build
 
