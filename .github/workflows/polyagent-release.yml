@@ -46,21 +46,7 @@ jobs:
       - name: Install
         shell: bash
         working-directory: apps/polyagent-desktop
-        run: |
-          set -euo pipefail
-          # Skip the root postinstall. It also runs `npm install` in computer-host,
-          # and a second install on Windows fails with EPERM while deleting node_modules.
-          pnpm install --frozen-lockfile --ignore-scripts
-          pnpm rebuild
-          for attempt in 1 2 3; do
-            if npm install --omit=dev --prefix computer-host; then
-              exit 0
-            fi
-            echo "computer-host install attempt ${attempt} failed, retrying"
-            rm -rf computer-host/node_modules
-            sleep 5
-          done
-          exit 1
+        run: pnpm install --frozen-lockfile
       - name: Updater signing
         id: updater
         shell: bash
