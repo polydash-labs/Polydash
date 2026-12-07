@@ -13,6 +13,7 @@ import {
   toggleTool,
 } from "./connectors";
 import type { McpTool } from "./mcp";
+import { secretNeedsAuth } from "./oauth";
 
 const tools: McpTool[] = [
   { name: "list", description: "List", inputSchema: {} },
@@ -82,5 +83,33 @@ describe("connectors", () => {
     expect(custom.id).toBe("local-notes");
     expect(custom.enabled).toBe(true);
     expect(() => customServer({ name: "Web", transport: "http", url: "" })).toThrow(/URL/);
+  });
+
+  it("says plainly that GitHub asks for full repository access", () => {
+    expect(presetById("github")?.blurb).toMatch(/repo scope/);
+    expect(presetById("github")?.blurb).toMatch(/private repos/);
+  });
+
+  it("supports API-key-header auth without storing the key in the config", () => {
+    expect(secretNeedsAuth("apikey")).toBe(true);
+    const server = customServer({
+      name: "Keyed",
+      transport: "http",
+      url: "https://mcp.example/mcp",
+      auth: "apikey",
+      apiKeyHeader: "x-api-key",
+    });
+    expect(server.apiKeyHeader).toBe("x-api-key");
+    expect(server.enabled).toBe(false);
+    const enabled = { ...server, enabled: true };
+    expect(connectorStatus(enabled, false)).toBe("needs_secret");
+    expect(connectorStatus(enabled, true)).toBe("connected");
+    const saved = persistableConfig(server);
+    expect(saved).toContain("x-api-key");
+    expect(configContainsSecret(saved, "sk-secret-value")).toBe(false);
+    expect(() => customServer({ name: "Keyed", transport: "http", url: "https://mcp.example/mcp", auth: "apikey" })).toThrow(/header name/);
+    expect(() =>
+      customServer({ name: "Keyed", transport: "http", url: "https://mcp.example/mcp", auth: "apikey", apiKeyHeader: "bad header" }),
+    ).toThrow(/valid header/);
   });
 });

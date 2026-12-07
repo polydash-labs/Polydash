@@ -7,6 +7,7 @@ import {
   handleCallback,
   handleRedeem,
   handleRefresh,
+  handleRevoke,
   handleStart,
   handleStatus,
   isAllowedDesktopRedirect,
@@ -85,6 +86,48 @@ describe("oauth broker", () => {
     assert.equal(location.searchParams.get("code_challenge"), challenge);
     const slack = authorizeRedirect({ provider: "slack", clientId: "slack-client", connector: "slack", state: "ticket", challenge });
     assert.equal(new URL(slack).searchParams.get("user_scope"), CONNECTOR_SCOPES.slack.join(","));
+  });
+
+  it("revokes a Notion token server-side instead of dropping it locally only", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const fetchImpl = (async (url: string, init?: RequestInit) => {
+      calls.push({ url, init: init ?? {} });
+      return Response.json({});
+    }) as typeof fetch;
+    const envWithNotion = {
+      ...env,
+      POLYAGENT_OAUTH_NOTION_CLIENT_ID: "notion-client",
+      POLYAGENT_OAUTH_NOTION_CLIENT_SECRET: "notion-secret-value",
+    };
+    const revoked = await handleRevoke(
+      new Request("https://polyagent.cloud/api/oauth/notion/revoke", { method: "POST", body: JSON.stringify({ token: "ntn-token" }) }),
+      "notion",
+      envWithNotion,
+      fetchImpl,
+    );
+    const revokedBody = (await revoked.json()) as { revoked?: boolean };
+    assert.equal(revokedBody.revoked, true);
+    assert.equal(JSON.stringify(revokedBody).includes("notion-secret-value"), false);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, "https://api.notion.com/v1/oauth/revoke");
+    assert.equal(calls[0].init.method, "POST");
+    const headers = new Headers(calls[0].init.headers);
+    assert.ok(headers.get("Authorization")?.startsWith("Basic "));
+    assert.equal(headers.get("Notion-Version"), "2022-06-28");
+    const body = JSON.parse(String(calls[0].init.body));
+    assert.equal(body.token, "ntn-token");
+    assert.equal(body.client_id, "notion-client");
+    assert.equal(body.client_secret, "notion-secret-value");
+
+    // No broker credentials: honest failure, no provider call.
+    const unconfigured = await handleRevoke(
+      new Request("https://polyagent.cloud/api/oauth/notion/revoke", { method: "POST", body: JSON.stringify({ token: "ntn-token" }) }),
+      "notion",
+      {},
+      fetchImpl,
+    );
+    assert.equal((await unconfigured.json()).revoked, false);
+    assert.equal(calls.length, 1);
   });
 
   it("returns the provider token to the desktop and does not echo the client secret", async () => {

@@ -16,4 +16,10 @@ describe("connectors page catalog", () => {
     ]);
     assert.equal(new Set(CONNECTORS.map((item) => item.name)).size, 8);
   });
+
+  it("says plainly that GitHub asks for full repository access", () => {
+    const github = CONNECTORS.find((item) => item.id === "github");
+    assert.match(github?.detail ?? "", /repo scope/);
+    assert.match(github?.detail ?? "", /private repos/);
+  });
 });

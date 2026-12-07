@@ -420,8 +420,23 @@ export async function handleRevoke(request: Request, providerName: string, env: 
   const creds = credentials(providerName, env);
   const body = await readJson(request);
   const token = typeof body.token === "string" ? body.token : "";
-  if (!creds || !token || providerName === "notion") return json({ revoked: false });
+  if (!creds || !token) return json({ revoked: false });
   try {
+    if (providerName === "notion") {
+      // Notion exposes POST /v1/oauth/revoke (JSON body, client credentials,
+      // Notion-Version header). It answers 200 even for an unknown token, so
+      // a 200 here means the request was accepted, not that the token lived.
+      const response = await fetchImpl("https://api.notion.com/v1/oauth/revoke", {
+        method: "POST",
+        headers: {
+          Authorization: `Basic ${Buffer.from(`${creds.id}:${creds.secret}`).toString("base64")}`,
+          "Content-Type": "application/json",
+          "Notion-Version": "2022-06-28",
+        },
+        body: JSON.stringify({ client_id: creds.id, client_secret: creds.secret, token }),
+      });
+      return json({ revoked: response.ok });
+    }
     if (providerName === "github") {
       await fetchImpl(`https://api.github.com/applications/${creds.id}/token`, {
         method: "DELETE",

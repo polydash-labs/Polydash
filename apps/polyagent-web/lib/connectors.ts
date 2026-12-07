@@ -1,7 +1,7 @@
 /** Public connector list. Ids match apps/polyagent-desktop/src/lib/connectors.ts. */
 export const CONNECTORS = [
   { id: "polypad", name: "Polypad", detail: "Built in. Public reads on Robinhood Chain need no token." },
-  { id: "github", name: "GitHub", detail: "Connect opens GitHub. The token stays in the desktop keychain." },
+  { id: "github", name: "GitHub", detail: "Connect opens GitHub. The token stays in the desktop keychain. It asks for full repository access (the repo scope, including private repos) — you approve that on GitHub." },
   { id: "gmail", name: "Gmail", detail: "Connect opens Google and requests read-only Gmail." },
   { id: "gdrive", name: "Google Drive", detail: "Connect opens Google and requests read-only Drive." },
   { id: "slack", name: "Slack", detail: "Connect opens Slack. Read scopes only." },

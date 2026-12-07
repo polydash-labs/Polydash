@@ -22,8 +22,11 @@ export function Connectors() {
   const [brokerSetupNeeded, setBrokerSetupNeeded] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>("polypad");
-  const [custom, setCustom] = useState({ name: "", transport: "http" as "http" | "stdio", url: "", command: "", auth: "none" as "none" | "mcp" });
+  const [custom, setCustom] = useState({ name: "", transport: "http" as "http" | "stdio", url: "", command: "", auth: "none" as "none" | "mcp" | "apikey", apiKeyHeader: "x-api-key", apiKey: "" });
   const [formError, setFormError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+  const [keyDraftFor, setKeyDraftFor] = useState<string | null>(null);
+  const [keyDraft, setKeyDraft] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -99,6 +102,58 @@ export function Connectors() {
     await agent.clearKey(connectorKeyAccount(server.id));
     setSecrets((current) => ({ ...current, [server.id]: false }));
     agent.saveServer({ ...server, enabled: false, accountLabel: "" });
+    // A token from Notion's own sign-in (native DCR, public client) cannot
+    // be revoked from here: Notion's revoke endpoint needs the OAuth
+    // client secret, which a public client never has. Say so plainly.
+    if (secret?.tier === "mcp" && server.brokerProvider === "notion") {
+      setInfo("Disconnected in this app. Also remove Polyagent in Notion → Settings → My connections — the token itself is still valid until you do.");
+    } else {
+      setInfo(null);
+    }
+  }
+
+  /** Save a pasted key for a bearer / API-key server. The key goes to the
+   * OS keychain, never into the saved server config. */
+  async function savePastedKey(server: McpServerConfig) {
+    const key = keyDraft.trim();
+    if (!key) {
+      setFormError("Paste a key first.");
+      return;
+    }
+    setFormError(null);
+    await agent.saveKey(connectorKeyAccount(server.id), key);
+    setSecrets((current) => ({ ...current, [server.id]: true }));
+    setKeyDraft("");
+    setKeyDraftFor(null);
+    agent.saveServer({ ...server, enabled: true });
+    await agent.refreshTools();
+  }
+
+  async function addCustom() {
+    try {
+      const parts = custom.command.trim().split(/\s+/);
+      const server = customServer({
+        name: custom.name,
+        transport: custom.transport,
+        url: custom.url,
+        command: custom.transport === "stdio" ? parts[0] : "",
+        args: custom.transport === "stdio" ? parts.slice(1) : [],
+        auth: custom.auth,
+        apiKeyHeader: custom.transport === "http" && custom.auth === "apikey" ? custom.apiKeyHeader : undefined,
+      });
+      if (custom.auth === "apikey" && !custom.apiKey.trim()) throw new Error("Paste the API key for this server.");
+      agent.saveServer(server);
+      if (custom.auth === "apikey") {
+        await agent.saveKey(connectorKeyAccount(server.id), custom.apiKey.trim());
+        setSecrets((current) => ({ ...current, [server.id]: true }));
+        agent.saveServer({ ...server, enabled: true });
+        await agent.refreshTools();
+      }
+      setFormError(null);
+      setCustom({ name: "", transport: "http", url: "", command: "", auth: "none", apiKeyHeader: "x-api-key", apiKey: "" });
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Could not add the server.");
+    }
   }
 
   return (
@@ -107,6 +162,7 @@ export function Connectors() {
         <h3>Connect a service</h3>
         <p>Signing in opens the browser. You approve there, and the app comes back signed in. Tokens stay in the OS keychain.</p>
         {formError && <p className="error">{formError}</p>}
+        {info && <p>{info}</p>}
         <div className="cards">
           {connectablePresets().filter((preset) => !added.has(preset.id)).map((preset) => {
             const setupNeeded = Boolean(preset.brokerProvider && brokerSetupNeeded[preset.brokerProvider]);
@@ -146,6 +202,7 @@ export function Connectors() {
             <p>{preset?.blurb ?? `${server.transport} connector`}</p>
             {unavailable && <p>{unavailable}</p>}
             {brokerNotReady && !unavailable && <p>Not set up yet — Polyagent does not have this login configured.</p>}
+            {setup[server.id] && <p>Not set up yet — Polyagent has no login configured for this service, and the service's own sign-in didn't work either. It needs setup on polyagent.cloud before it can connect.</p>}
             {server.accountLabel && <p>{server.accountLabel}</p>}
             <details className="details">
               <summary>Details</summary>
@@ -159,11 +216,19 @@ export function Connectors() {
               )}
               {unavailable ? null : status === "connected" ? (
                 <>
-                  <button className="ghost" type="button" disabled={busy === server.id} onClick={() => void connect(server)}>Sign in again</button>
+                  {(server.auth === "apikey" || server.auth === "bearer") ? (
+                    <button className="ghost" type="button" onClick={() => { setKeyDraftFor(server.id); setKeyDraft(""); }}>Replace key</button>
+                  ) : (
+                    <button className="ghost" type="button" disabled={busy === server.id} onClick={() => void connect(server)}>Sign in again</button>
+                  )}
                   <button className="danger" type="button" onClick={() => void disconnect(server)}>Disconnect</button>
                 </>
               ) : brokerNotReady ? (
                 <button className="primary" type="button" disabled>Not set up yet</button>
+              ) : (server.auth === "apikey" || server.auth === "bearer") ? (
+                <button className="primary" type="button" onClick={() => { setKeyDraftFor(server.id); setKeyDraft(""); }}>
+                  Paste API key
+                </button>
               ) : (
                 <button className="primary" type="button" disabled={busy === server.id} onClick={() => void connect(server)}>
                   {busy === server.id ? "Waiting for the browser" : server.auth && server.auth !== "none" ? "Sign in" : "Add"}
@@ -171,6 +236,14 @@ export function Connectors() {
               )}
               {!server.builtin && <button className="ghost" type="button" onClick={() => agent.deleteServer(server.id)}>Remove</button>}
             </div>
+            {keyDraftFor === server.id && (server.auth === "apikey" || server.auth === "bearer") && (
+              <div className="row">
+                <label className="field">API key
+                  <input type="password" autoComplete="off" placeholder={server.auth === "apikey" ? `Key sent as ${server.apiKeyHeader ?? "x-api-key"}` : "Bearer token"} value={keyDraft} onChange={(event) => setKeyDraft(event.target.value)} />
+                </label>
+                <button className="primary" type="button" onClick={() => void savePastedKey(server)}>Save key</button>
+              </div>
+            )}
             {openId === server.id && (
               <div className="list">
                 {tools.length === 0 && <p>No tools yet. Connect, then refresh.</p>}
@@ -205,9 +278,10 @@ export function Connectors() {
           </select>
         </label>
         <label className="field">Auth
-          <select value={custom.auth} onChange={(event) => setCustom({ ...custom, auth: event.target.value as "none" | "mcp" })}>
+          <select value={custom.auth} onChange={(event) => setCustom({ ...custom, auth: event.target.value as "none" | "mcp" | "apikey" })}>
             <option value="none">None</option>
             <option value="mcp">Sign in with the service</option>
+            <option value="apikey">API key header</option>
           </select>
         </label>
         {custom.transport === "http" ? (
@@ -215,23 +289,13 @@ export function Connectors() {
         ) : (
           <label className="field">Command<input value={custom.command} onChange={(event) => setCustom({ ...custom, command: event.target.value })} placeholder="npx" /></label>
         )}
-        <button className="primary" type="button" onClick={() => {
-          try {
-            const parts = custom.command.trim().split(/\s+/);
-            agent.saveServer(customServer({
-              name: custom.name,
-              transport: custom.transport,
-              url: custom.url,
-              command: custom.transport === "stdio" ? parts[0] : "",
-              args: custom.transport === "stdio" ? parts.slice(1) : [],
-              auth: custom.auth,
-            }));
-            setFormError(null);
-            setCustom({ name: "", transport: "http", url: "", command: "", auth: "none" });
-          } catch (err) {
-            setFormError(err instanceof Error ? err.message : "Could not add the server.");
-          }
-        }}>Add connector</button>
+        {custom.transport === "http" && custom.auth === "apikey" && (
+          <>
+            <label className="field">Key header<input value={custom.apiKeyHeader} onChange={(event) => setCustom({ ...custom, apiKeyHeader: event.target.value })} placeholder="x-api-key" /></label>
+            <label className="field">API key<input type="password" autoComplete="off" value={custom.apiKey} onChange={(event) => setCustom({ ...custom, apiKey: event.target.value })} placeholder="Paste the key — it goes to the OS keychain, not the config" /></label>
+          </>
+        )}
+        <button className="primary" type="button" onClick={() => void addCustom()}>Add connector</button>
       </div>
     </div>
   );

@@ -14,6 +14,8 @@ export interface ConnectorPreset {
   url: string;
   auth: ConnectorAuth;
   brokerProvider?: string;
+  /** Header that carries the keychain token for auth "apikey". */
+  apiKeyHeader?: string;
   secretEnv?: string;
   stdioCommand?: string;
   stdioArgs?: string[];
@@ -38,7 +40,7 @@ export const CONNECTOR_PRESETS: readonly ConnectorPreset[] = [
   {
     id: "github",
     name: "GitHub",
-    blurb: "GitHub's remote MCP. Connect opens the browser. No token to paste.",
+    blurb: "GitHub's remote MCP. Connect opens the browser. It asks for full repository access (the repo scope, including private repos) — you approve that on GitHub. No token to paste.",
     transport: "http",
     url: "https://api.githubcopilot.com/mcp/",
     auth: "broker",
@@ -128,6 +130,7 @@ export function serverFromPreset(preset: ConnectorPreset): McpServerConfig {
     enabled: preset.auth === "none",
     builtin: preset.id === "polypad",
     auth: preset.auth,
+    apiKeyHeader: preset.apiKeyHeader,
     preset: preset.id,
     brokerProvider: preset.brokerProvider,
     disabledTools: [],
@@ -142,12 +145,19 @@ export function customServer(input: {
   command?: string;
   args?: string[];
   auth?: ConnectorAuth;
+  /** Header that carries the key for auth "apikey". The key itself lives in the keychain. */
+  apiKeyHeader?: string;
 }): McpServerConfig {
   const name = input.name.trim();
   if (!name) throw new Error("Name is required.");
   const id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "server";
   if (input.transport === "http" && !(input.url ?? "").trim()) throw new Error("A remote MCP URL is required.");
   if (input.transport === "stdio" && !(input.command ?? "").trim()) throw new Error("A local command is required.");
+  const apiKeyHeader = (input.apiKeyHeader ?? "").trim();
+  if (input.auth === "apikey") {
+    if (!apiKeyHeader) throw new Error("An API key header name is required.");
+    if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(apiKeyHeader)) throw new Error("That is not a valid header name.");
+  }
   return {
     id,
     name,
@@ -157,6 +167,7 @@ export function customServer(input: {
     args: input.args ?? [],
     enabled: (input.auth ?? "none") === "none",
     auth: input.auth ?? "none",
+    apiKeyHeader: apiKeyHeader || undefined,
     disabledTools: [],
   };
 }
@@ -186,6 +197,7 @@ export function persistableConfig(server: McpServerConfig): string {
     command: server.command ?? "",
     args: server.args ?? [],
     auth: server.auth ?? "none",
+    apiKeyHeader: server.apiKeyHeader ?? "",
     preset: server.preset ?? "",
     disabledTools: server.disabledTools ?? [],
     secretEnv: server.secretEnv ?? "",

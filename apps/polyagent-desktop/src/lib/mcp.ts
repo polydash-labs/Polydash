@@ -17,7 +17,7 @@ export interface McpTool {
   readOnlyHint?: boolean;
 }
 
-export type ConnectorAuth = "none" | "bearer" | "oauth" | "mcp" | "broker";
+export type ConnectorAuth = "none" | "bearer" | "apikey" | "oauth" | "mcp" | "broker";
 
 export interface McpServerConfig {
   id: string;
@@ -31,6 +31,8 @@ export interface McpServerConfig {
   enabled: boolean;
   builtin?: boolean;
   auth?: ConnectorAuth;
+  /** Header that carries the keychain token for auth "apikey" (e.g. x-api-key). */
+  apiKeyHeader?: string;
   preset?: string;
   /** Tool names the user turned off. */
   disabledTools?: string[];
@@ -114,7 +116,7 @@ export async function httpMcp(input: {
   headers?: Record<string, string>;
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
-}): Promise<{ body: JsonRpcResponse; sessionId: string | null }> {
+}): Promise<{ body: JsonRpcResponse; sessionId: string | null; status: number }> {
   const fetchImpl = input.fetchImpl ?? fetch;
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -131,7 +133,7 @@ export async function httpMcp(input: {
   const sessionId = response.headers.get("Mcp-Session-Id") ?? input.sessionId ?? null;
   const text = await response.text();
   if (!text.trim()) {
-    if (response.ok) return { body: { jsonrpc: "2.0", id: null, result: {} }, sessionId };
+    if (response.ok) return { body: { jsonrpc: "2.0", id: null, result: {} }, sessionId, status: response.status };
     throw new Error(`MCP server returned ${response.status} with an empty body.`);
   }
   const dataLine = text
@@ -147,7 +149,16 @@ export async function httpMcp(input: {
     throw new Error(`MCP server did not return JSON (${response.status}).`);
   }
   if (!response.ok && !body.error) throw new Error(`MCP server returned ${response.status}.`);
-  return { body, sessionId };
+  return { body, sessionId, status: response.status };
+}
+
+/** Authorization headers for one HTTP call. An apiKeyHeader sends the keychain
+ * token as that header instead of `Authorization: Bearer`. */
+export function authHeaders(token: string | null, apiKeyHeader?: string): Record<string, string> {
+  if (!token) return {};
+  const header = (apiKeyHeader ?? "").trim();
+  if (header) return { [header]: token };
+  return { Authorization: `Bearer ${token}` };
 }
 
 let rpcId = 1;
@@ -156,49 +167,114 @@ export function rpcMessage(method: string, params?: Record<string, unknown>, id?
   return { jsonrpc: "2.0", id: id ?? rpcId++, method, params: params ?? {} };
 }
 
+/**
+ * One HTTP MCP client keeps its session across calls: initialize once, then
+ * tools/list and tools/call carry the session id the server returned. A
+ * 404 (the server dropped the session) re-initializes once and retries.
+ * Headers are passed per call so a refreshed token is picked up.
+ */
+export class HttpMcpClient {
+  private sessionId: string | null = null;
+  private ready = false;
+  private initializing: Promise<void> | null = null;
+
+  constructor(private input: { url: string; fetchImpl?: typeof fetch }) {}
+
+  private async initialize(headers?: Record<string, string>): Promise<void> {
+    if (this.ready) return;
+    if (this.initializing) return this.initializing;
+    this.initializing = (async () => {
+      const init = await httpMcp({
+        url: this.input.url,
+        headers,
+        fetchImpl: this.input.fetchImpl,
+        message: rpcMessage("initialize", {
+          protocolVersion: "2025-11-25",
+          capabilities: {},
+          clientInfo: { name: "polyagent", version: APP_VERSION },
+        }),
+      });
+      if (init.body.error) throw new Error(init.body.error.message || "MCP initialize failed.");
+      this.sessionId = init.sessionId;
+      await httpMcp({
+        url: this.input.url,
+        headers,
+        fetchImpl: this.input.fetchImpl,
+        sessionId: this.sessionId,
+        message: { jsonrpc: "2.0", method: "notifications/initialized" },
+      }).catch(() => undefined);
+      this.ready = true;
+    })();
+    try {
+      await this.initializing;
+    } finally {
+      this.initializing = null;
+    }
+  }
+
+  private async request(message: Record<string, unknown>, headers?: Record<string, string>): Promise<JsonRpcResponse> {
+    await this.initialize(headers);
+    try {
+      const response = await httpMcp({
+        url: this.input.url,
+        headers,
+        fetchImpl: this.input.fetchImpl,
+        sessionId: this.sessionId,
+        message,
+      });
+      if (response.status === 404) throw sessionGoneError();
+      if (response.body.error) throw new Error(response.body.error.message || "MCP request failed.");
+      return response.body;
+    } catch (error) {
+      if (!isSessionGone(error)) throw error;
+      this.sessionId = null;
+      this.ready = false;
+      await this.initialize(headers);
+      const retry = await httpMcp({
+        url: this.input.url,
+        headers,
+        fetchImpl: this.input.fetchImpl,
+        sessionId: this.sessionId,
+        message,
+      });
+      if (retry.body.error) throw new Error(retry.body.error.message || "MCP request failed.");
+      return retry.body;
+    }
+  }
+
+  async listTools(headers?: Record<string, string>): Promise<McpTool[]> {
+    const body = await this.request(rpcMessage("tools/list"), headers);
+    const result = body.result as { tools?: Array<Record<string, unknown>> } | undefined;
+    return toolsFromList(result?.tools ?? []);
+  }
+
+  async callTool(name: string, args: Record<string, unknown>, headers?: Record<string, string>): Promise<unknown> {
+    const body = await this.request(rpcMessage("tools/call", { name, arguments: args }), headers);
+    return body.result ?? {};
+  }
+}
+
+function sessionGoneError(): Error {
+  const error = new Error("MCP session expired (404).");
+  (error as Error & { sessionGone?: boolean }).sessionGone = true;
+  return error;
+}
+
+function isSessionGone(error: unknown): boolean {
+  if (error instanceof Error && (error as Error & { sessionGone?: boolean }).sessionGone) return true;
+  return error instanceof Error && /MCP server returned 404/.test(error.message);
+}
+
 export async function listHttpTools(input: {
   url: string;
   headers?: Record<string, string>;
   fetchImpl?: typeof fetch;
 }): Promise<McpTool[]> {
-  const init = await httpMcp({
-    url: input.url,
-    headers: input.headers,
-    fetchImpl: input.fetchImpl,
-    message: rpcMessage("initialize", {
-      protocolVersion: "2025-11-25",
-      capabilities: {},
-      clientInfo: { name: "polyagent", version: APP_VERSION },
-    }),
-  });
-  if (init.body.error) throw new Error(init.body.error.message || "MCP initialize failed.");
-  await httpMcp({
-    url: input.url,
-    headers: input.headers,
-    fetchImpl: input.fetchImpl,
-    sessionId: init.sessionId,
-    message: { jsonrpc: "2.0", method: "notifications/initialized" },
-  }).catch(() => undefined);
-  const listed = await httpMcp({
-    url: input.url,
-    headers: input.headers,
-    fetchImpl: input.fetchImpl,
-    sessionId: init.sessionId,
-    message: rpcMessage("tools/list"),
-  });
-  if (listed.body.error) throw new Error(listed.body.error.message || "tools/list failed.");
-  const result = listed.body.result as { tools?: Array<Record<string, unknown>> } | undefined;
-  return toolsFromList(result?.tools ?? []);
+  return new HttpMcpClient({ url: input.url, fetchImpl: input.fetchImpl }).listTools(input.headers);
 }
 
-/**
- * Call one tool on a remote MCP server. The MCP lifecycle requires the
- * client to initialize first: a bare tools/call with no session is
- * out of spec, and stateful servers reject it. So every call opens a
- * fresh session (initialize, initialized, tools/call) and carries the
- * session id the server returned. Stateless servers ignore the extra
- * round trips; Polypad accepts them too.
- */
+/** One-off tool call. Opens a fresh session; callers that call often should
+ * keep an HttpMcpClient instead so the session is reused. */
 export async function callHttpTool(input: {
   url: string;
   name: string;
@@ -206,31 +282,43 @@ export async function callHttpTool(input: {
   headers?: Record<string, string>;
   fetchImpl?: typeof fetch;
 }): Promise<unknown> {
-  const init = await httpMcp({
-    url: input.url,
-    headers: input.headers,
-    fetchImpl: input.fetchImpl,
-    message: rpcMessage("initialize", {
-      protocolVersion: "2025-11-25",
-      capabilities: {},
-      clientInfo: { name: "polyagent", version: APP_VERSION },
-    }),
-  });
-  if (init.body.error) throw new Error(init.body.error.message || "MCP initialize failed.");
-  await httpMcp({
-    url: input.url,
-    headers: input.headers,
-    fetchImpl: input.fetchImpl,
-    sessionId: init.sessionId,
-    message: { jsonrpc: "2.0", method: "notifications/initialized" },
-  }).catch(() => undefined);
-  const called = await httpMcp({
-    url: input.url,
-    headers: input.headers,
-    fetchImpl: input.fetchImpl,
-    sessionId: init.sessionId,
-    message: rpcMessage("tools/call", { name: input.name, arguments: input.arguments }),
-  });
-  if (called.body.error) throw new Error(called.body.error.message || "Tool call failed.");
-  return called.body.result ?? {};
+  return new HttpMcpClient({ url: input.url, fetchImpl: input.fetchImpl }).callTool(input.name, input.arguments, input.headers);
+}
+
+/**
+ * Call one tool on a stdio server. The process only lives while the app
+ * runs: after a restart the Rust side has no session for this id, so the
+ * first call fails with "not running". Restart the process, initialize it,
+ * and retry once instead of failing the tool call.
+ */
+export async function callStdioTool(input: {
+  id: string;
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  name: string;
+  arguments: Record<string, unknown>;
+  start: (id: string, command: string, args: string[], env: Record<string, string>) => Promise<void>;
+  request: (id: string, message: Record<string, unknown>) => Promise<unknown>;
+}): Promise<{ result?: unknown; error?: { message?: string } }> {
+  const call = () =>
+    input.request(input.id, rpcMessage("tools/call", { name: input.name, arguments: input.arguments })) as Promise<{
+      result?: unknown;
+      error?: { message?: string };
+    }>;
+  try {
+    return await call();
+  } catch (error) {
+    if (!(error instanceof Error) || !/not running/i.test(error.message)) throw error;
+    await input.start(input.id, input.command, input.args, input.env);
+    await input.request(
+      input.id,
+      rpcMessage("initialize", {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "polyagent", version: APP_VERSION },
+      }),
+    );
+    return call();
+  }
 }

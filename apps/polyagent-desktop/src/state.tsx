@@ -15,10 +15,11 @@ import { connectorKeyAccount, enabledTools, persistableConfig } from "./lib/conn
 import { parseConnectorSecret, secretNeedsAuth, tokenNeedsRefresh } from "./lib/oauth";
 import { refreshConnectorSecret } from "./lib/oauth-flow";
 import {
-  callHttpTool,
+  authHeaders,
+  callStdioTool,
   createPolypadClient,
   defaultPolypadServer,
-  listHttpTools,
+  HttpMcpClient,
   POLYPAD_MCP_URL,
   polypadErrorText,
   rpcMessage,
@@ -1521,6 +1522,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       },
       deleteServer: (id) => {
         if (id === "polypad") return;
+        dropHttpClient(id);
         storeRef.current?.deleteMcpServer(id);
         void stdioStop(id);
         reloadLists();
@@ -1793,6 +1795,7 @@ function parseServer(row: { id: string; name: string; transport: string; config:
     command?: string;
     args?: string[];
     auth?: McpServerConfig["auth"];
+    apiKeyHeader?: string;
     preset?: string;
     disabledTools?: string[];
     secretEnv?: string;
@@ -1814,6 +1817,7 @@ function parseServer(row: { id: string; name: string; transport: string; config:
     enabled: row.enabled,
     builtin: row.id === "polypad",
     auth: config.auth ?? (row.id === "polypad" ? "none" : undefined),
+    apiKeyHeader: config.apiKeyHeader,
     preset: config.preset || (row.id === "polypad" ? "polypad" : undefined),
     disabledTools: Array.isArray(config.disabledTools) ? config.disabledTools : [],
     secretEnv: config.secretEnv,
@@ -1898,10 +1902,30 @@ async function accessToken(server: McpServerConfig): Promise<string | null> {
   return next.accessToken;
 }
 
-async function bearerHeaders(server: McpServerConfig): Promise<Record<string, string>> {
+async function authHeadersFor(server: McpServerConfig): Promise<Record<string, string>> {
   const token = await accessToken(server);
-  if (!token) return {};
-  return { Authorization: `Bearer ${token}` };
+  return authHeaders(token, server.apiKeyHeader);
+}
+
+/** One HTTP MCP client per server id, so the session survives across tool
+ * calls instead of re-initializing every call. Dropped when the server is
+ * removed; the client itself re-initializes if the server drops the session. */
+const httpClients = new Map<string, HttpMcpClient>();
+
+function httpClientFor(server: McpServerConfig): HttpMcpClient {
+  const key = `${server.id}::${server.url ?? ""}`;
+  let client = httpClients.get(key);
+  if (!client) {
+    client = new HttpMcpClient({ url: server.url ?? "" });
+    httpClients.set(key, client);
+  }
+  return client;
+}
+
+export function dropHttpClient(serverId: string): void {
+  for (const key of [...httpClients.keys()]) {
+    if (key.startsWith(`${serverId}::`)) httpClients.delete(key);
+  }
 }
 
 async function stdioEnv(server: McpServerConfig): Promise<Record<string, string>> {
@@ -1922,7 +1946,7 @@ async function listServerTools(server: McpServerConfig): Promise<McpTool[]> {
     return toolsFromList(listed);
   }
   if (server.transport === "http" && server.url) {
-    return listHttpTools({ url: server.url, headers: await bearerHeaders(server) });
+    return httpClientFor(server).listTools(await authHeadersFor(server));
   }
   if (server.transport === "stdio" && server.command) {
     await stdioStart(server.id, server.command, server.args ?? [], await stdioEnv(server));
@@ -1951,21 +1975,23 @@ async function callServerTool(server: McpServerConfig, name: string, args: Recor
     }
   }
   if (server.transport === "stdio") {
-    const response = (await stdioRequest(server.id, rpcMessage("tools/call", { name, arguments: args }))) as {
-      result?: unknown;
-      error?: { message?: string };
-    };
+    if (!server.command) return "This server has no command.";
+    const response = await callStdioTool({
+      id: server.id,
+      command: server.command,
+      args: server.args ?? [],
+      env: await stdioEnv(server),
+      name,
+      arguments: args,
+      start: stdioStart,
+      request: stdioRequest,
+    });
     if (response.error) return response.error.message || "Tool error";
     return JSON.stringify(response.result ?? {}, null, 2);
   }
   if (!server.url) return "This server has no URL.";
   try {
-    const result = await callHttpTool({
-      url: server.url,
-      name,
-      arguments: args,
-      headers: await bearerHeaders(server),
-    });
+    const result = await httpClientFor(server).callTool(name, args, await authHeadersFor(server));
     return JSON.stringify(result, null, 2);
   } catch (error) {
     return error instanceof Error ? error.message : "Tool error";
