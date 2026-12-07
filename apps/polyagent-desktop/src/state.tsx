@@ -6,7 +6,7 @@ import { COMPUTER_SETUP_MESSAGE, E2bDesktopComputer, SetupComputer, type CloudCo
 import { userPromptText, type FileAttachment } from "./lib/files";
 import { generateImage } from "./lib/imagine";
 import type { ImageAttachment } from "./lib/images";
-import { MemoryStore, relevantMemories, type ConversationRecord, type MemoryRecord, type RoutineRecord, type StoredMessage } from "./lib/memory";
+import { MemoryStore, relevantMemories, scopedMemories, type ConversationRecord, type MemoryRecord, type ProjectFileRecord, type ProjectRecord, type RoutineRecord, type StoredMessage, type TaskKind, type TaskRecord } from "./lib/memory";
 import { connectorKeyAccount, enabledTools, persistableConfig } from "./lib/connectors";
 import { parseConnectorSecret, secretNeedsAuth, tokenNeedsRefresh } from "./lib/oauth";
 import { refreshConnectorSecret } from "./lib/oauth-flow";
@@ -25,6 +25,7 @@ import {
 import { checkForUpdate, computerCall, inTauri, keychainDelete, keychainGet, keychainHas, keychainSet, notify, readDatabase, stdioRequest, stdioStart, stdioStop, writeDatabase } from "./lib/platform";
 import { systemPrompt } from "./lib/prompt";
 import { parseCron, routineDue } from "./lib/routines";
+import { taskDue, taskToolPolicy } from "./lib/tasks";
 import { runResearch, type ResearchStep } from "./lib/research";
 import { buildResponsesRequest, responsesCompleter, streamResponses } from "./lib/responses";
 import { buildTtsRequest, mintClientSecret, settleVoiceCall, transcribeAudio, type VoiceFunctionCall } from "./lib/voice";
@@ -45,7 +46,7 @@ import {
   type Usage,
 } from "./lib/router";
 
-export type ViewId = "chat" | "computer" | "memory" | "routines" | "wallet" | "tools" | "connectors" | "settings";
+export type ViewId = "chat" | "computer" | "memory" | "routines" | "tasks" | "wallet" | "tools" | "connectors" | "settings";
 
 export interface Settings {
   providerId: string;
@@ -99,6 +100,23 @@ interface AgentApi {
   view: ViewId;
   setView: (view: ViewId) => void;
   conversations: ConversationRecord[];
+  projects: ProjectRecord[];
+  projectFiles: ProjectFileRecord[];
+  projectFilter: string;
+  setProjectFilter: (filter: string) => void;
+  createProject: () => void;
+  saveProject: (id: string, patch: { name?: string; instructions?: string }) => string | null;
+  deleteProject: (id: string) => void;
+  pinProjectFile: (projectId: string, file: { name: string; text: string; bytes: number }) => string | null;
+  unpinProjectFile: (id: string) => void;
+  moveConversation: (id: string, projectId: string | null) => void;
+  tasks: TaskRecord[];
+  saveTask: (input: { name: string; prompt: string; kind: TaskKind; cron?: string; runAt?: number | null; projectId?: string | null }) => string | null;
+  setTaskEnabled: (id: string, enabled: boolean) => void;
+  deleteTask: (id: string) => void;
+  runTaskNow: (id: string) => void;
+  cancelTask: (id: string) => void;
+  startBackground: (prompt: string) => string | null;
   activeId: string | null;
   messages: StoredMessage[];
   draft: string;
@@ -123,7 +141,7 @@ interface AgentApi {
   newChat: () => void;
   deleteConversation: (id: string) => void;
   memories: MemoryRecord[];
-  saveMemory: (input: { id?: string; title: string; body: string }) => string | null;
+  saveMemory: (input: { id?: string; title: string; body: string; projectId?: string | null }) => string | null;
   deleteMemory: (id: string) => void;
   routines: RoutineRecord[];
   saveRoutine: (input: { id?: string; name: string; cron: string; prompt: string }) => string | null;
@@ -167,12 +185,20 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
   const settingsRef = useRef<Settings>(DEFAULT_SETTINGS);
   const busyRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
+  const taskBusyRef = useRef(false);
+  const taskAbortRef = useRef<AbortController | null>(null);
+  const approvalTail = useRef<Promise<void>>(Promise.resolve());
+  const projectFilterRef = useRef("all");
   const toolsRef = useRef<CatalogTool[]>([]);
   const serversRef = useRef<McpServerConfig[]>([]);
   const [booting, setBooting] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
   const [view, setView] = useState<ViewId>("chat");
   const [conversations, setConversations] = useState<ConversationRecord[]>([]);
+  const [projects, setProjects] = useState<ProjectRecord[]>([]);
+  const [projectFiles, setProjectFiles] = useState<ProjectFileRecord[]>([]);
+  const [projectFilter, setProjectFilterState] = useState("all");
+  const [tasks, setTasks] = useState<TaskRecord[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [messages, setMessages] = useState<StoredMessage[]>([]);
   const [draft, setDraft] = useState("");
@@ -210,6 +236,10 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     setConversations(store.listConversations());
     setMemories(store.listMemories());
     setRoutines(store.listRoutines());
+    setProjects(store.listProjects());
+    setTasks(store.listTasks());
+    const filter = projectFilterRef.current;
+    setProjectFiles(filter !== "all" && filter !== "none" ? store.listProjectFiles(filter) : []);
     const parsed = store.listMcpServers().map(parseServer);
     serversRef.current = parsed;
     setServers(parsed);
@@ -235,14 +265,24 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
   const ask = useCallback((name: string, args: unknown, decision: ApprovalDecision, signal?: AbortSignal) => {
     if (!decision.requiresApproval) return Promise.resolve(true);
     if (signal?.aborted) return Promise.resolve(false);
-    return new Promise<boolean>((resolve) => {
+    let resolveResult: (allowed: boolean) => void = () => {};
+    const result = new Promise<boolean>((resolve) => {
+      resolveResult = resolve;
+    });
+    const previous = approvalTail.current;
+    approvalTail.current = result.then(() => undefined, () => undefined);
+    void previous.then(() => {
+      if (signal?.aborted) {
+        resolveResult(false);
+        return;
+      }
       let settled = false;
       const finish = (allowed: boolean) => {
         if (settled) return;
         settled = true;
         signal?.removeEventListener("abort", onAbort);
         setPending(null);
-        resolve(allowed);
+        resolveResult(allowed);
       };
       const onAbort = () => finish(false);
       signal?.addEventListener("abort", onAbort, { once: true });
@@ -259,6 +299,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       void notify("Polyagent needs approval", `${decision.kind}: ${name}`);
       setView("chat");
     });
+    return result;
   }, []);
 
   const loadTools = useCallback(async () => {
@@ -360,9 +401,13 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       },
       execute: async (toolCall, args) => {
         if (!store) return "Memory is not open.";
+        const voiceProject = activeRef.current
+          ? store.listConversations().find((item) => item.id === activeRef.current)?.projectId ?? null
+          : null;
         const builtin = await executeBuiltin(toolCall.name, args, {
           memory: store,
           computer,
+          projectId: voiceProject,
           onScreenshot: (image) => setScreenshot(image),
         });
         if (builtin != null) {
@@ -390,15 +435,19 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     persist();
   }, [persist, reloadLists]);
 
-  const runPrompt = useCallback(async (conversationId: string) => {
+  const runPrompt = useCallback(async (conversationId: string, options?: { background?: boolean; onStatus?: (status: "waiting" | "running") => void }) => {
     const store = storeRef.current;
     if (!store) return;
+    const background = options?.background === true;
     const controller = new AbortController();
-    abortRef.current = controller;
-    busyRef.current = true;
-    setBusy(true);
-    setError(null);
-    setTaskUsage(EMPTY_USAGE);
+    if (background) taskAbortRef.current = controller;
+    else {
+      abortRef.current = controller;
+      busyRef.current = true;
+      setBusy(true);
+      setError(null);
+      setTaskUsage(EMPTY_USAGE);
+    }
     const settingsNow = settingsRef.current;
     const provider = getProvider(settingsNow.providerId);
     let streamed = "";
@@ -414,6 +463,9 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
         })),
       ];
       const writes = walletWritesEnabled(readWalletBuildFlag(import.meta.env), settingsNow.walletWrites);
+      const conversation = store.listConversations().find((item) => item.id === conversationId);
+      const project = conversation?.projectId ? store.listProjects().find((item) => item.id === conversation.projectId) ?? null : null;
+      const pinned = project ? store.listProjectFiles(project.id) : [];
       const lastUser = [...history].reverse().find((message) => message.role === "user");
       const completeXai = responsesCompleter({
         provider,
@@ -433,8 +485,9 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
           {
             role: "system",
             content: systemPrompt({
-              memories: relevantMemories(store.listMemories(), lastUser?.content ?? ""),
+              memories: relevantMemories(scopedMemories(store.listMemories(), conversation?.projectId ?? null), lastUser?.content ?? ""),
               walletWrites: writes,
+              project: project ? { name: project.name, instructions: project.instructions, files: pinned } : null,
             }),
           },
           ...history,
@@ -460,7 +513,15 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
           if (activeRef.current === conversationId) setDraft("");
           return chunk;
         },
-        approve: async (call, decision, args) => ask(call.name, args, decision, controller.signal),
+        approve: async (call, decision, args) => {
+          if (taskToolPolicy(decision) === "allow") return true;
+          options?.onStatus?.("waiting");
+          try {
+            return await ask(call.name, args, decision, controller.signal);
+          } finally {
+            options?.onStatus?.("running");
+          }
+        },
         classify: (call, args) => {
           if (isBuiltin(call.name)) return classifyToolCall({ name: call.name, arguments: args });
           const tool = toolsRef.current.find((item) => item.publicName === call.name);
@@ -476,6 +537,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
           const builtin = await executeBuiltin(call.name, args, {
             memory: store,
             computer,
+            projectId: conversation?.projectId ?? null,
             onScreenshot: (image) => setScreenshot(image),
           });
           if (builtin != null) {
@@ -507,20 +569,27 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
           stopped: result.stopped && message === lastAssistant,
         });
       }
-      setTaskUsage(result.usage);
+      if (!background) setTaskUsage(result.usage);
       reloadLists();
       persist();
-      if (settingsNow.autoSpeak && lastAssistant?.content.trim()) void speak("latest", lastAssistant.content);
+      if (!background && settingsNow.autoSpeak && lastAssistant?.content.trim()) void speak("latest", lastAssistant.content);
     } catch (err) {
       if (!isAbortError(err) && !controller.signal.aborted) {
-        setError(err instanceof Error ? err.message : "The turn failed.");
+        const message = err instanceof Error ? err.message : "The turn failed.";
+        if (!background || activeRef.current === conversationId) setError(message);
+        if (background) throw err;
       }
+      if (background && (isAbortError(err) || controller.signal.aborted)) throw err;
     } finally {
-      if (abortRef.current === controller) abortRef.current = null;
-      busyRef.current = false;
-      setBusy(false);
-      setDraft("");
-      setResearchSteps(null);
+      if (background) {
+        if (taskAbortRef.current === controller) taskAbortRef.current = null;
+      } else {
+        if (abortRef.current === controller) abortRef.current = null;
+        busyRef.current = false;
+        setBusy(false);
+        setDraft("");
+        setResearchSteps(null);
+      }
     }
   }, [ask, computer, persist, reloadLists, speak]);
 
@@ -653,7 +722,9 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     if (payload.draw && !trimmed) return;
     let id = activeRef.current;
     if (!id) {
-      const created = store.createConversation((trimmed || (payload.draw ? "Image" : "File")).slice(0, 48));
+      const filter = projectFilterRef.current;
+      const projectId = filter !== "all" && filter !== "none" ? filter : null;
+      const created = store.createConversation((trimmed || (payload.draw ? "Image" : "File")).slice(0, 48), Date.now(), undefined, projectId);
       id = created.id;
       activeRef.current = id;
       setActiveId(id);
@@ -705,31 +776,89 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     };
   }, [loadTools, refreshComputer, refreshKeyStatus, reloadLists]);
 
+  const selectedProjectId = useCallback((): string | null => {
+    const filter = projectFilterRef.current;
+    return filter !== "all" && filter !== "none" ? filter : null;
+  }, []);
+
+  const runScheduledTask = useCallback(async (taskId: string) => {
+    const store = storeRef.current;
+    if (!store || taskBusyRef.current) return;
+    taskBusyRef.current = true;
+    const task = store.listTasks().find((item) => item.id === taskId);
+    if (!task || !task.enabled || task.runner !== "local" || task.status === "running" || task.status === "waiting") {
+      taskBusyRef.current = false;
+      return;
+    }
+    store.updateTask(task.id, { status: "running" });
+    const conversation = store.createConversation(task.name, Date.now(), undefined, task.projectId);
+    store.updateTask(task.id, { conversationId: conversation.id, status: "running" });
+    store.appendMessage({ conversationId: conversation.id, role: "user", content: task.prompt });
+    reloadLists();
+    persist();
+    try {
+      await runPrompt(conversation.id, {
+        background: true,
+        onStatus: (status) => {
+          store.updateTask(task.id, { status });
+          reloadLists();
+          persist();
+        },
+      });
+      const latest = [...store.listMessages(conversation.id)].reverse().find((message) => message.role === "assistant");
+      store.updateTask(task.id, {
+        status: task.kind === "cron" ? "queued" : "done",
+        result: (latest?.content ?? "").slice(0, 4_000),
+        lastRunAt: Date.now(),
+      });
+      void notify(task.name, (latest?.content || "Task finished.").slice(0, 180));
+    } catch (err) {
+      const stopped = isAbortError(err);
+      const message = stopped ? "Stopped." : err instanceof Error ? err.message : "Task failed.";
+      store.updateTask(task.id, {
+        status: task.kind === "cron" ? "queued" : "failed",
+        result: message,
+        lastRunAt: Date.now(),
+      });
+      void notify(task.name, message.slice(0, 180));
+    } finally {
+      taskBusyRef.current = false;
+      reloadLists();
+      persist();
+    }
+  }, [persist, reloadLists, runPrompt]);
+
   useEffect(() => {
     const timer = window.setInterval(() => {
       const store = storeRef.current;
-      if (!store || busyRef.current) return;
+      if (!store) return;
       const now = new Date();
-      for (const routine of store.listRoutines()) {
-        if (!routineDue(routine, now)) continue;
-        store.updateRoutine(routine.id, { lastRunAt: now.getTime() });
-        persist();
-        reloadLists();
-        const conversation = store.createConversation(routine.name);
-        activeRef.current = conversation.id;
-        setActiveId(conversation.id);
-        store.appendMessage({ conversationId: conversation.id, role: "user", content: routine.prompt });
-        reloadLists();
-        void runPrompt(conversation.id).then(() => {
-          const latest = store.listMessages(conversation.id).filter((message) => message.role === "assistant").at(-1);
-          setBurst((count) => count + 1);
-          void notify(routine.name, latest?.content || "Routine finished.");
-        });
-        break;
+      if (!busyRef.current) {
+        for (const routine of store.listRoutines()) {
+          if (!routineDue(routine, now)) continue;
+          store.updateRoutine(routine.id, { lastRunAt: now.getTime() });
+          persist();
+          reloadLists();
+          const conversation = store.createConversation(routine.name);
+          activeRef.current = conversation.id;
+          setActiveId(conversation.id);
+          store.appendMessage({ conversationId: conversation.id, role: "user", content: routine.prompt });
+          reloadLists();
+          void runPrompt(conversation.id).then(() => {
+            const latest = store.listMessages(conversation.id).filter((message) => message.role === "assistant").at(-1);
+            setBurst((count) => count + 1);
+            void notify(routine.name, latest?.content || "Routine finished.");
+          });
+          break;
+        }
+      }
+      if (!taskBusyRef.current) {
+        const due = store.listTasks().find((task) => taskDue(task, now));
+        if (due) void runScheduledTask(due.id);
       }
     }, 20_000);
     return () => window.clearInterval(timer);
-  }, [persist, reloadLists, runPrompt]);
+  }, [persist, reloadLists, runPrompt, runScheduledTask]);
 
   const api = useMemo<AgentApi>(() => {
     const provider = getProvider(settings.providerId);
@@ -742,6 +871,140 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       view,
       setView,
       conversations,
+      projects,
+      projectFiles,
+      projectFilter,
+      setProjectFilter: (filter) => {
+        projectFilterRef.current = filter;
+        setProjectFilterState(filter);
+        const store = storeRef.current;
+        setProjectFiles(store && filter !== "all" && filter !== "none" ? store.listProjectFiles(filter) : []);
+      },
+      createProject: () => {
+        const store = storeRef.current;
+        if (!store) return;
+        const project = store.createProject({ name: "New project" });
+        projectFilterRef.current = project.id;
+        setProjectFilterState(project.id);
+        reloadLists();
+        persist();
+        setView("tasks");
+      },
+      saveProject: (id, patch) => {
+        const store = storeRef.current;
+        if (!store) return "Memory is not open.";
+        try {
+          store.updateProject(id, patch);
+        } catch (err) {
+          return err instanceof Error ? err.message : "Could not save the project.";
+        }
+        reloadLists();
+        persist();
+        return null;
+      },
+      deleteProject: (id) => {
+        storeRef.current?.deleteProject(id);
+        if (projectFilterRef.current === id) {
+          projectFilterRef.current = "all";
+          setProjectFilterState("all");
+        }
+        reloadLists();
+        persist();
+      },
+      pinProjectFile: (projectId, file) => {
+        const store = storeRef.current;
+        if (!store) return "Memory is not open.";
+        try {
+          store.addProjectFile({ projectId, name: file.name, text: file.text, bytes: file.bytes });
+        } catch (err) {
+          return err instanceof Error ? err.message : "Could not pin that file.";
+        }
+        reloadLists();
+        persist();
+        return null;
+      },
+      unpinProjectFile: (id) => {
+        storeRef.current?.deleteProjectFile(id);
+        reloadLists();
+        persist();
+      },
+      moveConversation: (id, projectId) => {
+        storeRef.current?.moveConversation(id, projectId);
+        reloadLists();
+        persist();
+      },
+      tasks,
+      saveTask: (input) => {
+        const store = storeRef.current;
+        if (!store) return "Memory is not open.";
+        try {
+          if (!input.prompt.trim()) return "Prompt is required.";
+          if (input.kind === "cron") parseCron(input.cron ?? "");
+          const task = store.createTask({
+            name: input.name || input.prompt.slice(0, 48),
+            prompt: input.prompt,
+            kind: input.kind,
+            cron: input.cron,
+            runAt: input.runAt,
+            projectId: input.projectId === undefined ? selectedProjectId() : input.projectId,
+          });
+          reloadLists();
+          persist();
+          if (input.kind === "background" || (input.kind === "once" && (input.runAt == null || input.runAt <= Date.now()))) {
+            void runScheduledTask(task.id);
+          }
+          return null;
+        } catch (err) {
+          return err instanceof Error ? err.message : "Could not save the task.";
+        }
+      },
+      setTaskEnabled: (id, enabled) => {
+        storeRef.current?.updateTask(id, { enabled });
+        reloadLists();
+        persist();
+      },
+      deleteTask: (id) => {
+        if (storeRef.current?.listTasks().find((task) => task.id === id)?.status === "running") taskAbortRef.current?.abort();
+        storeRef.current?.deleteTask(id);
+        reloadLists();
+        persist();
+      },
+      runTaskNow: (id) => {
+        const store = storeRef.current;
+        const task = store?.listTasks().find((item) => item.id === id);
+        if (!store || !task || task.runner !== "local") return;
+        store.updateTask(id, { status: "queued", enabled: true });
+        reloadLists();
+        persist();
+        void runScheduledTask(id);
+      },
+      cancelTask: (id) => {
+        const store = storeRef.current;
+        const task = store?.listTasks().find((item) => item.id === id);
+        if (!store || !task) return;
+        if (task.status === "running" || task.status === "waiting") taskAbortRef.current?.abort();
+        store.updateTask(id, { status: task.kind === "cron" ? "queued" : "failed", result: "Stopped.", enabled: task.kind === "cron" });
+        reloadLists();
+        persist();
+      },
+      startBackground: (prompt) => {
+        const store = storeRef.current;
+        if (!store) return "Memory is not open.";
+        try {
+          const task = store.createTask({
+            name: prompt.slice(0, 48) || "Background task",
+            prompt,
+            kind: "background",
+            projectId: selectedProjectId(),
+          });
+          reloadLists();
+          persist();
+          void runScheduledTask(task.id);
+          return null;
+        } catch (err) {
+          return err instanceof Error ? err.message : "Could not start the task.";
+        }
+      },
       activeId,
       messages,
       draft,
@@ -769,9 +1032,20 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
         setView("chat");
       },
       newChat: () => {
-        activeRef.current = null;
-        setActiveId(null);
-        setMessages([]);
+        const projectId = selectedProjectId();
+        const store = storeRef.current;
+        if (projectId && store) {
+          const conversation = store.createConversation("New chat", Date.now(), undefined, projectId);
+          activeRef.current = conversation.id;
+          setActiveId(conversation.id);
+          setMessages([]);
+          reloadLists();
+          persist();
+        } else {
+          activeRef.current = null;
+          setActiveId(null);
+          setMessages([]);
+        }
         setDraft("");
         setView("chat");
       },
@@ -790,7 +1064,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
         const store = storeRef.current;
         if (!store) return "Memory is not open.";
         try {
-          if (input.id) store.updateMemory(input.id, { title: input.title, body: input.body });
+          if (input.id) store.updateMemory(input.id, { title: input.title, body: input.body, projectId: input.projectId });
           else store.createMemory(input);
         } catch (err) {
           return err instanceof Error ? err.message : "Could not save the note.";
@@ -924,6 +1198,10 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     computer,
     computerStatus,
     conversations,
+    projects,
+    projectFiles,
+    projectFilter,
+    tasks,
     draft,
     researchSteps,
     error,
@@ -938,6 +1216,8 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     reloadLists,
     routines,
     runPrompt,
+    runScheduledTask,
+    selectedProjectId,
     screenshot,
     send,
     stop,

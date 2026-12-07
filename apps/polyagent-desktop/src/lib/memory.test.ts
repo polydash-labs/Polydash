@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
 import initSqlJs from "sql.js";
 import { systemPrompt } from "./prompt";
-import { MemoryStore, relevantMemories } from "./memory";
+import { MemoryStore, relevantMemories, scopedMemories } from "./memory";
 
 const require = createRequire(import.meta.url);
 
@@ -154,5 +154,50 @@ describe("memory", () => {
     expect(picked[0].id).toBe("old");
     expect(picked.some((memory) => memory.id === "n11")).toBe(false);
     expect(systemPrompt({ memories: picked.slice(0, 1), walletWrites: false })).toContain("memory_write");
+  });
+
+  it("keeps projects, pinned files, scoped notes, and tasks across a migration", () => {
+    const db = new SQL.Database();
+    db.run("CREATE TABLE memories (id TEXT PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)");
+    db.run("INSERT INTO memories (id, title, body, created_at, updated_at) VALUES ('m1', 'Name', 'Ada', 1, 1)");
+    db.run("CREATE TABLE conversations (id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)");
+    db.run("INSERT INTO conversations (id, title, created_at, updated_at) VALUES ('c1', 'Chat', 1, 1)");
+    const store = MemoryStore.open(db as never);
+    expect(store.listMemories()[0]).toMatchObject({ id: "m1", projectId: null });
+    expect(store.listConversations()[0]).toMatchObject({ id: "c1", projectId: null });
+    const project = store.createProject({ name: "News", instructions: "Cite the source.", now: 5 });
+    store.moveConversation("c1", project.id, 6);
+    expect(store.listConversations()[0].projectId).toBe(project.id);
+    const note = store.createMemory({ title: "Beat", body: "Markets", projectId: project.id, now: 7 });
+    expect(scopedMemories(store.listMemories(), project.id).map((memory) => memory.id)).toEqual([note.id]);
+    expect(scopedMemories(store.listMemories(), null).map((memory) => memory.id)).toEqual(["m1"]);
+    store.addProjectFile({ projectId: project.id, name: "brief.md", text: "Hello", bytes: 5, now: 8 });
+    expect(store.listProjectFiles(project.id)[0].text).toBe("Hello");
+    const task = store.createTask({
+      name: "Morning",
+      prompt: "Summarize the news.",
+      kind: "cron",
+      cron: "0 8 * * *",
+      projectId: project.id,
+      now: 9,
+    });
+    expect(task).toMatchObject({ status: "queued", runner: "local", projectId: project.id });
+    const reopened = MemoryStore.open(new SQL.Database(store.export()) as never);
+    expect(reopened.listProjects()[0].instructions).toBe("Cite the source.");
+    expect(reopened.listTasks()[0].cron).toBe("0 8 * * *");
+    expect(reopened.listMessages("c1")).toEqual([]);
+    reopened.deleteProject(project.id);
+    expect(reopened.listProjects()).toEqual([]);
+    expect(reopened.listConversations()[0].projectId).toBeNull();
+    expect(reopened.listProjectFiles(project.id)).toEqual([]);
+    expect(reopened.listMemories().find((memory) => memory.id === note.id)?.projectId).toBe(project.id);
+    const prompt = systemPrompt({
+      memories: [],
+      walletWrites: false,
+      project: { name: "News", instructions: "Cite the source.", files: [{ name: "brief.md", text: "Hello from the brief" }] },
+    });
+    expect(prompt).toContain("Cite the source.");
+    expect(prompt).toContain("Hello from the brief");
+    expect(prompt).toContain("project \"News\"");
   });
 });

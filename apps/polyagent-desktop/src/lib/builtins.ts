@@ -96,6 +96,7 @@ export const BUILTIN_TOOLS: ToolDefinition[] = [
 export interface BuiltinContext {
   memory: MemoryStore;
   computer: CloudComputer;
+  projectId?: string | null;
   onScreenshot?: (imageBase64: string) => void;
 }
 
@@ -110,16 +111,24 @@ export async function executeBuiltin(name: string, args: Record<string, unknown>
   switch (name) {
     case "memory_search": {
       const query = String(args.query ?? "").trim();
-      const found = query ? ctx.memory.searchMemories(query) : ctx.memory.listMemories();
+      const scope = ctx.projectId ?? null;
+      const found = (query ? ctx.memory.searchMemories(query) : ctx.memory.listMemories()).filter(
+        (memory) => (memory.projectId ?? null) === scope,
+      );
       return JSON.stringify(found.map((memory) => ({ id: memory.id, title: memory.title, body: memory.body })));
     }
     case "memory_write": {
       const title = String(args.title ?? "");
       const body = String(args.body ?? "");
       const id = typeof args.id === "string" ? args.id : "";
+      const scope = ctx.projectId ?? null;
+      if (id) {
+        const existing = ctx.memory.listMemories().find((memory) => memory.id === id);
+        if (existing && (existing.projectId ?? null) !== scope) return "That note belongs to another project.";
+      }
       const saved = id
         ? ctx.memory.updateMemory(id, { title, body })
-        : ctx.memory.createMemory({ title, body });
+        : ctx.memory.createMemory({ title, body, projectId: scope });
       return `Saved memory "${saved.title}" (${saved.id}). The user can edit it in the Memory panel.`;
     }
     case "computer_status":
