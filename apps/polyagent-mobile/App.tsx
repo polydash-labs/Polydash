@@ -20,7 +20,7 @@ import { emptyLibrary, live, mergeLibrary, type Library } from "./src/library";
 
 const SESSION = "polyagent.session";
 const SYNC_KEY = "polyagent.syncKey";
-const API_KEY = "polyagent.apiKey";
+const XAI_ACCOUNT = "polyagent.apiKey";
 const SALT = "polyagent.syncSalt";
 
 interface ConversationBody {
@@ -81,7 +81,7 @@ export default function App() {
       const [savedSession, savedKey, savedApi, savedSalt] = await Promise.all([
         SecureStore.getItemAsync(SESSION),
         SecureStore.getItemAsync(SYNC_KEY),
-        SecureStore.getItemAsync(API_KEY),
+        SecureStore.getItemAsync(XAI_ACCOUNT),
         SecureStore.getItemAsync(SALT),
       ]);
       setSession(savedSession);
@@ -335,7 +335,7 @@ export default function App() {
           </View>
         </View>
       )}
-      <TextInput style={styles.input} value={apiKey} secureTextEntry placeholder="xAI API key, stored on this phone" placeholderTextColor="#8b9384" onChangeText={(value) => { setApiKey(value); void SecureStore.setItemAsync(API_KEY, value); }} />
+      <TextInput style={styles.input} value={apiKey} secureTextEntry placeholder="xAI API key, stored on this phone" placeholderTextColor="#8b9384" onChangeText={(value) => { setApiKey(value); void SecureStore.setItemAsync(XAI_ACCOUNT, value); }} />
       <ScrollView style={styles.list}>
         {conversations.map((conversation) => (
           <Pressable key={conversation.id} onPress={() => setActiveId(conversation.id)}>
