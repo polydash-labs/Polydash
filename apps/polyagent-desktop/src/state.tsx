@@ -1,14 +1,16 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { runTurn } from "./lib/agent";
+import { runTurn, type CompletionChunk } from "./lib/agent";
 import { classifyToolCall, readWalletBuildFlag, walletWritesEnabled, type ApprovalDecision } from "./lib/approvals";
 import { BUILTIN_TOOLS, executeBuiltin, isBuiltin } from "./lib/builtins";
 import { COMPUTER_SETUP_MESSAGE, E2bDesktopComputer, SetupComputer, type CloudComputer, type ComputerStatus } from "./lib/computer";
+import { capHistory } from "./lib/context";
 import { userPromptText, type FileAttachment } from "./lib/files";
 import { generateImage } from "./lib/imagine";
 import type { ImageAttachment } from "./lib/images";
 import { deleteSyncedApiKeys, requestMagicCode, verifyMagicCode, fetchSession, githubSignInUrl } from "./lib/account-client";
 import { fetchHostedBalance, hostedPayUrl, hostedResponsesCompleter, isInsufficientBalanceError } from "./lib/hosted";
-import { MemoryStore, relevantMemories, scopedMemories, type ConversationRecord, type MemoryRecord, type ProjectFileRecord, type ProjectRecord, type RoutineRecord, type StoredMessage, type TaskKind, type TaskRecord } from "./lib/memory";
+import { MemoryStore, relevantMemories, scopedMemories, type ConversationRecord, type MemoryRecord, type MessageSearchHit, type ProjectFileRecord, type ProjectRecord, type RoutineRecord, type StoredMessage, type TaskKind, type TaskRecord } from "./lib/memory";
+import { fetchProviderModels, fallbackModelFor, rateForModel, HOSTED_MODELS } from "./lib/models";
 import { connectorKeyAccount, enabledTools, persistableConfig } from "./lib/connectors";
 import { parseConnectorSecret, secretNeedsAuth, tokenNeedsRefresh } from "./lib/oauth";
 import { refreshConnectorSecret } from "./lib/oauth-flow";
@@ -43,6 +45,9 @@ import {
   formatUsd,
   getProvider,
   isAbortError,
+  isRetryableError,
+  isServerError,
+  sleep,
   streamChat,
   type ChatMessage,
   type PriceRate,
@@ -145,11 +150,30 @@ interface AgentApi {
   error: string | null;
   taskUsage: Usage;
   rate: PriceRate;
+  /** True when the rate comes from the built-in estimated table, not the user's own rates. */
+  rateEstimated: boolean;
   provider: ReturnType<typeof getProvider>;
   modelLabel: string;
+  /** Model picked for the active chat (header picker), or null for the global default. */
+  conversationModel: string | null;
+  setConversationModel: (id: string, model: string) => void;
+  /** Models the header picker offers for the current provider. */
+  modelOptions: string[];
+  refreshModels: () => Promise<void>;
+  /** What the last hosted reply cost, in cents (null for BYO turns). */
+  lastReplyCostCents: number | null;
+  /** Context sent on the last turn (null before the first turn). */
+  contextInfo: { sent: number; total: number; dropped: number } | null;
+  /** Set when a turn fell back to another model after a 503/5xx. */
+  fallbackNote: string | null;
+  searchHistory: (query: string) => MessageSearchHit[];
   pending: PendingApproval | null;
   send: (text: string, payload?: { images?: ImageAttachment[]; files?: FileAttachment[]; research?: boolean; draw?: boolean }) => Promise<void>;
   stop: () => void;
+  /** Re-run the turn for the last user message (it is already persisted). */
+  retryLast: () => Promise<void>;
+  /** Drop the last assistant reply and re-run the turn. */
+  regenerateLast: () => Promise<void>;
   transcribe: (audio: Blob) => Promise<string>;
   speak: (id: string, text: string) => Promise<void>;
   stopSpeaking: () => void;
@@ -267,6 +291,10 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
   const [accountEmail, setAccountEmail] = useState<string | null>(null);
   const [syncNote, setSyncNote] = useState<string | null>(null);
   const [burst, setBurst] = useState(0);
+  const [modelOptions, setModelOptions] = useState<string[]>([...HOSTED_MODELS]);
+  const [lastReplyCostCents, setLastReplyCostCents] = useState<number | null>(null);
+  const [contextInfo, setContextInfo] = useState<{ sent: number; total: number; dropped: number } | null>(null);
+  const [fallbackNote, setFallbackNote] = useState<string | null>(null);
   const activeRef = useRef<string | null>(null);
 
   const persist = useCallback(() => {
@@ -301,6 +329,23 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     const accounts = [provider.keyAccount, "polypad", "e2b", "wallet:owner", "wallet:token"];
     const pairs = await Promise.all(accounts.map(async (account) => [account, await keychainHas(account)] as const));
     setKeyStatus(Object.fromEntries(pairs));
+  }, []);
+
+  /**
+   * Models for the header picker. xAI without a BYO key is hosted, so
+   * the list is the server allowlist; otherwise ask the provider's
+   * /models endpoint and fall back to the curated list.
+   */
+  const refreshModels = useCallback(async () => {
+    const settingsNow = settingsRef.current;
+    const provider = getProvider(settingsNow.providerId);
+    const hasByoKey = await keychainHas(provider.keyAccount).catch(() => false);
+    if (provider.id === "xai" && !hasByoKey) {
+      setModelOptions([...HOSTED_MODELS]);
+      return;
+    }
+    const key = await keychainGet(provider.keyAccount).catch(() => null);
+    setModelOptions(await fetchProviderModels({ provider, apiKey: key, customBaseUrl: settingsNow.customBaseUrl }));
   }, []);
 
   /**
@@ -530,7 +575,23 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     let usedHosted = false;
     try {
       const prior = store.listMessages(conversationId);
-      const history = prior.map(storedToChat);
+      const conversation = store.listConversations().find((item) => item.id === conversationId);
+      // Model for this turn: the chat's own pick first, then the global
+      // override, then the provider default. A provider switch never
+      // clears a chat's pick.
+      const model = conversation?.model?.trim() || settingsNow.model.trim() || provider.defaultModel;
+      // Context cap: only the tail of the history goes to the model.
+      // Older turns become a rolling summary note, stored for the
+      // next turn so the thread survives the cap.
+      const plan = capHistory(prior.map(storedToChat), {
+        priorSummary: store.getSetting(`contextSummary:${conversationId}`),
+      });
+      if (plan.summary) store.setSetting(`contextSummary:${conversationId}`, plan.summary);
+      if (!background) {
+        setContextInfo({ sent: plan.sentCount, total: plan.totalCount, dropped: plan.droppedCount });
+        setFallbackNote(null);
+      }
+      const history = plan.messages;
       const toolDefs: ToolDefinition[] = [
         ...BUILTIN_TOOLS,
         ...toolsRef.current.map((tool) => ({
@@ -540,7 +601,6 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
         })),
       ];
       const writes = walletWritesEnabled(readWalletBuildFlag(import.meta.env), settingsNow.walletWrites);
-      const conversation = store.listConversations().find((item) => item.id === conversationId);
       const project = conversation?.projectId ? store.listProjects().find((item) => item.id === conversation.projectId) ?? null : null;
       const pinned = project ? store.listProjectFiles(project.id) : [];
       const lastUser = [...history].reverse().find((message) => message.role === "user");
@@ -549,32 +609,46 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       // switches the next turn back to direct xAI with no restart.
       const useHosted = provider.id === "xai" && !(await keychainHas(provider.keyAccount));
       usedHosted = useHosted;
-      const completeXai = useHosted
-        ? hostedResponsesCompleter({
-            baseUrl: settingsNow.accountBaseUrl || DEFAULT_SETTINGS.accountBaseUrl,
-            provider,
-            model: settingsNow.model,
-            signal: controller.signal,
-            getSessionToken: () => keychainGet(SESSION_ACCOUNT),
-            onDelta: (text) => {
-              streamed += text;
-              if (activeRef.current === conversationId) setDraft(streamed);
-            },
-          })
-        : responsesCompleter({
-            provider,
-            model: settingsNow.model,
-            customBaseUrl: settingsNow.customBaseUrl,
-            webSearch: settingsNow.webSearch,
-            xSearch: settingsNow.xSearch,
-            signal: controller.signal,
-            getApiKey: () => keychainGet(provider.keyAccount),
-            onDelta: (text) => {
-              streamed += text;
-              if (activeRef.current === conversationId) setDraft(streamed);
-            },
-          });
-      const result = await runTurn({
+      // Hosted turns only offer read-only Polypad tools to the model.
+      // Anything non-read-only is never sent, so it can never be
+      // auto-run; the approval dialog still guards the execute path.
+      const hostedToolDefs: ToolDefinition[] = toolsRef.current
+        .filter((tool) => tool.serverId === "polypad" && tool.readOnlyHint === true)
+        .map((tool) => ({ name: tool.publicName, description: tool.description, parameters: tool.inputSchema }));
+      const fallbackModel = fallbackModelFor(provider.id);
+      const onDelta = (text: string) => {
+        streamed += text;
+        if (activeRef.current === conversationId) setDraft(streamed);
+      };
+      // One completer per model per turn, so the BYO Responses path
+      // keeps its previous_response_id chain across tool steps.
+      const completers = new Map<string, (messages: ChatMessage[], tools: ToolDefinition[]) => Promise<CompletionChunk>>();
+      const xaiCompleter = (modelToUse: string) => {
+        const cached = completers.get(modelToUse);
+        if (cached) return cached;
+        const created = useHosted
+          ? hostedResponsesCompleter({
+              baseUrl: settingsNow.accountBaseUrl || DEFAULT_SETTINGS.accountBaseUrl,
+              provider,
+              model: modelToUse,
+              signal: controller.signal,
+              getSessionToken: () => keychainGet(SESSION_ACCOUNT),
+              onDelta,
+            })
+          : responsesCompleter({
+              provider,
+              model: modelToUse,
+              customBaseUrl: settingsNow.customBaseUrl,
+              webSearch: settingsNow.webSearch,
+              xSearch: settingsNow.xSearch,
+              signal: controller.signal,
+              getApiKey: () => keychainGet(provider.keyAccount),
+              onDelta,
+            });
+        completers.set(modelToUse, created);
+        return created;
+      };
+      const doTurn = () => runTurn({
         messages: [
           {
             role: "system",
@@ -584,28 +658,48 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
               project: project ? { name: project.name, instructions: project.instructions, files: pinned } : null,
             }),
           },
+          ...(plan.summary ? [{ role: "system", content: plan.summary } as ChatMessage] : []),
           ...history,
         ],
         tools: toolDefs,
         signal: controller.signal,
         complete: async (chat, toolsForModel) => {
           streamed = "";
-          const chunk = provider.id === "xai"
-            ? await completeXai(chat, toolsForModel)
-            : await completeChat({
-                provider,
-                model: settingsNow.model,
-                customBaseUrl: settingsNow.customBaseUrl,
-                messages: chat,
-                tools: toolsForModel,
-                signal: controller.signal,
-                onDelta: (text) => {
-                  streamed += text;
-                  if (activeRef.current === conversationId) setDraft(streamed);
-                },
-              });
-          if (activeRef.current === conversationId) setDraft("");
-          return chunk;
+          const tryModel = async (modelToUse: string): Promise<CompletionChunk> => {
+            if (provider.id === "xai") {
+              return xaiCompleter(modelToUse)(chat, useHosted ? hostedToolDefs : toolsForModel);
+            }
+            return completeChat({
+              provider,
+              model: modelToUse,
+              customBaseUrl: settingsNow.customBaseUrl,
+              messages: chat,
+              tools: toolsForModel,
+              signal: controller.signal,
+              onDelta,
+            });
+          };
+          try {
+            const chunk = await tryModel(model);
+            if (activeRef.current === conversationId) setDraft("");
+            return chunk;
+          } catch (err) {
+            // 503/5xx: one retry on the provider's fallback model, then
+            // the original failure is surfaced honestly.
+            if (fallbackModel && fallbackModel !== model && isServerError(err) && !controller.signal.aborted) {
+              streamed = "";
+              if (activeRef.current === conversationId) setDraft("");
+              try {
+                const chunk = await tryModel(fallbackModel);
+                if (!background) setFallbackNote(`The ${model} request failed, so this reply used ${fallbackModel}.`);
+                if (activeRef.current === conversationId) setDraft("");
+                return chunk;
+              } catch {
+                throw err;
+              }
+            }
+            throw err;
+          }
         },
         approve: async (call, decision, args) => {
           if (taskToolPolicy(decision) === "allow") return true;
@@ -646,7 +740,26 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
           return callServerTool(server, tool.name, args);
         },
       });
-      const added = result.messages.slice(1 + prior.length);
+      // One automatic retry with backoff on network/5xx errors only —
+      // never on 401/402/denials. A failed turn persisted nothing, so
+      // the retry is a clean re-run.
+      let result: Awaited<ReturnType<typeof runTurn>> | null = null;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          result = await doTurn();
+          break;
+        } catch (err) {
+          if (attempt === 0 && isRetryableError(err) && !controller.signal.aborted) {
+            streamed = "";
+            if (activeRef.current === conversationId) setDraft("");
+            await sleep(1200);
+            continue;
+          }
+          throw err;
+        }
+      }
+      if (!result) throw new Error("The turn failed.");
+      const added = result.messages.slice(1 + (plan.summary ? 1 : 0) + history.length);
       const lastAssistant = [...added].reverse().find((message) => message.role === "assistant");
       for (const message of added) {
         if (message.role === "system") continue;
@@ -664,6 +777,8 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
         });
       }
       if (!background) setTaskUsage(result.usage);
+      if (usedHosted) setLastReplyCostCents(result.costCents);
+      if (typeof result.balanceCents === "number") setCreditBalanceCents(result.balanceCents);
       reloadLists();
       persist();
       if (!background && !usedHosted && settingsNow.autoSpeak && lastAssistant?.content.trim()) void speak("latest", lastAssistant.content);
@@ -700,6 +815,47 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       if (usedHosted) void refreshCreditBalance();
     }
   }, [ask, computer, openTopUp, persist, refreshCreditBalance, reloadLists, speak]);
+
+  /** Retry: the last user message is already persisted, so re-run the turn. */
+  const retryLast = useCallback(async () => {
+    const id = activeRef.current;
+    const store = storeRef.current;
+    if (!id || !store || busyRef.current) return;
+    const lastUser = [...store.listMessages(id)].reverse().find((message) => message.role === "user");
+    if (!lastUser) return;
+    await runPrompt(id);
+  }, [runPrompt]);
+
+  /** Regenerate: drop the last assistant reply (and its tool calls), then re-run. */
+  const regenerateLast = useCallback(async () => {
+    const id = activeRef.current;
+    const store = storeRef.current;
+    if (!id || !store || busyRef.current) return;
+    const messages = store.listMessages(id);
+    const lastAssistant = [...messages].reverse().find((message) => message.role === "assistant");
+    if (!lastAssistant) {
+      await runPrompt(id);
+      return;
+    }
+    store.deleteMessagesFrom(id, lastAssistant.id);
+    reloadLists();
+    persist();
+    await runPrompt(id);
+  }, [persist, reloadLists, runPrompt]);
+
+  const setConversationModel = useCallback((id: string, model: string) => {
+    const store = storeRef.current;
+    if (!store) return;
+    store.setConversationModel(id, model.trim() || null);
+    reloadLists();
+    persist();
+  }, [persist, reloadLists]);
+
+  const searchHistory = useCallback((query: string): MessageSearchHit[] => {
+    const store = storeRef.current;
+    if (!store) return [];
+    return store.searchMessages(query);
+  }, []);
 
   const runDraw = useCallback(async (conversationId: string, prompt: string) => {
     const store = storeRef.current;
@@ -870,6 +1026,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
         }
         setBooting(false);
         await refreshKeyStatus();
+        await refreshModels();
         const savedSession = await keychainGet(SESSION_ACCOUNT);
         setHasSession(Boolean(savedSession));
         if (savedSession) {
@@ -894,7 +1051,12 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [loadTools, refreshComputer, refreshCreditBalance, refreshKeyStatus, reloadLists]);
+  }, [loadTools, refreshComputer, refreshCreditBalance, refreshKeyStatus, refreshModels, reloadLists]);
+
+  // The model list follows the provider (and whether a BYO key exists).
+  useEffect(() => {
+    void refreshModels();
+  }, [settings.providerId, refreshModels]);
 
   // Poll the hosted balance when the person comes back to the window
   // — e.g. after topping up in the system browser. No-ops without a
@@ -1053,7 +1215,20 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
 
   const api = useMemo<AgentApi>(() => {
     const provider = getProvider(settings.providerId);
-    const rate = { usdPerMillionInput: settings.usdPerMillionInput, usdPerMillionOutput: settings.usdPerMillionOutput };
+    const activeConversation = conversations.find((item) => item.id === activeId);
+    const conversationModel = activeConversation?.model ?? null;
+    // Effective model: the chat's pick, then the global override,
+    // then the provider default. The label always shows what will run.
+    const resolvedModel = conversationModel?.trim() || settings.model.trim() || provider.defaultModel || "custom";
+    // Effective BYO rate: the user's own rates when they set them,
+    // otherwise the built-in estimated table for the resolved model.
+    // A 0 in Settings means "not set", not "free".
+    const customRate = settings.usdPerMillionInput > 0 || settings.usdPerMillionOutput > 0;
+    const tableRate = rateForModel(provider.id, resolvedModel);
+    const rate = customRate
+      ? { usdPerMillionInput: settings.usdPerMillionInput, usdPerMillionOutput: settings.usdPerMillionOutput }
+      : tableRate ?? { usdPerMillionInput: 0, usdPerMillionOutput: 0 };
+    const rateEstimated = !customRate && tableRate != null;
     const writes = walletWritesEnabled(readWalletBuildFlag(import.meta.env), settings.walletWrites);
     // Hosted chat: xAI provider, no BYO key in the keychain, signed in.
     const hostedMode = provider.id === "xai" && keyStatus[provider.keyAccount] !== true && hasSession;
@@ -1211,11 +1386,22 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       error,
       taskUsage,
       rate,
+      rateEstimated,
       provider,
-      modelLabel: settings.model.trim() || provider.defaultModel || "custom",
+      modelLabel: resolvedModel,
+      conversationModel,
+      setConversationModel,
+      modelOptions,
+      refreshModels,
+      lastReplyCostCents,
+      contextInfo,
+      fallbackNote,
+      searchHistory,
       pending,
       send,
       stop,
+      retryLast,
+      regenerateLast,
       transcribe,
       speak,
       stopSpeaking,
@@ -1368,10 +1554,12 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       saveKey: async (account, secret) => {
         await keychainSet(account, secret);
         await refreshKeyStatus();
+        await refreshModels();
       },
       clearKey: async (account) => {
         await keychainDelete(account);
         await refreshKeyStatus();
+        await refreshModels();
       },
       keyStatus,
       refreshKeyStatus,
@@ -1506,6 +1694,15 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     routines,
     runPrompt,
     runScheduledTask,
+    retryLast,
+    regenerateLast,
+    setConversationModel,
+    modelOptions,
+    refreshModels,
+    lastReplyCostCents,
+    contextInfo,
+    fallbackNote,
+    searchHistory,
     selectedProjectId,
     screenshot,
     send,

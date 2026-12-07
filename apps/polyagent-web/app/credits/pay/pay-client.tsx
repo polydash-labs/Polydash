@@ -178,7 +178,7 @@ export default function PayClient() {
         localStorage.removeItem("polyagent:session");
         setToken("");
         setBalance(null);
-        setLoadError("Your session expired. Open this page again from the Polyagent app.");
+        setLoadError("Your session expired. Sign in again below — or go to /chat to sign in and keep chatting.");
         return;
       }
       setLoadError(body.error ?? "Could not load your balance.");

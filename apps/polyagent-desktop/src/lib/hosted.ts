@@ -1,5 +1,5 @@
 /**
- * Hosted Poly credits chat (v1).
+ * Hosted Poly credits chat (v1, streaming).
  *
  * When no bring-your-own xAI key is stored, chat goes through the
  * Polyagent hosted proxy instead of api.x.ai. The Polyagent session
@@ -7,21 +7,29 @@
  * and is never written into the keychain, the secure store, or a sync
  * blob. BYO mode (a stored provider:xai key) never touches this module.
  *
- * Contract (POST /api/credits/chat lives in apps/polyagent-web):
+ * Contract (POST /api/credits/chat/stream lives in apps/polyagent-web;
+ * same auth and request body as POST /api/credits/chat, plus optional
+ * toolResults for continuation turns and optional tools):
  *
- *   POST {origin}/api/credits/chat
+ *   POST {origin}/api/credits/chat/stream
  *     Authorization: Bearer <Polyagent session token>
- *     Body: the xAI Responses payload this app already builds
- *       ({ model, input, stream: true, store: true, previous_response_id? }).
- *       Chat tokens only: no web_search, no x_search, no image
- *       generation, no voice, and no function tools in v1 — the
- *       proxy forwards plain chat only, so tools are forced off here.
- *     Success: JSON { ok, text, model, usage: { input_tokens,
- *       output_tokens }, costCents, balanceCents, requestId }
- *       (non-streaming; the reply arrives whole).
- *     402: the reserve failed — balance too low to reserve the reply.
- *     503: xAI is unavailable — nothing was debited.
- *     401: the session token is invalid.
+ *     Body: { messages: [{ role, content }], model?, tools?, toolResults? }
+ *       tools: [{ name, description, input_schema }] (OpenAI
+ *       function-style, supplied by the client).
+ *       toolResults: [{ id, output }] for continuation turns.
+ *     SSE, one `data: <json>` event per chunk:
+ *       {"type":"delta","text":"..."} — text chunks, in order.
+ *       {"type":"tool_calls","calls":[{"id","name","arguments":{...}}]}
+ *         — final event when the model wants tools; the client
+ *         executes them and POSTs a follow-up /stream with toolResults.
+ *       {"type":"done","usage":{"inputTokens":N,"outputTokens":N},
+ *         "costCents":N,"balanceCents":N} — final event on a plain
+ *         completion.
+ *       {"type":"error","message":"plain-language sentence"} — mid-stream
+ *         failure; nothing further is charged for that reply.
+ *     HTTP errors before the first event keep the JSON route's
+ *     semantics: 401 session expired, 402 balance too low to reserve
+ *     (nothing charged), 503 xAI unavailable (nothing debited).
  *
  *   GET {origin}/api/credits/balance
  *     Authorization: Bearer <Polyagent session token>
@@ -41,9 +49,9 @@
  * person re-sends the same draft by hand after topping up.
  */
 
-import { buildResponsesRequest, readResponsesStream } from "./responses";
 import {
   formatUsd,
+  takeSseEvents,
   type ChatMessage,
   type Citation,
   type Provider,
@@ -52,8 +60,10 @@ import {
   type Usage,
 } from "./router";
 
-/** The hosted chat proxy. Reserve-then-settle; meters response.completed. */
+/** The hosted chat proxy (JSON, kept for balance-era callers). */
 export const HOSTED_CHAT_PATH = "/api/credits/chat";
+/** The hosted streaming chat route (SSE). */
+export const HOSTED_CHAT_STREAM_PATH = "/api/credits/chat/stream";
 /** The remaining-credits read used by the composer and on window focus. */
 export const HOSTED_BALANCE_PATH = "/api/credits/balance";
 /** The top-up pay page. Opened in the system browser, never in-app. */
@@ -65,6 +75,10 @@ export function hostedRoot(baseUrl: string): string {
 
 export function hostedChatUrl(baseUrl: string): string {
   return `${hostedRoot(baseUrl)}${HOSTED_CHAT_PATH}`;
+}
+
+export function hostedStreamUrl(baseUrl: string): string {
+  return `${hostedRoot(baseUrl)}${HOSTED_CHAT_STREAM_PATH}`;
 }
 
 export function hostedBalanceUrl(baseUrl: string): string {
@@ -149,17 +163,254 @@ export interface HostedCompleterResult {
   content: string;
   toolCalls: ToolCall[];
   usage?: Usage;
+  /** What this reply cost, in cents, from the stream's done event. */
+  costCents?: number;
+  /** Remaining balance in cents, from the stream's done event. */
+  balanceCents?: number;
   aborted?: boolean;
   citations?: Citation[];
 }
 
+export type HostedStreamEvent =
+  | { type: "delta"; text: string }
+  | { type: "tool_calls"; calls: Array<{ id: string; name: string; arguments: Record<string, unknown> }> }
+  | { type: "done"; usage?: Usage; costCents?: number; balanceCents?: number }
+  | { type: "error"; message: string };
+
+function usageFromStream(value: unknown): Usage | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const usage = value as Record<string, unknown>;
+  const input = typeof usage.inputTokens === "number"
+    ? usage.inputTokens
+    : typeof usage.input_tokens === "number"
+      ? usage.input_tokens
+      : null;
+  const output = typeof usage.outputTokens === "number"
+    ? usage.outputTokens
+    : typeof usage.output_tokens === "number"
+      ? usage.output_tokens
+      : null;
+  if (input == null && output == null) return undefined;
+  return { promptTokens: input ?? 0, completionTokens: output ?? 0 };
+}
+
+function centsFrom(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : undefined;
+}
+
+function argumentsObject(value: unknown): Record<string, unknown> {
+  if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
+  if (typeof value === "string" && value.trim()) {
+    try {
+      const parsed = JSON.parse(value) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+/** Parse one SSE event from the hosted stream. Returns null for anything unrecognised. */
+export function parseHostedStreamEvent(raw: string): HostedStreamEvent | null {
+  const data = raw
+    .split("\n")
+    .filter((line) => line.startsWith("data:"))
+    .map((line) => line.slice(5).trim())
+    .join("\n");
+  if (!data || data === "[DONE]") return null;
+  let json: Record<string, unknown>;
+  try {
+    json = JSON.parse(data) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  const type = typeof json.type === "string" ? json.type : "";
+  if (type === "delta") {
+    return { type: "delta", text: typeof json.text === "string" ? json.text : "" };
+  }
+  if (type === "tool_calls") {
+    const calls = Array.isArray(json.calls)
+      ? json.calls.flatMap((entry) => {
+          if (!entry || typeof entry !== "object") return [];
+          const call = entry as Record<string, unknown>;
+          const name = typeof call.name === "string" ? call.name.trim() : "";
+          if (!name) return [];
+          return [{
+            id: typeof call.id === "string" && call.id ? call.id : `call_${name}`,
+            name,
+            arguments: argumentsObject(call.arguments),
+          }];
+        })
+      : [];
+    return { type: "tool_calls", calls };
+  }
+  if (type === "done") {
+    return {
+      type: "done",
+      usage: usageFromStream(json.usage),
+      costCents: centsFrom(json.costCents),
+      balanceCents: centsFrom(json.balanceCents),
+    };
+  }
+  if (type === "error") {
+    return {
+      type: "error",
+      message: typeof json.message === "string" && json.message.trim()
+        ? json.message.trim().slice(0, 280)
+        : "The hosted chat failed.",
+    };
+  }
+  return null;
+}
+
+export interface HostedStreamResult {
+  content: string;
+  toolCalls: ToolCall[];
+  usage?: Usage;
+  costCents?: number;
+  balanceCents?: number;
+  aborted: boolean;
+}
+
+/** Read the hosted SSE body. `onDelta` fires per text chunk, in order. */
+export async function readHostedStream(
+  stream: ReadableStream<Uint8Array>,
+  options?: { signal?: AbortSignal; onDelta?: (text: string) => void },
+): Promise<HostedStreamResult> {
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  const signal = options?.signal;
+  let buffer = "";
+  let content = "";
+  let toolCalls: ToolCall[] = [];
+  let usage: Usage | undefined;
+  let costCents: number | undefined;
+  let balanceCents: number | undefined;
+  let done = false;
+  let aborted = false;
+
+  const apply = (event: HostedStreamEvent) => {
+    if (event.type === "delta") {
+      if (!event.text) return;
+      content += event.text;
+      options?.onDelta?.(event.text);
+    } else if (event.type === "tool_calls") {
+      toolCalls = event.calls.map((call, index) => ({
+        id: call.id || `call_${index}`,
+        name: call.name,
+        arguments: JSON.stringify(call.arguments),
+      }));
+      done = true;
+    } else if (event.type === "done") {
+      if (event.usage) usage = event.usage;
+      if (event.costCents != null) costCents = event.costCents;
+      if (event.balanceCents != null) balanceCents = event.balanceCents;
+      done = true;
+    } else if (event.type === "error") {
+      throw new Error(event.message);
+    }
+  };
+
+  try {
+    while (!done) {
+      if (signal?.aborted) {
+        aborted = true;
+        break;
+      }
+      const { value, done: streamDone } = await reader.read();
+      if (signal?.aborted) {
+        aborted = true;
+        break;
+      }
+      if (streamDone) break;
+      buffer += decoder.decode(value, { stream: true });
+      const split = takeSseEvents(buffer);
+      buffer = split.rest;
+      for (const event of split.events) {
+        if (signal?.aborted) {
+          aborted = true;
+          break;
+        }
+        const parsed = parseHostedStreamEvent(event);
+        if (parsed) apply(parsed);
+        if (done) break;
+      }
+    }
+    if (!aborted && !done && buffer.trim()) {
+      buffer += decoder.decode();
+      const split = takeSseEvents(`${buffer}\n\n`);
+      for (const event of split.events) {
+        const parsed = parseHostedStreamEvent(event);
+        if (parsed) apply(parsed);
+        if (done) break;
+      }
+    }
+    return { content, toolCalls: aborted ? [] : toolCalls, usage, costCents, balanceCents, aborted };
+  } catch (error) {
+    if ((error instanceof Error && error.name === "AbortError") || signal?.aborted) {
+      return { content, toolCalls: [], usage, costCents, balanceCents, aborted: true };
+    }
+    throw error;
+  } finally {
+    if (signal?.aborted) reader.cancel().catch(() => undefined);
+  }
+}
+
+export interface HostedToolResult {
+  id: string;
+  output: string;
+}
+
+/**
+ * Tool results for a continuation turn: the tool-role messages that
+ * follow the last assistant message with tool calls. The wire format
+ * carries them separately from `messages`.
+ */
+export function toolResultsFromMessages(messages: ChatMessage[]): HostedToolResult[] {
+  let last = -1;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message.role === "assistant" && message.toolCalls && message.toolCalls.length > 0) {
+      last = index;
+      break;
+    }
+  }
+  if (last < 0) return [];
+  const wanted = new Set(messages[last].toolCalls!.map((call) => call.id));
+  const results: HostedToolResult[] = [];
+  for (const message of messages.slice(last + 1)) {
+    if (message.role !== "tool" || !message.toolCallId || !wanted.has(message.toolCallId)) continue;
+    results.push({ id: message.toolCallId, output: message.content });
+  }
+  return results;
+}
+
+export interface HostedWireMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
+
+/**
+ * The chat history as the stream route takes it. Tool-role messages
+ * are left out — their outputs travel in `toolResults` instead.
+ */
+export function hostedChatMessages(messages: ChatMessage[]): HostedWireMessage[] {
+  const out: HostedWireMessage[] = [];
+  for (const message of messages) {
+    if (message.role === "tool") continue;
+    out.push({ role: message.role, content: message.content });
+  }
+  return out;
+}
+
 /**
  * The hosted mirror of responsesCompleter: same return shape, but the
- * request goes to the Polyagent proxy with the session token, and
- * web/X search and function tools are never turned on — those bills
- * are not in the usage the server meters, and the proxy forwards
- * plain chat only in v1. The proxy answers with one JSON completion
- * (not an SSE stream); the SSE path below stays as a fallback.
+ * request goes to the Polyagent proxy's SSE route with the session
+ * token, and text streams in chunk by chunk like the BYO path.
+ * Function tools are only the ones the caller passes in — hosted
+ * turns send read-only Polypad tools in this wave; anything
+ * non-read-only is never offered to the model here.
  */
 export function hostedResponsesCompleter(input: {
   baseUrl: string;
@@ -170,35 +421,37 @@ export function hostedResponsesCompleter(input: {
   signal?: AbortSignal;
   onDelta?: (text: string) => void;
 }): (messages: ChatMessage[], tools: ToolDefinition[]) => Promise<HostedCompleterResult> {
-  let previousResponseId: string | null = null;
-  return async (messages, _tools) => {
+  return async (messages, tools) => {
     const sessionToken = await input.getSessionToken();
     if (!sessionToken) throw new Error("Sign in to chat with hosted Poly credits, or add an xAI API key in Settings.");
     if (input.signal?.aborted) {
       return { content: "", toolCalls: [], aborted: true, citations: [] };
     }
-    const request = buildResponsesRequest({
-      provider: input.provider,
-      model: input.model,
-      messages,
-      // Plain chat only on hosted turns in v1: the proxy does not
-      // forward function tools, so none are sent.
-      tools: [],
-      webSearch: false,
-      xSearch: false,
-      previousResponseId,
-    });
+    const model = (input.model ?? "").trim() || input.provider.defaultModel;
+    const toolResults = toolResultsFromMessages(messages);
+    const body: Record<string, unknown> = {
+      messages: hostedChatMessages(messages),
+      model,
+    };
+    if (toolResults.length > 0) body.toolResults = toolResults;
+    if (tools.length > 0) {
+      body.tools = tools.map((tool) => ({
+        name: tool.name,
+        description: tool.description,
+        input_schema: tool.parameters,
+      }));
+    }
     const fetchImpl = input.fetchImpl ?? fetch;
     let response: Response;
     try {
-      response = await fetchImpl(hostedChatUrl(input.baseUrl), {
+      response = await fetchImpl(hostedStreamUrl(input.baseUrl), {
         method: "POST",
         headers: {
           Authorization: `Bearer ${sessionToken}`,
           "Content-Type": "application/json",
-          Accept: "application/json",
+          Accept: "text/event-stream",
         },
-        body: JSON.stringify(request.body),
+        body: JSON.stringify(body),
         signal: input.signal,
       });
     } catch (error) {
@@ -207,40 +460,22 @@ export function hostedResponsesCompleter(input: {
       }
       throw error;
     }
+    // HTTP errors arrive before the first event: 402 means the reserve
+    // failed and nothing was charged.
     if (response.status === 402) throw new InsufficientBalanceError();
     if (!response.ok || !response.body) {
       const text = await response.text().catch(() => "");
       throw new Error(hostedErrorMessage(response.status, text));
     }
-    // The proxy answers with one JSON completion, not an SSE stream.
-    const contentType = response.headers.get("content-type") ?? "";
-    if (contentType.includes("application/json")) {
-      const payload = (await response.json().catch(() => null)) as {
-        text?: unknown;
-        usage?: { input_tokens?: unknown; output_tokens?: unknown };
-      } | null;
-      const text = typeof payload?.text === "string" ? payload.text : "";
-      if (text) input.onDelta?.(text);
-      const usage = payload?.usage;
-      return {
-        content: text,
-        toolCalls: [],
-        usage:
-          usage && typeof usage.input_tokens === "number" && typeof usage.output_tokens === "number"
-            ? { promptTokens: usage.input_tokens, completionTokens: usage.output_tokens }
-            : undefined,
-        aborted: false,
-        citations: [],
-      };
-    }
-    const collected = await readResponsesStream(response.body, { signal: input.signal, onDelta: input.onDelta });
-    if (collected.responseId && !collected.aborted) previousResponseId = collected.responseId;
+    const collected = await readHostedStream(response.body, { signal: input.signal, onDelta: input.onDelta });
     return {
       content: collected.content,
       toolCalls: collected.aborted ? [] : collected.toolCalls,
       usage: collected.usage,
+      costCents: collected.costCents,
+      balanceCents: collected.balanceCents,
       aborted: collected.aborted,
-      citations: collected.citations,
+      citations: [],
     };
   };
 }

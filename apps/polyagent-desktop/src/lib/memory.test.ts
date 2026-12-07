@@ -200,4 +200,44 @@ describe("memory", () => {
     expect(prompt).toContain("Hello from the brief");
     expect(prompt).toContain("project \"News\"");
   });
+
+  it("stores a per-chat model and keeps it across a provider switch", () => {
+    const store = openStore();
+    const chat = store.createConversation("Chat", 1_000);
+    expect(chat.model).toBeNull();
+    store.setConversationModel(chat.id, "gpt-4o-mini");
+    expect(store.listConversations()[0].model).toBe("gpt-4o-mini");
+    store.setConversationModel(chat.id, "");
+    expect(store.listConversations()[0].model).toBeNull();
+  });
+
+  it("searches message history across conversations", () => {
+    const store = openStore();
+    const first = store.createConversation("Funds", 1_000);
+    const second = store.createConversation("Other", 2_000);
+    store.appendMessage({ conversationId: first.id, role: "user", content: "What is the Polyfund raise?", now: 1_100 });
+    store.appendMessage({ conversationId: first.id, role: "assistant", content: "The Polyfund raise ends soon.", now: 1_200 });
+    store.appendMessage({ conversationId: second.id, role: "user", content: "Something unrelated.", now: 2_100 });
+    const hits = store.searchMessages("polyfund");
+    expect(hits).toHaveLength(2);
+    expect(hits[0].conversationId).toBe(first.id);
+    expect(hits[0].title).toBe("Funds");
+    expect(hits[0].snippet.toLowerCase()).toContain("polyfund");
+    expect(store.searchMessages("missing")).toEqual([]);
+    expect(store.searchMessages("   ")).toEqual([]);
+    // LIKE wildcards in the query are literal, not patterns.
+    expect(store.searchMessages("%")).toEqual([]);
+  });
+
+  it("truncates a conversation from a message for regenerate", () => {
+    const store = openStore();
+    const chat = store.createConversation("Chat", 1_000);
+    store.appendMessage({ conversationId: chat.id, role: "user", content: "hi", now: 1_100 });
+    const first = store.appendMessage({ conversationId: chat.id, role: "assistant", content: "first reply", now: 1_200 });
+    store.appendMessage({ conversationId: chat.id, role: "assistant", content: "second reply", now: 1_300 });
+    store.deleteMessagesFrom(chat.id, first.id);
+    expect(store.listMessages(chat.id).map((message) => message.content)).toEqual(["hi"]);
+    store.deleteMessagesFrom(chat.id, "no-such-id");
+    expect(store.listMessages(chat.id)).toHaveLength(1);
+  });
 });

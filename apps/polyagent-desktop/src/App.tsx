@@ -4,11 +4,12 @@ import { Connectors } from "./components/Connectors";
 import { Confetti, Mascot } from "./components/Mascot";
 import { Markdown } from "./components/Markdown";
 import { parseCodeResult } from "./lib/code-exec";
+import { CONTEXT_MAX_MESSAGES, CONTEXT_WARN_MESSAGES } from "./lib/context";
 import { formatCreditBalance } from "./lib/hosted";
 import { attachmentFromDocument, MAX_FILES, type FileAttachment } from "./lib/files";
 import { attachmentFromBlob, MAX_IMAGES, type ImageAttachment } from "./lib/images";
 import type { ResearchStep } from "./lib/research";
-import { getProvider, PROVIDERS, type Citation } from "./lib/router";
+import { getProvider, PROVIDERS, formatUsd, type Citation } from "./lib/router";
 import { buildCron, describeCron, type SchedulePattern } from "./lib/routines";
 import { describeTaskSchedule } from "./lib/tasks";
 import { APP_VERSION } from "./lib/version";
@@ -61,6 +62,8 @@ const NAV_GROUPS: Array<{ heading: string | null; items: Array<{ id: ViewId; lab
 export function App() {
   const agent = useAgent();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [chatQuery, setChatQuery] = useState("");
+  const searchHits = chatQuery.trim() ? agent.searchHistory(chatQuery) : [];
   const [theme, setTheme] = useState<"dark" | "light">(() =>
     typeof localStorage !== "undefined" && localStorage.getItem("polyagent-theme") === "light" ? "light" : "dark",
   );
@@ -130,17 +133,37 @@ export function App() {
           <span>Chats</span>
           <button className="icon-btn" type="button" onClick={agent.newChat}>New</button>
         </div>
+        <input
+          className="side-search"
+          value={chatQuery}
+          onChange={(event) => setChatQuery(event.target.value)}
+          placeholder="Search chats"
+          aria-label="Search chats"
+        />
         <div className="conv">
-          {agent.conversations.filter((conversation) => {
-            if (agent.projectFilter === "all") return true;
-            if (agent.projectFilter === "none") return !conversation.projectId;
-            return conversation.projectId === agent.projectFilter;
-          }).map((conversation) => (
-            <button key={conversation.id} className={conversation.id === agent.activeId ? "active" : ""} type="button" onClick={() => agent.openConversation(conversation.id)}>
-              <span>{conversation.title}</span>
-              <span className="icon-btn" onClick={(event) => { event.stopPropagation(); agent.deleteConversation(conversation.id); }}>×</span>
-            </button>
-          ))}
+          {chatQuery.trim() ? (
+            searchHits.length === 0 ? (
+              <p className="side-note">No chats match that search.</p>
+            ) : (
+              searchHits.map((hit) => (
+                <button key={hit.messageId} type="button" className="hit" onClick={() => { agent.openConversation(hit.conversationId); setChatQuery(""); }}>
+                  <span>{hit.title}</span>
+                  <span className="side-snippet">{hit.snippet}</span>
+                </button>
+              ))
+            )
+          ) : (
+            agent.conversations.filter((conversation) => {
+              if (agent.projectFilter === "all") return true;
+              if (agent.projectFilter === "none") return !conversation.projectId;
+              return conversation.projectId === agent.projectFilter;
+            }).map((conversation) => (
+              <button key={conversation.id} className={conversation.id === agent.activeId ? "active" : ""} type="button" onClick={() => agent.openConversation(conversation.id)}>
+                <span>{conversation.title}</span>
+                <span className="icon-btn" onClick={(event) => { event.stopPropagation(); agent.deleteConversation(conversation.id); }}>×</span>
+              </button>
+            ))
+          )}
         </div>
         <div className="side-foot">
           <button className={agent.view === "settings" ? "active" : ""} type="button" onClick={() => go("settings")}>
@@ -157,6 +180,7 @@ export function App() {
         {agent.error && (
           <div className="banner">
             <span>{agent.error}</span>
+            <button className="ghost small" type="button" disabled={agent.busy} onClick={() => { agent.clearError(); void agent.retryLast(); }}>Retry</button>
             <button className="banner-x" type="button" aria-label="Dismiss" onClick={agent.clearError}>×</button>
           </div>
         )}
@@ -277,11 +301,19 @@ function Chat() {
   const [attachError, setAttachError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [showUsage, setShowUsage] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const docRef = useRef<HTMLInputElement>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const xai = agent.provider.id === "xai";
   const historyUsage = usageOf(agent.messages);
+  let lastAssistantIndex = -1;
+  for (let index = agent.messages.length - 1; index >= 0; index -= 1) {
+    if (agent.messages[index].role === "assistant") {
+      lastAssistantIndex = index;
+      break;
+    }
+  }
   // Chat is sendable with a BYO key, or in hosted mode (signed in, no
   // key). Research, Draw, Hands-free, and Hold to talk need a BYO key:
   // web/X search, image generation, and voice are not metered on the
@@ -383,7 +415,19 @@ function Chat() {
         <div>
           <h2>{agent.conversations.find((item) => item.id === agent.activeId)?.title ?? "New chat"}</h2>
           <div className="sub">
-            <span>{agent.modelLabel}</span>
+            <select
+              className="inline-select"
+              aria-label="Model"
+              value={agent.modelLabel}
+              onChange={(event) => {
+                const value = event.target.value;
+                if (agent.activeId) agent.setConversationModel(agent.activeId, value);
+                else agent.updateSettings({ model: value });
+              }}
+            >
+              {agent.modelOptions.map((model) => <option key={model} value={model}>{model}</option>)}
+              {!agent.modelOptions.includes(agent.modelLabel) && <option value={agent.modelLabel}>{agent.modelLabel}</option>}
+            </select>
             {agent.hostedMode && (
               <>
                 <span>Poly credits: {agent.creditBalanceCents == null ? "…" : formatCreditBalance(agent.creditBalanceCents)} left</span>
@@ -410,6 +454,11 @@ function Chat() {
           <span className="pill">This reply: <b>{agent.taskUsage.promptTokens + agent.taskUsage.completionTokens}</b> tokens</span>
           <span className="pill">This chat: <b>{historyUsage.promptTokens + historyUsage.completionTokens}</b> tokens</span>
           {agent.costLabel && <span className="pill">Cost so far: <b>{agent.costLabel}</b></span>}
+          {agent.lastReplyCostCents != null && <span className="pill">Last reply: <b>{formatUsd(agent.lastReplyCostCents / 100)}</b> in Poly credits</span>}
+          {agent.contextInfo && (agent.contextInfo.dropped > 0 || agent.contextInfo.total >= CONTEXT_WARN_MESSAGES) && (
+            <span className="pill">Context: <b>{agent.contextInfo.sent}</b> of the last {CONTEXT_MAX_MESSAGES} messages sent{agent.contextInfo.dropped > 0 ? ` · ${agent.contextInfo.dropped} older summarized` : ""}</span>
+          )}
+          {agent.fallbackNote && <span className="pill">{agent.fallbackNote}</span>}
         </div>
       )}
       <div className="stage">
@@ -426,7 +475,7 @@ function Chat() {
             </div>
           </div>
         )}
-        {agent.messages.map((message) => (
+        {agent.messages.map((message, index) => (
           <article key={message.id} className={message.role === "user" ? "msg user" : "msg"}>
             <div className="who who-row">
               {message.role === "assistant" && <Mascot size={28} />}
@@ -440,9 +489,14 @@ function Chat() {
                 {message.generatedImages && message.generatedImages.length > 0 && <GeneratedImages images={message.generatedImages} />}
                 {message.content ? <Markdown text={message.content} /> : null}
                 {message.role === "assistant" && message.content.trim() && (
-                  <button className="ghost speak" type="button" onClick={() => void agent.speak(message.id, message.content).catch((err: Error) => setAttachError(err.message))}>
-                    {agent.speakingId === message.id ? "Stop" : "Speak"}
-                  </button>
+                  <>
+                    <button className="ghost speak" type="button" onClick={() => void agent.speak(message.id, message.content).catch((err: Error) => setAttachError(err.message))}>
+                      {agent.speakingId === message.id ? "Stop" : "Speak"}
+                    </button>
+                    {index === lastAssistantIndex && (
+                      <button className="ghost speak" type="button" disabled={agent.busy} onClick={() => void agent.regenerateLast()}>Regenerate</button>
+                    )}
+                  </>
                 )}
                 {message.stopped && <div className="stopped">Stopped</div>}
                 {message.citations && message.citations.length > 0 && <Sources citations={message.citations} />}
@@ -477,7 +531,21 @@ function Chat() {
           </div>
         )}
       </div>
-      <div className="composer">
+      <div
+        className={dragOver ? "composer drag-over" : "composer"}
+        onDragOver={(event) => { event.preventDefault(); setDragOver(true); }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={(event) => {
+          event.preventDefault();
+          setDragOver(false);
+          const dropped = [...event.dataTransfer.files];
+          if (!dropped.length) return;
+          const images = dropped.filter((file) => file.type.startsWith("image/"));
+          const docs = dropped.filter((file) => !file.type.startsWith("image/"));
+          if (images.length) void addFiles(images);
+          if (docs.length) void addDocuments(docs);
+        }}
+      >
         <div className="modes">
           <button type="button" className={research ? "mode on" : "mode"} aria-pressed={research} disabled={!xai || agent.busy || agent.hostedMode} onClick={() => { setResearch((value) => !value); setDraw(false); }}>Research</button>
           <button type="button" className={draw ? "mode on" : "mode"} aria-pressed={draw} disabled={!xai || agent.busy || agent.hostedMode} onClick={() => { setDraw((value) => !value); setResearch(false); }}>Draw</button>
@@ -559,7 +627,7 @@ function Chat() {
         </form>
         {notice && <p className="notice">{notice}</p>}
         {attachError && <p className="error">{attachError}</p>}
-        <div className="hint">Enter to send. Shift+Enter for a new line.</div>
+        <div className="hint">Enter to send. Shift+Enter for a new line. Drop images or files here to attach them.</div>
         <input
           ref={fileRef}
           type="file"
@@ -1271,11 +1339,11 @@ function Settings() {
       <div className="panel">
         <h3>Model</h3>
         <label className="field">Provider
-          <select value={agent.settings.providerId} onChange={(event) => agent.updateSettings({ providerId: event.target.value, model: "" })}>
+          <select value={agent.settings.providerId} onChange={(event) => agent.updateSettings({ providerId: event.target.value })}>
             {PROVIDERS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
           </select>
         </label>
-        <p>Web search and X search run on xAI. Other providers stay on chat completions. Drawing costs about 4¢ per image. Web and X search are billed per search.</p>
+        <p>Web search and X search run on xAI. Other providers stay on chat completions. Drawing costs about 4¢ per image. Web and X search are billed per search. The model picker in the chat header sets the model for that chat only — switching provider never clears it.</p>
         <label className="row">
           <input type="checkbox" checked={agent.settings.webSearch} onChange={(event) => agent.updateSettings({ webSearch: event.target.checked })} />
           Web search
@@ -1352,11 +1420,16 @@ function Settings() {
         <label className="field">Model override<input value={agent.settings.model} placeholder={provider.defaultModel || "model name"} onChange={(event) => agent.updateSettings({ model: event.target.value })} /></label>
         <label className="field">Arbitrum RPC<input value={agent.settings.arbitrumRpc} placeholder="https://arb1.arbitrum.io/rpc" onChange={(event) => agent.updateSettings({ arbitrumRpc: event.target.value })} /></label>
         <h3>Cost rates</h3>
-        <p>Token counts are from the provider. Dollars are an estimate from the rates you type here. Polyagent does not invent a price.</p>
+        <p>{agent.rateEstimated
+          ? "Estimated rates from public pricing for this model — edit them to match your bill."
+          : "Your rates. Reset to go back to the estimated public rates for the model."}</p>
         <div className="row">
-          <label className="field">USD / 1M input tokens<input type="number" value={agent.settings.usdPerMillionInput} onChange={(event) => agent.updateSettings({ usdPerMillionInput: Number(event.target.value) })} /></label>
-          <label className="field">USD / 1M output tokens<input type="number" value={agent.settings.usdPerMillionOutput} onChange={(event) => agent.updateSettings({ usdPerMillionOutput: Number(event.target.value) })} /></label>
+          <label className="field">USD / 1M input tokens<input type="number" value={agent.rate.usdPerMillionInput} onChange={(event) => agent.updateSettings({ usdPerMillionInput: Number(event.target.value), usdPerMillionOutput: agent.rate.usdPerMillionOutput })} /></label>
+          <label className="field">USD / 1M output tokens<input type="number" value={agent.rate.usdPerMillionOutput} onChange={(event) => agent.updateSettings({ usdPerMillionInput: agent.rate.usdPerMillionInput, usdPerMillionOutput: Number(event.target.value) })} /></label>
         </div>
+        {!agent.rateEstimated && (agent.settings.usdPerMillionInput > 0 || agent.settings.usdPerMillionOutput > 0) && (
+          <button className="ghost" type="button" onClick={() => agent.updateSettings({ usdPerMillionInput: 0, usdPerMillionOutput: 0 })}>Use estimated public rates</button>
+        )}
         <h3>Wallet</h3>
         <p>Sending from the wallet is off in this build.</p>
       </details>

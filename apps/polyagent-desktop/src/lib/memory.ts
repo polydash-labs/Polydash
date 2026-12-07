@@ -36,6 +36,8 @@ export interface ConversationRecord {
   id: string;
   title: string;
   projectId?: string | null;
+  /** Model picked for this chat in the header; null means the global default. */
+  model?: string | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -126,6 +128,7 @@ CREATE TABLE IF NOT EXISTS conversations (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
   project_id TEXT,
+  model TEXT,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
@@ -293,22 +296,30 @@ export class MemoryStore {
       id: text(row.id),
       title: text(row.title),
       projectId: optionalId(row.project_id),
+      model: optionalId(row.model),
       createdAt: num(row.created_at),
       updatedAt: num(row.updated_at),
     }));
   }
 
-  createConversation(title: string, now = Date.now(), id = newId(), projectId: string | null = null): ConversationRecord {
+  createConversation(title: string, now = Date.now(), id = newId(), projectId: string | null = null, model?: string | null): ConversationRecord {
     const clean = cleanTitle(title || "New chat");
     const scope = projectId || null;
-    this.db.run("INSERT INTO conversations (id, title, project_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)", [
+    const chosen = model?.trim() || null;
+    this.db.run("INSERT INTO conversations (id, title, project_id, model, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)", [
       id,
       clean,
       scope,
+      chosen,
       now,
       now,
     ]);
-    return { id, title: clean, projectId: scope, createdAt: now, updatedAt: now };
+    return { id, title: clean, projectId: scope, model: chosen, createdAt: now, updatedAt: now };
+  }
+
+  /** The header model picker: per-chat, never cleared by a provider switch. */
+  setConversationModel(id: string, model: string | null, now = Date.now()): void {
+    this.db.run("UPDATE conversations SET model = ?, updated_at = ? WHERE id = ?", [model?.trim() || null, now, id]);
   }
 
   moveConversation(id: string, projectId: string | null, now = Date.now()): void {
@@ -668,6 +679,43 @@ export class MemoryStore {
     return rows(this.db, "SELECT * FROM messages ORDER BY created_at ASC, rowid ASC").map(mapMessage);
   }
 
+  /** Sidebar history search: SQLite LIKE over message text, newest first. */
+  searchMessages(query: string, limit = 20): MessageSearchHit[] {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return [];
+    const escaped = needle.replace(/[%_\\]/g, (char) => `\\${char}`);
+    const pattern = `%${escaped}%`;
+    const found = rows(
+      this.db,
+      `SELECT m.id AS message_id, m.conversation_id, m.content, m.created_at, c.title
+       FROM messages m JOIN conversations c ON c.id = m.conversation_id
+       WHERE lower(m.content) LIKE ? ESCAPE '\\'
+       ORDER BY m.created_at DESC, m.rowid DESC LIMIT ?`,
+      [pattern, Math.max(1, Math.min(50, limit))],
+    );
+    return found.map((row) => ({
+      messageId: text(row.message_id),
+      conversationId: text(row.conversation_id),
+      title: text(row.title),
+      snippet: messageSnippet(text(row.content), needle),
+      createdAt: num(row.created_at),
+    }));
+  }
+
+  /**
+   * Delete a message and everything after it in the conversation
+   * (Regenerate: drop the last assistant reply, then re-run the turn).
+   */
+  deleteMessagesFrom(conversationId: string, messageId: string): void {
+    const messages = this.listMessages(conversationId);
+    const index = messages.findIndex((message) => message.id === messageId);
+    if (index < 0) return;
+    for (const message of messages.slice(index)) {
+      this.noteTombstone("messages", message.id);
+      this.db.run("DELETE FROM messages WHERE id = ?", [message.id]);
+    }
+  }
+
   forget(collection: string, id: string): void {
     if (collection === "conversations") {
       this.db.run("DELETE FROM messages WHERE conversation_id = ?", [id]);
@@ -680,9 +728,9 @@ export class MemoryStore {
 
   upsertConversation(record: ConversationRecord): void {
     this.db.run(
-      `INSERT INTO conversations (id, title, project_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET title = excluded.title, project_id = excluded.project_id, updated_at = excluded.updated_at`,
-      [record.id, record.title, record.projectId ?? null, record.createdAt, record.updatedAt],
+      `INSERT INTO conversations (id, title, project_id, model, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET title = excluded.title, project_id = excluded.project_id, model = excluded.model, updated_at = excluded.updated_at`,
+      [record.id, record.title, record.projectId ?? null, record.model ?? null, record.createdAt, record.updatedAt],
     );
   }
 
@@ -813,6 +861,7 @@ function migrate(db: SqlDatabase): void {
   if (!memories.has("project_id")) db.exec("ALTER TABLE memories ADD COLUMN project_id TEXT");
   const conversations = new Set(rows(db, "PRAGMA table_info(conversations)").map((row) => text(row.name)));
   if (!conversations.has("project_id")) db.exec("ALTER TABLE conversations ADD COLUMN project_id TEXT");
+  if (!conversations.has("model")) db.exec("ALTER TABLE conversations ADD COLUMN model TEXT");
   const tasks = new Set(rows(db, "PRAGMA table_info(tasks)").map((row) => text(row.name)));
   if (tasks.size > 0 && !tasks.has("updated_at")) db.exec("ALTER TABLE tasks ADD COLUMN updated_at INTEGER");
 }
@@ -918,6 +967,28 @@ function mapRoutine(row: Record<string, string | number | null>): RoutineRecord 
     lastRunAt: row.last_run_at == null ? null : num(row.last_run_at),
     createdAt: num(row.created_at),
   };
+}
+
+export interface MessageSearchHit {
+  messageId: string;
+  conversationId: string;
+  title: string;
+  snippet: string;
+  createdAt: number;
+}
+
+/** A window of text around the first match, for the search results list. */
+export function messageSnippet(content: string, needle: string, radius = 60): string {
+  const flat = content.replace(/\s+/g, " ").trim();
+  if (!flat) return "";
+  const lower = flat.toLowerCase();
+  const at = lower.indexOf(needle.toLowerCase());
+  if (at < 0) return flat.length > 2 * radius ? `${flat.slice(0, 2 * radius)}…` : flat;
+  const start = Math.max(0, at - radius);
+  const end = Math.min(flat.length, at + needle.length + radius);
+  const head = start > 0 ? "…" : "";
+  const tail = end < flat.length ? "…" : "";
+  return `${head}${flat.slice(start, end)}${tail}`;
 }
 
 function cleanTitle(title: string): string {

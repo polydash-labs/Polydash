@@ -40,7 +40,7 @@ export const PROVIDERS: readonly Provider[] = [
     id: "openrouter",
     label: "OpenRouter",
     baseUrl: "https://openrouter.ai/api/v1",
-    defaultModel: "x-ai/grok-4",
+    defaultModel: "x-ai/grok-4.7",
     keyAccount: "provider:openrouter",
     keyUrl: "https://openrouter.ai/keys",
   },
@@ -87,6 +87,35 @@ export function mergeCitations(current: Citation[], extra: Citation[]): Citation
 
 export function isAbortError(error: unknown): boolean {
   return !!error && typeof error === "object" && "name" in error && (error as { name?: string }).name === "AbortError";
+}
+
+export function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : typeof error === "string" ? error : "";
+}
+
+/**
+ * True for a failure worth one automatic retry with backoff: a network
+ * failure (fetch throws TypeError) or a 5xx from the provider/proxy.
+ * Never true for 401/402/403 or a denial — those must not be retried.
+ */
+export function isRetryableError(error: unknown): boolean {
+  if (error instanceof TypeError) return true;
+  const message = errorText(error);
+  if (!message) return false;
+  if (/\b(401|402|403)\b/.test(message)) return false;
+  return /\b(500|502|503|504)\b|returned 5\d\d|unavailable|timed out|network error|failed to fetch/i.test(message);
+}
+
+/** True for a 503/5xx failure: the case for one retry on a fallback model. */
+export function isServerError(error: unknown): boolean {
+  const message = errorText(error);
+  if (!message) return false;
+  if (/\b(401|402|403)\b/.test(message)) return false;
+  return /\b(500|502|503|504)\b|returned 5\d\d|unavailable/i.test(message);
 }
 
 export interface ToolDefinition {

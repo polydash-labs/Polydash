@@ -15,6 +15,10 @@ export interface CompletionChunk {
   content: string;
   toolCalls: ToolCall[];
   usage?: Usage;
+  /** What this reply cost, in cents (hosted credits only). */
+  costCents?: number;
+  /** Remaining hosted balance in cents (hosted credits only). */
+  balanceCents?: number;
   aborted?: boolean;
   citations?: Citation[];
 }
@@ -22,6 +26,10 @@ export interface CompletionChunk {
 export interface TurnResult {
   messages: ChatMessage[];
   usage: Usage;
+  /** Total hosted cost for the turn, in cents (0 for BYO turns). */
+  costCents: number;
+  /** Remaining hosted balance in cents, from the last reply that reported one. */
+  balanceCents?: number;
   denied: ToolCall[];
   stopped: boolean;
   citations: Citation[];
@@ -64,6 +72,8 @@ export async function runTurn(input: {
   const messages = [...input.messages];
   const denied: ToolCall[] = [];
   let usage = { ...EMPTY_USAGE };
+  let costCents = 0;
+  let balanceCents: number | undefined;
   let citations: Citation[] = [];
   const maxSteps = input.maxSteps ?? 8;
 
@@ -81,7 +91,7 @@ export async function runTurn(input: {
         });
       }
     }
-    return { messages, usage, denied, stopped: true, citations };
+    return { messages, usage, costCents, balanceCents, denied, stopped: true, citations };
   };
 
   for (let step = 0; step < maxSteps; step += 1) {
@@ -94,6 +104,8 @@ export async function runTurn(input: {
       throw error;
     }
     if (chunk.usage) usage = addUsage(usage, chunk.usage);
+    if (typeof chunk.costCents === "number") costCents += chunk.costCents;
+    if (typeof chunk.balanceCents === "number") balanceCents = chunk.balanceCents;
     if (chunk.citations?.length) citations = mergeCitations(citations, chunk.citations);
     if (chunk.aborted || input.signal?.aborted) {
       messages.push({ role: "assistant", content: chunk.content });
@@ -101,7 +113,7 @@ export async function runTurn(input: {
     }
     if (!chunk.toolCalls.length) {
       messages.push({ role: "assistant", content: chunk.content });
-      return { messages, usage, denied, stopped: false, citations };
+      return { messages, usage, costCents, balanceCents, denied, stopped: false, citations };
     }
     messages.push({
       role: "assistant",
@@ -168,5 +180,5 @@ export async function runTurn(input: {
     role: "assistant",
     content: "Stopped after several tool steps so this turn cannot run forever.",
   });
-  return { messages, usage, denied, stopped: false, citations };
+  return { messages, usage, costCents, balanceCents, denied, stopped: false, citations };
 }

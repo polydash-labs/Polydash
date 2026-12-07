@@ -1,0 +1,61 @@
+import { cors, emptyCors, storeUnavailable } from "@/lib/account";
+import { getAccountStore } from "@/lib/account-store";
+import { json, readJson, requireSession } from "@/lib/credits/http";
+import { runHostedChatStream } from "@/lib/credits/hosted";
+
+export const runtime = "nodejs";
+
+export function OPTIONS() {
+  return emptyCors();
+}
+
+/**
+ * Hosted model proxy (streaming): POST /api/credits/chat/stream.
+ *
+ * Same auth and reserve-then-settle as POST /api/credits/chat, but the
+ * reply streams as server-sent events:
+ *
+ *   {"type":"delta","text":"..."}            text chunks, in order
+ *   {"type":"tool_calls","calls":[...]}      final event when the model wants tools;
+ *                                             the client runs them, then POSTs a
+ *                                             follow-up with {toolResults}
+ *   {"type":"done","usage":{...},"costCents":N,"balanceCents":N}
+ *                                             final event on a plain completion
+ *   {"type":"error","message":"..."}         mid-stream failure; nothing charged
+ *
+ * HTTP errors before the first event keep the JSON route's semantics:
+ * 401 unauthenticated, 402 insufficient balance, 503 not configured.
+ * The JSON route stays unchanged for desktop/mobile compat.
+ * The request may carry `messages` (a list of {role, content}) or the
+ * Responses-style `input` the JSON route speaks (string or item array);
+ * `messages` wins when both are present. Image inputs are rejected with
+ * an honest 400 — send them to the JSON route instead.
+ */
+export async function POST(request: Request) {
+  try {
+    const store = await getAccountStore();
+    const { session, error } = await requireSession(store, request);
+    if (error || !session) return cors(error ?? json({ error: "Sign in again." }, 401));
+    const body = await readJson(request);
+    const result = await runHostedChatStream(store, process.env, session.userId, {
+      messages: body.messages,
+      input: body.input,
+      model: typeof body.model === "string" ? body.model : undefined,
+      tools: body.tools,
+      toolResults: body.toolResults,
+      maxOutputTokens: typeof body.maxOutputTokens === "number" ? body.maxOutputTokens : undefined,
+      requestId: typeof body.requestId === "string" ? body.requestId : undefined,
+    }, fetch, Date.now(), request.signal);
+    if (!result.ok) return cors(json(result.body, result.status));
+    return cors(new Response(result.stream, {
+      status: 200,
+      headers: {
+        "content-type": "text/event-stream; charset=utf-8",
+        "cache-control": "no-store",
+        connection: "keep-alive",
+      },
+    }));
+  } catch (err) {
+    return cors(storeUnavailable(err));
+  }
+}

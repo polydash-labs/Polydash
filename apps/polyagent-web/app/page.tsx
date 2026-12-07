@@ -33,7 +33,7 @@ export default async function HomePage() {
           Polyagent is a desktop app for one person. It chats with a model, calls tools, keeps notes on your machine, runs routines while it is open, and can read an on-chain agent wallet.
         </p>
         <p className="hero-cta">
-          <a className="btn btn-primary" href="/credits/pay">Sign in / try hosted chat</a>
+          <a className="btn btn-primary" href="/chat">Sign in / try hosted chat</a>
           <a className="btn" href="#download">Download the app</a>
         </p>
       </section>

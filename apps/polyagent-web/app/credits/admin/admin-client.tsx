@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { privyEnabled } from "@/lib/privy-config";
+import { PrivySignInPanel } from "@/components/privy/privy-auth";
 
 interface Payment {
   id: string;
@@ -40,11 +42,22 @@ export default function AdminClient() {
     });
     const body = (await res.json()) as AdminData & { error?: string };
     if (!res.ok) {
-      setNotice(body.error ?? "Could not load the admin view.");
+      setNotice(
+        res.status === 404
+          ? "That account isn't an admin account. Only emails in the admin list can use this page."
+          : (body.error ?? "Could not load the admin view."),
+      );
       setData(null);
       return;
     }
     setData(body);
+  }
+
+  /** Privy sign-in: the admin's own Privy session becomes the session
+   *  token — no pasting a token from elsewhere. */
+  async function handlePrivySession(sessionToken: string) {
+    setToken(sessionToken);
+    await load(sessionToken);
   }
 
   async function attachPayment(payment: Payment) {
@@ -69,24 +82,33 @@ export default function AdminClient() {
 
   return (
     <div>
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          void load(token);
-        }}
-      >
-        <label>
-          Admin session token
-          <input
-            type="password"
-            value={token}
-            onChange={(event) => setToken(event.target.value)}
-            autoComplete="off"
-            style={{ width: "100%" }}
-          />
-        </label>{" "}
-        <button type="submit">Load admin view</button>
-      </form>
+      {!data && privyEnabled && (
+        <PrivySignInPanel onSession={(sessionToken) => void handlePrivySession(sessionToken)} />
+      )}
+      {!data && !privyEnabled && (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void load(token);
+          }}
+        >
+          <label>
+            Admin session token
+            <input
+              type="password"
+              value={token}
+              onChange={(event) => setToken(event.target.value)}
+              autoComplete="off"
+              style={{ width: "100%" }}
+            />
+          </label>{" "}
+          <button type="submit">Load admin view</button>
+          <p className="note">
+            Email sign-in isn&rsquo;t set up on this deployment yet, so the
+            admin view still needs a session token pasted here.
+          </p>
+        </form>
+      )}
       {notice && <p>{notice}</p>}
       {data && (
         <>

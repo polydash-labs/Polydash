@@ -20,7 +20,9 @@ function openStore(): MemoryStore {
 }
 
 describe("encrypted sync", () => {
-  it("copies a note to another device and does not upload the plaintext or an API key", async () => {
+  // Flaky at the 5s default under load (passes alone in ~3s): the wasm
+  // init plus three encrypted round trips need headroom.
+  it("copies a note to another device and does not upload the plaintext or an API key", { timeout: 30_000 }, async () => {
     const local = openStore();
     local.createMemory({ id: "note-1", title: "Name", body: "Call me Ada", now: 50 });
     const remote = openStore();
