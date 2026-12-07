@@ -60,5 +60,6 @@ Tokens are created by their users. The contracts are unaudited. An outside revie
 | [funds/PHASE5.md](funds/PHASE5.md) | Phase 5 listings, share art, conviction locks, carry, and the nav-floor queue. Not deployed |
 | [AUDIT_SCOPE.md](AUDIT_SCOPE.md) | Staking files and behaviours an outside review would focus on |
 | [SECURITY.md](../SECURITY.md) | Reporting a vulnerability and the bug bounty |
+| [polyagent-credits.md](polyagent-credits.md) | Polyagent credits design: crypto top-ups, the hosted model proxy, and the treasury ledger. Design only |
 
 Per-module notes live next to the source: [`src/v2`](../src/v2/README.md), [`src/nftstaking`](../src/nftstaking/README.md), [`src/vesting`](../src/vesting/README.md), [`src/bond`](../src/bond/README.md), [`src/gatedmint`](../src/gatedmint/README.md), [`src/treasury`](../src/treasury/README.md), [`src/floorvault`](../src/floorvault/README.md), [`src/buyback`](../src/buyback/README.md), [`src/fund`](../src/fund/README.md).
