@@ -10,6 +10,8 @@ import type { ResearchStep } from "./lib/research";
 import { getProvider, PROVIDERS, type Citation } from "./lib/router";
 import { AGENT_WALLET, predictWalletAddress, readWallet, SESSION_KEY_FIX_PR, type WalletView } from "./lib/wallet";
 import { POLYPAD_MCP_URL, POLYPAD_MCP_VERSION, type McpServerConfig } from "./lib/mcp";
+import { VoicePanel } from "./components/VoicePanel";
+import { audioConstraints } from "./lib/voice";
 import { useAgent, usageOf, type ViewId } from "./state";
 
 const NAV: Array<{ id: ViewId; label: string }> = [
@@ -90,9 +92,12 @@ function Chat() {
   const [documents, setDocuments] = useState<FileAttachment[]>([]);
   const [research, setResearch] = useState(false);
   const [draw, setDraw] = useState(false);
+  const [handsFree, setHandsFree] = useState(false);
+  const [holding, setHolding] = useState(false);
   const [attachError, setAttachError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const docRef = useRef<HTMLInputElement>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
   const xai = agent.provider.id === "xai";
   const historyUsage = usageOf(agent.messages);
   async function addFiles(files: File[]) {
@@ -142,6 +147,33 @@ function Chat() {
     setAttachError(null);
     void agent.send(next, { images, files, research: research && !draw, draw });
   }
+  async function holdMic(down: boolean) {
+    if (!down) {
+      recorderRef.current?.stop();
+      setHolding(false);
+      return;
+    }
+    if (agent.busy || holding) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints(agent.settings.micDeviceId) });
+      const recorder = new MediaRecorder(stream);
+      const chunks: Blob[] = [];
+      recorder.ondataavailable = (event) => {
+        if (event.data.size) chunks.push(event.data);
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((track) => track.stop());
+        const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+        void agent.transcribe(blob).then((text) => agent.send(text)).catch((err: Error) => setAttachError(err.message));
+      };
+      recorder.start();
+      recorderRef.current = recorder;
+      setHolding(true);
+      setAttachError(null);
+    } catch (err) {
+      setAttachError(err instanceof Error ? err.message : "The microphone is unavailable.");
+    }
+  }
   return (
     <>
       <header className="topbar">
@@ -182,6 +214,11 @@ function Chat() {
                 {message.research && message.research.length > 0 && <ResearchList steps={message.research} />}
                 {message.generatedImages && message.generatedImages.length > 0 && <GeneratedImages images={message.generatedImages} />}
                 {message.content ? <Markdown text={message.content} /> : null}
+                {message.role === "assistant" && message.content.trim() && (
+                  <button className="ghost speak" type="button" onClick={() => void agent.speak(message.id, message.content).catch((err: Error) => setAttachError(err.message))}>
+                    {agent.speakingId === message.id ? "Stop" : "Speak"}
+                  </button>
+                )}
                 {message.stopped && <div className="stopped">Stopped</div>}
                 {message.citations && message.citations.length > 0 && <Sources citations={message.citations} />}
               </>
@@ -194,7 +231,20 @@ function Chat() {
             <Markdown text={agent.draft} />
           </article>
         )}
-        {agent.researchSteps && agent.researchSteps.length > 0 && <ResearchList steps={agent.researchSteps} live />}
+        {handsFree && (
+          <VoicePanel
+            voice={agent.settings.voiceId}
+            micDeviceId={agent.settings.micDeviceId}
+            instructions="You are Polyagent, a personal agent on the user's computer. Be brief. Tools that change data, spend, send, or sign wait until the user approves them. If they deny one, do not retry it."
+            tools={agent.tools.map((tool) => ({ name: tool.publicName, description: tool.description, parameters: tool.inputSchema }))}
+            webSearch={agent.settings.webSearch}
+            xSearch={agent.settings.xSearch}
+            mint={agent.mintVoiceSecret}
+            answerTool={agent.answerVoiceTool}
+            onLine={agent.appendVoiceLine}
+            onClose={() => setHandsFree(false)}
+          />
+        )}
         {agent.busy && !agent.draft && (
           <div className="thinking">
             <Mascot mood="think" size={48} />
@@ -206,6 +256,15 @@ function Chat() {
         <div className="modes">
           <button type="button" className={research ? "mode on" : "mode"} aria-pressed={research} disabled={!xai || agent.busy} onClick={() => { setResearch((value) => !value); setDraw(false); }}>Research</button>
           <button type="button" className={draw ? "mode on" : "mode"} aria-pressed={draw} disabled={!xai || agent.busy} onClick={() => { setDraw((value) => !value); setResearch(false); }}>Draw</button>
+          <button type="button" className={handsFree ? "mode on" : "mode"} aria-pressed={handsFree} disabled={!xai || agent.busy} onClick={() => setHandsFree((value) => !value)}>Hands-free</button>
+          <button
+            type="button"
+            className={holding ? "mode on" : "mode"}
+            disabled={!xai || agent.busy || handsFree}
+            onPointerDown={() => void holdMic(true)}
+            onPointerUp={() => holdMic(false)}
+            onPointerLeave={() => { if (holding) holdMic(false); }}
+          >{holding ? "Listening" : "Hold to talk"}</button>
         </div>
         {documents.length > 0 && (
           <div className="chips">
@@ -391,6 +450,39 @@ function Sources({ citations }: { citations: Citation[] }) {
         ))}
       </ul>
     </details>
+  );
+}
+
+function MicPicker({ deviceId, onChange }: { deviceId: string; onChange: (id: string) => void }) {
+  const [devices, setDevices] = useState<Array<{ deviceId: string; label: string }>>([]);
+  const [micError, setMicError] = useState<string | null>(null);
+  async function allow() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints(deviceId) });
+      stream.getTracks().forEach((track) => track.stop());
+      const listed = await navigator.mediaDevices.enumerateDevices();
+      setDevices(listed.filter((device) => device.kind === "audioinput").map((device) => ({
+        deviceId: device.deviceId,
+        label: device.label || "Microphone",
+      })));
+      setMicError(null);
+    } catch (err) {
+      setMicError(err instanceof Error ? err.message : "The microphone is unavailable.");
+    }
+  }
+  return (
+    <>
+      <div className="row">
+        <button className="ghost" type="button" onClick={() => void allow()}>Allow microphone</button>
+        <label className="field">Microphone
+          <select value={deviceId} onChange={(event) => onChange(event.target.value)}>
+            <option value="">System default</option>
+            {devices.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label}</option>)}
+          </select>
+        </label>
+      </div>
+      {micError && <p className="error">{micError}</p>}
+    </>
   );
 }
 
@@ -700,6 +792,26 @@ function Settings() {
         <label className="row">
           <input type="checkbox" checked={agent.settings.xSearch} onChange={(event) => agent.updateSettings({ xSearch: event.target.checked })} />
           X search
+        </label>
+        <h3>Voice</h3>
+        <p>Push-to-talk and hands-free use your xAI key. Read-aloud is $15 per million characters. Hands-free speech-to-speech is $0.08 per minute. Transcription of a recording is $0.10 per hour.</p>
+        <label className="field">Voice
+          <select value={agent.settings.voiceId} onChange={(event) => agent.updateSettings({ voiceId: event.target.value })}>
+            <option value="eve">eve</option>
+            <option value="ara">ara</option>
+            <option value="rex">rex</option>
+          </select>
+        </label>
+        <label className="field">Custom voice id
+          <input value={["eve", "ara", "rex"].includes(agent.settings.voiceId) ? "" : agent.settings.voiceId} placeholder="optional" onChange={(event) => { if (event.target.value.trim()) agent.updateSettings({ voiceId: event.target.value.trim() }); }} />
+        </label>
+        <label className="field">Read-aloud speed ({agent.settings.voiceSpeed.toFixed(1)})
+          <input type="range" min="0.7" max="1.5" step="0.1" value={agent.settings.voiceSpeed} onChange={(event) => agent.updateSettings({ voiceSpeed: Number(event.target.value) })} />
+        </label>
+        <MicPicker deviceId={agent.settings.micDeviceId} onChange={(micDeviceId) => agent.updateSettings({ micDeviceId })} />
+        <label className="row">
+          <input type="checkbox" checked={agent.settings.autoSpeak} onChange={(event) => agent.updateSettings({ autoSpeak: event.target.checked })} />
+          Read replies aloud
         </label>
         {agent.settings.providerId === "custom" && (
           <label className="field">Base URL<input value={agent.settings.customBaseUrl} placeholder="https://host/v1" onChange={(event) => agent.updateSettings({ customBaseUrl: event.target.value })} /></label>

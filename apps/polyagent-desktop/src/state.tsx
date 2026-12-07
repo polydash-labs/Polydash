@@ -27,6 +27,7 @@ import { systemPrompt } from "./lib/prompt";
 import { parseCron, routineDue } from "./lib/routines";
 import { runResearch, type ResearchStep } from "./lib/research";
 import { buildResponsesRequest, responsesCompleter, streamResponses } from "./lib/responses";
+import { buildTtsRequest, mintClientSecret, settleVoiceCall, transcribeAudio, type VoiceFunctionCall } from "./lib/voice";
 import {
   addUsage,
   buildChatRequest,
@@ -56,6 +57,10 @@ export interface Settings {
   arbitrumRpc: string;
   webSearch: boolean;
   xSearch: boolean;
+  voiceId: string;
+  voiceSpeed: number;
+  micDeviceId: string;
+  autoSpeak: boolean;
 }
 
 interface CatalogTool extends McpTool {
@@ -81,6 +86,10 @@ const DEFAULT_SETTINGS: Settings = {
   arbitrumRpc: "",
   webSearch: true,
   xSearch: true,
+  voiceId: "eve",
+  voiceSpeed: 1,
+  micDeviceId: "",
+  autoSpeak: false,
 };
 
 interface AgentApi {
@@ -103,6 +112,13 @@ interface AgentApi {
   pending: PendingApproval | null;
   send: (text: string, payload?: { images?: ImageAttachment[]; files?: FileAttachment[]; research?: boolean; draw?: boolean }) => Promise<void>;
   stop: () => void;
+  transcribe: (audio: Blob) => Promise<string>;
+  speak: (id: string, text: string) => Promise<void>;
+  stopSpeaking: () => void;
+  speakingId: string | null;
+  mintVoiceSecret: () => Promise<string>;
+  answerVoiceTool: (call: import("./lib/voice").VoiceFunctionCall) => Promise<string>;
+  appendVoiceLine: (role: "user" | "assistant", text: string) => void;
   openConversation: (id: string) => void;
   newChat: () => void;
   deleteConversation: (id: string) => void;
@@ -161,6 +177,8 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
   const [messages, setMessages] = useState<StoredMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [researchSteps, setResearchSteps] = useState<ResearchStep[] | null>(null);
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const speechRef = useRef<HTMLAudioElement | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [taskUsage, setTaskUsage] = useState<Usage>(EMPTY_USAGE);
@@ -264,6 +282,113 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
   const stop = useCallback(() => {
     abortRef.current?.abort();
   }, []);
+
+  const stopSpeaking = useCallback(() => {
+    speechRef.current?.pause();
+    speechRef.current = null;
+    setSpeakingId(null);
+  }, []);
+
+  const speak = useCallback(async (id: string, text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    if (speakingId === id) {
+      stopSpeaking();
+      return;
+    }
+    const provider = getProvider(settingsRef.current.providerId);
+    if (provider.id !== "xai") throw new Error("Read-aloud uses an xAI key. Switch the provider to xAI Grok.");
+    const key = await keychainGet(provider.keyAccount);
+    if (!key) throw new Error(`Add a ${provider.label} API key in Settings.`);
+    const request = buildTtsRequest({
+      text: trimmed,
+      voiceId: settingsRef.current.voiceId,
+      speed: settingsRef.current.voiceSpeed,
+    });
+    const response = await fetch(request.url, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      body: JSON.stringify(request.body),
+    });
+    if (!response.ok) throw new Error(`Read-aloud failed (${response.status}).`);
+    stopSpeaking();
+    const url = URL.createObjectURL(await response.blob());
+    const audio = new Audio(url);
+    speechRef.current = audio;
+    setSpeakingId(id);
+    audio.onended = () => {
+      URL.revokeObjectURL(url);
+      if (speechRef.current === audio) {
+        speechRef.current = null;
+        setSpeakingId(null);
+      }
+    };
+    await audio.play();
+  }, [speakingId, stopSpeaking]);
+
+  const transcribe = useCallback(async (audio: Blob) => {
+    const provider = getProvider(settingsRef.current.providerId);
+    if (provider.id !== "xai") throw new Error("Transcription uses an xAI key. Switch the provider to xAI Grok.");
+    const key = await keychainGet(provider.keyAccount);
+    if (!key) throw new Error(`Add a ${provider.label} API key in Settings.`);
+    const text = await transcribeAudio({ apiKey: key, audio });
+    if (!text) throw new Error("No speech was heard.");
+    return text;
+  }, []);
+
+  const mintVoiceSecret = useCallback(async () => {
+    const provider = getProvider(settingsRef.current.providerId);
+    if (provider.id !== "xai") throw new Error("Hands-free voice uses an xAI key. Switch the provider to xAI Grok.");
+    const key = await keychainGet(provider.keyAccount);
+    if (!key) throw new Error(`Add a ${provider.label} API key in Settings.`);
+    return mintClientSecret({ apiKey: key });
+  }, []);
+
+  const answerVoiceTool = useCallback(async (call: VoiceFunctionCall) => {
+    const store = storeRef.current;
+    const settled = await settleVoiceCall({
+      call,
+      approve: async (name, args) => {
+        const tool = toolsRef.current.find((item) => item.publicName === name);
+        const decision = classifyToolCall({
+          name: tool?.name ?? name,
+          description: tool?.description,
+          readOnlyHint: tool?.readOnlyHint,
+          arguments: args,
+        });
+        return ask(name, args, decision);
+      },
+      execute: async (toolCall, args) => {
+        if (!store) return "Memory is not open.";
+        const builtin = await executeBuiltin(toolCall.name, args, {
+          memory: store,
+          computer,
+          onScreenshot: (image) => setScreenshot(image),
+        });
+        if (builtin != null) {
+          reloadLists();
+          persist();
+          return builtin;
+        }
+        const tool = toolsRef.current.find((item) => item.publicName === toolCall.name);
+        if (!tool) return `Unknown tool ${toolCall.name}.`;
+        const server = serversRef.current.find((item) => item.id === tool.serverId);
+        if (!server) return "That tool's server is gone.";
+        return callServerTool(server, tool.name, args);
+      },
+    });
+    return settled.output;
+  }, [ask, computer, persist, reloadLists]);
+
+  const appendVoiceLine = useCallback((role: "user" | "assistant", text: string) => {
+    const store = storeRef.current;
+    const id = activeRef.current;
+    const trimmed = text.trim();
+    if (!store || !id || !trimmed) return;
+    store.appendMessage({ conversationId: id, role, content: trimmed });
+    reloadLists();
+    persist();
+  }, [persist, reloadLists]);
 
   const runPrompt = useCallback(async (conversationId: string) => {
     const store = storeRef.current;
@@ -385,6 +510,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       setTaskUsage(result.usage);
       reloadLists();
       persist();
+      if (settingsNow.autoSpeak && lastAssistant?.content.trim()) void speak("latest", lastAssistant.content);
     } catch (err) {
       if (!isAbortError(err) && !controller.signal.aborted) {
         setError(err instanceof Error ? err.message : "The turn failed.");
@@ -396,7 +522,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       setDraft("");
       setResearchSteps(null);
     }
-  }, [ask, computer, persist, reloadLists]);
+  }, [ask, computer, persist, reloadLists, speak]);
 
   const runDraw = useCallback(async (conversationId: string, prompt: string) => {
     const store = storeRef.current;
@@ -503,6 +629,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       setTaskUsage(result.usage);
       reloadLists();
       persist();
+      if (settingsNow.autoSpeak && result.report.trim()) void speak("latest", result.report);
     } catch (err) {
       if (!isAbortError(err) && !controller.signal.aborted) {
         setError(err instanceof Error ? err.message : "Research failed.");
@@ -514,7 +641,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       setDraft("");
       setResearchSteps(null);
     }
-  }, [persist, reloadLists]);
+  }, [persist, reloadLists, speak]);
 
   const send = useCallback(async (text: string, payload: { images?: ImageAttachment[]; files?: FileAttachment[]; research?: boolean; draw?: boolean } = {}) => {
     const store = storeRef.current;
@@ -628,6 +755,13 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       pending,
       send,
       stop,
+      transcribe,
+      speak,
+      stopSpeaking,
+      speakingId,
+      mintVoiceSecret,
+      answerVoiceTool,
+      appendVoiceLine,
       openConversation: (id) => {
         activeRef.current = id;
         setActiveId(id);
@@ -807,6 +941,13 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     screenshot,
     send,
     stop,
+    transcribe,
+    speak,
+    stopSpeaking,
+    speakingId,
+    mintVoiceSecret,
+    answerVoiceTool,
+    appendVoiceLine,
     servers,
     settings,
     taskUsage,
@@ -817,6 +958,12 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
   ]);
 
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>;
+}
+
+function clampStoredSpeed(raw: string | null): number {
+  const value = Number(raw ?? "1");
+  if (!Number.isFinite(value)) return 1;
+  return Math.min(1.5, Math.max(0.7, value));
 }
 
 function readSettings(store: MemoryStore): Settings {
@@ -831,6 +978,10 @@ function readSettings(store: MemoryStore): Settings {
     arbitrumRpc: store.getSetting("arbitrumRpc") || "",
     webSearch: store.getSetting("webSearch") !== "false",
     xSearch: store.getSetting("xSearch") !== "false",
+    voiceId: store.getSetting("voiceId") || "eve",
+    voiceSpeed: clampStoredSpeed(store.getSetting("voiceSpeed")),
+    micDeviceId: store.getSetting("micDeviceId") || "",
+    autoSpeak: store.getSetting("autoSpeak") === "true",
   };
 }
 
@@ -845,6 +996,10 @@ function writeSettings(store: MemoryStore | null, settings: Settings) {
   store.setSetting("arbitrumRpc", settings.arbitrumRpc);
   store.setSetting("webSearch", settings.webSearch ? "true" : "false");
   store.setSetting("xSearch", settings.xSearch ? "true" : "false");
+  store.setSetting("voiceId", settings.voiceId);
+  store.setSetting("voiceSpeed", String(settings.voiceSpeed));
+  store.setSetting("micDeviceId", settings.micDeviceId);
+  store.setSetting("autoSpeak", settings.autoSpeak ? "true" : "false");
 }
 
 function ensurePolypad(store: MemoryStore) {
