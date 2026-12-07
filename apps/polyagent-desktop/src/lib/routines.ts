@@ -61,6 +61,50 @@ function fieldMatches(field: string, value: number, min: number, max: number): b
   return field.split(",").some((piece) => pieceMatches(piece, value, min, max));
 }
 
+/** Plain-language schedules. The picker builds the cron; the UI never shows a cron field unless the user picks "Custom". */
+
+export type SchedulePattern = "daily" | "weekdays" | "weekends";
+
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+export function formatTime12h(hour: number, minute: number): string {
+  const period = hour < 12 ? "AM" : "PM";
+  const twelve = hour % 12 || 12;
+  return `${twelve}:${String(minute).padStart(2, "0")} ${period}`;
+}
+
+/** Build a five-field cron from a plain schedule pick and a "HH:MM" time. */
+export function buildCron(pattern: SchedulePattern, time: string): string {
+  const [rawHour, rawMinute] = time.split(":").map(Number);
+  const hour = Number.isInteger(rawHour) && rawHour >= 0 && rawHour <= 23 ? rawHour : 8;
+  const minute = Number.isInteger(rawMinute) && rawMinute >= 0 && rawMinute <= 59 ? rawMinute : 0;
+  const dayOfWeek = pattern === "daily" ? "*" : pattern === "weekdays" ? "1-5" : "0,6";
+  return `${minute} ${hour} * * ${dayOfWeek}`;
+}
+
+/** Describe a cron in the same plain words the picker uses. Falls back to the raw cron when it does not match a known pattern. */
+export function describeCron(cron: string): string {
+  let parts: CronParts;
+  try {
+    parts = parseCron(cron);
+  } catch {
+    return `On schedule ${cron}`;
+  }
+  const minute = Number(parts.minute);
+  const hour = Number(parts.hour);
+  if (!Number.isInteger(minute) || !Number.isInteger(hour) || minute < 0 || minute > 59 || hour < 0 || hour > 23) {
+    return `On schedule ${cron}`;
+  }
+  if (parts.dayOfMonth !== "*" || parts.month !== "*") return `On schedule ${cron}`;
+  const time = formatTime12h(hour, minute);
+  if (parts.dayOfWeek === "*") return `Every day at ${time}`;
+  if (parts.dayOfWeek === "1-5") return `Weekdays at ${time}`;
+  if (parts.dayOfWeek === "0,6" || parts.dayOfWeek === "6,0") return `Weekends at ${time}`;
+  const single = Number(parts.dayOfWeek);
+  if (Number.isInteger(single) && single >= 0 && single <= 6) return `Every ${WEEKDAYS[single]} at ${time}`;
+  return `On schedule ${cron}`;
+}
+
 function pieceMatches(piece: string, value: number, min: number, max: number): boolean {
   const [rangePart, stepPart] = piece.split("/");
   const step = stepPart ? Number(stepPart) : 1;

@@ -1,8 +1,6 @@
 /**
  * Arbitrum One agent wallet (ERC-4337). Reads are on by default.
- * Writes stay off unless the build flag VITE_POLYAGENT_WALLET_WRITES=on
- * is set AND the in-app setting is on. PR #66 fixes a session-key cap
- * bypass in the V2 module and is not deployed.
+ * Sending is off in this build.
  */
 import {
   createPublicClient,
@@ -32,7 +30,6 @@ export const AGENT_WALLET = {
 
 export const MIN_DAILY_CAP = 1_000_000n;
 export const MAX_DAILY_CAP = 5_000_000_000n;
-export const SESSION_KEY_FIX_PR = "https://github.com/polydash-labs/Polydash/pull/66";
 
 export const factoryAbi = parseAbi([
   "function isPolypadWallet(address safe) view returns (bool)",
@@ -82,7 +79,7 @@ export interface UnsignedWalletCall {
   chainId: number;
 }
 
-const WRITES_OFF = "Wallet writes are off. PR #66 fixes a session-key bug in the V2 module and is not deployed. Reads stay available.";
+const WRITES_OFF = "Sending from the wallet is off in this build — wallet writes are off. Reads stay available.";
 
 export function buildCreateWalletCall(input: {
   writesEnabled: boolean;

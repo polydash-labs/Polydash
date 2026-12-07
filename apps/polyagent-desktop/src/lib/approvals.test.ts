@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  approvalSummary,
   classifyShell,
   classifyToolCall,
   classifyWalletAction,
@@ -70,6 +71,28 @@ describe("approvals", () => {
     expect(containsKeyMaterial({ data: hex })).toBe(true);
     expect(containsKeyMaterial({ note: "hello" })).toBe(false);
     expect(containsKeyMaterial("legal winner thank year wave sausage worth useful legal winner thank yellow")).toBe(true);
+  });
+
+  it("summarizes an approval in plain words and redacts secrets in the summary", () => {
+    const summary = approvalSummary(
+      "polypad_prepare_buy",
+      { to: "0x0000000000000000000000000000000000000001", amount: "10", token: "USDG", apiKey: "sk-live" },
+      { kind: "spend", requiresApproval: true, reason: "This prepares a buy." },
+    );
+    expect(summary.title).toBe("Approve this spend?");
+    expect(summary.tool).toBe("prepare buy");
+    expect(summary.lines).toContainEqual({ label: "What", value: "This prepares a buy." });
+    expect(summary.lines).toContainEqual({ label: "To", value: "0x0000000000000000000000000000000000000001" });
+    expect(summary.lines).toContainEqual({ label: "Amount", value: "10 USDG" });
+    expect(JSON.stringify(summary)).not.toContain("sk-live");
+
+    const shell = approvalSummary(
+      "computer_shell",
+      { command: "ls" },
+      { kind: "read", requiresApproval: false, reason: "This is a read-only shell command." },
+    );
+    expect(shell.title).toBe("Approve this read?");
+    expect(shell.lines).toContainEqual({ label: "Command", value: "ls" });
   });
 
   it("does not execute a spend the user denies, and does execute an allowed read", async () => {

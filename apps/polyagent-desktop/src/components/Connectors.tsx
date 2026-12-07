@@ -73,8 +73,8 @@ export function Connectors() {
   return (
     <div className="stage">
       <div className="panel">
-        <h3>Connectors</h3>
-        <p>Connect opens the browser. You approve there, and the app comes back signed in. Tokens stay in the OS keychain.</p>
+        <h3>Connect a service</h3>
+        <p>Signing in opens the browser. You approve there, and the app comes back signed in. Tokens stay in the OS keychain.</p>
         {formError && <p className="error">{formError}</p>}
         <div className="cards">
           {CONNECTOR_PRESETS.filter((preset) => !added.has(preset.id)).map((preset) => (
@@ -98,18 +98,23 @@ export function Connectors() {
             </div>
             <p>{preset?.blurb ?? `${server.transport} connector`}</p>
             {server.accountLabel && <p>{server.accountLabel}</p>}
-            <p className="mono">{server.transport === "stdio" ? server.command : server.url || "No remote MCP URL yet"}</p>
+            <details className="details">
+              <summary>Details</summary>
+              <p className="mono">{server.transport === "stdio" ? server.command : server.url || "No remote address yet"}</p>
+            </details>
             <div className="row">
               <button className="ghost" type="button" onClick={() => setOpenId(openId === server.id ? null : server.id)}>
                 {openId === server.id ? "Hide tools" : "Tools"}
               </button>
               {status === "connected" ? (
                 <>
-                  <button className="ghost" type="button" disabled={busy === server.id} onClick={() => void connect(server)}>Reconnect</button>
+                  <button className="ghost" type="button" disabled={busy === server.id} onClick={() => void connect(server)}>Sign in again</button>
                   <button className="danger" type="button" onClick={() => void disconnect(server)}>Disconnect</button>
                 </>
               ) : (
-                <button className="primary" type="button" disabled={busy === server.id} onClick={() => void connect(server)}>{busy === server.id ? "Waiting for the browser" : "Connect"}</button>
+                <button className="primary" type="button" disabled={busy === server.id} onClick={() => void connect(server)}>
+                  {busy === server.id ? "Waiting for the browser" : server.auth && server.auth !== "none" ? "Sign in" : "Add"}
+                </button>
               )}
               {!server.builtin && <button className="ghost" type="button" onClick={() => agent.deleteServer(server.id)}>Remove</button>}
             </div>
@@ -138,7 +143,7 @@ export function Connectors() {
         );
       })}
       <div className="panel">
-        <h3>Custom server</h3>
+        <h3>Add a custom service</h3>
         <label className="field">Name<input value={custom.name} onChange={(event) => setCustom({ ...custom, name: event.target.value })} /></label>
         <label className="field">Transport
           <select value={custom.transport} onChange={(event) => setCustom({ ...custom, transport: event.target.value as "http" | "stdio" })}>
@@ -149,7 +154,7 @@ export function Connectors() {
         <label className="field">Auth
           <select value={custom.auth} onChange={(event) => setCustom({ ...custom, auth: event.target.value as "none" | "mcp" })}>
             <option value="none">None</option>
-            <option value="mcp">One-click OAuth</option>
+            <option value="mcp">Sign in with the service</option>
           </select>
         </label>
         {custom.transport === "http" ? (

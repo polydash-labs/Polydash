@@ -4,6 +4,7 @@
  * Any other server can be HTTP or stdio.
  */
 import { MCP_URL, PolypadClient, PolypadError } from "polypad-agent";
+import { APP_VERSION } from "./version";
 
 export const POLYPAD_MCP_URL = MCP_URL;
 /** From polypad/web/lib/agents-api/v2/mcp.ts SERVER_INFO. The live handshake can report a newer build. */
@@ -167,7 +168,7 @@ export async function listHttpTools(input: {
     message: rpcMessage("initialize", {
       protocolVersion: "2025-11-25",
       capabilities: {},
-      clientInfo: { name: "polyagent", version: "0.1.0" },
+      clientInfo: { name: "polyagent", version: APP_VERSION },
     }),
   });
   if (init.body.error) throw new Error(init.body.error.message || "MCP initialize failed.");

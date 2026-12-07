@@ -15,6 +15,8 @@ export interface Provider {
   defaultModel: string;
   /** OS keychain account name. Not a secret. */
   keyAccount: string;
+  /** Where to get an API key for this provider, if it has a console page. */
+  keyUrl?: string;
 }
 
 export const PROVIDERS: readonly Provider[] = [
@@ -24,6 +26,7 @@ export const PROVIDERS: readonly Provider[] = [
     baseUrl: "https://api.x.ai/v1",
     defaultModel: "grok-4.7",
     keyAccount: "provider:xai",
+    keyUrl: "https://console.x.ai",
   },
   {
     id: "openai",
@@ -31,6 +34,7 @@ export const PROVIDERS: readonly Provider[] = [
     baseUrl: "https://api.openai.com/v1",
     defaultModel: "gpt-4o",
     keyAccount: "provider:openai",
+    keyUrl: "https://platform.openai.com/api-keys",
   },
   {
     id: "openrouter",
@@ -38,6 +42,7 @@ export const PROVIDERS: readonly Provider[] = [
     baseUrl: "https://openrouter.ai/api/v1",
     defaultModel: "x-ai/grok-4",
     keyAccount: "provider:openrouter",
+    keyUrl: "https://openrouter.ai/keys",
   },
   {
     id: "custom",

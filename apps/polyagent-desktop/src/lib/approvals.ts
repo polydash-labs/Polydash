@@ -127,6 +127,67 @@ export function classifyWalletAction(action: "read" | "prepare" | "sign" | "broa
 const SECRET_KEY = /key|secret|token|password|mnemonic|seed|private/i;
 const HEX_KEY = /^(0x)?[0-9a-fA-F]{64}$/;
 
+/** Plain-language approval summary: what it will do, who it goes to, and how much — before any raw JSON. */
+
+export interface ApprovalSummaryLine {
+  label: string;
+  value: string;
+}
+
+export interface ApprovalSummary {
+  /** e.g. "Approve this spend?" */
+  title: string;
+  /** Tool name in plain words, e.g. "prepare buy". */
+  tool: string;
+  lines: ApprovalSummaryLine[];
+}
+
+const KIND_LABEL: Record<ApprovalKind, string> = {
+  read: "read",
+  send: "send",
+  post: "post",
+  spend: "spend",
+  sign: "sign",
+  mutate: "change",
+};
+
+function firstArgString(args: Record<string, unknown>, keys: string[]): string | null {
+  for (const key of keys) {
+    const value = args[key];
+    if (typeof value === "string" && value.trim()) return String(redactArgs(value));
+    if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  }
+  return null;
+}
+
+/**
+ * Pull the plain facts out of a tool call's arguments. Only fields that
+ * are actually present are shown — a cost is never invented. Values are
+ * redacted the same way as the raw JSON, so no secret can leak into the
+ * summary.
+ */
+export function approvalSummary(name: string, args: unknown, decision: ApprovalDecision): ApprovalSummary {
+  const lines: ApprovalSummaryLine[] = [{ label: "What", value: decision.reason }];
+  const obj =
+    args && typeof args === "object" && !Array.isArray(args) ? (args as Record<string, unknown>) : null;
+  if (obj) {
+    const to = firstArgString(obj, ["to", "recipient", "address", "destination", "account"]);
+    if (to) lines.push({ label: "To", value: to });
+    const amount = firstArgString(obj, ["amount", "value", "quantity"]);
+    const token = firstArgString(obj, ["token", "symbol", "currency"]);
+    if (amount) lines.push({ label: "Amount", value: token ? `${amount} ${token}` : amount });
+    const where = firstArgString(obj, ["url", "link"]);
+    if (where) lines.push({ label: "Where", value: where });
+    const command = firstArgString(obj, ["command"]);
+    if (command) lines.push({ label: "Command", value: command });
+  }
+  return {
+    title: `Approve this ${KIND_LABEL[decision.kind]}?`,
+    tool: name.replace(/^polypad_/, "").replace(/_/g, " ").trim() || name,
+    lines,
+  };
+}
+
 export function redactArgs(value: unknown): unknown {
   if (Array.isArray(value)) return value.map((item) => redactArgs(item));
   if (value && typeof value === "object") {

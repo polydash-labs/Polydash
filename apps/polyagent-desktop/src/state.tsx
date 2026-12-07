@@ -33,6 +33,7 @@ import { base64ToBytes, bytesToBase64, deriveSyncKey } from "polyagent-sync";
 import { runResearch, type ResearchStep } from "./lib/research";
 import { buildResponsesRequest, responsesCompleter, streamResponses } from "./lib/responses";
 import { buildTtsRequest, mintClientSecret, settleVoiceCall, transcribeAudio, type VoiceFunctionCall } from "./lib/voice";
+import { APP_VERSION } from "./lib/version";
 import {
   addUsage,
   buildChatRequest,
@@ -68,6 +69,8 @@ export interface Settings {
   autoSpeak: boolean;
   accountBaseUrl: string;
   syncSecrets: boolean;
+  /** True once the first-run setup screen has been completed. */
+  setupDone: boolean;
 }
 
 interface CatalogTool extends McpTool {
@@ -99,11 +102,20 @@ const DEFAULT_SETTINGS: Settings = {
   autoSpeak: false,
   accountBaseUrl: "https://polyagent.cloud",
   syncSecrets: false,
+  setupDone: false,
 };
 
 interface AgentApi {
   booting: boolean;
   bootError: string | null;
+  /** True once the boot-time keychain and session checks have finished. */
+  bootSettled: boolean;
+  /** True once the first-run setup screen has been completed. */
+  setupDone: boolean;
+  completeSetup: () => void;
+  /** True when a hosted sign-in session exists. */
+  hasSession: boolean;
+  clearError: () => void;
   preview: boolean;
   view: ViewId;
   setView: (view: ViewId) => void;
@@ -220,6 +232,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
   const serversRef = useRef<McpServerConfig[]>([]);
   const [booting, setBooting] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
+  const [bootSettled, setBootSettled] = useState(false);
   const [view, setView] = useState<ViewId>("chat");
   const [conversations, setConversations] = useState<ConversationRecord[]>([]);
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
@@ -665,7 +678,10 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
         void openTopUp();
         void refreshCreditBalance();
       } else if (!isAbortError(err) && !controller.signal.aborted) {
-        const message = err instanceof Error ? err.message : "The turn failed.";
+        const raw = err instanceof Error ? err.message : "The turn failed.";
+        const message = /api key|rejected the|unauthorized|401|403/i.test(raw)
+          ? "That didn't work — check your key and try again."
+          : raw;
         if (!background || activeRef.current === conversationId) setError(message);
         if (background) throw err;
       }
@@ -852,7 +868,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
           setMessages(store.listMessages(existing.id));
         }
         setBooting(false);
-        void refreshKeyStatus();
+        await refreshKeyStatus();
         const savedSession = await keychainGet(SESSION_ACCOUNT);
         setHasSession(Boolean(savedSession));
         if (savedSession) {
@@ -865,10 +881,12 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
         }
         void refreshComputer();
         void loadTools();
+        if (!cancelled) setBootSettled(true);
       } catch (err) {
         if (!cancelled) {
           setBootError(err instanceof Error ? err.message : "Could not open the local database.");
           setBooting(false);
+          setBootSettled(true);
         }
       }
     })();
@@ -1023,6 +1041,15 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     return () => window.clearInterval(timer);
   }, [syncNow]);
 
+  const updateSettings = useCallback((patch: Partial<Settings>) => {
+    const next = { ...settingsRef.current, ...patch };
+    settingsRef.current = next;
+    setSettings(next);
+    writeSettings(storeRef.current, next);
+    persist();
+    void refreshKeyStatus();
+  }, [persist, refreshKeyStatus]);
+
   const api = useMemo<AgentApi>(() => {
     const provider = getProvider(settings.providerId);
     const rate = { usdPerMillionInput: settings.usdPerMillionInput, usdPerMillionOutput: settings.usdPerMillionOutput };
@@ -1032,6 +1059,11 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     return {
       booting,
       bootError,
+      bootSettled,
+      setupDone: settings.setupDone,
+      completeSetup: () => updateSettings({ setupDone: true }),
+      hasSession,
+      clearError: () => setError(null),
       preview: !inTauri(),
       view,
       setView,
@@ -1331,14 +1363,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
         return `$ ${command}\n${result.stdout}${result.stderr ? `\n${result.stderr}` : ""}\nexit ${result.exitCode}`;
       },
       settings,
-      updateSettings: (patch) => {
-        const next = { ...settingsRef.current, ...patch };
-        settingsRef.current = next;
-        setSettings(next);
-        writeSettings(storeRef.current, next);
-        persist();
-        void refreshKeyStatus();
-      },
+      updateSettings,
       saveKey: async (account, secret) => {
         await keychainSet(account, secret);
         await refreshKeyStatus();
@@ -1438,13 +1463,14 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       },
       walletWrites: writes,
       checkUpdates: checkForUpdate,
-      costLabel: rate.usdPerMillionInput > 0 || rate.usdPerMillionOutput > 0 ? formatUsd(estimateCost(taskUsage, rate)) : "rate not set",
+      costLabel: rate.usdPerMillionInput > 0 || rate.usdPerMillionOutput > 0 ? formatUsd(estimateCost(taskUsage, rate)) : "",
       burst,
     };
   }, [
     ask,
     booting,
     bootError,
+    bootSettled,
     burst,
     busy,
     computer,
@@ -1492,6 +1518,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     appendVoiceLine,
     servers,
     settings,
+    updateSettings,
     taskUsage,
     toolError,
     tools,
@@ -1526,6 +1553,7 @@ function readSettings(store: MemoryStore): Settings {
     autoSpeak: store.getSetting("autoSpeak") === "true",
     accountBaseUrl: store.getSetting("accountBaseUrl") || DEFAULT_SETTINGS.accountBaseUrl,
     syncSecrets: store.getSetting("syncSecrets") === "true",
+    setupDone: store.getSetting("setupDone") === "true",
   };
 }
 
@@ -1546,6 +1574,7 @@ function writeSettings(store: MemoryStore | null, settings: Settings) {
   store.setSetting("autoSpeak", settings.autoSpeak ? "true" : "false");
   store.setSetting("accountBaseUrl", settings.accountBaseUrl);
   store.setSetting("syncSecrets", settings.syncSecrets ? "true" : "false");
+  store.setSetting("setupDone", settings.setupDone ? "true" : "false");
 }
 
 function ensurePolypad(store: MemoryStore) {
@@ -1702,7 +1731,7 @@ async function listServerTools(server: McpServerConfig): Promise<McpTool[]> {
     await stdioRequest(server.id, rpcMessage("initialize", {
       protocolVersion: "2025-11-25",
       capabilities: {},
-      clientInfo: { name: "polyagent", version: "0.1.0" },
+      clientInfo: { name: "polyagent", version: APP_VERSION },
     }));
     const listed = (await stdioRequest(server.id, rpcMessage("tools/list"))) as { result?: { tools?: Array<Record<string, unknown>> } };
     return toolsFromList(listed.result?.tools ?? []);
