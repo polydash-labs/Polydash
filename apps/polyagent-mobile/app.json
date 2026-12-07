@@ -1,0 +1,24 @@
+{
+  "expo": {
+    "name": "Polyagent",
+    "slug": "polyagent",
+    "scheme": "polyagent",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "family.polypad.polyagent",
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "Polyagent uses the microphone to transcribe what you say.",
+        "NSPhotoLibraryUsageDescription": "Polyagent attaches a photo you pick to the chat."
+      }
+    },
+    "android": {
+      "package": "family.polypad.polyagent",
+      "permissions": ["RECORD_AUDIO", "READ_MEDIA_IMAGES"]
+    },
+    "plugins": ["expo-secure-store", "expo-audio", "expo-image-picker"]
+  }
+}

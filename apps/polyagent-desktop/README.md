@@ -153,7 +153,7 @@ API keys are not part of that sync. The checkbox **Also sync API keys** opts in 
 
 Sync runs when you press **Sync now**, and every 60 seconds while a session and a sync key are present. The account service URL defaults to `https://polyagent.cloud`. Point it at `http://127.0.0.1:3000` to use a local download-site dev server. Without `RESEND_API_KEY` on that server, a development response includes the code in the panel so you can try the flow. Production does not.
 
-Last write wins by timestamp. Schedules still run only on a desktop that is open or in the tray. A phone that syncs a task does not run it.
+Last write wins by timestamp. Schedules still run only on a desktop that is open or in the tray. A phone that syncs a task does not run it. The Expo app in `apps/polyagent-mobile` uses this same account and ciphertext.
 
 ## Wallet
 
