@@ -1,11 +1,12 @@
 use std::collections::HashMap;
+use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{mpsc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Manager, RunEvent, WindowEvent};
@@ -407,9 +408,28 @@ fn open_external(url: String) -> Result<(), String> {
     result.map(|_| ()).map_err(|err| err.to_string())
 }
 
+const APP_IDENTIFIER: &str = "family.polypad.polyagent";
+const LOG_NAME: &str = "polyagent.log";
+const LOG_LIMIT_BYTES: u64 = 512 * 1024;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    install_panic_hook();
+    startup_log(&format!("starting {}", env!("CARGO_PKG_VERSION")));
+
+    let mut builder = tauri::Builder::default();
+    // Registered first so a second process exits before setup registers the
+    // shortcut. Closing the window only hides it, and a second launch used to
+    // abort with "HotKey already registered".
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+    {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            startup_log("second launch; showing the existing window");
+            show_main(app);
+        }));
+    }
+
+    let built = builder
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -435,39 +455,16 @@ pub fn run() {
             open_external
         ])
         .setup(|app| {
-            let show = MenuItem::with_id(app, "show", "Show Polyagent", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show, &quit])?;
-            let mut tray = TrayIconBuilder::with_id("polyagent")
-                .menu(&menu)
-                .tooltip("Polyagent")
-                .on_menu_event(|app, event| match event.id.as_ref() {
-                    "show" => show_main(app),
-                    "quit" => app.exit(0),
-                    _ => {}
-                })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    } = event
-                    {
-                        show_main(tray.app_handle());
-                    }
-                });
-            if let Some(icon) = app.default_window_icon() {
-                tray = tray.icon(icon.clone());
+            if let Err(err) = setup_tray(app) {
+                startup_log(&format!("tray setup failed: {err}"));
             }
-            tray.build(app)?;
-
-            let shortcut = Shortcut::new(Some(Modifiers::META | Modifiers::SHIFT), Code::KeyP);
-            app.global_shortcut().on_shortcut(shortcut, |app, _shortcut, event| {
-                if event.state != ShortcutState::Pressed {
-                    return;
-                }
-                toggle_main(app);
-            })?;
+            match register_toggle_shortcut(app) {
+                Ok(()) => startup_log(&format!(
+                    "global shortcut registered ({})",
+                    toggle_shortcut_label(std::env::consts::OS)
+                )),
+                Err(err) => startup_log(&format!("global shortcut registration failed: {err}")),
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -476,13 +473,194 @@ pub fn run() {
                 let _ = window.hide();
             }
         })
-        .build(tauri::generate_context!())
-        .expect("error while running Polyagent")
-        .run(|_app, event| {
-            if let RunEvent::ExitRequested { .. } = event {
-                // Quit from the tray is the way out. Closing the window hides it.
+        .build(tauri::generate_context!());
+
+    match built {
+        Ok(app) => {
+            app.run(|_app, event| match event {
+                RunEvent::Ready => startup_log("ready"),
+                RunEvent::ExitRequested { .. } => {
+                    // Quit from the tray is the way out. Closing the window hides it.
+                }
+                _ => {}
+            });
+        }
+        Err(err) => {
+            startup_log(&format!("failed to start: {err}"));
+            panic!("error while running Polyagent: {err}");
+        }
+    }
+}
+
+fn setup_tray(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let show = MenuItem::with_id(app, "show", "Show Polyagent", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show, &quit])?;
+    let mut tray = TrayIconBuilder::with_id("polyagent")
+        .menu(&menu)
+        .tooltip("Polyagent")
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "show" => show_main(app),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main(tray.app_handle());
             }
         });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    Ok(())
+}
+
+fn register_toggle_shortcut(app: &tauri::App) -> Result<(), String> {
+    let shortcut = Shortcut::new(Some(toggle_modifiers(std::env::consts::OS)), Code::KeyP);
+    app.global_shortcut()
+        .on_shortcut(shortcut, |app, _shortcut, event| {
+            if event.state != ShortcutState::Pressed {
+                return;
+            }
+            toggle_main(app);
+        })
+        .map_err(|err| err.to_string())
+}
+
+/// Ctrl+Shift+P on Windows and Linux. Command+Shift+P stays on macOS.
+/// Win+Shift+P is a poor global shortcut on Windows, and a registration
+/// failure used to abort the process.
+fn toggle_modifiers(os: &str) -> Modifiers {
+    if os == "macos" {
+        Modifiers::META | Modifiers::SHIFT
+    } else {
+        Modifiers::CONTROL | Modifiers::SHIFT
+    }
+}
+
+fn toggle_shortcut_label(os: &str) -> &'static str {
+    if os == "macos" {
+        "Command+Shift+P"
+    } else {
+        "Ctrl+Shift+P"
+    }
+}
+
+fn install_panic_hook() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let payload = info.payload();
+        let message = if let Some(text) = payload.downcast_ref::<&str>() {
+            (*text).to_string()
+        } else if let Some(text) = payload.downcast_ref::<String>() {
+            text.clone()
+        } else {
+            "unknown panic".to_string()
+        };
+        let located = match info.location() {
+            Some(location) => format!("{message} at {location}"),
+            None => message,
+        };
+        // try_lock so a panic while the log mutex is held still writes a line.
+        if log_lock().try_lock().is_ok() {
+            startup_log(&format!("panic: {located}"));
+        } else if let Some(path) = log_file_path() {
+            let _ = append_log_line(&path, &format!("panic: {located}"));
+        }
+        previous(info);
+    }));
+}
+
+fn startup_log(message: &str) {
+    let guard = log_lock().lock().unwrap_or_else(|err| err.into_inner());
+    if let Some(path) = log_file_path() {
+        if let Err(err) = append_log_line(&path, message) {
+            eprintln!("polyagent log: {err}");
+        }
+    }
+    drop(guard);
+    eprintln!("polyagent: {message}");
+}
+
+fn log_lock() -> &'static Mutex<()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    &LOCK
+}
+
+fn log_file_path() -> Option<PathBuf> {
+    Some(app_data_dir()?.join(LOG_NAME))
+}
+
+/// Same directory Tauri uses for `app_data_dir`: `dirs::data_dir()` plus the bundle identifier.
+fn app_data_dir() -> Option<PathBuf> {
+    dirs::data_dir().map(|dir| dir.join(APP_IDENTIFIER))
+}
+
+fn append_log_line(path: &Path, message: &str) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    trim_log(path)?;
+    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+    let flat: String = message.replace(['\n', '\r'], " ").chars().take(2_000).collect();
+    writeln!(file, "{} {flat}", format_unix_utc(unix_now()))?;
+    file.flush()
+}
+
+fn trim_log(path: &Path) -> std::io::Result<()> {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return Ok(());
+    };
+    if meta.len() <= LOG_LIMIT_BYTES {
+        return Ok(());
+    }
+    let bytes = std::fs::read(path)?;
+    let tail = LOG_LIMIT_BYTES as usize / 2;
+    let start = bytes.len().saturating_sub(tail);
+    let start = bytes[start..]
+        .iter()
+        .position(|byte| *byte == b'\n')
+        .map(|index| start + index + 1)
+        .unwrap_or(start);
+    let mut kept = b"--- log truncated ---\n".to_vec();
+    kept.extend_from_slice(&bytes[start..]);
+    std::fs::write(path, kept)
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|duration| duration.as_secs()).unwrap_or(0)
+}
+
+fn format_unix_utc(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let tod = secs % 86_400;
+    let (year, month, day) = civil_from_days(days);
+    let hour = tod / 3_600;
+    let minute = (tod % 3_600) / 60;
+    let second = tod % 60;
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
+fn civil_from_days(days_since_epoch: i64) -> (i32, u32, u32) {
+    let z = days_since_epoch + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut year = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    if month <= 2 {
+        year += 1;
+    }
+    (year as i32, month as u32, day)
 }
 
 fn show_main(app: &tauri::AppHandle) {
@@ -500,5 +678,59 @@ fn toggle_main(app: &tauri::AppHandle) {
         } else {
             show_main(app);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortcut_is_ctrl_shift_p_on_windows_and_linux() {
+        assert_eq!(toggle_modifiers("windows"), Modifiers::CONTROL | Modifiers::SHIFT);
+        assert_eq!(toggle_modifiers("linux"), Modifiers::CONTROL | Modifiers::SHIFT);
+        assert!(!toggle_modifiers("windows").contains(Modifiers::META));
+        assert_eq!(toggle_shortcut_label("windows"), "Ctrl+Shift+P");
+        assert_eq!(toggle_shortcut_label("linux"), "Ctrl+Shift+P");
+    }
+
+    #[test]
+    fn shortcut_stays_command_shift_p_on_macos() {
+        assert_eq!(toggle_modifiers("macos"), Modifiers::META | Modifiers::SHIFT);
+        assert!(!toggle_modifiers("macos").contains(Modifiers::CONTROL));
+        assert_eq!(toggle_shortcut_label("macos"), "Command+Shift+P");
+    }
+
+    #[test]
+    fn log_path_is_polyagent_log_in_the_tauri_data_dir() {
+        let data = dirs::data_dir().expect("data dir");
+        assert_eq!(log_file_path().unwrap(), data.join(APP_IDENTIFIER).join(LOG_NAME));
+    }
+
+    #[test]
+    fn utc_format_matches_known_timestamps() {
+        assert_eq!(format_unix_utc(0), "1970-01-01T00:00:00Z");
+        assert_eq!(format_unix_utc(86_400), "1970-01-02T00:00:00Z");
+        assert_eq!(format_unix_utc(1_609_459_200), "2021-01-01T00:00:00Z");
+    }
+
+    #[test]
+    fn append_log_line_flattens_newlines_and_truncates() {
+        let dir = std::env::temp_dir().join(format!("polyagent-log-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join(LOG_NAME);
+        append_log_line(&path, "startup\nsecond").unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.lines().count(), 1);
+        assert!(text.contains("startup second"));
+        assert!(text.contains('T') && text.ends_with('\n'));
+
+        std::fs::write(&path, "x".repeat(LOG_LIMIT_BYTES as usize + 64)).unwrap();
+        append_log_line(&path, "after-trim").unwrap();
+        let trimmed = std::fs::read_to_string(&path).unwrap();
+        assert!(trimmed.starts_with("--- log truncated ---"));
+        assert!(trimmed.contains("after-trim"));
+        assert!(trimmed.len() < LOG_LIMIT_BYTES as usize);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

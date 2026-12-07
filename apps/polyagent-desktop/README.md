@@ -9,7 +9,7 @@ The web download page lives in [`../polyagent-web`](../polyagent-web).
 - Node.js 22+
 - pnpm 10+
 - Rust stable (1.77 or newer; current Tauri plugins are happier on the latest stable)
-- On Linux, a Secret Service daemon (GNOME Keyring or KWallet) for the keychain, plus the Tauri system packages:
+- On Linux, the Tauri system packages. Saved API keys use the kernel keyutils store (they last until reboot; GNOME Keyring is not required):
 
 ```bash
 sudo apt update
@@ -17,7 +17,7 @@ sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file \
   libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
 ```
 
-macOS needs Xcode command line tools. Windows needs the WebView2 runtime, which is already on Windows 11, and Visual Studio Build Tools with the C++ workload.
+macOS needs Xcode command line tools. Windows needs Visual Studio Build Tools with the C++ workload. The installer embeds the WebView2 bootstrapper (`bundle.windows.webviewInstallMode` is `embedBootstrapper`). If the runtime is missing, that bootstrapper downloads it. Windows 11 already includes WebView2.
 
 ## Setup
 
@@ -41,7 +41,7 @@ There is one build flag, and it is not a secret:
 | --- | --- | --- |
 | `VITE_POLYAGENT_WALLET_WRITES` | unset | Must be the exact string `on` before the Settings checkbox can enable wallet writes. |
 
-Do not put API keys in `.env`. The Settings screen writes them to the OS keychain under the service name `polyagent`.
+Do not put API keys in `.env`. The Settings screen writes them to the OS credential store under the service name `polyagent`. Windows uses Credential Manager, macOS uses Keychain, and Linux uses the kernel keyring (keyutils). The build enables those native stores. Without them, keyring keeps secrets in a mock store that disappears when the process exits. Linux keys survive logout until the next reboot.
 
 | Keychain account | What it is |
 | --- | --- |
@@ -137,7 +137,9 @@ The scheduler checks every 20 seconds while the window is open or hidden to the 
 
 Tool calls in a task use the same approval gate as chat. Reads pass. Sends, spends, signs, and other mutating calls wait in a queue until you approve or deny them. A task does not get a pre-approved tool scope. The dialog still comes forward, including when you are in another chat. Deny still skips the tool.
 
-The global hotkey is Meta+Shift+P (Command+Shift+P on macOS).
+The global hotkey is Ctrl+Shift+P on Windows and Linux, and Command+Shift+P on macOS. Win+Shift+P is no longer registered. If the OS refuses the shortcut, Polyagent logs the error and keeps running. A second launch shows and focuses the window that is already open, including one hidden to the tray. Closing the window still hides it. Quit stays on the tray menu.
+
+Startup and panic lines are appended to `polyagent.log` in the app data directory (`%APPDATA%\family.polypad.polyagent` on Windows, `~/Library/Application Support/family.polypad.polyagent` on macOS, `$XDG_DATA_HOME/family.polypad.polyagent` or `~/.local/share/family.polypad.polyagent` on Linux). Release builds hide the console and abort on panic, so that file is the trace when a launch fails.
 
 ## Account and sync
 
@@ -198,8 +200,8 @@ It is not `releases/latest`, because this repository also publishes contract rel
 Push a tag when `src-tauri/tauri.conf.json` `version` matches it:
 
 ```bash
-git tag polyagent-v0.1.0
-git push origin polyagent-v0.1.0
+git tag polyagent-v0.1.1
+git push origin polyagent-v0.1.1
 ```
 
 Or run the **Polyagent release** workflow with `workflow_dispatch`. It builds, on `tauri-apps/tauri-action`:
