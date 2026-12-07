@@ -1,132 +1,533 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPublicClient, defineChain, http } from "viem";
+import {
+  POLYDASH_BUY_URL,
+  POLYDASH_WETH_POOL_ID,
+  STATE_VIEW,
+  TREASURY_DEFAULT,
+  maxTopupCents,
+} from "@/lib/credits/constants";
+import { getEthUsd, polydashUsdFromSqrtPrice, STATE_VIEW_ABI } from "@/lib/credits/pricing";
+import { qrModules } from "@/lib/qr";
 
-const TREASURY = "0x976A793c51C5266382B6A949D8C3F13428bC8Aa5";
-const BUY_URL =
-  "https://app.uniswap.org/swap?chain=robinhood&inputCurrency=ETH&outputCurrency=0x319525528f42167eF7fC18b77b889958080568e4";
+/**
+ * Top-up flow, 3 steps:
+ *   1. Link a wallet — one signature, done in the Polyagent app.
+ *   2. Send — the amount in dollars, treasury address + QR.
+ *   3. Done — the page watches your balance and says so when the
+ *      payment lands. No hash pasting needed.
+ *
+ * The manual hash form stays below as a "Payment not showing?"
+ * fallback. Nothing here changes the backend: the same
+ * /api/credits/balance and /api/credits/submit endpoints, the same
+ * confirmations, price guard, and idempotent crediting.
+ *
+ * The session arrives from the app: the app opens this page with
+ * ?session=<token>. The token is saved in this browser only, the
+ * ?session= part is stripped from the address bar at once, and there
+ * is no token field on the page.
+ */
+
+const PRESETS = [5, 10, 25, 50];
+/** Top-up cap in dollars (server default: 100,000 cents = $1,000). */
+const MAX_DOLLARS = maxTopupCents({}) / 100;
+const POLL_MS = 10_000;
+
+const hood = defineChain({
+  id: 4663,
+  name: "Robinhood Chain",
+  nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+  rpcUrls: { default: { http: ["https://rpc.mainnet.chain.robinhood.com"] } },
+});
+
+interface LedgerRow {
+  id: string;
+  kind: string;
+  amountCents: number;
+  balanceAfterCents: number;
+  createdAt: number;
+}
 
 interface Balance {
   balanceCents: number;
   wallets: string[];
   email: string | null;
+  ledger?: LedgerRow[];
+  treasuryAddress?: string;
+  polydashBuyUrl?: string;
+}
+
+type Asset = "usdc" | "polydash";
+type Estimate = { priceUsd: number } | "loading" | "unavailable";
+
+function dollars(cents: number): string {
+  return `$${(cents / 100).toFixed(2)}`;
+}
+
+function shortAddress(address: string): string {
+  return address.length > 12 ? `${address.slice(0, 6)}…${address.slice(-4)}` : address;
+}
+
+function outcomeMessage(outcome: string, amountCents: number | undefined, reason: string | undefined): string {
+  const amount = amountCents ? ` ${dollars(amountCents)}` : "";
+  switch (outcome) {
+    case "credited":
+      return `Done —${amount} was added to your balance.`;
+    case "replay":
+      return `That payment was already credited${amount ? ` (${amount})` : ""}. Nothing was added twice.`;
+    case "pending":
+      return "Payment found — still confirming. It will credit on its own; no need to resend it.";
+    case "unmatched":
+      switch (reason) {
+        case "unlinked_wallet":
+          return "The wallet that sent this payment isn't linked to your account yet. Link it in the app, then check again.";
+        case "price_unavailable":
+          return "The $Polydash price check couldn't run, so this payment is held for review. Nothing was credited yet.";
+        case "below_minimum":
+          return "This payment is below the minimum top-up, so it wasn't credited.";
+        case "over_cap":
+          return `This payment is over the $${MAX_DOLLARS.toLocaleString()} top-up limit, so it wasn't credited.`;
+        case "failed_receipt":
+          return "We couldn't read that transaction's receipt. Try again in a moment.";
+        default:
+          return "This payment was found but couldn't be credited yet.";
+      }
+    case "ignored":
+      return reason === "not_to_treasury"
+        ? "That transaction didn't go to the Polyagent treasury."
+        : "That transaction didn't send $Polydash or USDC to the treasury.";
+    default:
+      return "No transfer to the treasury was found in that transaction yet.";
+  }
+}
+
+function QrCode({ text }: { text: string }) {
+  const grid = useMemo(() => qrModules(text), [text]);
+  if (!grid) return null;
+  const n = grid.length;
+  const quiet = 4;
+  const size = n + quiet * 2;
+  return (
+    <svg
+      viewBox={`0 0 ${size} ${size}`}
+      role="img"
+      aria-label={`QR code for ${text}`}
+      className="qr"
+    >
+      <rect width={size} height={size} fill="#ffffff" />
+      {grid.map((row, r) =>
+        row.map((dark, c) =>
+          dark ? <rect key={`${r}-${c}`} x={c + quiet} y={r + quiet} width={1} height={1} fill="#0a0a0a" /> : null,
+        ),
+      )}
+    </svg>
+  );
 }
 
 export default function PayClient() {
+  const [sessionChecked, setSessionChecked] = useState(false);
   const [token, setToken] = useState("");
   const [balance, setBalance] = useState<Balance | null>(null);
-  const [notice, setNotice] = useState("");
-  const [txHash, setTxHash] = useState("");
-  const [chainId, setChainId] = useState("4663");
+  const [loadError, setLoadError] = useState("");
+  const [creditedCents, setCreditedCents] = useState<number | null>(null);
+  const [amount, setAmount] = useState(10);
+  const [customAmount, setCustomAmount] = useState("");
+  const [asset, setAsset] = useState<Asset>("usdc");
+  const [estimate, setEstimate] = useState<Estimate>("loading");
   const [copied, setCopied] = useState(false);
+  const [checkingLink, setCheckingLink] = useState(false);
+  const [showFallback, setShowFallback] = useState(false);
+  const [txHash, setTxHash] = useState("");
+  const [chainId, setChainId] = useState("8453");
+  const [submitting, setSubmitting] = useState(false);
+  const [submitNotice, setSubmitNotice] = useState("");
 
-  useEffect(() => {
-    setToken(localStorage.getItem("polyagent:session") ?? "");
-  }, []);
+  const baselineRef = useRef<number | null>(null);
+  const creditedRef = useRef(false);
+  const pageLoadedAtRef = useRef(0);
+
+  const signedIn = token !== "" && balance !== null;
+  const treasury = (balance?.treasuryAddress ?? TREASURY_DEFAULT).toLowerCase();
+  const buyUrl = balance?.polydashBuyUrl ?? POLYDASH_BUY_URL;
+  const linked = balance?.wallets ?? [];
+  const done = creditedCents !== null;
+  const step = !signedIn ? 1 : done ? 3 : linked.length > 0 ? 2 : 1;
 
   const load = useCallback(async (sessionToken: string) => {
-    setNotice("");
-    const res = await fetch("/api/credits/balance", {
-      headers: { authorization: `Bearer ${sessionToken}` },
-    });
+    setLoadError("");
+    let res: Response;
+    try {
+      res = await fetch("/api/credits/balance", {
+        headers: { authorization: `Bearer ${sessionToken}` },
+      });
+    } catch {
+      setLoadError("Couldn't reach the server. Check your connection and try again.");
+      return;
+    }
     const body = (await res.json()) as Balance & { error?: string };
     if (!res.ok) {
-      setNotice(body.error ?? "Could not load your balance.");
-      setBalance(null);
+      if (res.status === 401) {
+        localStorage.removeItem("polyagent:session");
+        setToken("");
+        setBalance(null);
+        setLoadError("Your session expired. Open this page again from the Polyagent app.");
+        return;
+      }
+      setLoadError(body.error ?? "Could not load your balance.");
       return;
     }
     setBalance(body);
+    if (baselineRef.current === null) {
+      baselineRef.current = body.balanceCents;
+    } else if (!creditedRef.current && body.balanceCents > baselineRef.current) {
+      creditedRef.current = true;
+      setCreditedCents(body.balanceCents - baselineRef.current);
+    }
+    if (!creditedRef.current) {
+      const freshTopup = (body.ledger ?? []).find(
+        (row) => row.kind === "topup" && row.amountCents > 0 && row.createdAt >= pageLoadedAtRef.current,
+      );
+      if (freshTopup) {
+        creditedRef.current = true;
+        setCreditedCents(freshTopup.amountCents);
+      }
+    }
   }, []);
+
+  // Session handoff: the app opens this page with ?session=<token>.
+  // Save it in this browser only and strip it from the address bar.
+  useEffect(() => {
+    pageLoadedAtRef.current = Date.now();
+    let sessionToken = "";
+    const params = new URLSearchParams(window.location.search);
+    const handed = params.get("session");
+    if (handed) {
+      sessionToken = handed;
+      localStorage.setItem("polyagent:session", handed);
+      const url = new URL(window.location.href);
+      url.searchParams.delete("session");
+      window.history.replaceState(null, "", url.toString());
+    } else {
+      sessionToken = localStorage.getItem("polyagent:session") ?? "";
+    }
+    if (!sessionToken) {
+      setSessionChecked(true);
+      return;
+    }
+    setToken(sessionToken);
+    setSessionChecked(true);
+    void load(sessionToken);
+  }, [load]);
+
+  // Auto-detect: poll the balance. When it rises, the payment landed.
+  useEffect(() => {
+    if (!signedIn || done) return;
+    const id = setInterval(() => void load(token), POLL_MS);
+    return () => clearInterval(id);
+  }, [signedIn, done, token, load]);
+
+  // $Polydash price estimate, read straight from the pool + Coinbase.
+  // Best effort only: when it fails, step 2 says so and never invents a number.
+  useEffect(() => {
+    if (asset !== "polydash") return;
+    let cancelled = false;
+    async function fetchPrice() {
+      try {
+        const client = createPublicClient({ chain: hood, transport: http(hood.rpcUrls.default.http[0]) });
+        const [sqrtPriceX96] = await client.readContract({
+          address: STATE_VIEW,
+          abi: STATE_VIEW_ABI,
+          functionName: "getSlot0",
+          args: [POLYDASH_WETH_POOL_ID],
+        });
+        const ethUsd = await getEthUsd();
+        if (cancelled) return;
+        const price = polydashUsdFromSqrtPrice(sqrtPriceX96, ethUsd);
+        setEstimate(price > 0 ? { priceUsd: price } : "unavailable");
+      } catch {
+        if (!cancelled) setEstimate("unavailable");
+      }
+    }
+    setEstimate("loading");
+    void fetchPrice();
+    const id = setInterval(fetchPrice, 60_000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [asset]);
+
+  async function checkLinkAgain() {
+    setCheckingLink(true);
+    await load(token);
+    setCheckingLink(false);
+  }
 
   async function submitTx(event: React.FormEvent) {
     event.preventDefault();
-    setNotice("");
+    setSubmitting(true);
+    setSubmitNotice("");
     const res = await fetch("/api/credits/submit", {
       method: "POST",
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify({ txHash, chainId: Number(chainId) }),
     });
-    const body = (await res.json()) as { error?: string; outcomes?: Array<{ outcome: string; reason?: string; amountCents?: number }> };
+    const body = (await res.json()) as {
+      error?: string;
+      outcome?: string;
+      outcomes?: Array<{ outcome: string; reason?: string; amountCents?: number }>;
+    };
+    setSubmitting(false);
     if (!res.ok) {
-      setNotice(body.error ?? "Could not check that transaction.");
+      setSubmitNotice(body.error ?? "Could not check that transaction.");
       return;
     }
     const first = body.outcomes?.[0];
-    setNotice(
+    setSubmitNotice(
       first
-        ? `Payment ${first.outcome}${first.amountCents ? ` — ${first.amountCents} cents` : ""}${first.reason ? ` (${first.reason})` : ""}.`
-        : "No transfer to the treasury was found in that transaction yet.",
+        ? outcomeMessage(first.outcome, first.amountCents, first.reason)
+        : outcomeMessage(body.outcome ?? "not_found", undefined, undefined),
     );
     await load(token);
   }
 
-  return (
-    <div>
-      <p>
-        Treasury (both chains): <span className="mono">{TREASURY}</span>{" "}
-        <button
-          type="button"
-          onClick={async () => {
-            await navigator.clipboard.writeText(TREASURY);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 2000);
-          }}
-        >
-          {copied ? "Copied" : "Copy"}
-        </button>
-      </p>
-      <p>
-        <a href={BUY_URL} target="_blank" rel="noreferrer">Buy $Polydash on Uniswap</a>{" "}
-        (Robinhood Chain, ETH → $Polydash). USDC on Base needs no swap — send it directly.
-      </p>
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          localStorage.setItem("polyagent:session", token);
-          void load(token);
-        }}
-      >
-        <label>
-          Session token (from the Polyagent app — it stays in this browser)
-          <input
-            type="password"
-            value={token}
-            onChange={(event) => setToken(event.target.value)}
-            autoComplete="off"
-            placeholder="Paste your Polyagent session token"
-            style={{ width: "100%" }}
-          />
-        </label>{" "}
-        <button type="submit">Show my balance</button>
-      </form>
-      {balance && (
+  function pickAmount(value: number) {
+    setAmount(Math.min(MAX_DOLLARS, Math.max(1, Math.round(value * 100) / 100)));
+    setCustomAmount("");
+  }
+
+  const polydashTokens =
+    asset === "polydash" && estimate !== "loading" && estimate !== "unavailable"
+      ? amount / estimate.priceUsd
+      : null;
+
+  if (!sessionChecked) {
+    return <p>Loading…</p>;
+  }
+
+  if (!signedIn) {
+    return (
+      <div className="pay-panel">
+        <h2>Open this page from the Polyagent app</h2>
         <p>
-          Balance: <strong>${(balance.balanceCents / 100).toFixed(2)}</strong>
-          {balance.email ? ` · ${balance.email}` : " · wallet-only account"}
-          <br />
-          Linked wallets: {balance.wallets.length ? balance.wallets.join(", ") : "none yet — link one from the app before you send."}
+          Topping up needs your Polyagent session, and the app hands it to this page when you open
+          Top&nbsp;up from inside the app. There is nothing to paste here.
         </p>
-      )}
-      <form onSubmit={submitTx}>
-        <label>
-          Transaction hash
-          <input
-            value={txHash}
-            onChange={(event) => setTxHash(event.target.value.trim())}
-            placeholder="0x…"
-            style={{ width: "100%" }}
-          />
-        </label>{" "}
-        <label>
-          Chain{" "}
-          <select value={chainId} onChange={(event) => setChainId(event.target.value)}>
-            <option value="4663">Robinhood Chain — $Polydash</option>
-            <option value="8453">Base — USDC</option>
-          </select>
-        </label>{" "}
-        <button type="submit" disabled={!token || !txHash}>Check this payment</button>
-      </form>
-      {notice && <p>{notice}</p>}
+        {loadError && <p className="notice">{loadError}</p>}
+        <p>
+          <a className="btn" href="/">Back to the homepage</a>
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="pay-flow">
+      <p className="balance-line">
+        Your balance: <strong>{dollars(balance.balanceCents)}</strong>
+        {balance.email ? ` · ${balance.email}` : " · wallet-only account"}
+      </p>
+      {loadError && <p className="notice">{loadError}</p>}
+
+      <ol className="steps">
+        <li className={step >= 1 ? "step step-current" : "step"} aria-current={step === 1 ? "step" : undefined}>
+          <span className="step-num">{linked.length > 0 ? "✓" : "1"}</span>
+          <div>
+            <h2>Link your wallet</h2>
+            {linked.length > 0 ? (
+              <p>
+                Linked: <span className="mono">{shortAddress(linked[0])}</span>
+                {linked.length > 1 ? ` + ${linked.length - 1} more` : ""}. This is the wallet to send
+                from — the server only credits payments from a linked wallet.
+              </p>
+            ) : (
+              <>
+                <p>
+                  In the Polyagent app, link the wallet you will send from. It asks for one
+                  signature — that only proves you own the wallet. It moves no money.
+                </p>
+                <p>
+                  <button type="button" className="btn" onClick={checkLinkAgain} disabled={checkingLink}>
+                    {checkingLink ? "Checking…" : "I linked it — check again"}
+                  </button>
+                </p>
+              </>
+            )}
+          </div>
+        </li>
+
+        <li className={step >= 2 ? "step step-current" : "step step-locked"} aria-current={step === 2 ? "step" : undefined}>
+          <span className="step-num">{done ? "✓" : "2"}</span>
+          <div>
+            <h2>Send {dollars(amount)}</h2>
+            {linked.length === 0 ? (
+              <p>Link a wallet first — step 1 above.</p>
+            ) : (
+              <>
+                <div className="amounts" role="group" aria-label="Top-up amount in dollars">
+                  {PRESETS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      className={amount === preset && customAmount === "" ? "amount amount-on" : "amount"}
+                      onClick={() => pickAmount(preset)}
+                    >
+                      ${preset}
+                    </button>
+                  ))}
+                  <label className="amount-custom">
+                    $
+                    <input
+                      type="number"
+                      min={1}
+                      max={MAX_DOLLARS}
+                      step="any"
+                      value={customAmount}
+                      placeholder="Other"
+                      aria-label="Custom amount in dollars"
+                      onChange={(event) => {
+                        const raw = event.target.value;
+                        setCustomAmount(raw);
+                        const value = Number(raw);
+                        if (Number.isFinite(value) && value > 0) {
+                          setAmount(Math.min(MAX_DOLLARS, Math.round(value * 100) / 100));
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+                <div className="asset-toggle" role="group" aria-label="Payment method">
+                  <button
+                    type="button"
+                    className={asset === "usdc" ? "asset asset-on" : "asset"}
+                    onClick={() => {
+                      setAsset("usdc");
+                      setChainId("8453");
+                    }}
+                  >
+                    USDC on Base
+                  </button>
+                  <button
+                    type="button"
+                    className={asset === "polydash" ? "asset asset-on" : "asset"}
+                    onClick={() => {
+                      setAsset("polydash");
+                      setChainId("4663");
+                    }}
+                  >
+                    $Polydash on Robinhood Chain
+                  </button>
+                </div>
+                <div className="send-box">
+                  <QrCode text={treasury} />
+                  <div>
+                    <p className="send-amount">
+                      Send <strong>{dollars(amount)}</strong>
+                    </p>
+                    {asset === "usdc" ? (
+                      <p>
+                        Send exactly <strong>{amount.toFixed(2)} USDC</strong> on Base — $1 of USDC
+                        is $1 of credit, no price math.
+                      </p>
+                    ) : estimate === "loading" ? (
+                      <p>Checking the current $Polydash price…</p>
+                    ) : estimate === "unavailable" ? (
+                      <p>
+                        We couldn&apos;t fetch the live $Polydash price. Send $Polydash and
+                        we&apos;ll credit its dollar value when it lands, priced from the pool.
+                      </p>
+                    ) : (
+                      <p>
+                        About <strong>{polydashTokens?.toFixed(2)} $Polydash</strong> at the
+                        current pool price (~{dollars(estimate.priceUsd)} each). The exact credit
+                        is priced when your payment lands, so it may differ a little.
+                      </p>
+                    )}
+                    <p>
+                      To this address: <span className="mono">{treasury}</span>{" "}
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await navigator.clipboard.writeText(treasury);
+                          setCopied(true);
+                          setTimeout(() => setCopied(false), 2000);
+                        }}
+                      >
+                        {copied ? "Copied" : "Copy"}
+                      </button>
+                    </p>
+                    {asset === "polydash" && (
+                      <p>
+                        <a href={buyUrl} target="_blank" rel="noreferrer">
+                          Buy $Polydash on Uniswap
+                        </a>{" "}
+                        (Robinhood Chain, ETH → $Polydash). USDC needs no swap — send it directly.
+                      </p>
+                    )}
+                  </div>
+                </div>
+                {!done && (
+                  <p className="waiting">
+                    Waiting for your payment — we check your balance every few seconds. It usually
+                    takes a few minutes for the transfer to confirm.
+                  </p>
+                )}
+              </>
+            )}
+          </div>
+        </li>
+
+        <li className={done ? "step step-done" : "step step-locked"} aria-current={step === 3 ? "step" : undefined}>
+          <span className="step-num">{done ? "✓" : "3"}</span>
+          <div>
+            <h2>Done</h2>
+            {done ? (
+              <p>
+                <strong>{dollars(creditedCents)} added.</strong> Your balance is now{" "}
+                <strong>{dollars(balance.balanceCents)}</strong>. Go back to the Polyagent app to
+                keep chatting.
+              </p>
+            ) : (
+              <p>
+                Your balance updates here on its own when the payment confirms — no need to paste
+                anything. ($Polydash needs 10 confirmations, USDC needs 5.)
+              </p>
+            )}
+          </div>
+        </li>
+      </ol>
+
+      <details className="fallback" open={showFallback} onToggle={(event) => setShowFallback(event.currentTarget.open)}>
+        <summary>Payment not showing?</summary>
+        <p>
+          If you already sent and the balance above hasn&apos;t moved after a few minutes, paste
+          the transaction hash and we&apos;ll check that payment directly.
+        </p>
+        <form onSubmit={submitTx}>
+          <label>
+            Transaction hash
+            <input
+              value={txHash}
+              onChange={(event) => setTxHash(event.target.value.trim())}
+              placeholder="0x…"
+              style={{ width: "100%" }}
+            />
+          </label>{" "}
+          <label>
+            Chain{" "}
+            <select value={chainId} onChange={(event) => setChainId(event.target.value)}>
+              <option value="4663">Robinhood Chain — $Polydash</option>
+              <option value="8453">Base — USDC</option>
+            </select>
+          </label>{" "}
+          <button type="submit" disabled={!txHash || submitting}>
+            {submitting ? "Checking…" : "Check this payment"}
+          </button>
+        </form>
+        {submitNotice && <p className="notice">{submitNotice}</p>}
+      </details>
     </div>
   );
 }

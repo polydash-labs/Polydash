@@ -9,32 +9,37 @@ export const metadata: Metadata = {
 
 /**
  * Pay page (credits v1). No card button — crypto only in v1.
- * The desktop and mobile apps open this page in the system browser and
- * poll /api/credits/balance with the session token when the user returns.
+ * The desktop app opens this page in the system browser and hands it
+ * the session (?session=); the page then polls /api/credits/balance
+ * until the payment lands.
  */
 export default function PayPage() {
   return (
     <main className="prose">
       <h1>Top up Poly credits</h1>
       <p>
-        Poly credits pay for hosted chat. Send <strong>$Polydash</strong> on Robinhood Chain
-        or <strong>USDC</strong> on Base from a linked wallet to the treasury below. The server
-        watches for the transfer and credits your balance in US cents once it reaches
-        confirmation depth. There is no card payment in v1.
+        Poly credits pay for hosted chat — chatting without your own AI key. Three steps: link
+        your wallet in the app, send $Polydash or USDC to the treasury, and we add the dollars to
+        your balance when the transfer confirms. There is no card payment in v1.
       </p>
       <PayClient />
-      <h2>How it works</h2>
-      <ol>
-        <li>Link the wallet you will send from (sign a one-time message — that proves you control it, and it moves no funds).</li>
-        <li>Send $Polydash or USDC to the treasury address shown above.</li>
-        <li>Paste the transaction hash below, or wait for the watcher to find it. A $Polydash payment is priced from the pool at a delayed reading; a payment priced outside the guard stays unmatched for review.</li>
-        <li>When the balance is too low to reserve the next reply, hosted chat stops and shows this page instead of dropping your draft.</li>
-      </ol>
-      <p>
-        Credits are an off-chain balance for hosted model usage. A chain transfer does not
-        reverse; refunds, if any, are unspent credits only and need a written policy first.
-        See the <a href="/privacy">privacy page</a> for what hosted mode sees.
-      </p>
+      <h2>Good to know</h2>
+      <ul>
+        <li>
+          A $Polydash payment is priced from the pool when it lands, using a price reading from
+          at least 10 minutes before your payment. If the price moved too far, the payment is held
+          for review instead of being credited.
+        </li>
+        <li>
+          When your balance is too low for the next reply, hosted chat stops and shows this page
+          instead of dropping your draft.
+        </li>
+        <li>
+          Credits are an off-chain balance for hosted model usage. A chain transfer does not
+          reverse; refunds, if any, are unspent credits only and need a written policy first.
+          See the <a href="/privacy">privacy page</a> for what hosted mode sees.
+        </li>
+      </ul>
     </main>
   );
 }

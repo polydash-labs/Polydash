@@ -18,6 +18,13 @@ export interface GithubRelease {
 export const RELEASE_TAG_PREFIX = "polyagent-v";
 export const RELEASES_PAGE = "https://github.com/polydash-labs/Polydash/releases";
 
+/** The version shown on the homepage, taken from the release tag. "polyagent-v0.1.1" -> "0.1.1". Never invented: null when the tag does not carry a version. */
+export function releaseVersion(tag: string): string | null {
+  if (!tag.startsWith(RELEASE_TAG_PREFIX)) return null;
+  const version = tag.slice(RELEASE_TAG_PREFIX.length);
+  return version ? version : null;
+}
+
 export type DesktopOs = "mac" | "windows" | "linux";
 
 export function chooseRelease(releases: GithubRelease[]): GithubRelease | null {
