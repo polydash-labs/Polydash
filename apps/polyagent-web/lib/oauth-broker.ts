@@ -12,7 +12,7 @@ export const TICKET_TTL_SECONDS = 600;
 
 /** Scopes requested at authorize time. Google is split by connector. Notion has none. */
 export const CONNECTOR_SCOPES: Record<string, readonly string[]> = {
-  github: ["read:user", "user:email", "read:org"],
+  github: ["read:user", "user:email", "read:org", "repo"],
   gmail: ["openid", "email", "https://www.googleapis.com/auth/gmail.readonly"],
   gdrive: ["openid", "email", "https://www.googleapis.com/auth/drive.readonly"],
   slack: [
@@ -390,7 +390,11 @@ export async function refreshWithProvider(input: {
     const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
     return normalizeToken("notion", payload, response.ok);
   }
-  const response = await input.fetchImpl(TOKEN[input.provider], { method: "POST", headers, body: form.toString() });
+  // Slack refreshes against oauth.v2.access, not the initial-exchange
+  // oauth.v2.user.access endpoint (the refresh response still carries
+  // authed_user, which normalizeToken reads).
+  const refreshUrl = input.provider === "slack" ? "https://slack.com/api/oauth.v2.access" : TOKEN[input.provider];
+  const response = await input.fetchImpl(refreshUrl, { method: "POST", headers, body: form.toString() });
   const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
   return normalizeToken(input.provider, payload, response.ok);
 }
