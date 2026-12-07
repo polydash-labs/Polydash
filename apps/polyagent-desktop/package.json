@@ -1,7 +1,7 @@
 {
   "name": "polyagent-desktop",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "description": "Polyagent desktop — a personal agent with tools, a cloud computer, memory, routines, and an agent wallet.",
   "scripts": {
