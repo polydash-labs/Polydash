@@ -1,0 +1,375 @@
+import { useEffect, useState } from "react";
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { StatusBar } from "expo-status-bar";
+import * as SecureStore from "expo-secure-store";
+import * as ImagePicker from "expo-image-picker";
+import { File, Paths } from "expo-file-system";
+import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder } from "expo-audio";
+import {
+  SYNC_COLLECTIONS,
+  base64ToBytes,
+  bytesToBase64,
+  decryptJson,
+  deriveSyncKey,
+  encryptJson,
+  randomBytes,
+  type SyncRecord,
+} from "polyagent-sync";
+import { streamXaiReply } from "./src/chat";
+import { emptyLibrary, live, mergeLibrary, type Library } from "./src/library";
+
+const SESSION = "polyagent.session";
+const SYNC_KEY = "polyagent.syncKey";
+const API_KEY = "polyagent.apiKey";
+const SALT = "polyagent.syncSalt";
+
+interface ConversationBody {
+  id: string;
+  title: string;
+  projectId: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+interface MessageBody {
+  id: string;
+  conversationId: string;
+  role: "user" | "assistant";
+  content: string;
+  createdAt: number;
+  citations?: Array<{ url: string; title: string }>;
+}
+
+function newId(): string {
+  return bytesToBase64(randomBytes(12)).replace(/[^A-Za-z0-9]/g, "x").slice(0, 16);
+}
+
+function libraryFile(): File {
+  return new File(Paths.document, "polyagent-library.json");
+}
+
+async function readLibrary(): Promise<Library> {
+  const file = libraryFile();
+  if (!file.exists) return emptyLibrary();
+  return { ...emptyLibrary(), ...(JSON.parse(await file.text()) as Library) };
+}
+
+async function writeLibrary(library: Library): Promise<void> {
+  const file = libraryFile();
+  if (!file.exists) file.create();
+  await file.write(JSON.stringify(library));
+}
+
+export default function App() {
+  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const [baseUrl, setBaseUrl] = useState("https://polyagent.cloud");
+  const [email, setEmail] = useState("");
+  const [code, setCode] = useState("");
+  const [passphrase, setPassphrase] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const [session, setSession] = useState<string | null>(null);
+  const [syncKey, setSyncKey] = useState<string | null>(null);
+  const [library, setLibrary] = useState<Library>(emptyLibrary());
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const [images, setImages] = useState<string[]>([]);
+  const [note, setNote] = useState("Local until you sign in.");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    void (async () => {
+      const [savedSession, savedKey, savedApi, savedSalt] = await Promise.all([
+        SecureStore.getItemAsync(SESSION),
+        SecureStore.getItemAsync(SYNC_KEY),
+        SecureStore.getItemAsync(API_KEY),
+        SecureStore.getItemAsync(SALT),
+      ]);
+      setSession(savedSession);
+      setSyncKey(savedKey);
+      if (savedApi) setApiKey(savedApi);
+      if (savedSalt) setNote(savedSession ? "Signed in. Sync when you are ready." : "Local until you sign in.");
+      setLibrary(await readLibrary());
+    })();
+  }, []);
+
+  async function remember(next: Library) {
+    setLibrary(next);
+    await writeLibrary(next);
+  }
+
+  async function sendCode() {
+    setBusy(true);
+    try {
+      const response = await fetch(`${baseUrl.replace(/\/$/, "")}/api/account/magic-link`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email }),
+      });
+      const body = await response.json() as { error?: string; devCode?: string };
+      if (!response.ok) throw new Error(body.error || "Could not send the code.");
+      setNote(body.devCode ? `Development code: ${body.devCode}` : "Check your email for the code.");
+    } catch (err) {
+      setNote(err instanceof Error ? err.message : "Could not send the code.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function signIn() {
+    setBusy(true);
+    try {
+      const response = await fetch(`${baseUrl.replace(/\/$/, "")}/api/account/verify`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email, code }),
+      });
+      const body = await response.json() as { error?: string; sessionToken?: string; syncSalt?: string };
+      if (!response.ok || !body.sessionToken || !body.syncSalt) throw new Error(body.error || "Could not sign in.");
+      await SecureStore.setItemAsync(SESSION, body.sessionToken);
+      await SecureStore.setItemAsync(SALT, body.syncSalt);
+      setSession(body.sessionToken);
+      setNote("Signed in. Set the same sync passphrase you use on the desktop.");
+    } catch (err) {
+      setNote(err instanceof Error ? err.message : "Could not sign in.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function savePassphrase() {
+    const salt = await SecureStore.getItemAsync(SALT);
+    if (!salt) {
+      setNote("Sign in first.");
+      return;
+    }
+    try {
+      const key = deriveSyncKey(passphrase, base64ToBytes(salt));
+      const encoded = bytesToBase64(key);
+      await SecureStore.setItemAsync(SYNC_KEY, encoded);
+      setSyncKey(encoded);
+      setPassphrase("");
+      setNote("Sync key saved on this phone. It is not uploaded.");
+    } catch (err) {
+      setNote(err instanceof Error ? err.message : "Could not save the passphrase.");
+    }
+  }
+
+  async function sync() {
+    if (!session || !syncKey) {
+      setNote("Sign in and set a sync passphrase first.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const key = base64ToBytes(syncKey);
+      const root = baseUrl.replace(/\/$/, "");
+      const headers = { authorization: `Bearer ${session}`, "content-type": "application/json" };
+      const outgoing = [];
+      for (const collection of SYNC_COLLECTIONS) {
+        const records = library[collection as keyof Library];
+        for (const record of records) {
+          const sealed = encryptJson(key, record.deleted ? { deleted: true } : record.body);
+          outgoing.push({ collection, id: record.id, nonce: sealed.nonce, ciphertext: sealed.ciphertext, updatedAt: record.updatedAt });
+        }
+      }
+      for (let index = 0; index < outgoing.length; index += 100) {
+        const response = await fetch(`${root}/api/sync/push`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ blobs: outgoing.slice(index, index + 100) }),
+        });
+        if (!response.ok) throw new Error(`Sync push failed (${response.status}).`);
+      }
+      const pulled = await fetch(`${root}/api/sync/pull?since=0`, { headers });
+      if (!pulled.ok) throw new Error(`Sync pull failed (${pulled.status}).`);
+      const payload = await pulled.json() as { blobs?: Array<{ collection: string; id: string; nonce: string; ciphertext: string; updatedAt: number }> };
+      const incoming = emptyLibrary();
+      for (const blob of payload.blobs ?? []) {
+        if (blob.collection === "secrets" || !(blob.collection in incoming)) continue;
+        const decoded = decryptJson(key, blob.nonce, blob.ciphertext) as { deleted?: boolean };
+        const record: SyncRecord = decoded?.deleted
+          ? { id: blob.id, updatedAt: blob.updatedAt, deleted: true }
+          : { id: blob.id, updatedAt: blob.updatedAt, body: decoded };
+        incoming[blob.collection as keyof Library].push(record);
+      }
+      const merged = mergeLibrary(library, incoming);
+      await remember(merged);
+      setNote(`Synced ${outgoing.length} up and ${(payload.blobs ?? []).length} down.`);
+    } catch (err) {
+      setNote(err instanceof Error ? err.message : "Sync failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function send() {
+    const text = draft.trim();
+    if ((!text && images.length === 0) || busy) return;
+    if (!apiKey.trim()) {
+      setNote("Add an xAI API key. It stays in this phone’s secure store.");
+      return;
+    }
+    setBusy(true);
+    const now = Date.now();
+    const conversationId = activeId ?? newId();
+    const userId = newId();
+    const history = live<MessageBody>(library.messages.filter((record) => {
+      const body = record.body as MessageBody | undefined;
+      return body?.conversationId === conversationId;
+    })).map((message) => ({ role: message.role, content: message.content }));
+    const userRecord: SyncRecord = {
+      id: userId,
+      updatedAt: now,
+      body: { id: userId, conversationId, role: "user", content: text, createdAt: now } satisfies MessageBody,
+    };
+    const title = text.slice(0, 48) || "Image";
+    const conversationRecord: SyncRecord = library.conversations.find((record) => record.id === conversationId) ?? {
+      id: conversationId,
+      updatedAt: now,
+      body: { id: conversationId, title, projectId: null, createdAt: now, updatedAt: now } satisfies ConversationBody,
+    };
+    let next = mergeLibrary(library, { conversations: [{ ...conversationRecord, updatedAt: now }], messages: [userRecord] });
+    await remember(next);
+    setActiveId(conversationId);
+    setDraft("");
+    const attached = images;
+    setImages([]);
+    try {
+      const reply = await streamXaiReply({
+        apiKey: apiKey.trim(),
+        text,
+        history,
+        images: attached,
+        onDelta: (partial) => setNote(partial.slice(0, 180)),
+      });
+      const assistantId = newId();
+      const doneAt = Date.now();
+      const assistant: SyncRecord = {
+        id: assistantId,
+        updatedAt: doneAt,
+        body: {
+          id: assistantId,
+          conversationId,
+          role: "assistant",
+          content: reply.text,
+          createdAt: doneAt,
+          citations: reply.citations,
+        } satisfies MessageBody,
+      };
+      next = mergeLibrary(next, { messages: [assistant] });
+      await remember(next);
+      setNote(reply.citations[0]?.title || "Reply saved on this phone.");
+    } catch (err) {
+      setNote(err instanceof Error ? err.message : "The reply failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function pickImage() {
+    const result = await ImagePicker.launchImageLibraryAsync({ base64: true, mediaTypes: ["images"], quality: 0.6 });
+    const encoded = result.canceled ? null : result.assets[0]?.base64;
+    if (encoded) setImages((current) => [...current, `data:image/jpeg;base64,${encoded}`].slice(0, 4));
+  }
+
+  async function toggleMic() {
+    if (recorder.isRecording) {
+      await recorder.stop();
+      const uri = recorder.uri;
+      if (!uri || !apiKey.trim()) {
+        setNote(apiKey.trim() ? "No recording." : "Add an xAI API key before transcription.");
+        return;
+      }
+      const form = new FormData();
+      form.append("model", "grok-voice-transcribe-2.0");
+      form.append("language", "en");
+      form.append("format", "true");
+      form.append("file", { uri, name: "speech.m4a", type: "audio/mp4" } as never);
+      const response = await fetch("https://api.x.ai/v1/stt", {
+        method: "POST",
+        headers: { authorization: `Bearer ${apiKey.trim()}` },
+        body: form,
+      });
+      const body = await response.json().catch(() => ({})) as { text?: string };
+      if (!response.ok || !body.text) {
+        setNote(`Transcription failed (${response.status}).`);
+        return;
+      }
+      setDraft(body.text);
+      setNote("Transcript ready. Send when you want.");
+      return;
+    }
+    const permission = await requestRecordingPermissionsAsync();
+    if (!permission.granted) {
+      setNote("Microphone permission is off.");
+      return;
+    }
+    await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+    await recorder.prepareToRecordAsync();
+    recorder.record();
+    setNote("Listening. Tap Stop, then the transcript lands in the composer.");
+  }
+
+  const conversations = live<ConversationBody>(library.conversations).sort((a, b) => b.updatedAt - a.updatedAt);
+  const messages = live<MessageBody>(library.messages.filter((record) => (record.body as MessageBody | undefined)?.conversationId === activeId));
+
+  return (
+    <View style={styles.app}>
+      <StatusBar style="light" />
+      <Text style={styles.title}>Polyagent</Text>
+      <Text style={styles.note}>{note}</Text>
+      {!session ? (
+        <View style={styles.card}>
+          <TextInput style={styles.input} value={baseUrl} autoCapitalize="none" onChangeText={setBaseUrl} />
+          <TextInput style={styles.input} value={email} autoCapitalize="none" placeholder="Email" placeholderTextColor="#8b9384" onChangeText={setEmail} />
+          <Pressable style={styles.button} disabled={busy} onPress={() => void sendCode()}><Text style={styles.buttonText}>Email a code</Text></Pressable>
+          <TextInput style={styles.input} value={code} autoCapitalize="characters" placeholder="Code" placeholderTextColor="#8b9384" onChangeText={setCode} />
+          <Pressable style={styles.button} disabled={busy} onPress={() => void signIn()}><Text style={styles.buttonText}>Sign in</Text></Pressable>
+        </View>
+      ) : (
+        <View style={styles.card}>
+          <TextInput style={styles.input} value={passphrase} secureTextEntry placeholder="Sync passphrase" placeholderTextColor="#8b9384" onChangeText={setPassphrase} />
+          <View style={styles.row}>
+            <Pressable style={styles.button} onPress={() => void savePassphrase()}><Text style={styles.buttonText}>Save phrase</Text></Pressable>
+            <Pressable style={styles.button} disabled={busy || !syncKey} onPress={() => void sync()}><Text style={styles.buttonText}>Sync</Text></Pressable>
+          </View>
+        </View>
+      )}
+      <TextInput style={styles.input} value={apiKey} secureTextEntry placeholder="xAI API key, stored on this phone" placeholderTextColor="#8b9384" onChangeText={(value) => { setApiKey(value); void SecureStore.setItemAsync(API_KEY, value); }} />
+      <ScrollView style={styles.list}>
+        {conversations.map((conversation) => (
+          <Pressable key={conversation.id} onPress={() => setActiveId(conversation.id)}>
+            <Text style={conversation.id === activeId ? styles.active : styles.item}>{conversation.title}</Text>
+          </Pressable>
+        ))}
+        {messages.map((message) => (
+          <Text key={message.id} style={styles.message}>{message.role === "user" ? "You" : "Polyagent"}: {message.content}{message.citations?.[0] ? `\n${message.citations[0].url}` : ""}</Text>
+        ))}
+      </ScrollView>
+      {images.length > 0 && <Text style={styles.note}>{images.length} image attached</Text>}
+      <TextInput style={styles.draft} value={draft} multiline placeholder="Message" placeholderTextColor="#8b9384" onChangeText={setDraft} />
+      <View style={styles.row}>
+        <Pressable style={styles.button} onPress={() => void pickImage()}><Text style={styles.buttonText}>Image</Text></Pressable>
+        <Pressable style={styles.button} onPress={() => void toggleMic()}><Text style={styles.buttonText}>{recorder.isRecording ? "Stop" : "Talk"}</Text></Pressable>
+        <Pressable style={styles.button} disabled={busy} onPress={() => { setActiveId(null); }}><Text style={styles.buttonText}>New</Text></Pressable>
+        <Pressable style={styles.button} disabled={busy} onPress={() => void send()}><Text style={styles.buttonText}>Send</Text></Pressable>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  app: { flex: 1, backgroundColor: "#10140f", padding: 16, paddingTop: 54, gap: 8 },
+  title: { color: "#f3f7ee", fontSize: 22, fontWeight: "600" },
+  note: { color: "#b7c3ae", fontSize: 13 },
+  card: { gap: 8 },
+  input: { color: "#f3f7ee", borderColor: "#2c3828", borderWidth: 1, borderRadius: 10, padding: 10 },
+  draft: { color: "#f3f7ee", borderColor: "#2c3828", borderWidth: 1, borderRadius: 10, padding: 10, minHeight: 64 },
+  button: { backgroundColor: "#1c3d24", borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10 },
+  buttonText: { color: "#d9ffe4" },
+  row: { flexDirection: "row", gap: 8, flexWrap: "wrap" },
+  list: { flex: 1 },
+  item: { color: "#d5decc", paddingVertical: 6 },
+  active: { color: "#9dffb8", paddingVertical: 6 },
+  message: { color: "#f3f7ee", paddingVertical: 8 },
+});
