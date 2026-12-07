@@ -6,6 +6,7 @@ import { COMPUTER_SETUP_MESSAGE, E2bDesktopComputer, SetupComputer, type CloudCo
 import { userPromptText, type FileAttachment } from "./lib/files";
 import { generateImage } from "./lib/imagine";
 import type { ImageAttachment } from "./lib/images";
+import { requestMagicCode, verifyMagicCode, fetchSession, githubSignInUrl } from "./lib/account-client";
 import { MemoryStore, relevantMemories, scopedMemories, type ConversationRecord, type MemoryRecord, type ProjectFileRecord, type ProjectRecord, type RoutineRecord, type StoredMessage, type TaskKind, type TaskRecord } from "./lib/memory";
 import { connectorKeyAccount, enabledTools, persistableConfig } from "./lib/connectors";
 import { parseConnectorSecret, secretNeedsAuth, tokenNeedsRefresh } from "./lib/oauth";
@@ -22,10 +23,12 @@ import {
   type McpServerConfig,
   type McpTool,
 } from "./lib/mcp";
-import { checkForUpdate, computerCall, inTauri, keychainDelete, keychainGet, keychainHas, keychainSet, notify, readDatabase, stdioRequest, stdioStart, stdioStop, writeDatabase } from "./lib/platform";
+import { checkForUpdate, computerCall, inTauri, keychainDelete, keychainGet, keychainHas, keychainSet, notify, openExternal, readDatabase, stdioRequest, stdioStart, stdioStop, writeDatabase } from "./lib/platform";
 import { systemPrompt } from "./lib/prompt";
 import { parseCron, routineDue } from "./lib/routines";
 import { taskDue, taskToolPolicy } from "./lib/tasks";
+import { OPTIONAL_SECRET_ACCOUNTS, SESSION_ACCOUNT, SYNC_KEY_ACCOUNT, syncEncrypted } from "./lib/sync-engine";
+import { base64ToBytes, bytesToBase64, deriveSyncKey } from "polyagent-sync";
 import { runResearch, type ResearchStep } from "./lib/research";
 import { buildResponsesRequest, responsesCompleter, streamResponses } from "./lib/responses";
 import { buildTtsRequest, mintClientSecret, settleVoiceCall, transcribeAudio, type VoiceFunctionCall } from "./lib/voice";
@@ -62,6 +65,8 @@ export interface Settings {
   voiceSpeed: number;
   micDeviceId: string;
   autoSpeak: boolean;
+  accountBaseUrl: string;
+  syncSecrets: boolean;
 }
 
 interface CatalogTool extends McpTool {
@@ -91,6 +96,8 @@ const DEFAULT_SETTINGS: Settings = {
   voiceSpeed: 1,
   micDeviceId: "",
   autoSpeak: false,
+  accountBaseUrl: "https://polyagent.cloud",
+  syncSecrets: false,
 };
 
 interface AgentApi {
@@ -166,6 +173,14 @@ interface AgentApi {
   clearKey: (account: string) => Promise<void>;
   keyStatus: Record<string, boolean>;
   refreshKeyStatus: () => Promise<void>;
+  accountEmail: string | null;
+  syncNote: string | null;
+  requestMagicLink: (email: string) => Promise<string | null>;
+  verifySignIn: (email: string, code: string) => Promise<string | null>;
+  signOutAccount: () => Promise<void>;
+  saveSyncPassphrase: (passphrase: string) => Promise<string | null>;
+  syncNow: () => Promise<string | null>;
+  openGithubSignIn: () => Promise<string | null>;
   walletWrites: boolean;
   checkUpdates: () => Promise<string>;
   costLabel: string;
@@ -221,6 +236,8 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
   const [screenshot, setScreenshot] = useState<string | null>(null);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [keyStatus, setKeyStatus] = useState<Record<string, boolean>>({});
+  const [accountEmail, setAccountEmail] = useState<string | null>(null);
+  const [syncNote, setSyncNote] = useState<string | null>(null);
   const [burst, setBurst] = useState(0);
   const activeRef = useRef<string | null>(null);
 
@@ -762,6 +779,14 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
         }
         setBooting(false);
         void refreshKeyStatus();
+        const savedSession = await keychainGet(SESSION_ACCOUNT);
+        if (savedSession) {
+          const session = await fetchSession(settingsRef.current.accountBaseUrl || DEFAULT_SETTINGS.accountBaseUrl, savedSession).catch(() => null);
+          if (session) {
+            setAccountEmail(session.email);
+            store.setSetting("syncSalt", session.syncSalt);
+          }
+        }
         void refreshComputer();
         void loadTools();
       } catch (err) {
@@ -859,6 +884,57 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     }, 20_000);
     return () => window.clearInterval(timer);
   }, [persist, reloadLists, runPrompt, runScheduledTask]);
+
+  const accountBase = useCallback(() => settingsRef.current.accountBaseUrl || DEFAULT_SETTINGS.accountBaseUrl, []);
+
+  const syncNow = useCallback(async (): Promise<string | null> => {
+    const store = storeRef.current;
+    if (!store) return "Memory is not open.";
+    const sessionToken = await keychainGet(SESSION_ACCOUNT);
+    const encodedKey = await keychainGet(SYNC_KEY_ACCOUNT);
+    if (!sessionToken) return "Sign in before syncing.";
+    if (!encodedKey) return "Set a sync passphrase on this device first.";
+    try {
+      const since = Number(store.getSetting("syncCursor") ?? "0") || 0;
+      const secrets = settingsRef.current.syncSecrets
+        ? (await Promise.all(OPTIONAL_SECRET_ACCOUNTS.map(async (account) => {
+            const secret = await keychainGet(account);
+            return secret ? { id: account, secret, updatedAt: Date.now() } : null;
+          }))).filter((item): item is { id: string; secret: string; updatedAt: number } => item != null)
+        : undefined;
+      const result = await syncEncrypted({
+        store,
+        key: base64ToBytes(encodedKey),
+        baseUrl: accountBase(),
+        sessionToken,
+        since,
+        secrets,
+      });
+      if (settingsRef.current.syncSecrets) {
+        for (const secret of result.secrets) await keychainSet(secret.id, secret.secret);
+      }
+      store.setSetting("syncCursor", String(result.since));
+      reloadLists();
+      persist();
+      const note = `Synced ${result.pushed} up and ${result.pulled} down.`;
+      setSyncNote(note);
+      return null;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Sync failed.";
+      setSyncNote(message);
+      return message;
+    }
+  }, [accountBase, persist, reloadLists]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      void (async () => {
+        if (!(await keychainGet(SESSION_ACCOUNT)) || !(await keychainGet(SYNC_KEY_ACCOUNT))) return;
+        await syncNow();
+      })();
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [syncNow]);
 
   const api = useMemo<AgentApi>(() => {
     const provider = getProvider(settings.providerId);
@@ -1184,6 +1260,70 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       },
       keyStatus,
       refreshKeyStatus,
+      accountEmail,
+      syncNote,
+      requestMagicLink: async (email) => {
+        try {
+          const result = await requestMagicCode(accountBase(), email);
+          setSyncNote(result.devCode ? `Development code: ${result.devCode}` : "Check your email for the code.");
+          return result.devCode;
+        } catch (err) {
+          const message = err instanceof Error ? err.message : "Could not send the code.";
+          setSyncNote(message);
+          return null;
+        }
+      },
+      verifySignIn: async (email, code) => {
+        try {
+          const session = await verifyMagicCode(accountBase(), email, code);
+          await keychainSet(SESSION_ACCOUNT, session.sessionToken);
+          storeRef.current?.setSetting("syncSalt", session.syncSalt);
+          setAccountEmail(session.email);
+          persist();
+          setSyncNote(`Signed in as ${session.email}. Set a sync passphrase to encrypt this device.`);
+          return null;
+        } catch (err) {
+          const message = err instanceof Error ? err.message : "Could not sign in.";
+          setSyncNote(message);
+          return message;
+        }
+      },
+      signOutAccount: async () => {
+        const token = await keychainGet(SESSION_ACCOUNT);
+        if (token) {
+          await fetch(`${accountBase().replace(/\/$/, "")}/api/account/session`, {
+            method: "DELETE",
+            headers: { authorization: `Bearer ${token}` },
+          }).catch(() => undefined);
+        }
+        await keychainDelete(SESSION_ACCOUNT);
+        setAccountEmail(null);
+        setSyncNote("Signed out. This computer keeps its local copy.");
+      },
+      saveSyncPassphrase: async (passphrase) => {
+        const salt = storeRef.current?.getSetting("syncSalt");
+        if (!salt) return "Sign in first so this device can fetch the account salt.";
+        try {
+          const key = deriveSyncKey(passphrase, base64ToBytes(salt));
+          await keychainSet(SYNC_KEY_ACCOUNT, bytesToBase64(key));
+          setSyncNote("Sync passphrase saved in the keychain on this device. It is not uploaded.");
+          return null;
+        } catch (err) {
+          const message = err instanceof Error ? err.message : "Could not save the passphrase.";
+          setSyncNote(message);
+          return message;
+        }
+      },
+      syncNow,
+      openGithubSignIn: async () => {
+        const url = githubSignInUrl(accountBase());
+        try {
+          await openExternal(url);
+        } catch {
+          window.open(url, "_blank", "noopener");
+        }
+        return null;
+      },
       walletWrites: writes,
       checkUpdates: checkForUpdate,
       costLabel: rate.usdPerMillionInput > 0 || rate.usdPerMillionOutput > 0 ? formatUsd(estimateCost(taskUsage, rate)) : "rate not set",
@@ -1206,6 +1346,10 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     researchSteps,
     error,
     keyStatus,
+    accountEmail,
+    syncNote,
+    syncNow,
+    accountBase,
     loadTools,
     memories,
     messages,
@@ -1262,6 +1406,8 @@ function readSettings(store: MemoryStore): Settings {
     voiceSpeed: clampStoredSpeed(store.getSetting("voiceSpeed")),
     micDeviceId: store.getSetting("micDeviceId") || "",
     autoSpeak: store.getSetting("autoSpeak") === "true",
+    accountBaseUrl: store.getSetting("accountBaseUrl") || DEFAULT_SETTINGS.accountBaseUrl,
+    syncSecrets: store.getSetting("syncSecrets") === "true",
   };
 }
 
@@ -1280,6 +1426,8 @@ function writeSettings(store: MemoryStore | null, settings: Settings) {
   store.setSetting("voiceSpeed", String(settings.voiceSpeed));
   store.setSetting("micDeviceId", settings.micDeviceId);
   store.setSetting("autoSpeak", settings.autoSpeak ? "true" : "false");
+  store.setSetting("accountBaseUrl", settings.accountBaseUrl);
+  store.setSetting("syncSecrets", settings.syncSecrets ? "true" : "false");
 }
 
 function ensurePolypad(store: MemoryStore) {

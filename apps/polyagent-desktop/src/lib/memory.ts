@@ -77,6 +77,7 @@ export interface TaskRecord {
   /** local runs in this app. cloud is reserved for a future runner on the cloud computer. */
   runner: TaskRunnerKind;
   createdAt: number;
+  updatedAt: number;
 }
 
 export interface StoredCitation {
@@ -194,7 +195,14 @@ CREATE TABLE IF NOT EXISTS tasks (
   enabled INTEGER NOT NULL,
   last_run_at INTEGER,
   runner TEXT NOT NULL,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tombstones (
+  collection TEXT NOT NULL,
+  id TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (collection, id)
 );
 `;
 
@@ -276,6 +284,7 @@ export class MemoryStore {
   }
 
   deleteMemory(id: string): void {
+    this.noteTombstone("memories", id);
     this.db.run("DELETE FROM memories WHERE id = ?", [id]);
   }
 
@@ -315,6 +324,8 @@ export class MemoryStore {
   }
 
   deleteConversation(id: string): void {
+    for (const message of this.listMessages(id)) this.noteTombstone("messages", message.id);
+    this.noteTombstone("conversations", id);
     this.db.run("DELETE FROM messages WHERE conversation_id = ?", [id]);
     this.db.run("DELETE FROM conversations WHERE id = ?", [id]);
   }
@@ -367,9 +378,11 @@ export class MemoryStore {
   }
 
   deleteProject(id: string): void {
+    for (const file of this.listProjectFiles(id)) this.noteTombstone("project_files", file.id);
     this.db.run("DELETE FROM project_files WHERE project_id = ?", [id]);
     this.db.run("UPDATE conversations SET project_id = NULL WHERE project_id = ?", [id]);
     this.db.run("UPDATE tasks SET project_id = NULL WHERE project_id = ?", [id]);
+    this.noteTombstone("projects", id);
     this.db.run("DELETE FROM projects WHERE id = ?", [id]);
   }
 
@@ -410,6 +423,7 @@ export class MemoryStore {
   }
 
   deleteProjectFile(id: string): void {
+    this.noteTombstone("project_files", id);
     this.db.run("DELETE FROM project_files WHERE id = ?", [id]);
   }
 
@@ -447,11 +461,12 @@ export class MemoryStore {
       lastRunAt: null,
       runner: input.runner === "cloud" ? "cloud" : "local",
       createdAt: now,
+      updatedAt: now,
     };
     this.db.run(
-      `INSERT INTO tasks (id, project_id, name, prompt, kind, cron, run_at, status, conversation_id, result, enabled, last_run_at, runner, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 1, NULL, ?, ?)`,
-      [record.id, record.projectId, record.name, record.prompt, record.kind, record.cron, record.runAt, record.status, record.runner, record.createdAt],
+      `INSERT INTO tasks (id, project_id, name, prompt, kind, cron, run_at, status, conversation_id, result, enabled, last_run_at, runner, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 1, NULL, ?, ?, ?)`,
+      [record.id, record.projectId, record.name, record.prompt, record.kind, record.cron, record.runAt, record.status, record.runner, record.createdAt, record.updatedAt],
     );
     return record;
   }
@@ -466,14 +481,16 @@ export class MemoryStore {
       prompt: patch.prompt === undefined ? current.prompt : cleanBody(patch.prompt),
       projectId: patch.projectId === undefined ? current.projectId : patch.projectId || null,
       result: patch.result === undefined ? current.result : patch.result?.slice(0, 20_000) ?? null,
+      updatedAt: Date.now(),
     };
     this.db.run(
-      `UPDATE tasks SET name = ?, prompt = ?, status = ?, conversation_id = ?, result = ?, enabled = ?, last_run_at = ?, project_id = ? WHERE id = ?`,
-      [next.name, next.prompt, next.status, next.conversationId, next.result, next.enabled ? 1 : 0, next.lastRunAt, next.projectId, id],
+      `UPDATE tasks SET name = ?, prompt = ?, status = ?, conversation_id = ?, result = ?, enabled = ?, last_run_at = ?, project_id = ?, updated_at = ? WHERE id = ?`,
+      [next.name, next.prompt, next.status, next.conversationId, next.result, next.enabled ? 1 : 0, next.lastRunAt, next.projectId, next.updatedAt, id],
     );
   }
 
   deleteTask(id: string): void {
+    this.noteTombstone("tasks", id);
     this.db.run("DELETE FROM tasks WHERE id = ?", [id]);
   }
 
@@ -630,6 +647,88 @@ export class MemoryStore {
   deleteMcpServer(id: string): void {
     this.db.run("DELETE FROM mcp_servers WHERE id = ?", [id]);
   }
+
+  noteTombstone(collection: string, id: string, now = Date.now()): void {
+    this.db.run(
+      `INSERT INTO tombstones (collection, id, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(collection, id) DO UPDATE SET updated_at = excluded.updated_at`,
+      [collection, id, now],
+    );
+  }
+
+  listTombstones(): Array<{ collection: string; id: string; updatedAt: number }> {
+    return rows(this.db, "SELECT * FROM tombstones").map((row) => ({
+      collection: text(row.collection),
+      id: text(row.id),
+      updatedAt: num(row.updated_at),
+    }));
+  }
+
+  listAllMessages(): StoredMessage[] {
+    return rows(this.db, "SELECT * FROM messages ORDER BY created_at ASC, rowid ASC").map(mapMessage);
+  }
+
+  forget(collection: string, id: string): void {
+    if (collection === "conversations") {
+      this.db.run("DELETE FROM messages WHERE conversation_id = ?", [id]);
+      this.db.run("DELETE FROM conversations WHERE id = ?", [id]);
+      return;
+    }
+    const table = ({ messages: "messages", memories: "memories", projects: "projects", project_files: "project_files", tasks: "tasks" } as Record<string, string>)[collection];
+    if (table) this.db.run(`DELETE FROM ${table} WHERE id = ?`, [id]);
+  }
+
+  upsertConversation(record: ConversationRecord): void {
+    this.db.run(
+      `INSERT INTO conversations (id, title, project_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET title = excluded.title, project_id = excluded.project_id, updated_at = excluded.updated_at`,
+      [record.id, record.title, record.projectId ?? null, record.createdAt, record.updatedAt],
+    );
+  }
+
+  upsertMemory(record: MemoryRecord): void {
+    this.db.run(
+      `INSERT INTO memories (id, title, body, project_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET title = excluded.title, body = excluded.body, project_id = excluded.project_id, updated_at = excluded.updated_at`,
+      [record.id, record.title, record.body, record.projectId ?? null, record.createdAt, record.updatedAt],
+    );
+  }
+
+  upsertProject(record: ProjectRecord): void {
+    this.db.run(
+      `INSERT INTO projects (id, name, instructions, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET name = excluded.name, instructions = excluded.instructions, updated_at = excluded.updated_at`,
+      [record.id, record.name, record.instructions, record.createdAt, record.updatedAt],
+    );
+  }
+
+  upsertProjectFile(record: ProjectFileRecord): void {
+    this.db.run(
+      `INSERT INTO project_files (id, project_id, name, text, bytes, created_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET project_id = excluded.project_id, name = excluded.name, text = excluded.text, bytes = excluded.bytes`,
+      [record.id, record.projectId, record.name, record.text, record.bytes, record.createdAt],
+    );
+  }
+
+  upsertTask(record: TaskRecord): void {
+    this.db.run(
+      `INSERT INTO tasks (id, project_id, name, prompt, kind, cron, run_at, status, conversation_id, result, enabled, last_run_at, runner, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         project_id = excluded.project_id, name = excluded.name, prompt = excluded.prompt, kind = excluded.kind,
+         cron = excluded.cron, run_at = excluded.run_at, status = excluded.status, conversation_id = excluded.conversation_id,
+         result = excluded.result, enabled = excluded.enabled, last_run_at = excluded.last_run_at, runner = excluded.runner, updated_at = excluded.updated_at`,
+      [
+        record.id, record.projectId, record.name, record.prompt, record.kind, record.cron, record.runAt, record.status,
+        record.conversationId, record.result, record.enabled ? 1 : 0, record.lastRunAt, record.runner, record.createdAt, record.updatedAt,
+      ],
+    );
+  }
+
+  replaceMessage(message: StoredMessage): void {
+    this.db.run("DELETE FROM messages WHERE id = ?", [message.id]);
+    this.appendMessage({ ...message, now: message.createdAt, id: message.id });
+  }
 }
 
 function mapMemory(row: Record<string, string | number | null>): MemoryRecord {
@@ -662,6 +761,7 @@ function mapTask(row: Record<string, string | number | null>): TaskRecord {
     lastRunAt: row.last_run_at == null ? null : num(row.last_run_at),
     runner: runner === "cloud" ? "cloud" : "local",
     createdAt: num(row.created_at),
+    updatedAt: row.updated_at == null ? num(row.created_at) : num(row.updated_at),
   };
 }
 
@@ -713,6 +813,8 @@ function migrate(db: SqlDatabase): void {
   if (!memories.has("project_id")) db.exec("ALTER TABLE memories ADD COLUMN project_id TEXT");
   const conversations = new Set(rows(db, "PRAGMA table_info(conversations)").map((row) => text(row.name)));
   if (!conversations.has("project_id")) db.exec("ALTER TABLE conversations ADD COLUMN project_id TEXT");
+  const tasks = new Set(rows(db, "PRAGMA table_info(tasks)").map((row) => text(row.name)));
+  if (tasks.size > 0 && !tasks.has("updated_at")) db.exec("ALTER TABLE tasks ADD COLUMN updated_at INTEGER");
 }
 
 function cleanInstructions(value: string): string {

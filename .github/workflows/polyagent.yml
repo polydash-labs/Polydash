@@ -5,6 +5,7 @@ on:
     paths:
       - "apps/polyagent-desktop/**"
       - "apps/polyagent-web/**"
+      - "apps/polyagent-sync/**"
       - ".github/workflows/polyagent.yml"
       - ".github/workflows/polyagent-release.yml"
   push:
@@ -12,6 +13,7 @@ on:
     paths:
       - "apps/polyagent-desktop/**"
       - "apps/polyagent-web/**"
+      - "apps/polyagent-sync/**"
       - ".github/workflows/polyagent.yml"
       - ".github/workflows/polyagent-release.yml"
 
@@ -19,6 +21,25 @@ permissions:
   contents: read
 
 jobs:
+  sync:
+    name: Sync library
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/polyagent-sync
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/polyagent-sync/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+
   web:
     name: Download site
     runs-on: ubuntu-latest

@@ -939,6 +939,10 @@ function Tools() {
 function Settings() {
   const agent = useAgent();
   const provider = getProvider(agent.settings.providerId);
+  const [email, setEmail] = useState("");
+  const [code, setCode] = useState("");
+  const [passphrase, setPassphrase] = useState("");
+  const [accountError, setAccountError] = useState<string | null>(null);
   const [key, setKey] = useState("");
   const [polypad, setPolypad] = useState("");
   const [e2b, setE2b] = useState("");
@@ -955,6 +959,41 @@ function Settings() {
       <div className="panel">
         <img className="wordmark" src="/wordmark.webp" alt="Polyagent" />
         <p className="about-copy">Live on Arbitrum and Robinhood Chain. polyagent.cloud</p>
+      </div>
+      <div className="panel">
+        <h3>Account</h3>
+        <p>Polyagent works with no account. Sign in only to sync chats, projects, notes, and tasks. The sync passphrase stays in this device’s keychain. The server stores ciphertext. API keys stay here unless you opt in.</p>
+        <label className="field">Account service
+          <input value={agent.settings.accountBaseUrl} onChange={(event) => agent.updateSettings({ accountBaseUrl: event.target.value })} />
+        </label>
+        {agent.accountEmail ? <p className="ok">Signed in as {agent.accountEmail}.</p> : <p>Not signed in. Everything on this screen still stays on this computer.</p>}
+        <label className="field">Email
+          <input value={email} autoComplete="off" onChange={(event) => setEmail(event.target.value)} />
+        </label>
+        <div className="row">
+          <button className="primary" type="button" onClick={() => void agent.requestMagicLink(email).then(() => setAccountError(null))}>Email a code</button>
+          <button className="ghost" type="button" onClick={() => void agent.openGithubSignIn()}>GitHub</button>
+        </div>
+        <label className="field">Code
+          <input value={code} autoComplete="off" onChange={(event) => setCode(event.target.value)} />
+        </label>
+        <div className="row">
+          <button className="primary" type="button" onClick={() => void agent.verifySignIn(email, code).then((err) => setAccountError(err))}>Sign in</button>
+          <button className="ghost" type="button" onClick={() => void agent.signOutAccount()}>Sign out</button>
+        </div>
+        <label className="field">Sync passphrase
+          <input type="password" value={passphrase} autoComplete="off" onChange={(event) => setPassphrase(event.target.value)} placeholder="At least 8 characters. Same phrase on every device." />
+        </label>
+        <label className="row">
+          <input type="checkbox" checked={agent.settings.syncSecrets} onChange={(event) => agent.updateSettings({ syncSecrets: event.target.checked })} />
+          Also sync API keys
+        </label>
+        <div className="row">
+          <button className="ghost" type="button" onClick={() => void agent.saveSyncPassphrase(passphrase).then((err) => { setAccountError(err); if (!err) setPassphrase(""); })}>Save passphrase</button>
+          <button className="primary" type="button" onClick={() => void agent.syncNow().then((err) => setAccountError(err))}>Sync now</button>
+        </div>
+        {agent.syncNote && <p>{agent.syncNote}</p>}
+        {accountError && <p className="error">{accountError}</p>}
       </div>
       <div className="panel">
         <h3>Model</h3>

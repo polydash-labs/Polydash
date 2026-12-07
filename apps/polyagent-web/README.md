@@ -67,4 +67,32 @@ Google's consent screen needs both the Gmail and Drive scopes above, plus `openi
 3. Wait until Vercel reports the domain as valid. HTTPS is issued by Vercel after DNS matches.
 4. Leave this site as the only project on that domain. The Polypad app and the contract repository are separate deployments.
 
+## Accounts and encrypted sync
+
+Sign-in is optional. The desktop app works with no account. These routes identify a person and store ciphertext. They do not decrypt it, and they do not accept API keys in the clear.
+
+| Route | Purpose |
+| --- | --- |
+| `POST /api/account/magic-link` | Email a one-time code. The code is stored as a SHA-256 hash and expires in 15 minutes. |
+| `POST /api/account/verify` | Exchange the email and code for a session token. |
+| `GET /api/account/session` | Return the email and the public sync salt. Send `Authorization: Bearer`. |
+| `DELETE /api/account/session` | Forget that session token. |
+| `GET /api/account/oauth/github/start` | Optional GitHub sign-in. The callback page shows a code to type into Polyagent. |
+| `POST /api/sync/push` | Store ciphertext blobs. At most 100 per request. |
+| `GET /api/sync/pull?since=` | Return ciphertext newer than `since`. |
+| `DELETE /api/sync/secrets` | Delete synced API-key ciphertext for the signed-in user. |
+
+Without a database, the process keeps accounts in memory. That is enough for `pnpm dev` and the tests. A Vercel function loses that memory, and a second instance cannot see it. For a real deployment set one Postgres URL. [Neon](https://neon.tech) through the Vercel Marketplace is the recommended store. This repo does not provision it.
+
+| Env var | Required | Purpose |
+| --- | --- | --- |
+| `POLYAGENT_DATABASE_URL` or `DATABASE_URL` | Production | Postgres connection string. Neon’s pooled URL works. |
+| `RESEND_API_KEY` | Production email | Sends the sign-in code. [Resend](https://resend.com) is the recommended mailer. Not provisioned here. |
+| `POLYAGENT_EMAIL_FROM` | With Resend | From address, such as `Polyagent <hello@polyagent.cloud>`. |
+| `POLYAGENT_ACCOUNT_GITHUB_CLIENT_ID` / `POLYAGENT_ACCOUNT_GITHUB_CLIENT_SECRET` | Only for GitHub sign-in | OAuth app. Callback `https://polyagent.cloud/api/account/oauth/github/callback`. This is separate from the connector GitHub app. |
+| `POLYAGENT_PUBLIC_ORIGIN` | Optional | Public origin used in that callback. Defaults to the request host, or `https://polyagent.cloud`. |
+| `POLYAGENT_AUTH_DEV` | Never in production | Set to `1` to return the sign-in code in the JSON response. `next dev` already does this because `NODE_ENV` is not `production`. |
+
+Do not set `POLYAGENT_AUTH_DEV` on Production. A production deploy with no Resend key refuses to issue codes.
+
 The desktop updater does not call this site. It downloads `latest.json` from the GitHub release `polyagent-stable`, which the desktop release workflow maintains. Pointing a domain at this site does not change that URL. If you later want the app to check this domain instead, change `plugins.updater.endpoints` in the desktop `tauri.conf.json` and serve the same JSON from a route.
