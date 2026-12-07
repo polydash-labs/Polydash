@@ -3,7 +3,7 @@ import PayClient from "./pay-client";
 
 export const metadata: Metadata = {
   title: "Top up Poly credits · Polyagent",
-  description: "Buy Poly credits with $Polydash on Robinhood Chain or USDC on Base. Tokens go to the Polyagent treasury; the server credits your balance.",
+  description: "Buy Poly credits with ETH, USDG, or $Polydash on Robinhood Chain. Tokens go to the Polyagent treasury; the server credits your balance.",
   alternates: { canonical: "https://polyagent.cloud/credits/pay" },
 };
 
@@ -19,8 +19,9 @@ export default function PayPage() {
       <h1>Top up Poly credits</h1>
       <p>
         Poly credits pay for hosted chat — chatting without your own AI key. Three steps: link
-        your wallet in the app, send $Polydash or USDC to the treasury, and we add the dollars to
-        your balance when the transfer confirms. There is no card payment in v1.
+        your wallet in the app (or sign in here with email), send ETH, USDG, or $Polydash on
+        Robinhood Chain to the treasury, and we add the dollars to your balance when the transfer
+        confirms. There is no card payment in v1.
       </p>
       <PayClient />
       <h2>Good to know</h2>
@@ -29,6 +30,14 @@ export default function PayPage() {
           A $Polydash payment is priced from the pool when it lands, using a price reading from
           at least 10 minutes before your payment. If the price moved too far, the payment is held
           for review instead of being credited.
+        </li>
+        <li>
+          An ETH payment is priced from the Coinbase ETH/USD spot price when it lands. A USDG
+          payment is worth its face value — $1 of USDG is $1 of credit.
+        </li>
+        <li>
+          All three assets go to the same treasury address on Robinhood Chain, and all three need
+          10 confirmations before they credit.
         </li>
         <li>
           When your balance is too low for the next reply, hosted chat stops and shows this page

@@ -5,9 +5,9 @@
  */
 
 export const POLYDASH_ADDRESS = "0x319525528f42167eF7fC18b77b889958080568e4" as const;
-export const USDC_BASE_ADDRESS = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" as const;
+/** USDG on Robinhood Chain (6 decimals) — confirmed in Polypad lib/agents/pay-tokens.ts. */
+export const USDG_HOOD_ADDRESS = "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168" as const;
 export const HOOD_CHAIN_ID = 4663;
-export const BASE_CHAIN_ID = 8453;
 export const TREASURY_DEFAULT = "0x976A793c51C5266382B6A949D8C3F13428bC8Aa5" as const;
 /** NOT the Polyagent treasury. Polypad's X402_PAY_TO — never use it here. */
 export const POLYDASH_WETH_POOL_ID =
@@ -44,26 +44,27 @@ export function rpcUrl4663(env: Env): string {
   return env.POLYAGENT_RPC_URL_4663 ?? "https://rpc.mainnet.chain.robinhood.com";
 }
 
-export function rpcUrl8453(env: Env): string {
-  return env.POLYAGENT_RPC_URL_8453 ?? "https://mainnet.base.org";
+export function minConfirmations(env: Env): number {
+  return envInt(env, "POLYAGENT_CREDITS_MIN_CONFIRMATIONS_4663", 10);
 }
 
-export function minConfirmations(env: Env, chainId: number): number {
-  return chainId === HOOD_CHAIN_ID
-    ? envInt(env, "POLYAGENT_CREDITS_MIN_CONFIRMATIONS_4663", 10)
-    : envInt(env, "POLYAGENT_CREDITS_MIN_CONFIRMATIONS_8453", 5);
-}
-
-export function startBlock(env: Env, chainId: number): bigint | null {
-  const raw = chainId === HOOD_CHAIN_ID
-    ? env.POLYAGENT_CREDITS_START_BLOCK_4663
-    : env.POLYAGENT_CREDITS_START_BLOCK_8453;
+export function startBlock(env: Env): bigint | null {
+  const raw = env.POLYAGENT_CREDITS_START_BLOCK_4663;
   if (!raw) return null;
   try {
     return BigInt(raw);
   } catch {
     return null;
   }
+}
+
+/**
+ * How many trailing blocks the native-ETH scan covers per watch run.
+ * Native ETH moves no Transfer log, so the scan reads blocks directly;
+ * the window must be wide enough to cover the gap between watch runs.
+ */
+export function ethScanBlocks(env: Env): number {
+  return envInt(env, "POLYAGENT_CREDITS_ETH_SCAN_BLOCKS", 2000);
 }
 
 export function priceDelaySec(env: Env): number {
@@ -103,9 +104,30 @@ export function isAdmin(env: Env, email: string | null): boolean {
   return email !== null && adminEmails(env).has(email.toLowerCase());
 }
 
-/** Token allowlist for a chain. Anything else to the treasury is unmatched. */
-export function tokenForChain(chainId: number): { address: string; decimals: number; asset: string } | null {
-  if (chainId === HOOD_CHAIN_ID) return { address: POLYDASH_ADDRESS.toLowerCase(), decimals: 18, asset: "POLYDASH" };
-  if (chainId === BASE_CHAIN_ID) return { address: USDC_BASE_ADDRESS.toLowerCase(), decimals: 6, asset: "USDC" };
-  return null;
+export interface AllowlistedToken {
+  address: string;
+  decimals: number;
+  asset: string;
 }
+
+/**
+ * The three accepted top-up assets, all on Robinhood Chain (4663), all
+ * paid to the same treasury. USDC on Base was the v1 leg and is dropped:
+ * it shared nothing with the Hood rails (different chain, RPC, and
+ * token) and the brief supersedes it with ETH / USDG / $POLYDASH.
+ */
+export function tokensForChain(chainId: number): AllowlistedToken[] {
+  if (chainId !== HOOD_CHAIN_ID) return [];
+  return [
+    { address: POLYDASH_ADDRESS.toLowerCase(), decimals: 18, asset: "POLYDASH" },
+    { address: USDG_HOOD_ADDRESS.toLowerCase(), decimals: 6, asset: "USDG" },
+  ];
+}
+
+/** The allowlisted token for a Transfer log, or null when not allowlisted. */
+export function tokenForChain(chainId: number, tokenAddress: string): AllowlistedToken | null {
+  return tokensForChain(chainId).find((t) => t.address === tokenAddress.toLowerCase()) ?? null;
+}
+
+/** log_index sentinel for a native ETH payment: it has no Transfer log. */
+export const NATIVE_TRANSFER_LOG_INDEX = -1;

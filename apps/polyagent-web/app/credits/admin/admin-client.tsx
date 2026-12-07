@@ -22,7 +22,7 @@ interface AdminData {
   spentCents: number;
   creditedByKind: Record<string, number>;
   payments: Payment[];
-  treasury: { polydashRaw: string; usdcRaw: string };
+  treasury: { polydashRaw: string; usdgRaw: string };
 }
 
 const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
@@ -97,7 +97,7 @@ export default function AdminClient() {
             <article className="card"><h3>Credited — bonus</h3><p>{dollars(data.creditedByKind.bonus ?? 0)}</p></article>
             <article className="card"><h3>Credited — trial</h3><p>{dollars(data.creditedByKind.trial ?? 0)}</p></article>
             <article className="card"><h3>Treasury $Polydash</h3><p className="mono">{data.treasury.polydashRaw}</p></article>
-            <article className="card"><h3>Treasury USDC (base units)</h3><p className="mono">{data.treasury.usdcRaw}</p></article>
+            <article className="card"><h3>Treasury USDG (base units)</h3><p className="mono">{data.treasury.usdgRaw}</p></article>
           </div>
           <h2>Payments (unmatched and flagged first)</h2>
           {data.payments.length === 0 && <p>No payments recorded yet.</p>}

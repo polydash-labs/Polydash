@@ -4,7 +4,10 @@
  * Price comes ONLY from the Uniswap v4 POLYDASH/WETH pool via StateView
  * slot0 (pool id only — never assume the "1% fee, no hook" comment is the
  * pool key) times Coinbase ETH/USD. Never CoinGecko, never DexScreener.
- * USDC is priced at face value and never reads a pool.
+ * USDG is priced at face value and never reads a pool. ETH is priced at
+ * the same Coinbase ETH/USD spot price (Polypad's lib/eth-price.ts
+ * approach: api.coinbase.com/v2/prices/ETH-USD/spot, 60 s cache) — a
+ * public spot price, not a pool price, so no delayed-reading guard applies.
  *
  * Guard (docs/polyagent-credits.md): when crediting, use a reading from
  * before the payment by at least PRICE_DELAY_SEC (600s) and only if the
@@ -74,6 +77,20 @@ export function centsFromPolydash(amountWei: bigint, priceUsd: number): number {
 export function centsFromUsdc(amountRaw: bigint): number {
   if (amountRaw <= 0n) return 0;
   return Number(amountRaw / 10_000n);
+}
+
+/** USDG at face value, same 6-decimal math as USDC: $1 of USDG is $1 of credit. */
+export function centsFromUsdg(amountRaw: bigint): number {
+  return centsFromUsdc(amountRaw);
+}
+
+/** Whole cents (floored) of an ETH amount (wei) at a USD price. */
+export function centsFromEth(amountWei: bigint, ethUsd: number): number {
+  if (!Number.isFinite(ethUsd) || ethUsd <= 0 || amountWei <= 0n) return 0;
+  const price12 = BigInt(Math.round(ethUsd * 1e12));
+  if (price12 <= 0n) return 0;
+  const usd6 = (amountWei * price12) / 10n ** 24n;
+  return Number(usd6 / 10_000n);
 }
 
 let ethUsdCache: { price: number; at: number } | null = null;

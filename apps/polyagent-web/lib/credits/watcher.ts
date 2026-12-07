@@ -2,37 +2,48 @@
  * Credits watcher (docs/polyagent-credits.md, v1).
  *
  * The server only watches and credits; it never signs or moves funds.
- * A payment is a Transfer log whose address is the allowlisted token on
- * that chain, whose `to` is the treasury, and whose `from` is a wallet
- * linked to exactly one user. Credit only at confirmation depth, with the
- * receipt re-read at that depth, the $Polydash price guard passing, and
- * the (chain_id, tx_hash, log_index) insert succeeding — payment row +
+ * Three accepted assets, all on Robinhood Chain (4663), all paid to the
+ * same treasury:
+ *   - ETH: native transfer, priced at the Coinbase ETH/USD spot price
+ *     (Polypad's lib/eth-price.ts approach) at credit time.
+ *   - USDG: ERC20 Transfer log, face value (6 decimals).
+ *   - $POLYDASH: ERC20 Transfer log, priced from the pool with the
+ *     delayed-reading price guard.
+ * A payment is a Transfer log (ERC20) or a native value transfer (ETH)
+ * whose `to` is the treasury and whose `from` is a wallet linked to
+ * exactly one user. Credit only at confirmation depth, with the receipt
+ * re-read at that depth, the price check passing, and the
+ * (chain_id, tx_hash, log_index) insert succeeding — payment row +
  * ledger row + balance update in one DB transaction. Replays return the
- * existing credit without adding balance.
+ * existing credit without adding balance. Native ETH uses log_index -1:
+ * it has no Transfer log, so it can never collide with an ERC20 log
+ * from the same transaction.
  */
 
 import { createPublicClient, defineChain, http, type Address, type PublicClient } from "viem";
-import { base } from "viem/chains";
 import type { AccountStore, PaymentRow } from "../account-store.ts";
 import {
-  BASE_CHAIN_ID,
   HOOD_CHAIN_ID,
+  NATIVE_TRANSFER_LOG_INDEX,
   POLYDASH_ADDRESS,
   TRANSFER_TOPIC,
+  USDG_HOOD_ADDRESS,
   bonusBps,
   bonusCapCents,
+  ethScanBlocks,
   maxTopupCents,
   minConfirmations,
   rpcUrl4663,
-  rpcUrl8453,
   startBlock,
   tokenForChain,
+  tokensForChain,
   treasuryAddress,
 } from "./constants.ts";
 import {
   ERC20_ABI,
+  centsFromEth,
   centsFromPolydash,
-  centsFromUsdc,
+  centsFromUsdg,
   checkPriceGuard,
   getEthUsd,
   guardParams,
@@ -49,10 +60,8 @@ export const robinhoodChain = defineChain({
 });
 
 export function publicClientFor(chainId: number, env: Record<string, string | undefined>): PublicClient {
-  if (chainId === HOOD_CHAIN_ID) {
-    return createPublicClient({ chain: robinhoodChain, transport: http(rpcUrl4663(env), { timeout: 10_000 }) }) as PublicClient;
-  }
-  return createPublicClient({ chain: base, transport: http(rpcUrl8453(env), { timeout: 10_000 }) }) as PublicClient;
+  if (chainId !== HOOD_CHAIN_ID) throw new Error(`Unsupported chain for credits: ${chainId}. Only Robinhood Chain (4663).`);
+  return createPublicClient({ chain: robinhoodChain, transport: http(rpcUrl4663(env), { timeout: 10_000 }) }) as PublicClient;
 }
 
 export interface TransferLogInput {
@@ -68,6 +77,17 @@ export interface TransferLogInput {
   blockTimestampMs: number;
 }
 
+export interface NativeTransferInput {
+  chainId: number;
+  txHash: string;
+  from: string;
+  to: string;
+  /** Native value in wei. */
+  amountRaw: bigint;
+  blockNumber: bigint;
+  blockTimestampMs: number;
+}
+
 export interface CreditDeps {
   /** Head block number at credit time. */
   headBlock: bigint;
@@ -75,6 +95,8 @@ export interface CreditDeps {
   receiptOk: boolean;
   /** Current pool price; required for $Polydash. Null = price unavailable. */
   currentPrice?: { sqrtPriceX96: bigint; ethUsd: number } | null;
+  /** Current Coinbase ETH/USD; required for ETH. Null = price unavailable. */
+  ethUsd?: number | null;
   now?: number;
 }
 
@@ -89,6 +111,78 @@ function topicToAddress(topic: string): string {
   return `0x${topic.slice(-40)}`.toLowerCase();
 }
 
+/** The payment fields known before pricing: user, amount, and status come later. */
+type BasePayment = Omit<
+  Parameters<AccountStore["creditPayment"]>[0],
+  "userId" | "amountCents" | "priceUsd" | "status" | "reason" | "bonusCents"
+>;
+
+async function sharedChecks(
+  store: AccountStore,
+  env: Record<string, string | undefined>,
+  input: { chainId: number; txHash: string; logIndex: number; asset: string; amountRaw: bigint; blockNumber: bigint; from: string; to: string },
+  deps: CreditDeps,
+  now: number,
+): Promise<
+  | { ok: true; userId: string; basePayment: BasePayment }
+  | { ok: false; outcome: CreditOutcome }
+> {
+  if (input.to.toLowerCase() !== treasuryAddress(env)) {
+    return { ok: false, outcome: { outcome: "ignored", payment: null, reason: "not_to_treasury" } };
+  }
+  const existing = await store.getPayment(input.chainId, input.txHash, input.logIndex);
+  if (existing) {
+    return { ok: false, outcome: { outcome: existing.status === "credited" ? "replay" : "pending", payment: existing, reason: existing.reason ?? undefined, amountCents: existing.amountCents ?? undefined } };
+  }
+  const basePayment = {
+    chainId: input.chainId,
+    txHash: input.txHash,
+    logIndex: input.logIndex,
+    asset: input.asset,
+    amountRaw: input.amountRaw.toString(),
+    blockNumber: Number(input.blockNumber),
+    now,
+  };
+  const userId = await store.getWalletOwner(input.from);
+  if (!userId) {
+    const { payment } = await store.creditPayment({ ...basePayment, userId: null, amountCents: null, priceUsd: null, status: "unmatched", reason: "unlinked_wallet" });
+    return { ok: false, outcome: { outcome: "unmatched", payment, reason: "unlinked_wallet" } };
+  }
+  if (!deps.receiptOk) {
+    const { payment } = await store.creditPayment({ ...basePayment, userId, amountCents: null, priceUsd: null, status: "unmatched", reason: "failed_receipt" });
+    return { ok: false, outcome: { outcome: "unmatched", payment, reason: "failed_receipt" } };
+  }
+  const needed = BigInt(minConfirmations(env));
+  if (deps.headBlock - input.blockNumber < needed) {
+    const { payment } = await store.creditPayment({ ...basePayment, userId, amountCents: null, priceUsd: null, status: "pending", reason: "awaiting_confirmations" });
+    return { ok: false, outcome: { outcome: "pending", payment, reason: "awaiting_confirmations" } };
+  }
+  return { ok: true, userId, basePayment };
+}
+
+async function finishCredit(
+  store: AccountStore,
+  env: Record<string, string | undefined>,
+  basePayment: BasePayment,
+  userId: string,
+  amountCents: number,
+  priceUsd: string | null,
+  bonusCents: number,
+): Promise<CreditOutcome> {
+  if (amountCents < 1) {
+    const { payment } = await store.creditPayment({ ...basePayment, userId, amountCents, priceUsd, status: "unmatched", reason: "below_minimum" });
+    return { outcome: "unmatched", payment, reason: "below_minimum" };
+  }
+  if (amountCents > maxTopupCents(env)) {
+    const { payment } = await store.creditPayment({ ...basePayment, userId, amountCents, priceUsd, status: "unmatched", reason: "over_cap" });
+    return { outcome: "unmatched", payment, reason: "over_cap" };
+  }
+  const { payment, credited } = await store.creditPayment({
+    ...basePayment, userId, amountCents, priceUsd, status: "credited", bonusCents,
+  });
+  return { outcome: credited ? "credited" : "replay", payment, amountCents };
+}
+
 /**
  * Decide + record one Transfer log. Pure except for the store and the
  * price-reading persistence. Callers supply chain state (head, receipt);
@@ -101,48 +195,28 @@ export async function processTransferLog(
   deps: CreditDeps,
 ): Promise<CreditOutcome> {
   const now = deps.now ?? Date.now();
-  const token = tokenForChain(log.chainId);
-  if (!token || log.tokenAddress.toLowerCase() !== token.address) {
+  const token = tokenForChain(log.chainId, log.tokenAddress);
+  if (!token) {
     return { outcome: "ignored", payment: null, reason: "token_not_allowlisted" };
   }
-  if (log.to.toLowerCase() !== treasuryAddress(env)) {
-    return { outcome: "ignored", payment: null, reason: "not_to_treasury" };
-  }
-  const existing = await store.getPayment(log.chainId, log.txHash, log.logIndex);
-  if (existing) {
-    return { outcome: existing.status === "credited" ? "replay" : "pending", payment: existing, reason: existing.reason ?? undefined, amountCents: existing.amountCents ?? undefined };
-  }
-
-  const basePayment = {
+  const checked = await sharedChecks(store, env, {
     chainId: log.chainId,
     txHash: log.txHash,
     logIndex: log.logIndex,
     asset: token.asset,
-    amountRaw: log.amountRaw.toString(),
-    blockNumber: Number(log.blockNumber),
-    now,
-  };
-
-  const userId = await store.getWalletOwner(log.from);
-  if (!userId) {
-    const { payment } = await store.creditPayment({ ...basePayment, userId: null, amountCents: null, priceUsd: null, status: "unmatched", reason: "unlinked_wallet" });
-    return { outcome: "unmatched", payment, reason: "unlinked_wallet" };
-  }
-  if (!deps.receiptOk) {
-    const { payment } = await store.creditPayment({ ...basePayment, userId, amountCents: null, priceUsd: null, status: "unmatched", reason: "failed_receipt" });
-    return { outcome: "unmatched", payment, reason: "failed_receipt" };
-  }
-  const needed = BigInt(minConfirmations(env, log.chainId));
-  if (deps.headBlock - log.blockNumber < needed) {
-    const { payment } = await store.creditPayment({ ...basePayment, userId, amountCents: null, priceUsd: null, status: "pending", reason: "awaiting_confirmations" });
-    return { outcome: "pending", payment, reason: "awaiting_confirmations" };
-  }
+    amountRaw: log.amountRaw,
+    blockNumber: log.blockNumber,
+    from: log.from,
+    to: log.to,
+  }, deps, now);
+  if (!checked.ok) return checked.outcome;
+  const { userId, basePayment } = checked;
 
   let amountCents: number;
   let priceUsd: string | null = null;
   let bonusCents = 0;
-  if (token.asset === "USDC") {
-    amountCents = centsFromUsdc(log.amountRaw);
+  if (token.asset === "USDG") {
+    amountCents = centsFromUsdg(log.amountRaw);
   } else {
     const price = deps.currentPrice;
     if (!price) {
@@ -169,18 +243,46 @@ export async function processTransferLog(
     }
   }
 
-  if (amountCents < 1) {
-    const { payment } = await store.creditPayment({ ...basePayment, userId, amountCents, priceUsd, status: "unmatched", reason: "below_minimum" });
-    return { outcome: "unmatched", payment, reason: "below_minimum" };
+  return finishCredit(store, env, basePayment, userId, amountCents, priceUsd, bonusCents);
+}
+
+/**
+ * Decide + record one native ETH transfer to the treasury. Same
+ * confirmation / receipt / wallet checks as the ERC20 path. ETH is priced
+ * at the current Coinbase spot price — a public spot price, not a pool
+ * price, so no delayed-reading guard applies. No bonus: the bonus is
+ * $Polydash-only.
+ */
+export async function processNativeTransfer(
+  store: AccountStore,
+  env: Record<string, string | undefined>,
+  tx: NativeTransferInput,
+  deps: CreditDeps,
+): Promise<CreditOutcome> {
+  const now = deps.now ?? Date.now();
+  if (tx.chainId !== HOOD_CHAIN_ID) {
+    return { outcome: "ignored", payment: null, reason: "token_not_allowlisted" };
   }
-  if (amountCents > maxTopupCents(env)) {
-    const { payment } = await store.creditPayment({ ...basePayment, userId, amountCents, priceUsd, status: "unmatched", reason: "over_cap" });
-    return { outcome: "unmatched", payment, reason: "over_cap" };
+  const checked = await sharedChecks(store, env, {
+    chainId: tx.chainId,
+    txHash: tx.txHash,
+    logIndex: NATIVE_TRANSFER_LOG_INDEX,
+    asset: "ETH",
+    amountRaw: tx.amountRaw,
+    blockNumber: tx.blockNumber,
+    from: tx.from,
+    to: tx.to,
+  }, deps, now);
+  if (!checked.ok) return checked.outcome;
+  const { userId, basePayment } = checked;
+
+  const ethUsd = deps.ethUsd ?? null;
+  if (ethUsd === null || !Number.isFinite(ethUsd) || ethUsd <= 0) {
+    const { payment } = await store.creditPayment({ ...basePayment, userId, amountCents: null, priceUsd: null, status: "unmatched", reason: "price_unavailable" });
+    return { outcome: "unmatched", payment, reason: "price_unavailable" };
   }
-  const { payment, credited } = await store.creditPayment({
-    ...basePayment, userId, amountCents, priceUsd, status: "credited", bonusCents,
-  });
-  return { outcome: credited ? "credited" : "replay", payment, amountCents };
+  const amountCents = centsFromEth(tx.amountRaw, ethUsd);
+  return finishCredit(store, env, basePayment, userId, amountCents, ethUsd.toString(), 0);
 }
 
 /** Live price read: current slot0 + ETH/USD, and persist the reading. */
@@ -211,10 +313,10 @@ export async function processTxHash(
   const c = client ?? publicClientFor(chainId, env);
   const receipt = await c.getTransactionReceipt({ hash: txHash as `0x${string}` });
   const head = await c.getBlockNumber();
-  const token = tokenForChain(chainId);
   const outcomes: CreditOutcome[] = [];
   for (const log of receipt.logs) {
-    if (!token || log.address.toLowerCase() !== token.address) continue;
+    const token = tokenForChain(chainId, log.address);
+    if (!token) continue;
     if (log.topics[0]?.toLowerCase() !== TRANSFER_TOPIC) continue;
     const from = topicToAddress(log.topics[1] ?? "0x");
     const to = topicToAddress(log.topics[2] ?? "0x");
@@ -232,6 +334,21 @@ export async function processTxHash(
       blockTimestampMs: Number(block.timestamp) * 1000,
     }, { headBlock: head, receiptOk: receipt.status === "success", currentPrice: price }));
   }
+  // Native ETH: the transaction itself, when it carries value to the treasury.
+  const tx = await c.getTransaction({ hash: txHash as `0x${string}` });
+  if (tx.to && tx.to.toLowerCase() === treasuryAddress(env) && tx.value > 0n) {
+    const block = await c.getBlock({ blockNumber: receipt.blockNumber });
+    const ethUsd = await getEthUsd();
+    outcomes.push(await processNativeTransfer(store, env, {
+      chainId,
+      txHash: tx.hash,
+      from: tx.from,
+      to: tx.to,
+      amountRaw: tx.value,
+      blockNumber: receipt.blockNumber,
+      blockTimestampMs: Number(block.timestamp) * 1000,
+    }, { headBlock: head, receiptOk: receipt.status === "success", ethUsd }));
+  }
   return outcomes;
 }
 
@@ -243,41 +360,89 @@ export async function scanChain(
   client?: PublicClient,
 ): Promise<CreditOutcome[]> {
   const c = client ?? publicClientFor(chainId, env);
-  const token = tokenForChain(chainId);
-  if (!token) return [];
-  const fromBlock = startBlock(env, chainId) ?? 0n;
+  const tokens = tokensForChain(chainId);
+  if (tokens.length === 0) return [];
+  const fromBlock = startBlock(env) ?? 0n;
   const head = await c.getBlockNumber();
-  const logs = await c.getLogs({
-    address: token.address as Address,
-    event: {
-      type: "event",
-      name: "Transfer",
-      inputs: [
-        { name: "from", type: "address", indexed: true },
-        { name: "to", type: "address", indexed: true },
-        { name: "value", type: "uint256", indexed: false },
-      ],
-    },
-    args: { to: treasuryAddress(env) as Address },
-    fromBlock,
-    toBlock: head,
-  });
   const outcomes: CreditOutcome[] = [];
-  for (const log of logs) {
-    const receipt = await c.getTransactionReceipt({ hash: log.transactionHash });
-    const block = await c.getBlock({ blockNumber: log.blockNumber });
-    const price = token.asset === "POLYDASH" ? await currentPolydashPrice(store, env) : null;
-    outcomes.push(await processTransferLog(store, env, {
-      chainId,
-      txHash: log.transactionHash,
-      logIndex: log.logIndex,
-      tokenAddress: log.address,
-      from: log.args.from ?? "",
-      to: log.args.to ?? "",
-      amountRaw: log.args.value ?? 0n,
-      blockNumber: log.blockNumber,
-      blockTimestampMs: Number(block.timestamp) * 1000,
-    }, { headBlock: head, receiptOk: receipt.status === "success", currentPrice: price }));
+  for (const token of tokens) {
+    const logs = await c.getLogs({
+      address: token.address as Address,
+      event: {
+        type: "event",
+        name: "Transfer",
+        inputs: [
+          { name: "from", type: "address", indexed: true },
+          { name: "to", type: "address", indexed: true },
+          { name: "value", type: "uint256", indexed: false },
+        ],
+      },
+      args: { to: treasuryAddress(env) as Address },
+      fromBlock,
+      toBlock: head,
+    });
+    for (const log of logs) {
+      const receipt = await c.getTransactionReceipt({ hash: log.transactionHash });
+      const block = await c.getBlock({ blockNumber: log.blockNumber });
+      const price = token.asset === "POLYDASH" ? await currentPolydashPrice(store, env) : null;
+      outcomes.push(await processTransferLog(store, env, {
+        chainId,
+        txHash: log.transactionHash,
+        logIndex: log.logIndex,
+        tokenAddress: log.address,
+        from: log.args.from ?? "",
+        to: log.args.to ?? "",
+        amountRaw: log.args.value ?? 0n,
+        blockNumber: log.blockNumber,
+        blockTimestampMs: Number(block.timestamp) * 1000,
+      }, { headBlock: head, receiptOk: receipt.status === "success", currentPrice: price }));
+    }
+  }
+  // Native ETH moves no Transfer log, so scan the trailing window of
+  // blocks directly. The window must cover the gap between watch runs;
+  // anything older is still recoverable through the hash fallback.
+  outcomes.push(...(await scanNativeEth(store, env, c, head)));
+  return outcomes;
+}
+
+async function scanNativeEth(
+  store: AccountStore,
+  env: Record<string, string | undefined>,
+  c: PublicClient,
+  head: bigint,
+): Promise<CreditOutcome[]> {
+  const windowBlocks = BigInt(Math.max(1, ethScanBlocks(env)));
+  const floor = startBlock(env) ?? 0n;
+  const fromBlock = head - windowBlocks + 1n > floor ? head - windowBlocks + 1n : floor;
+  const numbers: bigint[] = [];
+  for (let b = fromBlock; b <= head; b += 1n) numbers.push(b);
+  const outcomes: CreditOutcome[] = [];
+  let ethUsd: number | null = null;
+  const BATCH = 25;
+  for (let i = 0; i < numbers.length; i += BATCH) {
+    const batch = numbers.slice(i, i + BATCH);
+    const blocks = await Promise.all(
+      batch.map((n) => c.getBlock({ blockNumber: n, includeTransactions: true }).catch(() => null)),
+    );
+    for (const block of blocks) {
+      if (!block) continue;
+      const txs = block.transactions.filter((tx) => typeof tx !== "string");
+      for (const tx of txs) {
+        if (!tx.to || tx.to.toLowerCase() !== treasuryAddress(env)) continue;
+        if (!tx.value || tx.value <= 0n) continue;
+        if (ethUsd === null) ethUsd = await getEthUsd();
+        const receipt = await c.getTransactionReceipt({ hash: tx.hash }).catch(() => null);
+        outcomes.push(await processNativeTransfer(store, env, {
+          chainId: HOOD_CHAIN_ID,
+          txHash: tx.hash,
+          from: tx.from,
+          to: tx.to,
+          amountRaw: tx.value,
+          blockNumber: block.number,
+          blockTimestampMs: Number(block.timestamp) * 1000,
+        }, { headBlock: head, receiptOk: receipt?.status === "success", ethUsd }));
+      }
+    }
   }
   return outcomes;
 }
@@ -285,9 +450,9 @@ export async function scanChain(
 /** Live treasury token balances for the admin view. */
 export async function treasuryBalances(
   env: Record<string, string | undefined>,
-): Promise<{ polydashRaw: string; usdcRaw: string }> {
+): Promise<{ polydashRaw: string; usdgRaw: string }> {
   const treasury = treasuryAddress(env) as Address;
-  const [polydashRaw, usdcRaw] = await Promise.all([
+  const [polydashRaw, usdgRaw] = await Promise.all([
     (async () => {
       try {
         const c = publicClientFor(HOOD_CHAIN_ID, env);
@@ -298,12 +463,12 @@ export async function treasuryBalances(
     })(),
     (async () => {
       try {
-        const c = publicClientFor(BASE_CHAIN_ID, env);
-        return (await c.readContract({ address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" as Address, abi: ERC20_ABI, functionName: "balanceOf", args: [treasury] })).toString();
+        const c = publicClientFor(HOOD_CHAIN_ID, env);
+        return (await c.readContract({ address: USDG_HOOD_ADDRESS as Address, abi: ERC20_ABI, functionName: "balanceOf", args: [treasury] })).toString();
       } catch {
         return "0";
       }
     })(),
   ]);
-  return { polydashRaw, usdcRaw };
+  return { polydashRaw, usdgRaw };
 }

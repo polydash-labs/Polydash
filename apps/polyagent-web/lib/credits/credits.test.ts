@@ -3,14 +3,16 @@ import { describe, it } from "node:test";
 import { privateKeyToAccount } from "viem/accounts";
 import { MemoryAccountStore } from "../account-store.ts";
 import { createSession } from "../account.ts";
-import { TREASURY_DEFAULT } from "./constants.ts";
+import { TREASURY_DEFAULT, USDG_HOOD_ADDRESS } from "./constants.ts";
 import {
+  centsFromEth,
   centsFromPolydash,
   centsFromUsdc,
+  centsFromUsdg,
   checkPriceGuard,
   polydashUsdFromSqrtPrice,
 } from "./pricing.ts";
-import { processTransferLog } from "./watcher.ts";
+import { processNativeTransfer, processTransferLog } from "./watcher.ts";
 import { costCents, runHostedChat } from "./hosted.ts";
 import { walletLink, walletNonce } from "./wallets.ts";
 
@@ -18,15 +20,28 @@ const NOW = 1_700_000_000_000;
 const WALLET = "0x1111111111111111111111111111111111111111";
 const TX = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
-function usdcLog(overrides: Record<string, unknown> = {}) {
+function usdgLog(overrides: Record<string, unknown> = {}) {
   return {
-    chainId: 8453,
+    chainId: 4663,
     txHash: TX,
     logIndex: 0,
-    tokenAddress: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    tokenAddress: USDG_HOOD_ADDRESS,
     from: WALLET,
     to: TREASURY_DEFAULT,
     amountRaw: 1_000_000n,
+    blockNumber: 100n,
+    blockTimestampMs: NOW,
+    ...overrides,
+  };
+}
+
+function ethTx(overrides: Record<string, unknown> = {}) {
+  return {
+    chainId: 4663,
+    txHash: TX,
+    from: WALLET,
+    to: TREASURY_DEFAULT,
+    amountRaw: 10n ** 16n, // 0.01 ETH
     blockNumber: 100n,
     blockTimestampMs: NOW,
     ...overrides,
@@ -41,10 +56,18 @@ async function linkedStore(): Promise<MemoryAccountStore> {
 }
 
 describe("credits pricing (pure)", () => {
-  it("prices USDC at face value: 1,000,000 base units = 100 cents", () => {
+  it("prices USDG at face value: 1,000,000 base units = 100 cents", () => {
+    assert.equal(centsFromUsdg(1_000_000n), 100);
+    assert.equal(centsFromUsdg(15_000n), 1);
+    assert.equal(centsFromUsdg(9_999n), 0);
     assert.equal(centsFromUsdc(1_000_000n), 100);
-    assert.equal(centsFromUsdc(15_000n), 1);
-    assert.equal(centsFromUsdc(9_999n), 0);
+  });
+
+  it("prices ETH from the Coinbase spot price", () => {
+    assert.equal(centsFromEth(10n ** 18n, 3000), 300_000); // 1 ETH at $3000
+    assert.equal(centsFromEth(10n ** 16n, 3000), 3000); // 0.01 ETH at $3000
+    assert.equal(centsFromEth(10n ** 18n, 0), 0);
+    assert.equal(centsFromEth(1n, 3000), 0); // 1 wei is below a cent
   });
 
   it("prices $Polydash from slot0 and ETH/USD", () => {
@@ -78,14 +101,14 @@ describe("credits pricing (pure)", () => {
 });
 
 describe("credits watcher", () => {
-  it("credits a USDC payment at face value and a replay returns the existing credit", async () => {
+  it("credits a USDG payment at face value and a replay returns the existing credit", async () => {
     const store = await linkedStore();
     const deps = { headBlock: 200n, receiptOk: true };
-    const first = await processTransferLog(store, {}, usdcLog(), deps);
+    const first = await processTransferLog(store, {}, usdgLog(), deps);
     assert.equal(first.outcome, "credited");
     assert.equal(first.amountCents, 100);
     assert.equal((await store.getCreditAccount("user-1"))?.balanceCents, 100);
-    const second = await processTransferLog(store, {}, usdcLog(), deps);
+    const second = await processTransferLog(store, {}, usdgLog(), deps);
     assert.equal(second.outcome, "replay");
     assert.equal((await store.getCreditAccount("user-1"))?.balanceCents, 100);
     assert.equal((await store.listLedger("user-1")).filter((r) => r.kind === "topup").length, 1);
@@ -93,14 +116,14 @@ describe("credits watcher", () => {
 
   it("leaves a payment pending before confirmation depth", async () => {
     const store = await linkedStore();
-    const outcome = await processTransferLog(store, {}, usdcLog(), { headBlock: 102n, receiptOk: true });
+    const outcome = await processTransferLog(store, {}, usdgLog(), { headBlock: 102n, receiptOk: true });
     assert.equal(outcome.outcome, "pending");
     assert.equal((await store.getCreditAccount("user-1"))?.balanceCents ?? 0, 0);
   });
 
   it("leaves an unlinked-wallet payment unmatched and does not credit it", async () => {
     const store = new MemoryAccountStore();
-    const outcome = await processTransferLog(store, {}, usdcLog(), { headBlock: 200n, receiptOk: true });
+    const outcome = await processTransferLog(store, {}, usdgLog(), { headBlock: 200n, receiptOk: true });
     assert.equal(outcome.outcome, "unmatched");
     assert.equal(outcome.reason, "unlinked_wallet");
     assert.equal(outcome.payment?.status, "unmatched");
@@ -153,16 +176,52 @@ describe("credits watcher", () => {
     assert.equal((await store.getCreditAccount("user-1"))?.balanceCents, 30);
   });
 
+  it("credits an ETH payment at the Coinbase spot price and a replay returns the existing credit", async () => {
+    const store = await linkedStore();
+    const deps = { headBlock: 200n, receiptOk: true, ethUsd: 3000, now: NOW };
+    const first = await processNativeTransfer(store, {}, ethTx(), deps);
+    assert.equal(first.outcome, "credited");
+    // 0.01 ETH at $3000 = $30.00 = 3000 cents.
+    assert.equal(first.amountCents, 3000);
+    assert.equal((await store.getCreditAccount("user-1"))?.balanceCents, 3000);
+    const second = await processNativeTransfer(store, {}, ethTx(), deps);
+    assert.equal(second.outcome, "replay");
+    assert.equal((await store.getCreditAccount("user-1"))?.balanceCents, 3000);
+    assert.equal((await store.listLedger("user-1")).filter((r) => r.kind === "topup").length, 1);
+  });
+
+  it("leaves an ETH payment pending before confirmation depth", async () => {
+    const store = await linkedStore();
+    const outcome = await processNativeTransfer(store, {}, ethTx(), { headBlock: 102n, receiptOk: true, ethUsd: 3000 });
+    assert.equal(outcome.outcome, "pending");
+    assert.equal((await store.getCreditAccount("user-1"))?.balanceCents ?? 0, 0);
+  });
+
+  it("leaves an ETH payment unmatched when the price is unavailable", async () => {
+    const store = await linkedStore();
+    const outcome = await processNativeTransfer(store, {}, ethTx(), { headBlock: 200n, receiptOk: true, ethUsd: null });
+    assert.equal(outcome.outcome, "unmatched");
+    assert.equal(outcome.reason, "price_unavailable");
+    assert.equal((await store.getCreditAccount("user-1"))?.balanceCents ?? 0, 0);
+  });
+
+  it("leaves an ETH payment from an unlinked wallet unmatched", async () => {
+    const store = new MemoryAccountStore();
+    const outcome = await processNativeTransfer(store, {}, ethTx(), { headBlock: 200n, receiptOk: true, ethUsd: 3000 });
+    assert.equal(outcome.outcome, "unmatched");
+    assert.equal(outcome.reason, "unlinked_wallet");
+  });
+
   it("ignores a transfer of a non-allowlisted token", async () => {
     const store = await linkedStore();
-    const outcome = await processTransferLog(store, {}, usdcLog({ tokenAddress: "0x80e0e24718dbFcad49ECAA6F1e6C89A190586cA8" }), { headBlock: 200n, receiptOk: true });
+    const outcome = await processTransferLog(store, {}, usdgLog({ tokenAddress: "0x80e0e24718dbFcad49ECAA6F1e6C89A190586cA8" }), { headBlock: 200n, receiptOk: true });
     assert.equal(outcome.outcome, "ignored");
   });
 
   it("admin attach credits once and cannot double-credit", async () => {
     const store = new MemoryAccountStore();
     await store.putUser({ id: "user-1", email: "ada@example.com", syncSalt: "salt", createdAt: NOW });
-    const outcome = await processTransferLog(store, {}, usdcLog(), { headBlock: 200n, receiptOk: true });
+    const outcome = await processTransferLog(store, {}, usdgLog(), { headBlock: 200n, receiptOk: true });
     assert.equal(outcome.outcome, "unmatched");
     const payment = outcome.payment!;
     const first = await store.attachPayment(payment.id, "user-1", "admin-1", 100, NOW);

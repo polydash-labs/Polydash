@@ -10,12 +10,16 @@ import {
   maxTopupCents,
 } from "@/lib/credits/constants";
 import { getEthUsd, polydashUsdFromSqrtPrice, STATE_VIEW_ABI } from "@/lib/credits/pricing";
+import { privyEnabled } from "@/lib/privy-config";
+import { PrivySignInPanel, PrivyWalletLink } from "@/components/privy/privy-auth";
 import { qrModules } from "@/lib/qr";
 
 /**
  * Top-up flow, 3 steps:
- *   1. Link a wallet — one signature, done in the Polyagent app.
- *   2. Send — the amount in dollars, treasury address + QR.
+ *   1. Link a wallet — one signature, done in the Polyagent app or by
+ *      signing in here with Privy (email) and linking the wallet it made.
+ *   2. Send — the amount in dollars, treasury address + QR. Three assets,
+ *      all on Robinhood Chain, all to the same treasury: ETH, USDG, $Polydash.
  *   3. Done — the page watches your balance and says so when the
  *      payment lands. No hash pasting needed.
  *
@@ -27,7 +31,9 @@ import { qrModules } from "@/lib/qr";
  * The session arrives from the app: the app opens this page with
  * ?session=<token>. The token is saved in this browser only, the
  * ?session= part is stripped from the address bar at once, and there
- * is no token field on the page.
+ * is no token field on the page. Signing in with Privy here does the
+ * same thing: the Privy access token is exchanged for a Polyagent
+ * session at /api/credits/privy/session.
  */
 
 const PRESETS = [5, 10, 25, 50];
@@ -59,7 +65,7 @@ interface Balance {
   polydashBuyUrl?: string;
 }
 
-type Asset = "usdc" | "polydash";
+type Asset = "eth" | "usdg" | "polydash";
 type Estimate = { priceUsd: number } | "loading" | "unavailable";
 
 function dollars(cents: number): string {
@@ -84,7 +90,7 @@ function outcomeMessage(outcome: string, amountCents: number | undefined, reason
         case "unlinked_wallet":
           return "The wallet that sent this payment isn't linked to your account yet. Link it in the app, then check again.";
         case "price_unavailable":
-          return "The $Polydash price check couldn't run, so this payment is held for review. Nothing was credited yet.";
+          return "The price check couldn't run, so this payment is held for review. Nothing was credited yet.";
         case "below_minimum":
           return "This payment is below the minimum top-up, so it wasn't credited.";
         case "over_cap":
@@ -97,7 +103,7 @@ function outcomeMessage(outcome: string, amountCents: number | undefined, reason
     case "ignored":
       return reason === "not_to_treasury"
         ? "That transaction didn't go to the Polyagent treasury."
-        : "That transaction didn't send $Polydash or USDC to the treasury.";
+        : "That transaction didn't send ETH, USDG, or $Polydash to the treasury.";
     default:
       return "No transfer to the treasury was found in that transaction yet.";
   }
@@ -134,15 +140,15 @@ export default function PayClient() {
   const [creditedCents, setCreditedCents] = useState<number | null>(null);
   const [amount, setAmount] = useState(10);
   const [customAmount, setCustomAmount] = useState("");
-  const [asset, setAsset] = useState<Asset>("usdc");
+  const [asset, setAsset] = useState<Asset>("eth");
   const [estimate, setEstimate] = useState<Estimate>("loading");
   const [copied, setCopied] = useState(false);
   const [checkingLink, setCheckingLink] = useState(false);
   const [showFallback, setShowFallback] = useState(false);
   const [txHash, setTxHash] = useState("");
-  const [chainId, setChainId] = useState("8453");
   const [submitting, setSubmitting] = useState(false);
   const [submitNotice, setSubmitNotice] = useState("");
+  const [pageUrl, setPageUrl] = useState("");
 
   const baselineRef = useRef<number | null>(null);
   const creditedRef = useRef(false);
@@ -200,6 +206,7 @@ export default function PayClient() {
   // Save it in this browser only and strip it from the address bar.
   useEffect(() => {
     pageLoadedAtRef.current = Date.now();
+    setPageUrl(window.location.href);
     let sessionToken = "";
     const params = new URLSearchParams(window.location.search);
     const handed = params.get("session");
@@ -228,13 +235,23 @@ export default function PayClient() {
     return () => clearInterval(id);
   }, [signedIn, done, token, load]);
 
-  // $Polydash price estimate, read straight from the pool + Coinbase.
+  // Price estimate for the picked asset: $Polydash from the pool +
+  // Coinbase, ETH from Coinbase spot. USDG is face value — no estimate.
   // Best effort only: when it fails, step 2 says so and never invents a number.
   useEffect(() => {
-    if (asset !== "polydash") return;
+    if (asset === "usdg") {
+      setEstimate({ priceUsd: 1 });
+      return;
+    }
     let cancelled = false;
     async function fetchPrice() {
       try {
+        if (asset === "eth") {
+          const ethUsd = await getEthUsd();
+          if (cancelled) return;
+          setEstimate(ethUsd > 0 ? { priceUsd: ethUsd } : "unavailable");
+          return;
+        }
         const client = createPublicClient({ chain: hood, transport: http(hood.rpcUrls.default.http[0]) });
         const [sqrtPriceX96] = await client.readContract({
           address: STATE_VIEW,
@@ -265,6 +282,14 @@ export default function PayClient() {
     setCheckingLink(false);
   }
 
+  /** Privy sign-in on this page: save the exchanged session like the app handoff. */
+  async function handlePrivySession(sessionToken: string) {
+    localStorage.setItem("polyagent:session", sessionToken);
+    setToken(sessionToken);
+    setSessionChecked(true);
+    await load(sessionToken);
+  }
+
   async function submitTx(event: React.FormEvent) {
     event.preventDefault();
     setSubmitting(true);
@@ -272,7 +297,7 @@ export default function PayClient() {
     const res = await fetch("/api/credits/submit", {
       method: "POST",
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ txHash, chainId: Number(chainId) }),
+      body: JSON.stringify({ txHash, chainId: 4663 }),
     });
     const body = (await res.json()) as {
       error?: string;
@@ -302,6 +327,15 @@ export default function PayClient() {
     asset === "polydash" && estimate !== "loading" && estimate !== "unavailable"
       ? amount / estimate.priceUsd
       : null;
+  const ethAmount =
+    asset === "eth" && estimate !== "loading" && estimate !== "unavailable"
+      ? amount / estimate.priceUsd
+      : null;
+  // Polypad's Coinbase Wallet deep link: opens this page inside the
+  // wallet app's browser, where the wallet can send from.
+  const coinbaseDeepLink = pageUrl
+    ? `https://go.cb-w.com/dapp?cb_url=${encodeURIComponent(pageUrl)}`
+    : "";
 
   if (!sessionChecked) {
     return <p>Loading…</p>;
@@ -310,11 +344,21 @@ export default function PayClient() {
   if (!signedIn) {
     return (
       <div className="pay-panel">
-        <h2>Open this page from the Polyagent app</h2>
-        <p>
-          Topping up needs your Polyagent session, and the app hands it to this page when you open
-          Top&nbsp;up from inside the app. There is nothing to paste here.
-        </p>
+        <h2>Sign in to top up</h2>
+        {privyEnabled ? (
+          <PrivySignInPanel onSession={(sessionToken) => void handlePrivySession(sessionToken)} />
+        ) : (
+          <>
+            <p>
+              Topping up needs your Polyagent session, and the app hands it to this page when you
+              open Top&nbsp;up from inside the app. There is nothing to paste here.
+            </p>
+            <p>
+              Email sign-in on this page isn&rsquo;t set up yet — the Polyagent team still needs to
+              finish it. Open this page from the Polyagent app instead.
+            </p>
+          </>
+        )}
         {loadError && <p className="notice">{loadError}</p>}
         <p>
           <a className="btn" href="/">Back to the homepage</a>
@@ -348,6 +392,7 @@ export default function PayClient() {
                   In the Polyagent app, link the wallet you will send from. It asks for one
                   signature — that only proves you own the wallet. It moves no money.
                 </p>
+                <PrivyWalletLink sessionToken={token} linked={linked} onLinked={() => void checkLinkAgain()} />
                 <p>
                   <button type="button" className="btn" onClick={checkLinkAgain} disabled={checkingLink}>
                     {checkingLink ? "Checking…" : "I linked it — check again"}
@@ -401,21 +446,22 @@ export default function PayClient() {
                 <div className="asset-toggle" role="group" aria-label="Payment method">
                   <button
                     type="button"
-                    className={asset === "usdc" ? "asset asset-on" : "asset"}
-                    onClick={() => {
-                      setAsset("usdc");
-                      setChainId("8453");
-                    }}
+                    className={asset === "eth" ? "asset asset-on" : "asset"}
+                    onClick={() => setAsset("eth")}
                   >
-                    USDC on Base
+                    ETH on Robinhood Chain
+                  </button>
+                  <button
+                    type="button"
+                    className={asset === "usdg" ? "asset asset-on" : "asset"}
+                    onClick={() => setAsset("usdg")}
+                  >
+                    USDG on Robinhood Chain
                   </button>
                   <button
                     type="button"
                     className={asset === "polydash" ? "asset asset-on" : "asset"}
-                    onClick={() => {
-                      setAsset("polydash");
-                      setChainId("4663");
-                    }}
+                    onClick={() => setAsset("polydash")}
                   >
                     $Polydash on Robinhood Chain
                   </button>
@@ -426,11 +472,26 @@ export default function PayClient() {
                     <p className="send-amount">
                       Send <strong>{dollars(amount)}</strong>
                     </p>
-                    {asset === "usdc" ? (
+                    {asset === "usdg" ? (
                       <p>
-                        Send exactly <strong>{amount.toFixed(2)} USDC</strong> on Base — $1 of USDC
-                        is $1 of credit, no price math.
+                        Send exactly <strong>{amount.toFixed(2)} USDG</strong> on Robinhood Chain
+                        — $1 of USDG is $1 of credit, no price math.
                       </p>
+                    ) : asset === "eth" ? (
+                      estimate === "loading" ? (
+                        <p>Checking the current ETH price…</p>
+                      ) : estimate === "unavailable" ? (
+                        <p>
+                          We couldn&apos;t fetch the live ETH price. Send ETH and
+                          we&apos;ll credit its dollar value when it lands, priced from Coinbase.
+                        </p>
+                      ) : (
+                        <p>
+                          About <strong>{ethAmount?.toFixed(4)} ETH</strong> at the current
+                          Coinbase price (~{dollars(estimate.priceUsd)} per ETH). The exact credit
+                          is priced when your payment lands, so it may differ a little.
+                        </p>
+                      )
                     ) : estimate === "loading" ? (
                       <p>Checking the current $Polydash price…</p>
                     ) : estimate === "unavailable" ? (
@@ -458,12 +519,22 @@ export default function PayClient() {
                         {copied ? "Copied" : "Copy"}
                       </button>
                     </p>
+                    <p>On Robinhood Chain, to the Polyagent treasury — the same address for all three assets.</p>
+                    {coinbaseDeepLink && (
+                      <p>
+                        On your phone?{" "}
+                        <a href={coinbaseDeepLink} target="_blank" rel="noreferrer">
+                          Open this page in Coinbase Wallet
+                        </a>{" "}
+                        and send from there.
+                      </p>
+                    )}
                     {asset === "polydash" && (
                       <p>
                         <a href={buyUrl} target="_blank" rel="noreferrer">
                           Buy $Polydash on Uniswap
                         </a>{" "}
-                        (Robinhood Chain, ETH → $Polydash). USDC needs no swap — send it directly.
+                        (Robinhood Chain, ETH → $Polydash).
                       </p>
                     )}
                   </div>
@@ -492,7 +563,7 @@ export default function PayClient() {
             ) : (
               <p>
                 Your balance updates here on its own when the payment confirms — no need to paste
-                anything. ($Polydash needs 10 confirmations, USDC needs 5.)
+                anything. (ETH, USDG, and $Polydash all need 10 confirmations on Robinhood Chain.)
               </p>
             )}
           </div>
@@ -503,7 +574,7 @@ export default function PayClient() {
         <summary>Payment not showing?</summary>
         <p>
           If you already sent and the balance above hasn&apos;t moved after a few minutes, paste
-          the transaction hash and we&apos;ll check that payment directly.
+          the transaction hash and we&apos;ll check that payment directly. Robinhood Chain only.
         </p>
         <form onSubmit={submitTx}>
           <label>
@@ -514,13 +585,6 @@ export default function PayClient() {
               placeholder="0x…"
               style={{ width: "100%" }}
             />
-          </label>{" "}
-          <label>
-            Chain{" "}
-            <select value={chainId} onChange={(event) => setChainId(event.target.value)}>
-              <option value="4663">Robinhood Chain — $Polydash</option>
-              <option value="8453">Base — USDC</option>
-            </select>
           </label>{" "}
           <button type="submit" disabled={!txHash || submitting}>
             {submitting ? "Checking…" : "Check this payment"}

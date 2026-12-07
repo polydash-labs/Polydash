@@ -2,7 +2,7 @@ import { cors, emptyCors, storeUnavailable } from "@/lib/account";
 import { getAccountStore } from "@/lib/account-store";
 import { json, readJson, requireSession } from "@/lib/credits/http";
 import { processTxHash } from "@/lib/credits/watcher";
-import { BASE_CHAIN_ID, HOOD_CHAIN_ID } from "@/lib/credits/constants";
+import { HOOD_CHAIN_ID } from "@/lib/credits/constants";
 
 export const runtime = "nodejs";
 
@@ -24,8 +24,8 @@ export async function POST(request: Request) {
     const txHash = typeof body.txHash === "string" ? body.txHash.toLowerCase() : "";
     const chainId = Number(body.chainId);
     if (!/^0x[0-9a-f]{64}$/.test(txHash)) return cors(json({ error: "Send a valid transaction hash." }, 400));
-    if (chainId !== HOOD_CHAIN_ID && chainId !== BASE_CHAIN_ID) {
-      return cors(json({ error: "chainId must be 4663 (Robinhood Chain) or 8453 (Base)." }, 400));
+    if (chainId !== HOOD_CHAIN_ID) {
+      return cors(json({ error: "chainId must be 4663 (Robinhood Chain)." }, 400));
     }
     let outcomes;
     try {
