@@ -19,6 +19,7 @@ const NAV: Array<{ id: ViewId; label: string }> = [
   { id: "computer", label: "Computer" },
   { id: "memory", label: "Memory" },
   { id: "routines", label: "Routines" },
+  { id: "tasks", label: "Tasks" },
   { id: "wallet", label: "Wallet" },
   { id: "tools", label: "Tools" },
   { id: "connectors", label: "Connectors" },
@@ -47,11 +48,28 @@ export function App() {
           ))}
         </nav>
         <div className="conv-head">
+          <span>Projects</span>
+          <button className="icon-btn" type="button" onClick={agent.createProject}>New</button>
+        </div>
+        <div className="projects">
+          <button className={agent.projectFilter === "all" ? "active" : ""} type="button" onClick={() => agent.setProjectFilter("all")}>All chats</button>
+          <button className={agent.projectFilter === "none" ? "active" : ""} type="button" onClick={() => agent.setProjectFilter("none")}>No project</button>
+          {agent.projects.map((project) => (
+            <button key={project.id} className={agent.projectFilter === project.id ? "active" : ""} type="button" onClick={() => agent.setProjectFilter(project.id)}>
+              <span>{project.name}</span>
+            </button>
+          ))}
+        </div>
+        <div className="conv-head">
           <span>Chats</span>
           <button className="icon-btn" type="button" onClick={agent.newChat}>New</button>
         </div>
         <div className="conv">
-          {agent.conversations.map((conversation) => (
+          {agent.conversations.filter((conversation) => {
+            if (agent.projectFilter === "all") return true;
+            if (agent.projectFilter === "none") return !conversation.projectId;
+            return conversation.projectId === agent.projectFilter;
+          }).map((conversation) => (
             <button key={conversation.id} className={conversation.id === agent.activeId ? "active" : ""} type="button" onClick={() => agent.openConversation(conversation.id)}>
               <span>{conversation.title}</span>
               <span className="icon-btn" onClick={(event) => { event.stopPropagation(); agent.deleteConversation(conversation.id); }}>×</span>
@@ -66,6 +84,7 @@ export function App() {
         {agent.view === "computer" && <Computer />}
         {agent.view === "memory" && <Memory />}
         {agent.view === "routines" && <Routines />}
+        {agent.view === "tasks" && <Tasks />}
         {agent.view === "wallet" && <Wallet />}
         {agent.view === "tools" && <Tools />}
         {agent.view === "connectors" && <Connectors />}
@@ -179,7 +198,20 @@ function Chat() {
       <header className="topbar">
         <div>
           <h2>{agent.conversations.find((item) => item.id === agent.activeId)?.title ?? "New chat"}</h2>
-          <div className="sub">{agent.provider.label} · {agent.modelLabel} · {agent.tools.length} MCP tools</div>
+          <div className="sub">
+            <span>{agent.provider.label} · {agent.modelLabel} · {agent.tools.length} MCP tools</span>
+            {agent.activeId && (
+              <select
+                className="inline-select"
+                aria-label="Project"
+                value={agent.conversations.find((item) => item.id === agent.activeId)?.projectId ?? ""}
+                onChange={(event) => agent.moveConversation(agent.activeId!, event.target.value || null)}
+              >
+                <option value="">No project</option>
+                {agent.projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+              </select>
+            )}
+          </div>
         </div>
         <div className="meter">
           <span className="pill">turn <b>{agent.taskUsage.promptTokens + agent.taskUsage.completionTokens}</b> tok</span>
@@ -257,6 +289,16 @@ function Chat() {
           <button type="button" className={research ? "mode on" : "mode"} aria-pressed={research} disabled={!xai || agent.busy} onClick={() => { setResearch((value) => !value); setDraw(false); }}>Research</button>
           <button type="button" className={draw ? "mode on" : "mode"} aria-pressed={draw} disabled={!xai || agent.busy} onClick={() => { setDraw((value) => !value); setResearch(false); }}>Draw</button>
           <button type="button" className={handsFree ? "mode on" : "mode"} aria-pressed={handsFree} disabled={!xai || agent.busy} onClick={() => setHandsFree((value) => !value)}>Hands-free</button>
+          <button
+            type="button"
+            className="mode"
+            disabled={!text.trim() || agent.busy || !agent.keyStatus[agent.provider.keyAccount]}
+            onClick={() => {
+              const err = agent.startBackground(text.trim());
+              setAttachError(err ?? "Running in the background. Open Tasks to watch it.");
+              if (!err) setText("");
+            }}
+          >Background</button>
           <button
             type="button"
             className={holding ? "mode on" : "mode"}
@@ -546,10 +588,141 @@ function Computer() {
   );
 }
 
+function Tasks() {
+  const agent = useAgent();
+  const project = agent.projects.find((item) => item.id === agent.projectFilter) ?? null;
+  const [name, setName] = useState(project?.name ?? "");
+  const [instructions, setInstructions] = useState(project?.instructions ?? "");
+  const [shownProject, setShownProject] = useState(project?.id ?? "");
+  if ((project?.id ?? "") !== shownProject) {
+    setShownProject(project?.id ?? "");
+    setName(project?.name ?? "");
+    setInstructions(project?.instructions ?? "");
+  }
+  const [taskName, setTaskName] = useState("");
+  const [prompt, setPrompt] = useState("");
+  const [when, setWhen] = useState<"background" | "once" | "cron">("cron");
+  const [cron, setCron] = useState("0 8 * * *");
+  const [runAt, setRunAt] = useState("");
+  const [formError, setFormError] = useState<string | null>(null);
+  const [projectError, setProjectError] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const projectId = project?.id ?? null;
+  return (
+    <div className="stage">
+      <div className="panel">
+        <h3>{project ? project.name : "Projects"}</h3>
+        {project ? (
+          <>
+            <p>Instructions and pinned files are added to every chat in this project. Notes saved from those chats stay in the project.</p>
+            <label className="field">Name<input value={name} onChange={(event) => setName(event.target.value)} /></label>
+            <label className="field">Instructions<textarea value={instructions} onChange={(event) => setInstructions(event.target.value)} /></label>
+            {projectError && <p className="error">{projectError}</p>}
+            <div className="row">
+              <button className="primary" type="button" onClick={() => setProjectError(agent.saveProject(project.id, { name, instructions }))}>Save project</button>
+              <button className="ghost" type="button" onClick={() => fileRef.current?.click()}>Pin file</button>
+              <button className="danger" type="button" onClick={() => agent.deleteProject(project.id)}>Delete project</button>
+            </div>
+            <input
+              ref={fileRef}
+              type="file"
+              hidden
+              accept=".txt,.md,.markdown,.csv,.tsv,.json,.pdf,.docx,text/plain,text/markdown,text/csv,application/pdf,application/json"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (!file) return;
+                void attachmentFromDocument(file).then((doc) => {
+                  setProjectError(agent.pinProjectFile(project.id, { name: doc.name, text: doc.text, bytes: doc.bytes }));
+                }).catch((err: Error) => setProjectError(err.message));
+              }}
+            />
+            <div className="list">
+              {agent.projectFiles.map((file) => (
+                <div className="item" key={file.id}>
+                  <div>
+                    <strong>{file.name}</strong>
+                    <div className="mono">{file.bytes} bytes</div>
+                  </div>
+                  <button className="danger" type="button" onClick={() => agent.unpinProjectFile(file.id)}>Remove</button>
+                </div>
+              ))}
+              {agent.projectFiles.length === 0 && <p>No pinned files.</p>}
+            </div>
+          </>
+        ) : (
+          <p>Select a project in the sidebar to edit its instructions and pinned files. New project starts a blank one.</p>
+        )}
+      </div>
+      <div className="panel">
+        <h3>Task</h3>
+        <p>Run a prompt in the background, once at a time, or on a five-field cron. Schedules run while Polyagent is open or in the tray. Tool calls still wait for approval. A cloud runner can claim the same rows later; this app only runs local tasks.</p>
+        <label className="field">Name<input value={taskName} onChange={(event) => setTaskName(event.target.value)} /></label>
+        <label className="field">When
+          <select value={when} onChange={(event) => setWhen(event.target.value as "background" | "once" | "cron")}>
+            <option value="background">Now, in the background</option>
+            <option value="once">Once, at a time</option>
+            <option value="cron">On a schedule</option>
+          </select>
+        </label>
+        {when === "cron" && <label className="field">Cron<input value={cron} onChange={(event) => setCron(event.target.value)} placeholder="0 8 * * *" /></label>}
+        {when === "once" && <label className="field">Run at<input type="datetime-local" value={runAt} onChange={(event) => setRunAt(event.target.value)} /></label>}
+        <label className="field">Prompt<textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Every morning, summarize the news on topic Y." /></label>
+        {formError && <p className="error">{formError}</p>}
+        <button className="primary" type="button" onClick={() => {
+          const at = runAt ? new Date(runAt).getTime() : null;
+          if (when === "once" && (at == null || Number.isNaN(at))) {
+            setFormError("Pick a time.");
+            return;
+          }
+          const err = agent.saveTask({
+            name: taskName,
+            prompt,
+            kind: when,
+            cron,
+            runAt: at,
+            projectId,
+          });
+          setFormError(err);
+          if (!err) {
+            setPrompt("");
+            setTaskName("");
+          }
+        }}>Save task</button>
+      </div>
+      <div className="panel">
+        <h3>Tasks</h3>
+        {agent.tasks.map((task) => (
+          <div className="item" key={task.id}>
+            <div>
+              <strong>{task.name}</strong>
+              <div className="mono">{task.kind}{task.cron ? ` · ${task.cron}` : ""} · {task.status} · {task.runner}{task.enabled ? "" : " · paused"}</div>
+              <div>{task.prompt}</div>
+              {task.result && <div>{task.result.slice(0, 400)}</div>}
+            </div>
+            <div className="row">
+              {task.conversationId && <button className="ghost" type="button" onClick={() => agent.openConversation(task.conversationId!)}>Open chat</button>}
+              <button className="ghost" type="button" onClick={() => agent.setTaskEnabled(task.id, !task.enabled)}>{task.enabled ? "Pause" : "Resume"}</button>
+              {(task.status === "running" || task.status === "waiting") ? (
+                <button className="ghost" type="button" onClick={() => agent.cancelTask(task.id)}>Stop</button>
+              ) : (
+                <button className="ghost" type="button" onClick={() => agent.runTaskNow(task.id)}>Run now</button>
+              )}
+              <button className="danger" type="button" onClick={() => agent.deleteTask(task.id)}>Delete</button>
+            </div>
+          </div>
+        ))}
+        {agent.tasks.length === 0 && <p>No tasks yet.</p>}
+      </div>
+    </div>
+  );
+}
+
 function Memory() {
   const agent = useAgent();
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
+  const [projectId, setProjectId] = useState(agent.projectFilter !== "all" && agent.projectFilter !== "none" ? agent.projectFilter : "");
   const [editing, setEditing] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
@@ -560,16 +733,22 @@ function Memory() {
         <h3>{editing ? "Edit note" : "New note"}</h3>
         <p>Everything saved here is in the prompt and in this list. Nothing is hidden.</p>
         <label className="field">Title<input value={title} onChange={(event) => setTitle(event.target.value)} /></label>
+        <label className="field">Project
+          <select value={projectId} onChange={(event) => setProjectId(event.target.value)}>
+            <option value="">Global</option>
+            {agent.projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+          </select>
+        </label>
         <label className="field">Note<textarea value={body} onChange={(event) => setBody(event.target.value)} /></label>
         {formError && <p className="error">{formError}</p>}
         <div className="row">
           <button className="primary" type="button" onClick={() => {
-            const err = agent.saveMemory({ id: editing ?? undefined, title, body });
+            const err = agent.saveMemory({ id: editing ?? undefined, title, body, projectId: projectId || null });
             setFormError(err);
             if (err) return;
-            setTitle(""); setBody(""); setEditing(null);
+            setTitle(""); setBody(""); setProjectId(""); setEditing(null);
           }}>Save</button>
-          {editing && <button className="ghost" type="button" onClick={() => { setEditing(null); setTitle(""); setBody(""); }}>Cancel</button>}
+          {editing && <button className="ghost" type="button" onClick={() => { setEditing(null); setTitle(""); setBody(""); setProjectId(""); }}>Cancel</button>}
         </div>
       </div>
       <div className="panel">
@@ -579,10 +758,11 @@ function Memory() {
             <div className="item" key={memory.id}>
               <div>
                 <strong>{memory.title}</strong>
+                <div className="mono">{agent.projects.find((project) => project.id === memory.projectId)?.name ?? (memory.projectId ? "Removed project" : "Global")}</div>
                 <div>{memory.body}</div>
               </div>
               <div className="row">
-                <button className="ghost" type="button" onClick={() => { setEditing(memory.id); setTitle(memory.title); setBody(memory.body); }}>Edit</button>
+                <button className="ghost" type="button" onClick={() => { setEditing(memory.id); setTitle(memory.title); setBody(memory.body); setProjectId(memory.projectId ?? ""); }}>Edit</button>
                 <button className="danger" type="button" onClick={() => agent.deleteMemory(memory.id)}>Delete</button>
               </div>
             </div>

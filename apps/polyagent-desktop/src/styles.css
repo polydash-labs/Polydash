@@ -58,6 +58,7 @@ a { color: var(--accent); }
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow: auto;
   border-right: 1px solid var(--line);
   background: rgba(12, 14, 10, 0.72);
   padding: 16px 12px 12px;
@@ -80,7 +81,7 @@ a { color: var(--accent); }
 .brand p { margin: 0; color: var(--faint); font-size: 12px; }
 
 .nav { display: grid; gap: 2px; }
-.nav button, .conv button, .ghost, .primary, .danger {
+.nav button, .conv button, .projects button, .ghost, .primary, .danger {
   border: 0;
   background: transparent;
   text-align: left;
@@ -105,16 +106,23 @@ a { color: var(--accent); }
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
-.conv { overflow: auto; display: grid; gap: 2px; min-height: 0; }
-.conv button {
+.conv, .projects { overflow: auto; display: grid; gap: 2px; min-height: 0; align-content: start; }
+.conv { flex: 1; }
+.projects { max-height: 168px; }
+.conv button, .projects button {
+  width: 100%;
   padding: 8px 10px;
   color: var(--muted);
   display: flex;
   gap: 8px;
   align-items: center;
 }
-.conv button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-.conv button.active { color: var(--ink); background: var(--bg-2); }
+.conv button span, .projects button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conv button span:first-child, .projects button span:first-child { flex: 1; }
+.conv button .icon-btn { flex: 0 0 auto; margin-left: auto; }
+.conv button.active, .projects button.active { color: var(--ink); background: var(--bg-2); }
+.sub { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.inline-select { width: auto; max-width: 180px; padding: 2px 8px; }
 .icon-btn { border: 0; background: transparent; color: var(--faint); padding: 0 4px; }
 
 .main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
@@ -271,7 +279,7 @@ textarea { width: 100%; resize: vertical; min-height: 88px; }
 }
 .empty {
   max-width: 640px;
-  margin: 8vh auto 0;
+  margin: 12px auto 0;
 }
 .empty h3 { font-size: 32px; letter-spacing: -0.04em; margin: 0 0 8px; font-weight: 560; }
 .empty p { color: var(--muted); margin: 0 0 16px; }

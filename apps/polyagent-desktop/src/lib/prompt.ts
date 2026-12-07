@@ -1,10 +1,26 @@
 import type { MemoryRecord } from "./memory";
 
-export function systemPrompt(input: { memories: MemoryRecord[]; walletWrites: boolean }): string {
+export function systemPrompt(input: {
+  memories: MemoryRecord[];
+  walletWrites: boolean;
+  project?: { name: string; instructions: string; files: Array<{ name: string; text: string }> } | null;
+}): string {
   const notes = input.memories.slice(0, 12).map((memory) => `- ${memory.title}: ${memory.body.slice(0, 500)}`);
+  const scope = input.project
+    ? `These notes belong to the project "${input.project.name}". Notes from other projects are not included.`
+    : "These notes are global. Notes saved inside a project stay in that project.";
   const memoryBlock = notes.length
-    ? `The user keeps these notes. They can see and edit every one of them.\n${notes.join("\n")}`
-    : "The user has no saved notes yet.";
+    ? `The user keeps these notes. They can see and edit every one of them. ${scope}\n${notes.join("\n")}`
+    : `The user has no saved notes in this scope. ${scope}`;
+  const project = input.project;
+  const pinned = project?.files.slice(0, 6).map((file) => `### ${file.name}\n${file.text.slice(0, 2_000)}`) ?? [];
+  const projectBlock = project
+    ? [
+        `This chat is in the project "${project.name}". Follow its instructions when they apply.`,
+        project.instructions.trim() ? `Project instructions:\n${project.instructions.trim().slice(0, 4_000)}` : "",
+        pinned.length ? `Pinned project files:\n${pinned.join("\n\n")}` : "",
+      ].filter(Boolean).join("\n\n")
+    : "";
   return [
     "You are Polyagent, a personal agent running on the user's own computer.",
     "Use tools when they answer the question. Prefer a short reply after the tools finish.",
@@ -16,6 +32,7 @@ export function systemPrompt(input: { memories: MemoryRecord[]; walletWrites: bo
       : "Wallet writes are off. You may read a wallet the user points you at. Do not invent a transaction or ask them to paste a key.",
     "Actions that send, post, spend, or sign wait for an approval dialog. If the user denies one, do not retry it.",
     "The cloud computer is an E2B desktop sandbox for this install. Do not start it unless the user wants it; starting can cost money. When the user wants Python or JavaScript run, call computer_run_code. It waits for approval and only works while the computer is already running.",
+    projectBlock,
     memoryBlock,
-  ].join("\n\n");
+  ].filter(Boolean).join("\n\n");
 }

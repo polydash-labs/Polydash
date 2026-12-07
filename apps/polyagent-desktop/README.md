@@ -119,9 +119,23 @@ With no key, the panel says so and does not pretend a desktop is running. Starti
 
 ## Memory and routines
 
-SQLite (via sql.js) stores notes, chats, routines, settings, and MCP servers. The installed app writes `polyagent.sqlite` in the OS app-data directory. Notes are listed in the Memory panel. The prompt gets the notes that share words with your message, up to 12, with recent notes filling any leftover slots. There is no hidden memory. Image attachments and citations are columns on the message row; opening an older database adds those columns.
+SQLite (via sql.js) stores notes, chats, projects, tasks, routines, settings, and MCP servers. The installed app writes `polyagent.sqlite` in the OS app-data directory. Notes are listed in the Memory panel. The prompt gets the notes that share words with your message, up to 12, with recent notes filling any leftover slots. There is no hidden memory. Image attachments and citations are columns on the message row; opening an older database adds those columns and the project columns.
 
 Routines are five-field cron expressions in local time (`minute hour day month weekday`). They run while the window is open or hidden to the tray. Closing the window hides it. Quit is on the tray menu. A routine that needs approval brings the window forward and waits.
+
+## Projects
+
+A project groups chats. The sidebar lists projects, all chats, and chats with no project. A chat's project menu moves it. New chats use the project you have selected.
+
+Each project has instructions and up to 8 pinned files (the same text, Markdown, CSV, JSON, PDF, and Word types as a chat attachment, 2 MB each). Those are added to the system prompt for chats in that project. Notes written from a project chat, or saved with that project in the Memory panel, stay in the project. A project chat does not see another project's notes or the global notes. Global chats see only global notes. Deleting a project unpins its files and detaches its chats. The notes keep their project id so they do not spill into the global list.
+
+## Tasks
+
+The Tasks panel runs a prompt now in the background, once at a chosen time, or on the same five-field cron as routines. The composer **Background** button does the first of those and leaves the current chat usable. Each run opens its own chat, in the task's project when it has one, and posts a notification when it finishes. Open that chat from the task row.
+
+The scheduler checks every 20 seconds while the window is open or hidden to the tray. It does not run after you quit. One local task runs at a time. A row can be marked `runner = cloud` for a future process on the cloud computer; this app stores that row and does not start it. Nothing here calls E2B on a schedule.
+
+Tool calls in a task use the same approval gate as chat. Reads pass. Sends, spends, signs, and other mutating calls wait in a queue until you approve or deny them. A task does not get a pre-approved tool scope. The dialog still comes forward, including when you are in another chat. Deny still skips the tool.
 
 The global hotkey is Meta+Shift+P (Command+Shift+P on macOS).
 
