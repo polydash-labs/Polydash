@@ -48,6 +48,14 @@ export async function fetchSession(baseUrl: string, sessionToken: string, fetchI
   return { email: body.email, syncSalt: body.syncSalt };
 }
 
+export async function deleteSyncedApiKeys(baseUrl: string, sessionToken: string, fetchImpl: typeof fetch = fetch): Promise<void> {
+  const response = await fetchImpl(`${root(baseUrl)}/api/sync/api-keys`, {
+    method: "DELETE",
+    headers: { authorization: `Bearer ${sessionToken}` },
+  });
+  if (!response.ok) throw new Error(await readError(response));
+}
+
 export function githubSignInUrl(baseUrl: string): string {
   return `${root(baseUrl)}/api/account/oauth/github/start`;
 }

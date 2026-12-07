@@ -991,6 +991,7 @@ function Settings() {
         <div className="row">
           <button className="ghost" type="button" onClick={() => void agent.saveSyncPassphrase(passphrase).then((err) => { setAccountError(err); if (!err) setPassphrase(""); })}>Save passphrase</button>
           <button className="primary" type="button" onClick={() => void agent.syncNow().then((err) => setAccountError(err))}>Sync now</button>
+          <button className="ghost" type="button" onClick={() => void agent.clearSyncedKeys().then((err) => setAccountError(err))}>Remove synced keys</button>
         </div>
         {agent.syncNote && <p>{agent.syncNote}</p>}
         {accountError && <p className="error">{accountError}</p>}

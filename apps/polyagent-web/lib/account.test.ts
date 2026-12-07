@@ -58,7 +58,7 @@ describe("accounts", () => {
     }), 4_000);
     const body = await pulled.json() as { blobs: Array<{ id: string }> };
     assert.equal(body.blobs.length, 1);
-    const removed = await deleteSyncedSecrets(store, new Request("https://polyagent.cloud/api/sync/secrets", {
+    const removed = await deleteSyncedSecrets(store, new Request("https://polyagent.cloud/api/sync/api-keys", {
       method: "DELETE",
       headers: { authorization: `Bearer ${sessionToken}` },
     }), 5_000);

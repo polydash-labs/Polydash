@@ -80,7 +80,7 @@ Sign-in is optional. The desktop app works with no account. These routes identif
 | `GET /api/account/oauth/github/start` | Optional GitHub sign-in. The callback page shows a code to type into Polyagent. |
 | `POST /api/sync/push` | Store ciphertext blobs. At most 100 per request. |
 | `GET /api/sync/pull?since=` | Return ciphertext newer than `since`. |
-| `DELETE /api/sync/secrets` | Delete synced API-key ciphertext for the signed-in user. |
+| `DELETE /api/sync/api-keys` | Delete synced API-key ciphertext for the signed-in user. |
 
 Without a database, the process keeps accounts in memory. That is enough for `pnpm dev` and the tests. A Vercel function loses that memory, and a second instance cannot see it. For a real deployment set one Postgres URL. [Neon](https://neon.tech) through the Vercel Marketplace is the recommended store. This repo does not provision it.
 

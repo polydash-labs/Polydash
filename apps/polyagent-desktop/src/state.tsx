@@ -6,7 +6,7 @@ import { COMPUTER_SETUP_MESSAGE, E2bDesktopComputer, SetupComputer, type CloudCo
 import { userPromptText, type FileAttachment } from "./lib/files";
 import { generateImage } from "./lib/imagine";
 import type { ImageAttachment } from "./lib/images";
-import { requestMagicCode, verifyMagicCode, fetchSession, githubSignInUrl } from "./lib/account-client";
+import { deleteSyncedApiKeys, requestMagicCode, verifyMagicCode, fetchSession, githubSignInUrl } from "./lib/account-client";
 import { MemoryStore, relevantMemories, scopedMemories, type ConversationRecord, type MemoryRecord, type ProjectFileRecord, type ProjectRecord, type RoutineRecord, type StoredMessage, type TaskKind, type TaskRecord } from "./lib/memory";
 import { connectorKeyAccount, enabledTools, persistableConfig } from "./lib/connectors";
 import { parseConnectorSecret, secretNeedsAuth, tokenNeedsRefresh } from "./lib/oauth";
@@ -180,6 +180,7 @@ interface AgentApi {
   signOutAccount: () => Promise<void>;
   saveSyncPassphrase: (passphrase: string) => Promise<string | null>;
   syncNow: () => Promise<string | null>;
+  clearSyncedKeys: () => Promise<string | null>;
   openGithubSignIn: () => Promise<string | null>;
   walletWrites: boolean;
   checkUpdates: () => Promise<string>;
@@ -1315,6 +1316,19 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
         }
       },
       syncNow,
+      clearSyncedKeys: async () => {
+        const token = await keychainGet(SESSION_ACCOUNT);
+        if (!token) return "Sign in before removing synced keys.";
+        try {
+          await deleteSyncedApiKeys(accountBase(), token);
+          setSyncNote("Removed synced API keys from the account. Local keys stay in the keychain.");
+          return null;
+        } catch (err) {
+          const message = err instanceof Error ? err.message : "Could not remove synced keys.";
+          setSyncNote(message);
+          return message;
+        }
+      },
       openGithubSignIn: async () => {
         const url = githubSignInUrl(accountBase());
         try {
