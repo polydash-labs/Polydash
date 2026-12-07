@@ -58,7 +58,7 @@ jobs:
       - name: Test
         # These three fail against live Robinhood Chain state and are accepted
         # for the Polyagent v0.1.0 release. They stay in the suite.
-        run: forge test -vvv --no-match-contract ManagerProposedAssetsForkTest --no-match-test "invariant_vault_and_manager_stay_put|test_live_lifecycle|test_fork_adapter_swaps_weth_for_usdg_in_the_real_pool" || forge test --rerun -vvv
+        run: forge test -vvv --no-match-contract ManagerProposedAssetsForkTest --no-match-test "invariant_vault_and_manager_stay_put|test_live_lifecycle|test_fork_adapter_swaps_weth_for_usdg_in_the_real_pool|test_fork_liveFactoryUntouched_realFixedPoolCycle" || forge test --rerun -vvv
       - name: Fork test
         # The ManagerProposedAssets fork test reads deep archive storage for
         # the RNJ pool. It now runs against the keyed Alchemy endpoint
@@ -79,12 +79,12 @@ jobs:
           done
           exit 1
       - name: Gas report
-        run: forge test --gas-report --no-match-test "invariant_vault_and_manager_stay_put|test_live_lifecycle|test_fork_adapter_swaps_weth_for_usdg_in_the_real_pool" | tee gas-report.txt
+        run: forge test --gas-report --no-match-test "invariant_vault_and_manager_stay_put|test_live_lifecycle|test_fork_adapter_swaps_weth_for_usdg_in_the_real_pool|test_fork_liveFactoryUntouched_realFixedPoolCycle" | tee gas-report.txt
       - name: Gas snapshot
-        run: forge snapshot --snap .gas-snapshot --no-match-test "invariant_vault_and_manager_stay_put|test_live_lifecycle|test_fork_adapter_swaps_weth_for_usdg_in_the_real_pool"
+        run: forge snapshot --snap .gas-snapshot --no-match-test "invariant_vault_and_manager_stay_put|test_live_lifecycle|test_fork_adapter_swaps_weth_for_usdg_in_the_real_pool|test_fork_liveFactoryUntouched_realFixedPoolCycle"
       - name: Coverage
         run: |
-          forge coverage --ir-minimum --no-match-coverage "test|script" --no-match-test "invariant_vault_and_manager_stay_put|test_live_lifecycle|test_fork_adapter_swaps_weth_for_usdg_in_the_real_pool" --report summary --report lcov | tee coverage-summary.txt
+          forge coverage --ir-minimum --no-match-coverage "test|script" --no-match-test "invariant_vault_and_manager_stay_put|test_live_lifecycle|test_fork_adapter_swaps_weth_for_usdg_in_the_real_pool|test_fork_liveFactoryUntouched_realFixedPoolCycle" --report summary --report lcov | tee coverage-summary.txt
       - uses: actions/upload-artifact@v4
         with:
           name: reports

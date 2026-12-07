@@ -44,10 +44,9 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
             libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
       - name: Install
+        shell: bash
         working-directory: apps/polyagent-desktop
-        run: |
-          pnpm install --frozen-lockfile
-          npm install --omit=dev --prefix computer-host
+        run: pnpm install --frozen-lockfile
       - name: Updater signing
         id: updater
         shell: bash
