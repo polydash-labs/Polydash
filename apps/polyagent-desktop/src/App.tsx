@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ApprovalDialog } from "./components/ApprovalDialog";
 import { Connectors } from "./components/Connectors";
 import { Confetti, Mascot } from "./components/Mascot";
 import { Markdown } from "./components/Markdown";
-import { getProvider, PROVIDERS } from "./lib/router";
+import { attachmentFromBlob, MAX_IMAGES, type ImageAttachment } from "./lib/images";
+import { getProvider, PROVIDERS, type Citation } from "./lib/router";
 import { AGENT_WALLET, predictWalletAddress, readWallet, SESSION_KEY_FIX_PR, type WalletView } from "./lib/wallet";
 import { POLYPAD_MCP_URL, POLYPAD_MCP_VERSION, type McpServerConfig } from "./lib/mcp";
 import { useAgent, usageOf, type ViewId } from "./state";
@@ -82,7 +83,37 @@ export function App() {
 function Chat() {
   const agent = useAgent();
   const [text, setText] = useState("");
+  const [attachments, setAttachments] = useState<ImageAttachment[]>([]);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const historyUsage = usageOf(agent.messages);
+  async function addFiles(files: File[]) {
+    const next = [...attachments];
+    let error: string | null = null;
+    for (const file of files) {
+      if (next.length >= MAX_IMAGES) {
+        error = "You can attach up to 4 images.";
+        break;
+      }
+      try {
+        next.push(await attachmentFromBlob(file));
+      } catch (err) {
+        error = err instanceof Error ? err.message : "Could not read that image.";
+      }
+    }
+    setAttachments(next);
+    setAttachError(error);
+  }
+  function submit() {
+    if (agent.busy) return;
+    const next = text;
+    const images = attachments;
+    if (!next.trim() && images.length === 0) return;
+    setText("");
+    setAttachments([]);
+    setAttachError(null);
+    void agent.send(next, images);
+  }
   return (
     <>
       <header className="topbar">
@@ -101,7 +132,7 @@ function Chat() {
           <div className="empty">
             <Mascot mood="idle" />
             <h3>Hey. What should we do?</h3>
-            <p>I can browse Polypad, keep notes, and run a computer. I will ask before I send, post, spend, or sign.</p>
+            <p>I can browse Polypad, search the web and X, keep notes, and run a computer. I will ask before I send, post, spend, or sign.</p>
             <div className="cards">
               <div className="card"><strong>Tools</strong><span>Polypad MCP {POLYPAD_MCP_VERSION} is connected at {POLYPAD_MCP_URL}. Add any other stdio or HTTP server.</span></div>
               <div className="card"><strong>Computer</strong><span>An E2B desktop sandbox, per install. It stays off until you add a key and start it.</span></div>
@@ -116,7 +147,14 @@ function Chat() {
               {message.role === "assistant" && <Mascot size={28} />}
               <span>{message.role === "tool" ? "Tool" : message.role === "user" ? "You" : "Polyagent"}</span>
             </div>
-            {message.role === "tool" ? <div className="tool">{message.content}</div> : <Markdown text={message.content || "…"} />}
+            {message.role === "tool" ? <div className="tool">{message.content}</div> : (
+              <>
+                {message.images && message.images.length > 0 && <Thumbnails images={message.images} />}
+                {message.content ? <Markdown text={message.content} /> : null}
+                {message.stopped && <div className="stopped">Stopped</div>}
+                {message.citations && message.citations.length > 0 && <Sources citations={message.citations} />}
+              </>
+            )}
           </article>
         ))}
         {agent.draft && (
@@ -133,33 +171,110 @@ function Chat() {
         )}
       </div>
       <div className="composer">
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            const next = text;
-            setText("");
-            void agent.send(next);
-          }}
-        >
+        {attachments.length > 0 && (
+          <div className="thumbs">
+            {attachments.map((image, index) => (
+              <div className="thumb" key={`${image.dataUrl.slice(0, 48)}-${index}`}>
+                <img src={image.dataUrl} alt="" />
+                <button type="button" aria-label="Remove image" onClick={() => setAttachments(attachments.filter((_, item) => item !== index))}>×</button>
+              </div>
+            ))}
+          </div>
+        )}
+        <form onSubmit={(event) => { event.preventDefault(); submit(); }}>
           <textarea
             value={text}
             placeholder={agent.keyStatus[agent.provider.keyAccount] ? "Message Polyagent" : `Add a ${agent.provider.label} API key in Settings`}
             onChange={(event) => setText(event.target.value)}
+            onPaste={(event) => {
+              const files = filesFromClipboard(event.clipboardData);
+              if (!files.length) return;
+              event.preventDefault();
+              void addFiles(files);
+            }}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();
-                const next = text;
-                setText("");
-                void agent.send(next);
+                submit();
               }
             }}
           />
-          <button className="primary" type="submit" disabled={agent.busy || !text.trim() || !agent.keyStatus[agent.provider.keyAccount]}>Send</button>
+          <div className="composer-actions">
+            <button className="ghost" type="button" onClick={() => fileRef.current?.click()} disabled={agent.busy}>Image</button>
+            {agent.busy ? (
+              <button className="stop" type="button" onClick={agent.stop}>Stop</button>
+            ) : (
+              <button className="primary" type="submit" disabled={(!text.trim() && attachments.length === 0) || !agent.keyStatus[agent.provider.keyAccount]}>Send</button>
+            )}
+          </div>
         </form>
-        <div className="hint">Enter to send. Shift+Enter for a new line. Meta+Shift+P hides the window to the tray. Set token rates in Settings to turn the meter into a dollar estimate.</div>
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          multiple
+          hidden
+          onChange={(event) => {
+            const files = event.target.files ? [...event.target.files] : [];
+            event.target.value = "";
+            if (files.length) void addFiles(files);
+          }}
+        />
+        {attachError && <p className="error">{attachError}</p>}
+        <div className="hint">Enter to send. Shift+Enter for a new line. Paste or attach a PNG, JPEG, or WebP, up to 4 MB. Stop keeps the partial answer.</div>
       </div>
     </>
   );
+}
+
+function Thumbnails({ images }: { images: ImageAttachment[] }) {
+  return (
+    <div className="thumbs">
+      {images.map((image, index) => (
+        <div className="thumb" key={`${image.dataUrl.slice(0, 32)}-${index}`}>
+          <img src={image.dataUrl} alt="Attached image" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function sourceLabel(citation: Citation): string {
+  const title = citation.title.trim();
+  if (title && !/^\d+$/.test(title)) return title;
+  try {
+    const url = new URL(citation.url);
+    const path = url.pathname === "/" ? "" : url.pathname;
+    return `${url.host}${path}`;
+  } catch {
+    return citation.url;
+  }
+}
+
+function Sources({ citations }: { citations: Citation[] }) {
+  return (
+    <details className="sources">
+      <summary>{citations.length === 1 ? "1 source" : `${citations.length} sources`}</summary>
+      <ul>
+        {citations.map((citation) => (
+          <li key={citation.url}>
+            <a href={citation.url} target="_blank" rel="noreferrer">{sourceLabel(citation)}</a>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function filesFromClipboard(data: DataTransfer | null): File[] {
+  if (!data) return [];
+  const files: File[] = [];
+  for (const item of data.items) {
+    if (item.kind !== "file" || !item.type.startsWith("image/")) continue;
+    const file = item.getAsFile();
+    if (file) files.push(file);
+  }
+  return files;
 }
 
 function Computer() {
@@ -443,6 +558,15 @@ function Settings() {
           </select>
         </label>
         <label className="field">Model override<input value={agent.settings.model} placeholder={provider.defaultModel || "model name"} onChange={(event) => agent.updateSettings({ model: event.target.value })} /></label>
+        <p>Web search and X search run on xAI. Other providers stay on chat completions.</p>
+        <label className="row">
+          <input type="checkbox" checked={agent.settings.webSearch} onChange={(event) => agent.updateSettings({ webSearch: event.target.checked })} />
+          Web search
+        </label>
+        <label className="row">
+          <input type="checkbox" checked={agent.settings.xSearch} onChange={(event) => agent.updateSettings({ xSearch: event.target.checked })} />
+          X search
+        </label>
         {agent.settings.providerId === "custom" && (
           <label className="field">Base URL<input value={agent.settings.customBaseUrl} placeholder="https://host/v1" onChange={(event) => agent.updateSettings({ customBaseUrl: event.target.value })} /></label>
         )}

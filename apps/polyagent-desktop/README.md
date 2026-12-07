@@ -55,9 +55,19 @@ Provider keys are sent only to that provider's base URL. The Polypad key is sent
 
 ## Models
 
-The router defaults to xAI Grok (`https://api.x.ai/v1`, model `grok-4`). OpenAI, OpenRouter, and a custom OpenAI-compatible base URL are the same request shape. Change the provider in Settings. A model override replaces the default model name.
+The router defaults to xAI Grok (`https://api.x.ai/v1`, model `grok-4.7`). xAI's current docs use `grok-4.7` for chat. That provider talks to `POST /v1/responses` and streams server-sent events. `response.output_text.delta` is the answer text. `response.completed` ends the stream and carries token usage. There is no `data: [DONE]` line.
 
-The header shows prompt and completion tokens for the current turn and the open chat. Dollar figures appear only after you type USD per million tokens in Settings. Those rates are yours; the app does not ship a price list.
+OpenAI, OpenRouter, and a custom OpenAI-compatible base URL stay on `/chat/completions`. Change the provider in Settings. A model override replaces the default model name. Leave the override blank to use the provider default.
+
+Web search and X search are xAI server-side tools, `{"type":"web_search"}` and `{"type":"x_search"}`. Both toggles in Settings are on by default. They run inside the request. The old `search_parameters` field is not sent. Sources come from citation annotations on the answer (and from `citations` when xAI includes that list) and show as a collapsed list of links under the message.
+
+Client tools still pause the response. Polyagent runs them only after the approval gate, then continues with `function_call_output` and `previous_response_id`. xAI stores that response for 30 days so the round-trip can continue. Search itself does not open the approval dialog.
+
+Stop aborts the stream. The partial answer stays in the thread and is marked Stopped. A stopped turn does not run a tool that had not started.
+
+Attach or paste a PNG, JPEG, or WebP in the composer, up to 4 MB and 4 images. The file is stored in SQLite next to the message (a column added to existing databases, not a reset) and sent as an image content part when the model can view images. `grok-4.7` can. Thumbnails render in the thread. Image-generation model names are not treated as vision models.
+
+The header shows prompt and completion tokens for the current turn and the open chat. Responses API `input_tokens` and `output_tokens` map onto those counts. Dollar figures appear only after you type USD per million tokens in Settings. Those rates are yours; the app does not ship a price list. X search is billed by xAI per post and profile it fetches, on top of tokens.
 
 ## Tools
 
@@ -68,6 +78,8 @@ Polypad is connected out of the box through the `polypad-agent` package (npm 2.1
 The server identifies itself as 2.7.0 in `polypad/web/lib/agents-api/v2/mcp.ts`. The tool list is loaded live with `tools/list`. Polypad prepares unsigned transactions on Robinhood Chain (chain id 4663). The app never asks for a seed phrase, and it refuses tool arguments that look like a private key.
 
 Add another server from Connectors. HTTP uses streamable HTTP JSON-RPC. stdio is a process the app spawns; the command is an executable plus arguments, not a shell string.
+
+On xAI, web search and X search sit beside these tools. The model can search and then call a local tool in the same turn. Server search runs on xAI. Memory, the cloud computer, and MCP tools still go through `classifyToolCall` and the approval dialog, including a `memory_write` the model proposes after you state a durable fact or preference. A denied call is not executed. Stop during a turn drops any tool that has not started.
 
 ## Connectors
 
@@ -87,7 +99,7 @@ With no key, the panel says so and does not pretend a desktop is running. Starti
 
 ## Memory and routines
 
-SQLite (via sql.js) stores notes, chats, routines, settings, and MCP servers. The installed app writes `polyagent.sqlite` in the OS app-data directory. Notes are listed in the Memory panel and included in the system prompt. There is no hidden memory.
+SQLite (via sql.js) stores notes, chats, routines, settings, and MCP servers. The installed app writes `polyagent.sqlite` in the OS app-data directory. Notes are listed in the Memory panel. The prompt gets the notes that share words with your message, up to 12, with recent notes filling any leftover slots. There is no hidden memory. Image attachments and citations are columns on the message row; opening an older database adds those columns.
 
 Routines are five-field cron expressions in local time (`minute hour day month weekday`). They run while the window is open or hidden to the tray. Closing the window hides it. Quit is on the tray menu. A routine that needs approval brings the window forward and waits.
 

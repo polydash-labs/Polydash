@@ -3,7 +3,8 @@ import { runTurn } from "./lib/agent";
 import { classifyToolCall, readWalletBuildFlag, walletWritesEnabled, type ApprovalDecision } from "./lib/approvals";
 import { BUILTIN_TOOLS, executeBuiltin, isBuiltin } from "./lib/builtins";
 import { COMPUTER_SETUP_MESSAGE, E2bDesktopComputer, SetupComputer, type CloudComputer, type ComputerStatus } from "./lib/computer";
-import { MemoryStore, type ConversationRecord, type MemoryRecord, type RoutineRecord, type StoredMessage } from "./lib/memory";
+import type { ImageAttachment } from "./lib/images";
+import { MemoryStore, relevantMemories, type ConversationRecord, type MemoryRecord, type RoutineRecord, type StoredMessage } from "./lib/memory";
 import { connectorKeyAccount, enabledTools, persistableConfig } from "./lib/connectors";
 import { parseConnectorSecret, secretNeedsAuth, tokenNeedsRefresh } from "./lib/oauth";
 import { refreshConnectorSecret } from "./lib/oauth-flow";
@@ -22,6 +23,7 @@ import {
 import { checkForUpdate, computerCall, inTauri, keychainDelete, keychainGet, keychainHas, keychainSet, notify, readDatabase, stdioRequest, stdioStart, stdioStop, writeDatabase } from "./lib/platform";
 import { systemPrompt } from "./lib/prompt";
 import { parseCron, routineDue } from "./lib/routines";
+import { responsesCompleter } from "./lib/responses";
 import {
   addUsage,
   buildChatRequest,
@@ -30,6 +32,7 @@ import {
   estimateCost,
   formatUsd,
   getProvider,
+  isAbortError,
   streamChat,
   type ChatMessage,
   type PriceRate,
@@ -48,6 +51,8 @@ export interface Settings {
   usdPerMillionInput: number;
   usdPerMillionOutput: number;
   arbitrumRpc: string;
+  webSearch: boolean;
+  xSearch: boolean;
 }
 
 interface CatalogTool extends McpTool {
@@ -71,6 +76,8 @@ const DEFAULT_SETTINGS: Settings = {
   usdPerMillionInput: 0,
   usdPerMillionOutput: 0,
   arbitrumRpc: "",
+  webSearch: true,
+  xSearch: true,
 };
 
 interface AgentApi {
@@ -90,7 +97,8 @@ interface AgentApi {
   provider: ReturnType<typeof getProvider>;
   modelLabel: string;
   pending: PendingApproval | null;
-  send: (text: string) => Promise<void>;
+  send: (text: string, images?: ImageAttachment[]) => Promise<void>;
+  stop: () => void;
   openConversation: (id: string) => void;
   newChat: () => void;
   deleteConversation: (id: string) => void;
@@ -138,6 +146,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
   const storeRef = useRef<MemoryStore | null>(null);
   const settingsRef = useRef<Settings>(DEFAULT_SETTINGS);
   const busyRef = useRef(false);
+  const abortRef = useRef<AbortController | null>(null);
   const toolsRef = useRef<CatalogTool[]>([]);
   const serversRef = useRef<McpServerConfig[]>([]);
   const [booting, setBooting] = useState(true);
@@ -200,22 +209,29 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     setComputerStatus(await computer.status());
   }, [computer]);
 
-  const ask = useCallback((name: string, args: unknown, decision: ApprovalDecision) => {
+  const ask = useCallback((name: string, args: unknown, decision: ApprovalDecision, signal?: AbortSignal) => {
     if (!decision.requiresApproval) return Promise.resolve(true);
+    if (signal?.aborted) return Promise.resolve(false);
     return new Promise<boolean>((resolve) => {
+      let settled = false;
+      const finish = (allowed: boolean) => {
+        if (settled) return;
+        settled = true;
+        signal?.removeEventListener("abort", onAbort);
+        setPending(null);
+        resolve(allowed);
+      };
+      const onAbort = () => finish(false);
+      signal?.addEventListener("abort", onAbort, { once: true });
       setPending({
         decision,
         name,
         args,
         approve: () => {
           setBurst((count) => count + 1);
-          setPending(null);
-          resolve(true);
+          finish(true);
         },
-        deny: () => {
-          setPending(null);
-          resolve(false);
-        },
+        deny: () => finish(false),
       });
       void notify("Polyagent needs approval", `${decision.kind}: ${name}`);
       setView("chat");
@@ -240,15 +256,22 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     setToolError(errors.length ? errors.join(" ") : null);
   }, []);
 
+  const stop = useCallback(() => {
+    abortRef.current?.abort();
+  }, []);
+
   const runPrompt = useCallback(async (conversationId: string) => {
     const store = storeRef.current;
     if (!store) return;
+    const controller = new AbortController();
+    abortRef.current = controller;
     busyRef.current = true;
     setBusy(true);
     setError(null);
     setTaskUsage(EMPTY_USAGE);
     const settingsNow = settingsRef.current;
     const provider = getProvider(settingsNow.providerId);
+    let streamed = "";
     try {
       const prior = store.listMessages(conversationId);
       const history = prior.map(storedToChat);
@@ -261,37 +284,53 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
         })),
       ];
       const writes = walletWritesEnabled(readWalletBuildFlag(import.meta.env), settingsNow.walletWrites);
+      const lastUser = [...history].reverse().find((message) => message.role === "user");
+      const completeXai = responsesCompleter({
+        provider,
+        model: settingsNow.model,
+        customBaseUrl: settingsNow.customBaseUrl,
+        webSearch: settingsNow.webSearch,
+        xSearch: settingsNow.xSearch,
+        signal: controller.signal,
+        getApiKey: () => keychainGet(provider.keyAccount),
+        onDelta: (text) => {
+          streamed += text;
+          if (activeRef.current === conversationId) setDraft(streamed);
+        },
+      });
       const result = await runTurn({
         messages: [
-          { role: "system", content: systemPrompt({ memories: store.listMemories(), walletWrites: writes }) },
+          {
+            role: "system",
+            content: systemPrompt({
+              memories: relevantMemories(store.listMemories(), lastUser?.content ?? ""),
+              walletWrites: writes,
+            }),
+          },
           ...history,
         ],
         tools: toolDefs,
+        signal: controller.signal,
         complete: async (chat, toolsForModel) => {
-          const key = await keychainGet(provider.keyAccount);
-          if (!key) throw new Error(`Add a ${provider.label} API key in Settings.`);
-          const request = buildChatRequest({
-            provider,
-            model: settingsNow.model,
-            customBaseUrl: settingsNow.customBaseUrl,
-            messages: chat,
-            tools: toolsForModel,
-          });
-          let streamed = "";
-          const collected = await streamChat({
-            url: request.url,
-            apiKey: key,
-            body: request.body,
-            onDelta: (delta) => {
-              if (!delta.content) return;
-              streamed += delta.content;
-              if (activeRef.current === conversationId) setDraft(streamed);
-            },
-          });
+          streamed = "";
+          const chunk = provider.id === "xai"
+            ? await completeXai(chat, toolsForModel)
+            : await completeChat({
+                provider,
+                model: settingsNow.model,
+                customBaseUrl: settingsNow.customBaseUrl,
+                messages: chat,
+                tools: toolsForModel,
+                signal: controller.signal,
+                onDelta: (text) => {
+                  streamed += text;
+                  if (activeRef.current === conversationId) setDraft(streamed);
+                },
+              });
           if (activeRef.current === conversationId) setDraft("");
-          return collected;
+          return chunk;
         },
-        approve: async (call, decision, args) => ask(call.name, args, decision),
+        approve: async (call, decision, args) => ask(call.name, args, decision, controller.signal),
         classify: (call, args) => {
           if (isBuiltin(call.name)) return classifyToolCall({ name: call.name, arguments: args });
           const tool = toolsRef.current.find((item) => item.publicName === call.name);
@@ -303,6 +342,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
           });
         },
         execute: async (call, args) => {
+          if (controller.signal.aborted) throw abortError();
           const builtin = await executeBuiltin(call.name, args, {
             memory: store,
             computer,
@@ -333,32 +373,38 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
           toolCallId: message.toolCallId ?? null,
           promptTokens: message === lastAssistant ? result.usage.promptTokens : 0,
           completionTokens: message === lastAssistant ? result.usage.completionTokens : 0,
+          citations: message === lastAssistant ? result.citations : undefined,
+          stopped: result.stopped && message === lastAssistant,
         });
       }
       setTaskUsage(result.usage);
       reloadLists();
       persist();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "The turn failed.");
+      if (!isAbortError(err) && !controller.signal.aborted) {
+        setError(err instanceof Error ? err.message : "The turn failed.");
+      }
     } finally {
+      if (abortRef.current === controller) abortRef.current = null;
       busyRef.current = false;
       setBusy(false);
       setDraft("");
     }
   }, [ask, computer, persist, reloadLists]);
 
-  const send = useCallback(async (text: string) => {
+  const send = useCallback(async (text: string, images: ImageAttachment[] = []) => {
     const store = storeRef.current;
     const trimmed = text.trim();
-    if (!store || !trimmed || busyRef.current) return;
+    if (!store || busyRef.current) return;
+    if (!trimmed && images.length === 0) return;
     let id = activeRef.current;
     if (!id) {
-      const created = store.createConversation(trimmed.slice(0, 48));
+      const created = store.createConversation((trimmed || "Image").slice(0, 48));
       id = created.id;
       activeRef.current = id;
       setActiveId(id);
     }
-    store.appendMessage({ conversationId: id, role: "user", content: trimmed });
+    store.appendMessage({ conversationId: id, role: "user", content: trimmed, images });
     reloadLists();
     persist();
     await runPrompt(id);
@@ -451,6 +497,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       modelLabel: settings.model.trim() || provider.defaultModel || "custom",
       pending,
       send,
+      stop,
       openConversation: (id) => {
         activeRef.current = id;
         setActiveId(id);
@@ -628,6 +675,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     runPrompt,
     screenshot,
     send,
+    stop,
     servers,
     settings,
     taskUsage,
@@ -650,6 +698,8 @@ function readSettings(store: MemoryStore): Settings {
     usdPerMillionInput: num("usdPerMillionInput"),
     usdPerMillionOutput: num("usdPerMillionOutput"),
     arbitrumRpc: store.getSetting("arbitrumRpc") || "",
+    webSearch: store.getSetting("webSearch") !== "false",
+    xSearch: store.getSetting("xSearch") !== "false",
   };
 }
 
@@ -662,6 +712,8 @@ function writeSettings(store: MemoryStore | null, settings: Settings) {
   store.setSetting("usdPerMillionInput", String(settings.usdPerMillionInput));
   store.setSetting("usdPerMillionOutput", String(settings.usdPerMillionOutput));
   store.setSetting("arbitrumRpc", settings.arbitrumRpc);
+  store.setSetting("webSearch", settings.webSearch ? "true" : "false");
+  store.setSetting("xSearch", settings.xSearch ? "true" : "false");
 }
 
 function ensurePolypad(store: MemoryStore) {
@@ -723,8 +775,50 @@ function storedToChat(message: StoredMessage): ChatMessage {
   return {
     role: message.role,
     content: message.content,
+    images: message.images,
     toolCallId: message.toolCallId ?? undefined,
     toolCalls,
+  };
+}
+
+function abortError(): Error {
+  const error = new Error("Stopped");
+  error.name = "AbortError";
+  return error;
+}
+
+async function completeChat(input: {
+  provider: ReturnType<typeof getProvider>;
+  model: string;
+  customBaseUrl: string;
+  messages: ChatMessage[];
+  tools: ToolDefinition[];
+  signal: AbortSignal;
+  onDelta: (text: string) => void;
+}) {
+  const key = await keychainGet(input.provider.keyAccount);
+  if (!key) throw new Error(`Add a ${input.provider.label} API key in Settings.`);
+  const request = buildChatRequest({
+    provider: input.provider,
+    model: input.model,
+    customBaseUrl: input.customBaseUrl,
+    messages: input.messages,
+    tools: input.tools,
+  });
+  const collected = await streamChat({
+    url: request.url,
+    apiKey: key,
+    body: request.body,
+    signal: input.signal,
+    onDelta: (delta) => {
+      if (delta.content) input.onDelta(delta.content);
+    },
+  });
+  return {
+    content: collected.content,
+    toolCalls: collected.aborted ? [] : collected.toolCalls,
+    usage: collected.usage,
+    aborted: collected.aborted,
   };
 }
 

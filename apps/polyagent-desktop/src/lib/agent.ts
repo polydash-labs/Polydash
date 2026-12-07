@@ -1,16 +1,30 @@
 import { classifyToolCall, containsKeyMaterial, type ApprovalDecision } from "./approvals";
-import { addUsage, EMPTY_USAGE, type ChatMessage, type ToolCall, type ToolDefinition, type Usage } from "./router";
+import {
+  addUsage,
+  EMPTY_USAGE,
+  isAbortError,
+  mergeCitations,
+  type ChatMessage,
+  type Citation,
+  type ToolCall,
+  type ToolDefinition,
+  type Usage,
+} from "./router";
 
 export interface CompletionChunk {
   content: string;
   toolCalls: ToolCall[];
   usage?: Usage;
+  aborted?: boolean;
+  citations?: Citation[];
 }
 
 export interface TurnResult {
   messages: ChatMessage[];
   usage: Usage;
   denied: ToolCall[];
+  stopped: boolean;
+  citations: Citation[];
 }
 
 const MAX_TOOL_RESULT = 24_000;
@@ -45,18 +59,49 @@ export async function runTurn(input: {
   approve: (call: ToolCall, decision: ApprovalDecision, args: Record<string, unknown>) => Promise<boolean>;
   classify?: (call: ToolCall, args: Record<string, unknown>) => ApprovalDecision;
   maxSteps?: number;
+  signal?: AbortSignal;
 }): Promise<TurnResult> {
   const messages = [...input.messages];
   const denied: ToolCall[] = [];
   let usage = { ...EMPTY_USAGE };
+  let citations: Citation[] = [];
   const maxSteps = input.maxSteps ?? 8;
 
+  const stopped = (): TurnResult => {
+    const pending = [...messages].reverse().find((message) => message.role === "assistant" && message.toolCalls && message.toolCalls.length > 0);
+    if (pending?.toolCalls) {
+      const answered = new Set(messages.filter((message) => message.role === "tool").map((message) => message.toolCallId));
+      for (const call of pending.toolCalls) {
+        if (answered.has(call.id)) continue;
+        messages.push({
+          role: "tool",
+          toolCallId: call.id,
+          name: call.name,
+          content: "Stopped by the user before this ran.",
+        });
+      }
+    }
+    return { messages, usage, denied, stopped: true, citations };
+  };
+
   for (let step = 0; step < maxSteps; step += 1) {
-    const chunk = await input.complete(messages, input.tools);
+    if (input.signal?.aborted) return stopped();
+    let chunk: CompletionChunk;
+    try {
+      chunk = await input.complete(messages, input.tools);
+    } catch (error) {
+      if (isAbortError(error) || input.signal?.aborted) return stopped();
+      throw error;
+    }
     if (chunk.usage) usage = addUsage(usage, chunk.usage);
+    if (chunk.citations?.length) citations = mergeCitations(citations, chunk.citations);
+    if (chunk.aborted || input.signal?.aborted) {
+      messages.push({ role: "assistant", content: chunk.content });
+      return stopped();
+    }
     if (!chunk.toolCalls.length) {
       messages.push({ role: "assistant", content: chunk.content });
-      return { messages, usage, denied };
+      return { messages, usage, denied, stopped: false, citations };
     }
     messages.push({
       role: "assistant",
@@ -64,6 +109,7 @@ export async function runTurn(input: {
       toolCalls: chunk.toolCalls,
     });
     for (const call of chunk.toolCalls) {
+      if (input.signal?.aborted) return stopped();
       const parsed = parseToolArguments(call.arguments);
       if (!parsed.ok) {
         messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: parsed.error });
@@ -85,6 +131,7 @@ export async function runTurn(input: {
       })))(call, parsed.value);
       if (decision.requiresApproval) {
         const allowed = await input.approve(call, decision, parsed.value);
+        if (input.signal?.aborted) return stopped();
         if (!allowed) {
           denied.push(call);
           messages.push({
@@ -96,6 +143,7 @@ export async function runTurn(input: {
           continue;
         }
       }
+      if (input.signal?.aborted) return stopped();
       try {
         const result = await input.execute(call, parsed.value);
         messages.push({
@@ -105,6 +153,7 @@ export async function runTurn(input: {
           content: clipToolResult(result),
         });
       } catch (error) {
+        if (isAbortError(error) || input.signal?.aborted) return stopped();
         const message = error instanceof Error ? error.message : "Tool failed.";
         messages.push({
           role: "tool",
@@ -119,5 +168,5 @@ export async function runTurn(input: {
     role: "assistant",
     content: "Stopped after several tool steps so this turn cannot run forever.",
   });
-  return { messages, usage, denied };
+  return { messages, usage, denied, stopped: false, citations };
 }

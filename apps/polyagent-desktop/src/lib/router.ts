@@ -1,8 +1,10 @@
 /**
- * Model router. xAI Grok is the default, over an OpenAI-compatible
- * chat-completions API. Other providers are the same shape with a
- * different base URL. No API keys live in this module.
+ * Model router. xAI Grok is the default. xAI chat goes through the
+ * Responses API in responses.ts. OpenAI, OpenRouter, and custom
+ * providers stay on chat completions. No API keys live in this module.
  */
+
+import { chatContentParts, isImageAttachment, modelAcceptsImages, type ImageAttachment } from "./images";
 
 export interface Provider {
   id: string;
@@ -18,7 +20,7 @@ export const PROVIDERS: readonly Provider[] = [
     id: "xai",
     label: "xAI Grok",
     baseUrl: "https://api.x.ai/v1",
-    defaultModel: "grok-4",
+    defaultModel: "grok-4.7",
     keyAccount: "provider:xai",
   },
   {
@@ -52,6 +54,34 @@ export function getProvider(id: string): Provider {
   return PROVIDERS.find((provider) => provider.id === id) ?? defaultProvider();
 }
 
+export function providerBaseUrl(provider: Provider, customBaseUrl?: string): string {
+  const base = (provider.id === "custom" ? customBaseUrl : provider.baseUrl) ?? "";
+  const trimmed = base.trim().replace(/\/+$/, "");
+  if (!trimmed) throw new Error("Provider base URL is empty.");
+  return trimmed;
+}
+
+export function resolveModel(provider: Provider, model?: string): string {
+  const resolved = (model ?? "").trim() || provider.defaultModel;
+  if (!resolved) throw new Error("Model name is empty.");
+  return resolved;
+}
+
+export function mergeCitations(current: Citation[], extra: Citation[]): Citation[] {
+  const seen = new Set(current.map((citation) => citation.url));
+  const next = current.slice();
+  for (const citation of extra) {
+    if (!citation.url || seen.has(citation.url)) continue;
+    seen.add(citation.url);
+    next.push(citation);
+  }
+  return next;
+}
+
+export function isAbortError(error: unknown): boolean {
+  return !!error && typeof error === "object" && "name" in error && (error as { name?: string }).name === "AbortError";
+}
+
 export interface ToolDefinition {
   name: string;
   description: string;
@@ -64,9 +94,15 @@ export interface ToolCall {
   arguments: string;
 }
 
+export interface Citation {
+  url: string;
+  title: string;
+}
+
 export interface ChatMessage {
   role: "system" | "user" | "assistant" | "tool";
   content: string;
+  images?: ImageAttachment[];
   toolCallId?: string;
   name?: string;
   toolCalls?: ToolCall[];
@@ -112,11 +148,9 @@ export function buildChatRequest(input: {
   customBaseUrl?: string;
   stream?: boolean;
 }): { url: string; body: Record<string, unknown> } {
-  const base = (input.provider.id === "custom" ? input.customBaseUrl : input.provider.baseUrl) ?? "";
-  const trimmed = base.trim().replace(/\/+$/, "");
-  if (!trimmed) throw new Error("Provider base URL is empty.");
-  const model = (input.model ?? "").trim() || input.provider.defaultModel;
-  if (!model) throw new Error("Model name is empty.");
+  const trimmed = providerBaseUrl(input.provider, input.customBaseUrl);
+  const model = resolveModel(input.provider, input.model);
+  const imagesOk = modelAcceptsImages(input.provider.id, model);
 
   const messages = input.messages.map((message) => {
     if (message.role === "tool") {
@@ -136,6 +170,11 @@ export function buildChatRequest(input: {
           function: { name: call.name, arguments: call.arguments },
         })),
       };
+    }
+    const images = (message.images ?? []).filter(isImageAttachment);
+    if (message.role === "user" && images.length > 0 && imagesOk) {
+      const text = message.content.trim() || "What's in this image?";
+      return { role: "user", content: chatContentParts(text, images) };
     }
     return { role: message.role, content: message.content };
   });
@@ -264,12 +303,14 @@ export interface CollectedStream {
   toolCalls: ToolCall[];
   usage: Usage;
   finishReason: string | null;
+  aborted: boolean;
 }
 
 /** Read an OpenAI-style SSE body. `onDelta` fires for each parsed event. */
 export async function readSseStream(
   stream: ReadableStream<Uint8Array>,
   onDelta?: (delta: StreamDelta) => void,
+  signal?: AbortSignal,
 ): Promise<CollectedStream> {
   const reader = stream.getReader();
   const decoder = new TextDecoder();
@@ -279,9 +320,20 @@ export async function readSseStream(
   let usage: Usage = { ...EMPTY_USAGE };
   let finishReason: string | null = null;
   let done = false;
+  let aborted = false;
+
+  const stop = () => {
+    aborted = true;
+    partial = [];
+    done = true;
+  };
 
   const consume = (events: string[]) => {
     for (const event of events) {
+      if (signal?.aborted) {
+        stop();
+        return;
+      }
       const delta = deltaFromSseEvent(event);
       if (delta === "done") {
         done = true;
@@ -293,23 +345,46 @@ export async function readSseStream(
       if (delta.usage) usage = delta.usage;
       if (delta.finishReason) finishReason = delta.finishReason;
       onDelta?.(delta);
+      if (signal?.aborted) {
+        stop();
+        return;
+      }
     }
   };
 
-  while (!done) {
-    const { value, done: streamDone } = await reader.read();
-    if (streamDone) break;
-    buffer += decoder.decode(value, { stream: true });
-    const split = takeSseEvents(buffer);
-    buffer = split.rest;
-    consume(split.events);
+  try {
+    while (!done) {
+      if (signal?.aborted) {
+        stop();
+        break;
+      }
+      const { value, done: streamDone } = await reader.read();
+      if (signal?.aborted) {
+        stop();
+        break;
+      }
+      if (streamDone) break;
+      buffer += decoder.decode(value, { stream: true });
+      const split = takeSseEvents(buffer);
+      buffer = split.rest;
+      consume(split.events);
+    }
+    if (!aborted) {
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        const split = takeSseEvents(`${buffer}\n\n`);
+        consume(split.events);
+      }
+    }
+    return { content, toolCalls: aborted ? [] : finalizeToolCalls(partial), usage, finishReason, aborted };
+  } catch (error) {
+    if (isAbortError(error) || signal?.aborted) {
+      return { content, toolCalls: [], usage, finishReason, aborted: true };
+    }
+    throw error;
+  } finally {
+    if (signal?.aborted) reader.cancel().catch(() => undefined);
   }
-  buffer += decoder.decode();
-  if (buffer.trim()) {
-    const split = takeSseEvents(`${buffer}\n\n`);
-    consume(split.events);
-  }
-  return { content, toolCalls: finalizeToolCalls(partial), usage, finishReason };
 }
 
 export async function streamChat(input: {
@@ -321,21 +396,29 @@ export async function streamChat(input: {
   onDelta?: (delta: StreamDelta) => void;
 }): Promise<CollectedStream> {
   const fetchImpl = input.fetchImpl ?? fetch;
-  const response = await fetchImpl(input.url, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${input.apiKey}`,
-      "Content-Type": "application/json",
-      Accept: "text/event-stream",
-    },
-    body: JSON.stringify(input.body),
-    signal: input.signal,
-  });
+  let response: Response;
+  try {
+    response = await fetchImpl(input.url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${input.apiKey}`,
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+      },
+      body: JSON.stringify(input.body),
+      signal: input.signal,
+    });
+  } catch (error) {
+    if (isAbortError(error) || input.signal?.aborted) {
+      return { content: "", toolCalls: [], usage: { ...EMPTY_USAGE }, finishReason: null, aborted: true };
+    }
+    throw error;
+  }
   if (!response.ok || !response.body) {
     const text = await response.text().catch(() => "");
     throw new Error(providerErrorMessage(response.status, text));
   }
-  return readSseStream(response.body, input.onDelta);
+  return readSseStream(response.body, input.onDelta, input.signal);
 }
 
 export function providerErrorMessage(status: number, body: string): string {
