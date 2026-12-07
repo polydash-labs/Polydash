@@ -190,3 +190,47 @@ export async function listHttpTools(input: {
   const result = listed.body.result as { tools?: Array<Record<string, unknown>> } | undefined;
   return toolsFromList(result?.tools ?? []);
 }
+
+/**
+ * Call one tool on a remote MCP server. The MCP lifecycle requires the
+ * client to initialize first: a bare tools/call with no session is
+ * out of spec, and stateful servers reject it. So every call opens a
+ * fresh session (initialize, initialized, tools/call) and carries the
+ * session id the server returned. Stateless servers ignore the extra
+ * round trips; Polypad accepts them too.
+ */
+export async function callHttpTool(input: {
+  url: string;
+  name: string;
+  arguments: Record<string, unknown>;
+  headers?: Record<string, string>;
+  fetchImpl?: typeof fetch;
+}): Promise<unknown> {
+  const init = await httpMcp({
+    url: input.url,
+    headers: input.headers,
+    fetchImpl: input.fetchImpl,
+    message: rpcMessage("initialize", {
+      protocolVersion: "2025-11-25",
+      capabilities: {},
+      clientInfo: { name: "polyagent", version: APP_VERSION },
+    }),
+  });
+  if (init.body.error) throw new Error(init.body.error.message || "MCP initialize failed.");
+  await httpMcp({
+    url: input.url,
+    headers: input.headers,
+    fetchImpl: input.fetchImpl,
+    sessionId: init.sessionId,
+    message: { jsonrpc: "2.0", method: "notifications/initialized" },
+  }).catch(() => undefined);
+  const called = await httpMcp({
+    url: input.url,
+    headers: input.headers,
+    fetchImpl: input.fetchImpl,
+    sessionId: init.sessionId,
+    message: rpcMessage("tools/call", { name: input.name, arguments: input.arguments }),
+  });
+  if (called.body.error) throw new Error(called.body.error.message || "Tool call failed.");
+  return called.body.result ?? {};
+}

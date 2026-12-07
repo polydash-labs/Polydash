@@ -17,6 +17,13 @@ export interface ConnectorPreset {
   secretEnv?: string;
   stdioCommand?: string;
   stdioArgs?: string[];
+  /**
+   * Set when the connector cannot work yet. The reason is shown in the
+   * UI instead of a Sign in button: never present a dead connector as
+   * working. Gmail and Drive have no remote MCP server to call, so
+   * signing in would store a token the app could never use.
+   */
+  unavailable?: string;
 }
 
 export const CONNECTOR_PRESETS: readonly ConnectorPreset[] = [
@@ -40,20 +47,22 @@ export const CONNECTOR_PRESETS: readonly ConnectorPreset[] = [
   {
     id: "gmail",
     name: "Gmail",
-    blurb: "Opens Google and requests read-only Gmail. The token stays in the keychain.",
+    blurb: "Gmail has no remote MCP server yet, so there are no Gmail tools to connect.",
     transport: "http",
     url: "",
     auth: "broker",
     brokerProvider: "google",
+    unavailable: "Not ready yet — Gmail tools are not built. Signing in would store a token the app cannot use.",
   },
   {
     id: "gdrive",
     name: "Google Drive",
-    blurb: "Opens Google and requests read-only Drive. The token stays in the keychain.",
+    blurb: "Google Drive has no remote MCP server yet, so there are no Drive tools to connect.",
     transport: "http",
     url: "",
     auth: "broker",
     brokerProvider: "google",
+    unavailable: "Not ready yet — Drive tools are not built. Signing in would store a token the app cannot use.",
   },
   {
     id: "slack",
@@ -101,6 +110,11 @@ export function connectorKeyAccount(id: string): string {
 
 export function presetById(id: string): ConnectorPreset | undefined {
   return CONNECTOR_PRESETS.find((preset) => preset.id === id);
+}
+
+/** Presets the UI may offer. Unavailable ones are listed separately, never as Sign in cards. */
+export function connectablePresets(): ConnectorPreset[] {
+  return CONNECTOR_PRESETS.filter((preset) => !preset.unavailable);
 }
 
 export function serverFromPreset(preset: ConnectorPreset): McpServerConfig {

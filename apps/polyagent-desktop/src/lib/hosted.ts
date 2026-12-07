@@ -30,7 +30,10 @@
  *
  *   GET {origin}/credits/pay
  *     The top-up pay page ($Polydash on Robinhood Chain or USDC on
- *     Base to the treasury). Opened in the system browser.
+ *     Base to the treasury). Opened in the system browser. The app
+ *     hands it the session as ?session=<token> so the page opens
+ *     signed in; without it the page asks the user to reopen it
+ *     from the app.
  *
  * Trial credits are off by default (amount 0); nothing here enables
  * them. On insufficient balance the caller keeps the draft, does not
@@ -68,8 +71,10 @@ export function hostedBalanceUrl(baseUrl: string): string {
   return `${hostedRoot(baseUrl)}${HOSTED_BALANCE_PATH}`;
 }
 
-export function hostedPayUrl(baseUrl: string): string {
-  return `${hostedRoot(baseUrl)}${HOSTED_PAY_PATH}`;
+export function hostedPayUrl(baseUrl: string, sessionToken?: string | null): string {
+  const url = `${hostedRoot(baseUrl)}${HOSTED_PAY_PATH}`;
+  if (!sessionToken?.trim()) return url;
+  return `${url}?session=${encodeURIComponent(sessionToken.trim())}`;
 }
 
 /** Thrown when the proxy refuses the reserve: balance too low. */

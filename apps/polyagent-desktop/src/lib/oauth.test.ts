@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { prepareMcpOauth } from "./oauth-flow";
+import { brokerStatus, prepareMcpOauth } from "./oauth-flow";
 import {
   authorizationServerMetadataUrls,
   codeChallengeS256,
@@ -48,6 +48,15 @@ describe("oauth", () => {
     expect(JSON.stringify(body)).not.toContain("secret");
     expect(supportsPublicDcr({ registration_endpoint: "https://mcp.example/register", authorization_endpoint: "https://mcp.example/authorize", token_endpoint: "https://mcp.example/token", token_endpoint_auth_methods_supported: ["none"] })).toBe(true);
     expect(supportsPublicDcr({ authorization_endpoint: "https://github.com/login/oauth/authorize", token_endpoint: "https://github.com/login/oauth/access_token" })).toBe(false);
+  });
+
+  it("reads the broker's configured flag so the UI can hide dead presets", async () => {
+    const configured = (async () => Response.json({ provider: "github", configured: true })) as typeof fetch;
+    const missing = (async () => Response.json({ provider: "x", configured: false })) as typeof fetch;
+    const down = (async () => new Response("no", { status: 500 })) as typeof fetch;
+    expect(await brokerStatus("github", configured)).toBe("ready");
+    expect(await brokerStatus("x", missing)).toBe("setup_needed");
+    expect(await brokerStatus("x", down)).toBe("setup_needed");
   });
 
   it("discovers a server, registers with PKCE, and does not send the verifier to the browser", async () => {

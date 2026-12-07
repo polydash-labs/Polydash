@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   CONNECTOR_PRESETS,
+  connectablePresets,
   connectorKeyAccount,
   connectorStatus,
   customServer,
@@ -10,7 +11,7 @@ import {
 } from "../lib/connectors";
 import type { McpServerConfig } from "../lib/mcp";
 import { parseConnectorSecret } from "../lib/oauth";
-import { connectServer, revokeConnectorSecret } from "../lib/oauth-flow";
+import { brokerStatus, connectServer, revokeConnectorSecret } from "../lib/oauth-flow";
 import { keychainGet, keychainHas, oauthListen, oauthWait, openExternal } from "../lib/platform";
 import { useAgent } from "../state";
 
@@ -18,6 +19,7 @@ export function Connectors() {
   const agent = useAgent();
   const [secrets, setSecrets] = useState<Record<string, boolean>>({});
   const [setup, setSetup] = useState<Record<string, boolean>>({});
+  const [brokerSetupNeeded, setBrokerSetupNeeded] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>("polypad");
   const [custom, setCustom] = useState({ name: "", transport: "http" as "http" | "stdio", url: "", command: "", auth: "none" as "none" | "mcp" });
@@ -34,6 +36,35 @@ export function Connectors() {
       cancelled = true;
     };
   }, [agent.servers]);
+
+  // Broker-only presets need the web side to have that provider's OAuth
+  // client configured. Check once so a dead preset reads "Not set up yet"
+  // before anyone taps it, instead of failing after the browser opens.
+  // A failed check fails open: the connect attempt reports setup_needed then.
+  // Native-OAuth presets (Notion, Vercel) are skipped: the broker is only
+  // their fallback, so its status says nothing about whether they work.
+  useEffect(() => {
+    let cancelled = false;
+    const providers = [
+      ...new Set(
+        connectablePresets()
+          .filter((preset) => preset.auth === "broker" && preset.brokerProvider)
+          .map((preset) => preset.brokerProvider as string),
+      ),
+    ];
+    void Promise.all(
+      providers.map(async (provider) => [provider, await brokerStatus(provider, fetch).catch(() => "ready" as const)] as const),
+    ).then((pairs) => {
+      if (!cancelled) {
+        setBrokerSetupNeeded(
+          Object.fromEntries(pairs.filter(([, status]) => status === "setup_needed").map(([provider]) => [provider, true])),
+        );
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const added = new Set(agent.servers.map((server) => server.preset ?? server.id));
 
@@ -77,17 +108,33 @@ export function Connectors() {
         <p>Signing in opens the browser. You approve there, and the app comes back signed in. Tokens stay in the OS keychain.</p>
         {formError && <p className="error">{formError}</p>}
         <div className="cards">
-          {CONNECTOR_PRESETS.filter((preset) => !added.has(preset.id)).map((preset) => (
-            <button key={preset.id} className="card" type="button" onClick={() => { const server = serverFromPreset(preset); agent.saveServer(server); void connect(server); }}>
-              <strong>{preset.name}</strong>
-              <span>{preset.blurb}</span>
-            </button>
-          ))}
+          {connectablePresets().filter((preset) => !added.has(preset.id)).map((preset) => {
+            const setupNeeded = Boolean(preset.brokerProvider && brokerSetupNeeded[preset.brokerProvider]);
+            if (setupNeeded) {
+              return (
+                <div key={preset.id} className="card" aria-disabled="true">
+                  <strong>{preset.name}</strong>
+                  <span>Not set up yet — Polyagent does not have this login configured.</span>
+                </div>
+              );
+            }
+            return (
+              <button key={preset.id} className="card" type="button" onClick={() => { const server = serverFromPreset(preset); agent.saveServer(server); void connect(server); }}>
+                <strong>{preset.name}</strong>
+                <span>{preset.blurb}</span>
+              </button>
+            );
+          })}
         </div>
+        {CONNECTOR_PRESETS.some((preset) => preset.unavailable) && (
+          <p>Coming soon: {CONNECTOR_PRESETS.filter((preset) => preset.unavailable).map((preset) => preset.name).join(", ")}.</p>
+        )}
       </div>
       {agent.servers.map((server) => {
         const status = connectorStatus(server, Boolean(secrets[server.id]));
         const preset = server.preset ? presetById(server.preset) : undefined;
+        const unavailable = preset?.unavailable;
+        const brokerNotReady = Boolean(preset?.brokerProvider && brokerSetupNeeded[preset.brokerProvider]);
         const disabled = new Set(server.disabledTools ?? []);
         const tools = agent.tools.filter((tool) => tool.serverId === server.id && !disabled.has(tool.name));
         return (
@@ -97,20 +144,26 @@ export function Connectors() {
               <span className={status === "connected" ? "ok" : ""}>{setup[server.id] ? "Setup needed" : status === "connected" ? "Connected" : "Off"}</span>
             </div>
             <p>{preset?.blurb ?? `${server.transport} connector`}</p>
+            {unavailable && <p>{unavailable}</p>}
+            {brokerNotReady && !unavailable && <p>Not set up yet — Polyagent does not have this login configured.</p>}
             {server.accountLabel && <p>{server.accountLabel}</p>}
             <details className="details">
               <summary>Details</summary>
               <p className="mono">{server.transport === "stdio" ? server.command : server.url || "No remote address yet"}</p>
             </details>
             <div className="row">
-              <button className="ghost" type="button" onClick={() => setOpenId(openId === server.id ? null : server.id)}>
-                {openId === server.id ? "Hide tools" : "Tools"}
-              </button>
-              {status === "connected" ? (
+              {!unavailable && (
+                <button className="ghost" type="button" onClick={() => setOpenId(openId === server.id ? null : server.id)}>
+                  {openId === server.id ? "Hide tools" : "Tools"}
+                </button>
+              )}
+              {unavailable ? null : status === "connected" ? (
                 <>
                   <button className="ghost" type="button" disabled={busy === server.id} onClick={() => void connect(server)}>Sign in again</button>
                   <button className="danger" type="button" onClick={() => void disconnect(server)}>Disconnect</button>
                 </>
+              ) : brokerNotReady ? (
+                <button className="primary" type="button" disabled>Not set up yet</button>
               ) : (
                 <button className="primary" type="button" disabled={busy === server.id} onClick={() => void connect(server)}>
                   {busy === server.id ? "Waiting for the browser" : server.auth && server.auth !== "none" ? "Sign in" : "Add"}

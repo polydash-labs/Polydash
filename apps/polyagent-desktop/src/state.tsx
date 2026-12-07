@@ -13,9 +13,9 @@ import { connectorKeyAccount, enabledTools, persistableConfig } from "./lib/conn
 import { parseConnectorSecret, secretNeedsAuth, tokenNeedsRefresh } from "./lib/oauth";
 import { refreshConnectorSecret } from "./lib/oauth-flow";
 import {
+  callHttpTool,
   createPolypadClient,
   defaultPolypadServer,
-  httpMcp,
   listHttpTools,
   POLYPAD_MCP_URL,
   polypadErrorText,
@@ -323,7 +323,8 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
 
   /** Open the top-up pay page in the system browser, like connector login. */
   const openTopUp = useCallback(async () => {
-    const url = hostedPayUrl(settingsRef.current.accountBaseUrl || DEFAULT_SETTINGS.accountBaseUrl);
+    const sessionToken = await keychainGet(SESSION_ACCOUNT).catch(() => null);
+    const url = hostedPayUrl(settingsRef.current.accountBaseUrl || DEFAULT_SETTINGS.accountBaseUrl, sessionToken);
     try {
       await openExternal(url);
     } catch {
@@ -1761,13 +1762,17 @@ async function callServerTool(server: McpServerConfig, name: string, args: Recor
     return JSON.stringify(response.result ?? {}, null, 2);
   }
   if (!server.url) return "This server has no URL.";
-  const called = await httpMcp({
-    url: server.url,
-    headers: await bearerHeaders(server),
-    message: rpcMessage("tools/call", { name, arguments: args }),
-  });
-  if (called.body.error) return called.body.error.message || "Tool error";
-  return JSON.stringify(called.body.result ?? {}, null, 2);
+  try {
+    const result = await callHttpTool({
+      url: server.url,
+      name,
+      arguments: args,
+      headers: await bearerHeaders(server),
+    });
+    return JSON.stringify(result, null, 2);
+  } catch (error) {
+    return error instanceof Error ? error.message : "Tool error";
+  }
 }
 
 export function usageOf(messages: StoredMessage[]): Usage {

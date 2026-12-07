@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   CONNECTOR_PRESETS,
   configContainsSecret,
+  connectablePresets,
   connectorKeyAccount,
   connectorStatus,
   customServer,
   enabledTools,
   persistableConfig,
+  presetById,
   serverFromPreset,
   toggleTool,
 } from "./connectors";
@@ -29,6 +31,22 @@ describe("connectors", () => {
       "x",
       "vercel",
     ]);
+  });
+
+  it("only offers connectors that can actually work", () => {
+    expect(connectablePresets().map((preset) => preset.id)).toEqual([
+      "polypad",
+      "github",
+      "slack",
+      "notion",
+      "x",
+      "vercel",
+    ]);
+    // Gmail and Drive have no remote MCP server: signing in would store a
+    // token the app could never use, so they are not offered as Sign in cards.
+    expect(presetById("gmail")?.unavailable).toMatch(/not built/);
+    expect(presetById("gdrive")?.unavailable).toMatch(/not built/);
+    expect(serverFromPreset(presetById("gmail")!)).toMatchObject({ url: "" });
   });
 
   it("adds a preset without putting the token in the saved config", () => {

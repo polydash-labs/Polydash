@@ -43,6 +43,9 @@ describe("hosted urls", () => {
     expect(hostedChatUrl("https://polyagent.cloud/")).toBe("https://polyagent.cloud/api/credits/chat");
     expect(hostedBalanceUrl("https://polyagent.cloud")).toBe("https://polyagent.cloud/api/credits/balance");
     expect(hostedPayUrl("https://polyagent.cloud/")).toBe("https://polyagent.cloud/credits/pay");
+    expect(hostedPayUrl("https://polyagent.cloud", "sess_abc")).toBe("https://polyagent.cloud/credits/pay?session=sess_abc");
+    expect(hostedPayUrl("https://polyagent.cloud", "a/b?c")).toBe("https://polyagent.cloud/credits/pay?session=a%2Fb%3Fc");
+    expect(hostedPayUrl("https://polyagent.cloud", "")).toBe("https://polyagent.cloud/credits/pay");
   });
 
   it("formats a cent balance as dollars", () => {
