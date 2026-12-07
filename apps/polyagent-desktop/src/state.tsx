@@ -7,6 +7,7 @@ import { userPromptText, type FileAttachment } from "./lib/files";
 import { generateImage } from "./lib/imagine";
 import type { ImageAttachment } from "./lib/images";
 import { deleteSyncedApiKeys, requestMagicCode, verifyMagicCode, fetchSession, githubSignInUrl } from "./lib/account-client";
+import { fetchHostedBalance, hostedPayUrl, hostedResponsesCompleter, isInsufficientBalanceError } from "./lib/hosted";
 import { MemoryStore, relevantMemories, scopedMemories, type ConversationRecord, type MemoryRecord, type ProjectFileRecord, type ProjectRecord, type RoutineRecord, type StoredMessage, type TaskKind, type TaskRecord } from "./lib/memory";
 import { connectorKeyAccount, enabledTools, persistableConfig } from "./lib/connectors";
 import { parseConnectorSecret, secretNeedsAuth, tokenNeedsRefresh } from "./lib/oauth";
@@ -173,6 +174,16 @@ interface AgentApi {
   clearKey: (account: string) => Promise<void>;
   keyStatus: Record<string, boolean>;
   refreshKeyStatus: () => Promise<void>;
+  /** True when chat is paid with hosted Poly credits: xAI provider, no BYO key, signed in. */
+  hostedMode: boolean;
+  /** Remaining hosted balance in cents, when signed in and the server answers. */
+  creditBalanceCents: number | null;
+  refreshCreditBalance: () => Promise<void>;
+  /** Open the top-up pay page in the system browser. */
+  openTopUp: () => Promise<void>;
+  /** A message kept for re-send after the proxy refused the reserve. */
+  blockedDraft: string | null;
+  clearBlockedDraft: () => void;
   accountEmail: string | null;
   syncNote: string | null;
   requestMagicLink: (email: string) => Promise<string | null>;
@@ -237,6 +248,9 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
   const [screenshot, setScreenshot] = useState<string | null>(null);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [keyStatus, setKeyStatus] = useState<Record<string, boolean>>({});
+  const [hasSession, setHasSession] = useState(false);
+  const [creditBalanceCents, setCreditBalanceCents] = useState<number | null>(null);
+  const [blockedDraft, setBlockedDraft] = useState<string | null>(null);
   const [accountEmail, setAccountEmail] = useState<string | null>(null);
   const [syncNote, setSyncNote] = useState<string | null>(null);
   const [burst, setBurst] = useState(0);
@@ -275,6 +289,36 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     const pairs = await Promise.all(accounts.map(async (account) => [account, await keychainHas(account)] as const));
     setKeyStatus(Object.fromEntries(pairs));
   }, []);
+
+  /**
+   * Refresh the hosted Poly credits balance with the session token.
+   * Silent on every failure: a failed poll keeps the last known
+   * balance and never signs the user out.
+   */
+  const refreshCreditBalance = useCallback(async () => {
+    const token = await keychainGet(SESSION_ACCOUNT).catch(() => null);
+    if (!token) {
+      setCreditBalanceCents(null);
+      return;
+    }
+    const balance = await fetchHostedBalance(
+      settingsRef.current.accountBaseUrl || DEFAULT_SETTINGS.accountBaseUrl,
+      token,
+    ).catch(() => null);
+    if (balance) setCreditBalanceCents(balance.balanceCents);
+  }, []);
+
+  /** Open the top-up pay page in the system browser, like connector login. */
+  const openTopUp = useCallback(async () => {
+    const url = hostedPayUrl(settingsRef.current.accountBaseUrl || DEFAULT_SETTINGS.accountBaseUrl);
+    try {
+      await openExternal(url);
+    } catch {
+      window.open(url, "_blank", "noopener");
+    }
+  }, []);
+
+  const clearBlockedDraft = useCallback(() => setBlockedDraft(null), []);
 
   const refreshComputer = useCallback(async () => {
     setComputerStatus(await computer.status());
@@ -469,6 +513,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     const settingsNow = settingsRef.current;
     const provider = getProvider(settingsNow.providerId);
     let streamed = "";
+    let usedHosted = false;
     try {
       const prior = store.listMessages(conversationId);
       const history = prior.map(storedToChat);
@@ -485,19 +530,36 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       const project = conversation?.projectId ? store.listProjects().find((item) => item.id === conversation.projectId) ?? null : null;
       const pinned = project ? store.listProjectFiles(project.id) : [];
       const lastUser = [...history].reverse().find((message) => message.role === "user");
-      const completeXai = responsesCompleter({
-        provider,
-        model: settingsNow.model,
-        customBaseUrl: settingsNow.customBaseUrl,
-        webSearch: settingsNow.webSearch,
-        xSearch: settingsNow.xSearch,
-        signal: controller.signal,
-        getApiKey: () => keychainGet(provider.keyAccount),
-        onDelta: (text) => {
-          streamed += text;
-          if (activeRef.current === conversationId) setDraft(streamed);
-        },
-      });
+      // No BYO xAI key: chat is hosted and paid with Poly credits.
+      // The proxy is chosen per turn, so adding a key in Settings
+      // switches the next turn back to direct xAI with no restart.
+      const useHosted = provider.id === "xai" && !(await keychainHas(provider.keyAccount));
+      usedHosted = useHosted;
+      const completeXai = useHosted
+        ? hostedResponsesCompleter({
+            baseUrl: settingsNow.accountBaseUrl || DEFAULT_SETTINGS.accountBaseUrl,
+            provider,
+            model: settingsNow.model,
+            signal: controller.signal,
+            getSessionToken: () => keychainGet(SESSION_ACCOUNT),
+            onDelta: (text) => {
+              streamed += text;
+              if (activeRef.current === conversationId) setDraft(streamed);
+            },
+          })
+        : responsesCompleter({
+            provider,
+            model: settingsNow.model,
+            customBaseUrl: settingsNow.customBaseUrl,
+            webSearch: settingsNow.webSearch,
+            xSearch: settingsNow.xSearch,
+            signal: controller.signal,
+            getApiKey: () => keychainGet(provider.keyAccount),
+            onDelta: (text) => {
+              streamed += text;
+              if (activeRef.current === conversationId) setDraft(streamed);
+            },
+          });
       const result = await runTurn({
         messages: [
           {
@@ -590,9 +652,19 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       if (!background) setTaskUsage(result.usage);
       reloadLists();
       persist();
-      if (!background && settingsNow.autoSpeak && lastAssistant?.content.trim()) void speak("latest", lastAssistant.content);
+      if (!background && !usedHosted && settingsNow.autoSpeak && lastAssistant?.content.trim()) void speak("latest", lastAssistant.content);
     } catch (err) {
-      if (!isAbortError(err) && !controller.signal.aborted) {
+      if (isInsufficientBalanceError(err)) {
+        // Keep the draft, stay signed in, do not call xAI. The last
+        // user message is the draft; the person sends it again after
+        // topping up. Background runs never open a browser.
+        const lastUser = [...store.listMessages(conversationId)].reverse().find((message) => message.role === "user");
+        if (lastUser?.content.trim()) setBlockedDraft(lastUser.content);
+        if (background) throw err;
+        setError("Your Poly credits balance is too low to reserve this reply. The pay page opened in your browser — top up, then send the same message again. Nothing was sent to xAI and you are still signed in.");
+        void openTopUp();
+        void refreshCreditBalance();
+      } else if (!isAbortError(err) && !controller.signal.aborted) {
         const message = err instanceof Error ? err.message : "The turn failed.";
         if (!background || activeRef.current === conversationId) setError(message);
         if (background) throw err;
@@ -608,8 +680,9 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
         setDraft("");
         setResearchSteps(null);
       }
+      if (usedHosted) void refreshCreditBalance();
     }
-  }, [ask, computer, persist, reloadLists, speak]);
+  }, [ask, computer, openTopUp, persist, refreshCreditBalance, reloadLists, speak]);
 
   const runDraw = useCallback(async (conversationId: string, prompt: string) => {
     const store = storeRef.current;
@@ -781,12 +854,14 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
         setBooting(false);
         void refreshKeyStatus();
         const savedSession = await keychainGet(SESSION_ACCOUNT);
+        setHasSession(Boolean(savedSession));
         if (savedSession) {
           const session = await fetchSession(settingsRef.current.accountBaseUrl || DEFAULT_SETTINGS.accountBaseUrl, savedSession).catch(() => null);
           if (session) {
             setAccountEmail(session.email);
             store.setSetting("syncSalt", session.syncSalt);
           }
+          void refreshCreditBalance();
         }
         void refreshComputer();
         void loadTools();
@@ -800,7 +875,18 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [loadTools, refreshComputer, refreshKeyStatus, reloadLists]);
+  }, [loadTools, refreshComputer, refreshCreditBalance, refreshKeyStatus, reloadLists]);
+
+  // Poll the hosted balance when the person comes back to the window
+  // — e.g. after topping up in the system browser. No-ops without a
+  // session and never signs the user out.
+  useEffect(() => {
+    const onFocus = () => {
+      void refreshCreditBalance();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [refreshCreditBalance]);
 
   const selectedProjectId = useCallback((): string | null => {
     const filter = projectFilterRef.current;
@@ -941,6 +1027,8 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     const provider = getProvider(settings.providerId);
     const rate = { usdPerMillionInput: settings.usdPerMillionInput, usdPerMillionOutput: settings.usdPerMillionOutput };
     const writes = walletWritesEnabled(readWalletBuildFlag(import.meta.env), settings.walletWrites);
+    // Hosted chat: xAI provider, no BYO key in the keychain, signed in.
+    const hostedMode = provider.id === "xai" && keyStatus[provider.keyAccount] !== true && hasSession;
     return {
       booting,
       bootError,
@@ -1261,6 +1349,12 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       },
       keyStatus,
       refreshKeyStatus,
+      hostedMode,
+      creditBalanceCents,
+      refreshCreditBalance,
+      openTopUp,
+      blockedDraft,
+      clearBlockedDraft,
       accountEmail,
       syncNote,
       requestMagicLink: async (email) => {
@@ -1280,6 +1374,8 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
           await keychainSet(SESSION_ACCOUNT, session.sessionToken);
           storeRef.current?.setSetting("syncSalt", session.syncSalt);
           setAccountEmail(session.email);
+          setHasSession(true);
+          void refreshCreditBalance();
           persist();
           setSyncNote(`Signed in as ${session.email}. Set a sync passphrase to encrypt this device.`);
           return null;
@@ -1299,6 +1395,8 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
         }
         await keychainDelete(SESSION_ACCOUNT);
         setAccountEmail(null);
+        setHasSession(false);
+        setCreditBalanceCents(null);
         setSyncNote("Signed out. This computer keeps its local copy.");
       },
       saveSyncPassphrase: async (passphrase) => {
@@ -1360,6 +1458,12 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     researchSteps,
     error,
     keyStatus,
+    hasSession,
+    creditBalanceCents,
+    blockedDraft,
+    refreshCreditBalance,
+    openTopUp,
+    clearBlockedDraft,
     accountEmail,
     syncNote,
     syncNow,

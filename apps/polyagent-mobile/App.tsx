@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { AppState, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import * as SecureStore from "expo-secure-store";
 import * as ImagePicker from "expo-image-picker";
@@ -15,7 +15,7 @@ import {
   randomBytes,
   type SyncRecord,
 } from "polyagent-sync";
-import { streamXaiReply } from "./src/chat";
+import { fetchHostedBalance, formatCreditBalance, hostedPayUrl, isInsufficientBalanceError, streamHostedReply, streamXaiReply } from "./src/chat";
 import { emptyLibrary, live, mergeLibrary, type Library } from "./src/library";
 
 const SESSION = "polyagent.session";
@@ -75,6 +75,37 @@ export default function App() {
   const [images, setImages] = useState<string[]>([]);
   const [note, setNote] = useState("Local until you sign in.");
   const [busy, setBusy] = useState(false);
+  const [creditBalanceCents, setCreditBalanceCents] = useState<number | null>(null);
+
+  // Hosted chat: no BYO key in the secure store, signed in. Chat is
+  // paid with Poly credits; web/X search and voice stay off the hosted
+  // path because the server does not meter them. Image attachments are
+  // chat tokens and stay allowed.
+  const hostedMode = !apiKey.trim() && session != null;
+
+  // Poll the hosted balance when the person comes back to the app —
+  // e.g. after topping up in the browser. Silent on failure.
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state !== "active" || !session) return;
+      void fetchHostedBalance(baseUrl, session)
+        .then((balance) => {
+          if (balance) setCreditBalanceCents(balance.balanceCents);
+        })
+        .catch(() => undefined);
+    });
+    return () => subscription.remove();
+  }, [session, baseUrl]);
+
+  async function refreshBalance() {
+    if (!session) return;
+    const balance = await fetchHostedBalance(baseUrl, session).catch(() => null);
+    if (balance) setCreditBalanceCents(balance.balanceCents);
+  }
+
+  async function openTopUp() {
+    await Linking.openURL(hostedPayUrl(baseUrl));
+  }
 
   useEffect(() => {
     void (async () => {
@@ -129,6 +160,8 @@ export default function App() {
       await SecureStore.setItemAsync(SALT, body.syncSalt);
       setSession(body.sessionToken);
       setNote("Signed in. Set the same sync passphrase you use on the desktop.");
+      const balance = await fetchHostedBalance(baseUrl, body.sessionToken).catch(() => null);
+      if (balance) setCreditBalanceCents(balance.balanceCents);
     } catch (err) {
       setNote(err instanceof Error ? err.message : "Could not sign in.");
     } finally {
@@ -205,8 +238,11 @@ export default function App() {
   async function send() {
     const text = draft.trim();
     if ((!text && images.length === 0) || busy) return;
-    if (!apiKey.trim()) {
-      setNote("Add an xAI API key. It stays in this phone’s secure store.");
+    // BYO key wins: direct xAI, no balance checks, no proxy. Without a
+    // key, a signed-in session chats hosted on Poly credits.
+    const byoKey = apiKey.trim();
+    if (!byoKey && !session) {
+      setNote("Sign in to chat with Poly credits, or add an xAI API key. The key stays in this phone's secure store.");
       return;
     }
     setBusy(true);
@@ -235,13 +271,22 @@ export default function App() {
     const attached = images;
     setImages([]);
     try {
-      const reply = await streamXaiReply({
-        apiKey: apiKey.trim(),
-        text,
-        history,
-        images: attached,
-        onDelta: (partial) => setNote(partial.slice(0, 180)),
-      });
+      const reply = byoKey
+        ? await streamXaiReply({
+            apiKey: byoKey,
+            text,
+            history,
+            images: attached,
+            onDelta: (partial) => setNote(partial.slice(0, 180)),
+          })
+        : await streamHostedReply({
+            sessionToken: session!,
+            baseUrl,
+            text,
+            history,
+            images: attached,
+            onDelta: (partial) => setNote(partial.slice(0, 180)),
+          });
       const assistantId = newId();
       const doneAt = Date.now();
       const assistant: SyncRecord = {
@@ -259,8 +304,20 @@ export default function App() {
       next = mergeLibrary(next, { messages: [assistant] });
       await remember(next);
       setNote(reply.citations[0]?.title || "Reply saved on this phone.");
+      if (!byoKey) void refreshBalance();
     } catch (err) {
-      setNote(err instanceof Error ? err.message : "The reply failed.");
+      if (isInsufficientBalanceError(err)) {
+        // Keep the draft, stay signed in, do not call xAI. The pay
+        // page opens; the person sends the same draft again after
+        // topping up. The message stays in the conversation as well.
+        setDraft(text);
+        setImages(attached);
+        setNote("Your Poly credits balance is too low to reserve this reply. The pay page opened — top up, then send the same message again.");
+        void Linking.openURL(hostedPayUrl(baseUrl)).catch(() => undefined);
+        void refreshBalance();
+      } else {
+        setNote(err instanceof Error ? err.message : "The reply failed.");
+      }
     } finally {
       setBusy(false);
     }
@@ -347,6 +404,12 @@ export default function App() {
         ))}
       </ScrollView>
       {images.length > 0 && <Text style={styles.note}>{images.length} image attached</Text>}
+      {hostedMode && (
+        <View style={styles.row}>
+          <Text style={styles.note}>Poly credits: {creditBalanceCents == null ? "…" : formatCreditBalance(creditBalanceCents)}</Text>
+          <Pressable style={styles.button} onPress={() => void openTopUp()}><Text style={styles.buttonText}>Top up</Text></Pressable>
+        </View>
+      )}
       <TextInput style={styles.draft} value={draft} multiline placeholder="Message" placeholderTextColor="#8b9384" onChangeText={setDraft} />
       <View style={styles.row}>
         <Pressable style={styles.button} onPress={() => void pickImage()}><Text style={styles.buttonText}>Image</Text></Pressable>

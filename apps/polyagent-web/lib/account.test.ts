@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { MemoryAccountStore } from "./account-store.ts";
+import { MemoryAccountStore, getAccountStore, resetAccountStoreForTests } from "./account-store.ts";
 import { deleteSyncedSecrets, pullBlobs, pushBlobs, requestMagicLink, verifyCode } from "./account.ts";
 
-const env = { POLYAGENT_AUTH_DEV: "1", NODE_ENV: "production" };
+// Dev delivery needs BOTH the flag AND a non-production NODE_ENV.
+const env = { POLYAGENT_AUTH_DEV: "1", NODE_ENV: "development" };
 
 function post(body: unknown, token?: string): Request {
   return new Request("https://polyagent.cloud/api/account/verify", {
@@ -34,6 +35,45 @@ describe("accounts", () => {
     const store = new MemoryAccountStore();
     const response = await requestMagicLink(store, { NODE_ENV: "production" }, post({ email: "a@b.co" }), 1_000);
     assert.equal(response.status, 503);
+  });
+
+  it("never returns a dev code in production, even with the flag set", async () => {
+    const store = new MemoryAccountStore();
+    const response = await requestMagicLink(store, { POLYAGENT_AUTH_DEV: "1", NODE_ENV: "production" }, post({ email: "a@b.co" }), 1_000);
+    assert.equal(response.status, 503);
+    const body = await response.json() as Record<string, unknown>;
+    assert.equal("devCode" in body, false);
+  });
+
+  it("rate-limits magic-link codes at 5 per hour per email, in the store", async () => {
+    const store = new MemoryAccountStore();
+    let last: Response | null = null;
+    for (let i = 0; i < 6; i++) {
+      last = await requestMagicLink(store, env, post({ email: "spam@b.co" }), 1_000 + i * 1000);
+    }
+    assert.equal(last?.status, 429);
+    assert.equal(await store.recordCodeRequest("spam@b.co", 2_000), false);
+    // A different email is unaffected, and the window resets after an hour.
+    assert.equal(await store.recordCodeRequest("other@b.co", 2_000), true);
+    assert.equal(await store.recordCodeRequest("spam@b.co", 3_700_000), true);
+  });
+
+  it("fails closed in production when no database URL is set", async () => {
+    const savedNodeEnv = process.env.NODE_ENV;
+    const savedPoly = process.env.POLYAGENT_DATABASE_URL;
+    const savedDb = process.env.DATABASE_URL;
+    try {
+      process.env.NODE_ENV = "production";
+      delete process.env.POLYAGENT_DATABASE_URL;
+      delete process.env.DATABASE_URL;
+      resetAccountStoreForTests();
+      await assert.rejects(getAccountStore(), /not configured/);
+    } finally {
+      if (savedNodeEnv === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = savedNodeEnv;
+      if (savedPoly === undefined) delete process.env.POLYAGENT_DATABASE_URL; else process.env.POLYAGENT_DATABASE_URL = savedPoly;
+      if (savedDb === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = savedDb;
+      resetAccountStoreForTests();
+    }
   });
 
   it("stores ciphertext only and keeps a newer blob", async () => {

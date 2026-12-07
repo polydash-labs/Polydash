@@ -56,22 +56,24 @@ function normalizeCode(value: unknown): string {
   return String(value ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
 
-const recentCodes = new Map<string, number[]>();
+export function jsonError(message: string, status: number): Response {
+  return json({ error: message }, status);
+}
 
-function limited(email: string, now: number): boolean {
-  const windowStart = now - 60 * 60 * 1000;
-  const stamps = (recentCodes.get(email) ?? []).filter((stamp) => stamp > windowStart);
-  if (stamps.length >= 5) {
-    recentCodes.set(email, stamps);
-    return true;
-  }
-  stamps.push(now);
-  recentCodes.set(email, stamps);
-  return false;
+/** A store failure (e.g. no DATABASE_URL in production) is a 503, never a
+ *  silent fall back to memory. Callers wrap getAccountStore() with this. */
+export function storeUnavailable(error: unknown): Response {
+  return jsonError(
+    error instanceof Error ? error.message : "Account storage is not configured.",
+    503,
+  );
 }
 
 function devDelivery(env: Env): boolean {
-  return env.POLYAGENT_AUTH_DEV === "1" || env.NODE_ENV !== "production";
+  // The dev code is returned ONLY outside production AND with the flag set.
+  // In production the code is never returned, flag or not — deliverCode
+  // falls through to the "not configured" error instead.
+  return env.POLYAGENT_AUTH_DEV === "1" && env.NODE_ENV !== "production";
 }
 
 async function deliverCode(env: Env, email: string, plainCode: string): Promise<"email" | "dev"> {
@@ -101,18 +103,21 @@ async function ensureUser(store: AccountStore, email: string, now: number) {
   return (await store.getUserByEmail(email)) ?? user;
 }
 
-async function issueSession(store: AccountStore, email: string, now: number) {
-  const user = await ensureUser(store, email, now);
+async function issueSessionForUser(store: AccountStore, user: { id: string; email: string | null; syncSalt: string }, now: number) {
   const sessionToken = token();
   await store.putSession({ hash: await sha256Hex(sessionToken), userId: user.id, expiresAt: now + SESSION_TTL_MS });
   return { sessionToken, email: user.email, userId: user.id, syncSalt: user.syncSalt };
 }
 
+export { issueSessionForUser as createSession };
+
 export async function requestMagicLink(store: AccountStore, env: Env, request: Request, now = Date.now()): Promise<Response> {
   const body = await readJson(request);
   const email = normalizeEmail(body.email);
   if (!email) return json({ error: "Enter a valid email address." }, 400);
-  if (limited(email, now)) return json({ error: "Too many sign-in codes for that email. Try again later." }, 429);
+  // DB-backed rate limit (5 codes/hour/email) — survives serverless restarts,
+  // unlike the old per-process Map.
+  if (!(await store.recordCodeRequest(email, now))) return json({ error: "Too many sign-in codes for that email. Try again later." }, 429);
   const plain = code();
   await store.putCode({ hash: await sha256Hex(normalizeCode(plain)), email, expiresAt: now + CODE_TTL_MS });
   try {
@@ -130,7 +135,7 @@ export async function verifyCode(store: AccountStore, request: Request, now = Da
   if (!email || plain.length < 8) return json({ error: "Enter the email and the code." }, 400);
   const found = await store.takeCode(await sha256Hex(plain), now);
   if (!found || found.email !== email) return json({ error: "That code is wrong or expired." }, 401);
-  return json({ ok: true, ...(await issueSession(store, email, now)) });
+  return json({ ok: true, ...(await issueSessionForUser(store, await ensureUser(store, email, now), now)) });
 }
 
 export async function bearerSession(store: AccountStore, request: Request, now = Date.now()) {

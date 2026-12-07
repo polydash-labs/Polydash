@@ -1,4 +1,4 @@
-import { cors, emptyCors, verifyCode } from "@/lib/account";
+import { cors, emptyCors, verifyCode, storeUnavailable} from "@/lib/account";
 import { getAccountStore } from "@/lib/account-store";
 
 export const runtime = "nodejs";
@@ -8,5 +8,9 @@ export function OPTIONS() {
 }
 
 export async function POST(request: Request) {
-  return cors(await verifyCode(await getAccountStore(), request));
+  try {
+    return cors(await verifyCode(await getAccountStore(), request));
+  } catch (error) {
+    return storeUnavailable(error);
+  }
 }

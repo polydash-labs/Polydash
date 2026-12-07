@@ -1,16 +1,24 @@
 /**
- * Account and ciphertext storage.
+ * Account, ciphertext, and Polyagent credits storage.
  *
  * The memory store is for tests and for `next dev` before a database is set.
  * It lives in one process. Production on Vercel needs POLYAGENT_DATABASE_URL
  * or DATABASE_URL (Neon is the recommended Postgres). The server never decrypts.
+ *
+ * Credits (docs/polyagent-credits.md, v1): off-chain USD-cent ledger on this
+ * same Postgres. Balances are integer cents. A payment is uniquely keyed by
+ * (chain_id, tx_hash, log_index); the payment row, the ledger row, and the
+ * balance update commit in one database transaction. Polyagent credits are a
+ * separate ledger from Polypad's PolyCredit* tables and from X402_PAY_TO.
  */
 
 export interface AccountUser {
   id: string;
-  email: string;
+  /** Nullable: a wallet-only user (Privy, no email) has no email yet. */
+  email: string | null;
   syncSalt: string;
   createdAt: number;
+  privyUserId?: string | null;
 }
 
 export interface CipherRow {
@@ -21,40 +29,166 @@ export interface CipherRow {
   updatedAt: number;
 }
 
+export type LedgerKind = "topup" | "bonus" | "trial" | "reserve" | "spend" | "release" | "adjust";
+
+export interface CreditAccount {
+  userId: string;
+  balanceCents: number;
+  trialGrantedAt: number | null;
+}
+
+export interface CreditLedgerRow {
+  id: string;
+  userId: string;
+  kind: LedgerKind;
+  amountCents: number;
+  balanceAfterCents: number;
+  paymentId: string | null;
+  requestId: string | null;
+  createdAt: number;
+}
+
+export type PaymentStatus = "pending" | "credited" | "unmatched" | "flagged";
+
+export interface PaymentRow {
+  id: string;
+  chainId: number;
+  txHash: string;
+  logIndex: number;
+  userId: string | null;
+  asset: string;
+  amountRaw: string;
+  amountCents: number | null;
+  priceUsd: string | null;
+  blockNumber: number;
+  status: PaymentStatus;
+  reason: string | null;
+  createdAt: number;
+}
+
+export interface WalletRow {
+  userId: string;
+  address: string;
+  linkedAt: number;
+}
+
+export interface PriceReading {
+  recordedAt: number;
+  sqrtPriceX96: string;
+  ethUsd: number;
+}
+
+export interface AdminStats {
+  outstandingCents: number;
+  spentCents: number;
+  creditedByKind: Record<string, number>;
+}
+
 export interface AccountStore {
   putUser(user: AccountUser): Promise<void>;
   getUserByEmail(email: string): Promise<AccountUser | null>;
   getUserById(id: string): Promise<AccountUser | null>;
+  getUserByPrivy(privyUserId: string): Promise<AccountUser | null>;
+  setUserPrivyId(userId: string, privyUserId: string): Promise<void>;
   putCode(row: { hash: string; email: string; expiresAt: number }): Promise<void>;
   takeCode(hash: string, now: number): Promise<{ email: string } | null>;
+  /** DB-backed magic-link rate limit. Returns false when the email already
+   *  used 5 codes in the past hour (the request must be rejected with 429). */
+  recordCodeRequest(email: string, now: number): Promise<boolean>;
   putSession(row: { hash: string; userId: string; expiresAt: number }): Promise<void>;
-  getSession(hash: string, now: number): Promise<{ userId: string; email: string; syncSalt: string } | null>;
+  getSession(hash: string, now: number): Promise<{ userId: string; email: string | null; syncSalt: string } | null>;
   deleteSession(hash: string): Promise<void>;
   putOauthState(row: { hash: string; expiresAt: number }): Promise<void>;
   takeOauthState(hash: string, now: number): Promise<boolean>;
   putBlob(userId: string, row: CipherRow): Promise<void>;
   listBlobs(userId: string, since: number): Promise<CipherRow[]>;
   deleteCollection(userId: string, collection: string): Promise<void>;
+
+  // --- Credits v1 ---
+  getCreditAccount(userId: string): Promise<CreditAccount | null>;
+  ensureCreditAccount(userId: string): Promise<CreditAccount>;
+  /** Insert a payment + ledger rows + balance update in ONE transaction.
+   *  If the (chain_id, tx_hash, log_index) key already exists, returns the
+   *  existing payment with credited=false and changes nothing (replay-safe). */
+  creditPayment(input: {
+    chainId: number;
+    txHash: string;
+    logIndex: number;
+    userId: string | null;
+    asset: string;
+    amountRaw: string;
+    amountCents: number | null;
+    priceUsd: string | null;
+    blockNumber: number;
+    status: PaymentStatus;
+    reason?: string | null;
+    bonusCents?: number;
+    now: number;
+  }): Promise<{ payment: PaymentRow; credited: boolean }>;
+  getPayment(chainId: number, txHash: string, logIndex: number): Promise<PaymentRow | null>;
+  getPaymentById(id: string): Promise<PaymentRow | null>;
+  listPayments(limit?: number): Promise<PaymentRow[]>;
+  /** Admin attach: credit an unmatched payment to a user. Same unique key, so
+   *  a second attach is a no-op returning the existing credited payment.
+   *  Writes an audit ledger row (kind "adjust") recording the admin action. */
+  attachPayment(paymentId: string, userId: string, adminId: string, amountCents: number, now: number): Promise<{ payment: PaymentRow; credited: boolean }>;
+  flagPayment(paymentId: string, reason: string): Promise<void>;
+  linkWallet(userId: string, address: string, now: number): Promise<boolean>;
+  getWallets(userId: string): Promise<WalletRow[]>;
+  getWalletOwner(address: string): Promise<string | null>;
+  putWalletNonce(address: string, nonce: string, expiresAt: number): Promise<void>;
+  takeWalletNonce(address: string, now: number): Promise<string | null>;
+  recordPriceReading(reading: PriceReading): Promise<void>;
+  listPriceReadings(sinceMs: number): Promise<PriceReading[]>;
+  /** Conditional reserve: decrements only when balance >= reserveCents.
+   *  Returns ok=false (and does NOT call xAI) when no row updates. */
+  reserveCredits(userId: string, requestId: string, reserveCents: number, now: number): Promise<{ ok: boolean; balanceAfterCents: number }>;
+  /** Settle: debit actual cost, release the rest of the reserve. */
+  settleCredits(userId: string, requestId: string, actualCents: number, reserveCents: number, now: number): Promise<{ ok: boolean; balanceAfterCents: number }>;
+  releaseReserve(userId: string, requestId: string, reserveCents: number, now: number): Promise<void>;
+  /** Trial grant, once per user. Returns false when already granted. */
+  grantTrial(userId: string, cents: number, now: number): Promise<boolean>;
+  totalBonusCents(userId: string): Promise<number>;
+  listLedger(userId: string, limit?: number): Promise<CreditLedgerRow[]>;
+  adminStats(): Promise<AdminStats>;
 }
 
 export class MemoryAccountStore implements AccountStore {
   users = new Map<string, AccountUser>();
   codes = new Map<string, { email: string; expiresAt: number }>();
+  codeRequests = new Map<string, number[]>();
   sessions = new Map<string, { userId: string; expiresAt: number }>();
   states = new Map<string, { expiresAt: number }>();
   blobs = new Map<string, CipherRow & { userId: string }>();
+  creditAccounts = new Map<string, CreditAccount>();
+  ledger: CreditLedgerRow[] = [];
+  payments = new Map<string, PaymentRow>();
+  wallets = new Map<string, WalletRow>();
+  walletNonces = new Map<string, { nonce: string; expiresAt: number }>();
+  priceReadings: PriceReading[] = [];
+  hostedRequests = new Map<string, { userId: string; reserveCents: number; settled: boolean }>();
 
   async putUser(user: AccountUser): Promise<void> {
-    this.users.set(user.email, user);
+    this.users.set(user.id, user);
   }
 
   async getUserByEmail(email: string): Promise<AccountUser | null> {
-    return this.users.get(email) ?? null;
+    for (const user of this.users.values()) if (user.email === email) return user;
+    return null;
   }
 
   async getUserById(id: string): Promise<AccountUser | null> {
-    for (const user of this.users.values()) if (user.id === id) return user;
+    return this.users.get(id) ?? null;
+  }
+
+  async getUserByPrivy(privyUserId: string): Promise<AccountUser | null> {
+    for (const user of this.users.values()) if (user.privyUserId === privyUserId) return user;
     return null;
+  }
+
+  async setUserPrivyId(userId: string, privyUserId: string): Promise<void> {
+    const user = this.users.get(userId);
+    if (user) this.users.set(userId, { ...user, privyUserId });
   }
 
   async putCode(row: { hash: string; email: string; expiresAt: number }): Promise<void> {
@@ -68,11 +202,23 @@ export class MemoryAccountStore implements AccountStore {
     return { email: row.email };
   }
 
+  async recordCodeRequest(email: string, now: number): Promise<boolean> {
+    const windowStart = now - 60 * 60 * 1000;
+    const stamps = (this.codeRequests.get(email) ?? []).filter((stamp) => stamp > windowStart);
+    if (stamps.length >= 5) {
+      this.codeRequests.set(email, stamps);
+      return false;
+    }
+    stamps.push(now);
+    this.codeRequests.set(email, stamps);
+    return true;
+  }
+
   async putSession(row: { hash: string; userId: string; expiresAt: number }): Promise<void> {
     this.sessions.set(row.hash, { userId: row.userId, expiresAt: row.expiresAt });
   }
 
-  async getSession(hash: string, now: number): Promise<{ userId: string; email: string; syncSalt: string } | null> {
+  async getSession(hash: string, now: number): Promise<{ userId: string; email: string | null; syncSalt: string } | null> {
     const row = this.sessions.get(hash);
     if (!row || row.expiresAt <= now) return null;
     const user = await this.getUserById(row.userId);
@@ -112,20 +258,256 @@ export class MemoryAccountStore implements AccountStore {
       if (row.userId === userId && row.collection === collection) this.blobs.delete(key);
     }
   }
+
+  // --- Credits v1 (memory) ---
+
+  async getCreditAccount(userId: string): Promise<CreditAccount | null> {
+    return this.creditAccounts.get(userId) ?? null;
+  }
+
+  async ensureCreditAccount(userId: string): Promise<CreditAccount> {
+    const existing = this.creditAccounts.get(userId);
+    if (existing) return existing;
+    const account: CreditAccount = { userId, balanceCents: 0, trialGrantedAt: null };
+    this.creditAccounts.set(userId, account);
+    return account;
+  }
+
+  private paymentKey(chainId: number, txHash: string, logIndex: number): string {
+    return `${chainId}:${txHash.toLowerCase()}:${logIndex}`;
+  }
+
+  async creditPayment(input: Parameters<AccountStore["creditPayment"]>[0]): Promise<{ payment: PaymentRow; credited: boolean }> {
+    const key = this.paymentKey(input.chainId, input.txHash, input.logIndex);
+    const existing = this.payments.get(key);
+    if (existing) return { payment: existing, credited: false };
+    const id = `pay_${input.chainId}_${input.txHash.slice(2, 10)}_${input.logIndex}`;
+    const payment: PaymentRow = {
+      id,
+      chainId: input.chainId,
+      txHash: input.txHash.toLowerCase(),
+      logIndex: input.logIndex,
+      userId: input.userId,
+      asset: input.asset,
+      amountRaw: input.amountRaw,
+      amountCents: input.amountCents,
+      priceUsd: input.priceUsd,
+      blockNumber: input.blockNumber,
+      status: input.status,
+      reason: input.reason ?? null,
+      createdAt: input.now,
+    };
+    this.payments.set(key, payment);
+    if (input.userId && input.status === "credited" && (input.amountCents ?? 0) > 0) {
+      const account = await this.ensureCreditAccount(input.userId);
+      account.balanceCents += input.amountCents!;
+      this.ledger.push({
+        id: `led_${payment.id}_topup`, userId: input.userId, kind: "topup",
+        amountCents: input.amountCents!, balanceAfterCents: account.balanceCents,
+        paymentId: payment.id, requestId: null, createdAt: input.now,
+      });
+      const bonus = input.bonusCents ?? 0;
+      if (bonus > 0) {
+        account.balanceCents += bonus;
+        this.ledger.push({
+          id: `led_${payment.id}_bonus`, userId: input.userId, kind: "bonus",
+          amountCents: bonus, balanceAfterCents: account.balanceCents,
+          paymentId: payment.id, requestId: null, createdAt: input.now,
+        });
+      }
+    }
+    return { payment, credited: true };
+  }
+
+  async getPayment(chainId: number, txHash: string, logIndex: number): Promise<PaymentRow | null> {
+    return this.payments.get(this.paymentKey(chainId, txHash, logIndex)) ?? null;
+  }
+
+  async getPaymentById(id: string): Promise<PaymentRow | null> {
+    for (const payment of this.payments.values()) if (payment.id === id) return payment;
+    return null;
+  }
+
+  async listPayments(limit = 200): Promise<PaymentRow[]> {
+    const rank = (s: PaymentStatus) => (s === "unmatched" || s === "flagged" ? 0 : s === "pending" ? 1 : 2);
+    return [...this.payments.values()]
+      .sort((a, b) => rank(a.status) - rank(b.status) || b.createdAt - a.createdAt || b.blockNumber - a.blockNumber)
+      .slice(0, limit);
+  }
+
+  async attachPayment(paymentId: string, userId: string, adminId: string, amountCents: number, now: number): Promise<{ payment: PaymentRow; credited: boolean }> {
+    const payment = await this.getPaymentById(paymentId);
+    if (!payment) throw new Error("Payment not found.");
+    if (payment.status === "credited") return { payment, credited: false };
+    payment.userId = userId;
+    payment.status = "credited";
+    payment.amountCents = amountCents;
+    payment.reason = null;
+    const account = await this.ensureCreditAccount(userId);
+    account.balanceCents += amountCents;
+    this.ledger.push({
+      id: `led_${payment.id}_attach`, userId, kind: "topup",
+      amountCents, balanceAfterCents: account.balanceCents,
+      paymentId: payment.id, requestId: null, createdAt: now,
+    });
+    this.ledger.push({
+      id: `led_${payment.id}_audit`, userId, kind: "adjust",
+      amountCents: 0, balanceAfterCents: account.balanceCents,
+      paymentId: payment.id, requestId: `admin:${adminId}`, createdAt: now,
+    });
+    return { payment, credited: true };
+  }
+
+  async flagPayment(paymentId: string, reason: string): Promise<void> {
+    const payment = await this.getPaymentById(paymentId);
+    if (payment) {
+      payment.status = "flagged";
+      payment.reason = reason;
+    }
+  }
+
+  async linkWallet(userId: string, address: string, now: number): Promise<boolean> {
+    const lower = address.toLowerCase();
+    const existing = this.wallets.get(lower);
+    if (existing) return existing.userId === userId;
+    this.wallets.set(lower, { userId, address: lower, linkedAt: now });
+    return true;
+  }
+
+  async getWallets(userId: string): Promise<WalletRow[]> {
+    return [...this.wallets.values()].filter((w) => w.userId === userId);
+  }
+
+  async getWalletOwner(address: string): Promise<string | null> {
+    return this.wallets.get(address.toLowerCase())?.userId ?? null;
+  }
+
+  async putWalletNonce(address: string, nonce: string, expiresAt: number): Promise<void> {
+    this.walletNonces.set(address.toLowerCase(), { nonce, expiresAt });
+  }
+
+  async takeWalletNonce(address: string, now: number): Promise<string | null> {
+    const row = this.walletNonces.get(address.toLowerCase());
+    this.walletNonces.delete(address.toLowerCase());
+    if (!row || row.expiresAt <= now) return null;
+    return row.nonce;
+  }
+
+  async recordPriceReading(reading: PriceReading): Promise<void> {
+    this.priceReadings.push(reading);
+  }
+
+  async listPriceReadings(sinceMs: number): Promise<PriceReading[]> {
+    return this.priceReadings.filter((r) => r.recordedAt >= sinceMs).sort((a, b) => a.recordedAt - b.recordedAt);
+  }
+
+  async reserveCredits(userId: string, requestId: string, reserveCents: number, now: number): Promise<{ ok: boolean; balanceAfterCents: number }> {
+    const existing = this.hostedRequests.get(requestId);
+    if (existing) {
+      const account = await this.ensureCreditAccount(userId);
+      return { ok: true, balanceAfterCents: account.balanceCents };
+    }
+    const account = await this.ensureCreditAccount(userId);
+    if (account.balanceCents < reserveCents) return { ok: false, balanceAfterCents: account.balanceCents };
+    account.balanceCents -= reserveCents;
+    this.hostedRequests.set(requestId, { userId, reserveCents, settled: false });
+    this.ledger.push({
+      id: `led_res_${requestId}`, userId, kind: "reserve",
+      amountCents: -reserveCents, balanceAfterCents: account.balanceCents,
+      paymentId: null, requestId, createdAt: now,
+    });
+    return { ok: true, balanceAfterCents: account.balanceCents };
+  }
+
+  async settleCredits(userId: string, requestId: string, actualCents: number, reserveCents: number, now: number): Promise<{ ok: boolean; balanceAfterCents: number }> {
+    const req = this.hostedRequests.get(requestId);
+    if (!req || req.settled || req.userId !== userId) return { ok: false, balanceAfterCents: (await this.ensureCreditAccount(userId)).balanceCents };
+    req.settled = true;
+    const account = await this.ensureCreditAccount(userId);
+    const release = Math.max(0, reserveCents - actualCents);
+    if (release > 0) {
+      account.balanceCents += release;
+      this.ledger.push({
+        id: `led_rel_${requestId}`, userId, kind: "release",
+        amountCents: release, balanceAfterCents: account.balanceCents,
+        paymentId: null, requestId, createdAt: now,
+      });
+    }
+    this.ledger.push({
+      id: `led_spend_${requestId}`, userId, kind: "spend",
+      amountCents: -actualCents, balanceAfterCents: account.balanceCents,
+      paymentId: null, requestId, createdAt: now,
+    });
+    return { ok: true, balanceAfterCents: account.balanceCents };
+  }
+
+  async releaseReserve(userId: string, requestId: string, reserveCents: number, now: number): Promise<void> {
+    const req = this.hostedRequests.get(requestId);
+    if (!req || req.settled || req.userId !== userId) return;
+    req.settled = true;
+    const account = await this.ensureCreditAccount(userId);
+    account.balanceCents += reserveCents;
+    this.ledger.push({
+      id: `led_rel_${requestId}`, userId, kind: "release",
+      amountCents: reserveCents, balanceAfterCents: account.balanceCents,
+      paymentId: null, requestId, createdAt: now,
+    });
+  }
+
+  async grantTrial(userId: string, cents: number, now: number): Promise<boolean> {
+    const account = await this.ensureCreditAccount(userId);
+    if (account.trialGrantedAt !== null) return false;
+    account.trialGrantedAt = now;
+    account.balanceCents += cents;
+    this.ledger.push({
+      id: `led_trial_${userId}`, userId, kind: "trial",
+      amountCents: cents, balanceAfterCents: account.balanceCents,
+      paymentId: null, requestId: null, createdAt: now,
+    });
+    return true;
+  }
+
+  async totalBonusCents(userId: string): Promise<number> {
+    return this.ledger.filter((r) => r.userId === userId && r.kind === "bonus").reduce((sum, r) => sum + r.amountCents, 0);
+  }
+
+  async listLedger(userId: string, limit = 100): Promise<CreditLedgerRow[]> {
+    return this.ledger.filter((r) => r.userId === userId).slice(-limit).reverse();
+  }
+
+  async adminStats(): Promise<AdminStats> {
+    const outstandingCents = [...this.creditAccounts.values()].reduce((sum, a) => sum + a.balanceCents, 0);
+    const spentCents = this.ledger.filter((r) => r.kind === "spend").reduce((sum, r) => sum + -r.amountCents, 0);
+    const creditedByKind: Record<string, number> = {};
+    for (const row of this.ledger) {
+      if (row.kind === "topup" || row.kind === "bonus" || row.kind === "trial") {
+        creditedByKind[row.kind] = (creditedByKind[row.kind] ?? 0) + row.amountCents;
+      }
+    }
+    return { outstandingCents, spentCents, creditedByKind };
+  }
 }
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS polyagent_users (
   id TEXT PRIMARY KEY,
-  email TEXT UNIQUE NOT NULL,
+  email TEXT UNIQUE,
   sync_salt TEXT NOT NULL,
-  created_at BIGINT NOT NULL
+  created_at BIGINT NOT NULL,
+  privy_user_id TEXT UNIQUE
 );
+ALTER TABLE polyagent_users ALTER COLUMN email DROP NOT NULL;
+ALTER TABLE polyagent_users ADD COLUMN IF NOT EXISTS privy_user_id TEXT UNIQUE;
 CREATE TABLE IF NOT EXISTS polyagent_codes (
   token_hash TEXT PRIMARY KEY,
   email TEXT NOT NULL,
   expires_at BIGINT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS polyagent_code_requests (
+  email TEXT NOT NULL,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS polyagent_code_requests_email_idx ON polyagent_code_requests (email, created_at);
 CREATE TABLE IF NOT EXISTS polyagent_sessions (
   token_hash TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
@@ -144,7 +526,83 @@ CREATE TABLE IF NOT EXISTS polyagent_blobs (
   updated_at BIGINT NOT NULL,
   PRIMARY KEY (user_id, collection, id)
 );
+CREATE TABLE IF NOT EXISTS polyagent_credit_accounts (
+  user_id TEXT PRIMARY KEY,
+  balance_cents BIGINT NOT NULL DEFAULT 0,
+  trial_granted_at BIGINT
+);
+CREATE TABLE IF NOT EXISTS polyagent_credit_ledger (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  amount_cents BIGINT NOT NULL,
+  balance_after_cents BIGINT NOT NULL,
+  payment_id TEXT,
+  request_id TEXT,
+  created_at BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS polyagent_payments (
+  id TEXT PRIMARY KEY,
+  chain_id INTEGER NOT NULL,
+  tx_hash TEXT NOT NULL,
+  log_index INTEGER NOT NULL,
+  user_id TEXT,
+  asset TEXT NOT NULL,
+  amount_raw TEXT NOT NULL,
+  amount_cents BIGINT,
+  price_usd TEXT,
+  block_number BIGINT NOT NULL,
+  status TEXT NOT NULL,
+  reason TEXT,
+  created_at BIGINT NOT NULL,
+  UNIQUE (chain_id, tx_hash, log_index)
+);
+CREATE TABLE IF NOT EXISTS polyagent_wallets (
+  user_id TEXT NOT NULL,
+  address TEXT PRIMARY KEY,
+  linked_at BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS polyagent_price_readings (
+  id SERIAL PRIMARY KEY,
+  recorded_at BIGINT NOT NULL,
+  sqrt_price_x96 TEXT NOT NULL,
+  eth_usd DOUBLE PRECISION NOT NULL
+);
+CREATE TABLE IF NOT EXISTS polyagent_wallet_nonces (
+  address TEXT PRIMARY KEY,
+  nonce TEXT NOT NULL,
+  expires_at BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS polyagent_hosted_requests (
+  request_id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  reserve_cents BIGINT NOT NULL,
+  settled BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at BIGINT NOT NULL
+);
 `;
+
+function rowToUser(row: { id: string; email: string | null; syncSalt: string; createdAt: number; privyUserId?: string | null }): AccountUser {
+  return { id: row.id, email: row.email, syncSalt: row.syncSalt, createdAt: Number(row.createdAt), privyUserId: row.privyUserId ?? null };
+}
+
+function rowToPayment(row: Record<string, unknown>): PaymentRow {
+  return {
+    id: String(row.id),
+    chainId: Number(row.chainId),
+    txHash: String(row.txHash),
+    logIndex: Number(row.logIndex),
+    userId: (row.userId as string | null) ?? null,
+    asset: String(row.asset),
+    amountRaw: String(row.amountRaw),
+    amountCents: row.amountCents == null ? null : Number(row.amountCents),
+    priceUsd: (row.priceUsd as string | null) ?? null,
+    blockNumber: Number(row.blockNumber),
+    status: row.status as PaymentStatus,
+    reason: (row.reason as string | null) ?? null,
+    createdAt: Number(row.createdAt),
+  };
+}
 
 export async function createPostgresStore(databaseUrl: string): Promise<AccountStore> {
   const postgres = (await import("postgres")).default;
@@ -154,27 +612,37 @@ export async function createPostgresStore(databaseUrl: string): Promise<AccountS
     idle_timeout: 20,
   });
   await sql.unsafe(SCHEMA);
-  return {
+  const store: AccountStore = {
     async putUser(user) {
       await sql`
-        INSERT INTO polyagent_users (id, email, sync_salt, created_at)
-        VALUES (${user.id}, ${user.email}, ${user.syncSalt}, ${user.createdAt})
-        ON CONFLICT (email) DO NOTHING
+        INSERT INTO polyagent_users (id, email, sync_salt, created_at, privy_user_id)
+        VALUES (${user.id}, ${user.email}, ${user.syncSalt}, ${user.createdAt}, ${user.privyUserId ?? null})
+        ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email, privy_user_id = EXCLUDED.privy_user_id
       `;
     },
     async getUserByEmail(email) {
-      const rows = await sql<AccountUser[]>`
-        SELECT id, email, sync_salt AS "syncSalt", created_at AS "createdAt"
+      const rows = await sql<Array<{ id: string; email: string | null; syncSalt: string; createdAt: number; privyUserId: string | null }>>`
+        SELECT id, email, sync_salt AS "syncSalt", created_at AS "createdAt", privy_user_id AS "privyUserId"
         FROM polyagent_users WHERE email = ${email}
       `;
-      return rows[0] ?? null;
+      return rows[0] ? rowToUser(rows[0]) : null;
     },
     async getUserById(id) {
-      const rows = await sql<AccountUser[]>`
-        SELECT id, email, sync_salt AS "syncSalt", created_at AS "createdAt"
+      const rows = await sql<Array<{ id: string; email: string | null; syncSalt: string; createdAt: number; privyUserId: string | null }>>`
+        SELECT id, email, sync_salt AS "syncSalt", created_at AS "createdAt", privy_user_id AS "privyUserId"
         FROM polyagent_users WHERE id = ${id}
       `;
-      return rows[0] ?? null;
+      return rows[0] ? rowToUser(rows[0]) : null;
+    },
+    async getUserByPrivy(privyUserId) {
+      const rows = await sql<Array<{ id: string; email: string | null; syncSalt: string; createdAt: number; privyUserId: string | null }>>`
+        SELECT id, email, sync_salt AS "syncSalt", created_at AS "createdAt", privy_user_id AS "privyUserId"
+        FROM polyagent_users WHERE privy_user_id = ${privyUserId}
+      `;
+      return rows[0] ? rowToUser(rows[0]) : null;
+    },
+    async setUserPrivyId(userId, privyUserId) {
+      await sql`UPDATE polyagent_users SET privy_user_id = ${privyUserId} WHERE id = ${userId}`;
     },
     async putCode(row) {
       await sql`
@@ -192,6 +660,16 @@ export async function createPostgresStore(databaseUrl: string): Promise<AccountS
       if (!row || Number(row.expiresAt) <= now) return null;
       return { email: row.email };
     },
+    async recordCodeRequest(email, now) {
+      return sql.begin(async (tx) => {
+        await tx`INSERT INTO polyagent_code_requests (email, created_at) VALUES (${email}, ${now})`;
+        const rows = await tx<Array<{ n: number }>>`
+          SELECT COUNT(*)::int AS n FROM polyagent_code_requests
+          WHERE email = ${email} AND created_at > ${now - 60 * 60 * 1000}
+        `;
+        return (rows[0]?.n ?? 0) <= 5;
+      });
+    },
     async putSession(row) {
       await sql`
         INSERT INTO polyagent_sessions (token_hash, user_id, expires_at)
@@ -200,7 +678,7 @@ export async function createPostgresStore(databaseUrl: string): Promise<AccountS
       `;
     },
     async getSession(hash, now) {
-      const rows = await sql<Array<{ userId: string; email: string; syncSalt: string; expiresAt: number }>>`
+      const rows = await sql<Array<{ userId: string; email: string | null; syncSalt: string; expiresAt: number }>>`
         SELECT s.user_id AS "userId", u.email, u.sync_salt AS "syncSalt", s.expires_at AS "expiresAt"
         FROM polyagent_sessions s JOIN polyagent_users u ON u.id = s.user_id
         WHERE s.token_hash = ${hash}
@@ -244,14 +722,326 @@ export async function createPostgresStore(databaseUrl: string): Promise<AccountS
     async deleteCollection(userId, collection) {
       await sql`DELETE FROM polyagent_blobs WHERE user_id = ${userId} AND collection = ${collection}`;
     },
+
+    // --- Credits v1 (Postgres) ---
+    async getCreditAccount(userId) {
+      const rows = await sql<Array<{ userId: string; balanceCents: number; trialGrantedAt: number | null }>>`
+        SELECT user_id AS "userId", balance_cents AS "balanceCents", trial_granted_at AS "trialGrantedAt"
+        FROM polyagent_credit_accounts WHERE user_id = ${userId}
+      `;
+      const row = rows[0];
+      return row ? { userId: row.userId, balanceCents: Number(row.balanceCents), trialGrantedAt: row.trialGrantedAt == null ? null : Number(row.trialGrantedAt) } : null;
+    },
+    async ensureCreditAccount(userId) {
+      const rows = await sql<Array<{ userId: string; balanceCents: number; trialGrantedAt: number | null }>>`
+        INSERT INTO polyagent_credit_accounts (user_id, balance_cents) VALUES (${userId}, 0)
+        ON CONFLICT (user_id) DO NOTHING
+        RETURNING user_id AS "userId", balance_cents AS "balanceCents", trial_granted_at AS "trialGrantedAt"
+      `;
+      if (rows[0]) return { userId: rows[0].userId, balanceCents: Number(rows[0].balanceCents), trialGrantedAt: null };
+      const existing = await store.getCreditAccount(userId);
+      if (!existing) throw new Error("Could not create credit account.");
+      return existing;
+    },
+    async creditPayment(input) {
+      return sql.begin(async (tx) => {
+        const id = `pay_${input.chainId}_${input.txHash.slice(2, 10)}_${input.logIndex}`;
+        const inserted = await tx<Array<Record<string, unknown>>>`
+          INSERT INTO polyagent_payments (id, chain_id, tx_hash, log_index, user_id, asset, amount_raw, amount_cents, price_usd, block_number, status, reason, created_at)
+          VALUES (${id}, ${input.chainId}, ${input.txHash.toLowerCase()}, ${input.logIndex}, ${input.userId}, ${input.asset}, ${input.amountRaw}, ${input.amountCents}, ${input.priceUsd}, ${input.blockNumber}, ${input.status}, ${input.reason ?? null}, ${input.now})
+          ON CONFLICT (chain_id, tx_hash, log_index) DO NOTHING
+          RETURNING id, chain_id AS "chainId", tx_hash AS "txHash", log_index AS "logIndex", user_id AS "userId", asset, amount_raw AS "amountRaw", amount_cents AS "amountCents", price_usd AS "priceUsd", block_number AS "blockNumber", status, reason, created_at AS "createdAt"
+        `;
+        if (inserted.length === 0) {
+          const existing = await tx<Array<Record<string, unknown>>>`
+            SELECT id, chain_id AS "chainId", tx_hash AS "txHash", log_index AS "logIndex", user_id AS "userId", asset, amount_raw AS "amountRaw", amount_cents AS "amountCents", price_usd AS "priceUsd", block_number AS "blockNumber", status, reason, created_at AS "createdAt"
+            FROM polyagent_payments WHERE chain_id = ${input.chainId} AND tx_hash = ${input.txHash.toLowerCase()} AND log_index = ${input.logIndex}
+          `;
+          return { payment: rowToPayment(existing[0]), credited: false };
+        }
+        const payment = rowToPayment(inserted[0]);
+        if (input.userId && input.status === "credited" && (input.amountCents ?? 0) > 0) {
+          await tx`INSERT INTO polyagent_credit_accounts (user_id, balance_cents) VALUES (${input.userId}, 0) ON CONFLICT (user_id) DO NOTHING`;
+          const updated = await tx<Array<{ balanceCents: number }>>`
+            UPDATE polyagent_credit_accounts SET balance_cents = balance_cents + ${input.amountCents}
+            WHERE user_id = ${input.userId} RETURNING balance_cents AS "balanceCents"
+          `;
+          const after = Number(updated[0].balanceCents);
+          await tx`
+            INSERT INTO polyagent_credit_ledger (id, user_id, kind, amount_cents, balance_after_cents, payment_id, request_id, created_at)
+            VALUES (${`led_${id}_topup`}, ${input.userId}, 'topup', ${input.amountCents}, ${after}, ${id}, NULL, ${input.now})
+          `;
+          const bonus = input.bonusCents ?? 0;
+          if (bonus > 0) {
+            const afterBonus = await tx<Array<{ balanceCents: number }>>`
+              UPDATE polyagent_credit_accounts SET balance_cents = balance_cents + ${bonus}
+              WHERE user_id = ${input.userId} RETURNING balance_cents AS "balanceCents"
+            `;
+            await tx`
+              INSERT INTO polyagent_credit_ledger (id, user_id, kind, amount_cents, balance_after_cents, payment_id, request_id, created_at)
+              VALUES (${`led_${id}_bonus`}, ${input.userId}, 'bonus', ${bonus}, ${Number(afterBonus[0].balanceCents)}, ${id}, NULL, ${input.now})
+            `;
+          }
+        }
+        return { payment, credited: true };
+      });
+    },
+    async getPayment(chainId, txHash, logIndex) {
+      const rows = await sql<Array<Record<string, unknown>>>`
+        SELECT id, chain_id AS "chainId", tx_hash AS "txHash", log_index AS "logIndex", user_id AS "userId", asset, amount_raw AS "amountRaw", amount_cents AS "amountCents", price_usd AS "priceUsd", block_number AS "blockNumber", status, reason, created_at AS "createdAt"
+        FROM polyagent_payments WHERE chain_id = ${chainId} AND tx_hash = ${txHash.toLowerCase()} AND log_index = ${logIndex}
+      `;
+      return rows[0] ? rowToPayment(rows[0]) : null;
+    },
+    async getPaymentById(id) {
+      const rows = await sql<Array<Record<string, unknown>>>`
+        SELECT id, chain_id AS "chainId", tx_hash AS "txHash", log_index AS "logIndex", user_id AS "userId", asset, amount_raw AS "amountRaw", amount_cents AS "amountCents", price_usd AS "priceUsd", block_number AS "blockNumber", status, reason, created_at AS "createdAt"
+        FROM polyagent_payments WHERE id = ${id}
+      `;
+      return rows[0] ? rowToPayment(rows[0]) : null;
+    },
+    async listPayments(limit = 200) {
+      const rows = await sql<Array<Record<string, unknown>>>`
+        SELECT id, chain_id AS "chainId", tx_hash AS "txHash", log_index AS "logIndex", user_id AS "userId", asset, amount_raw AS "amountRaw", amount_cents AS "amountCents", price_usd AS "priceUsd", block_number AS "blockNumber", status, reason, created_at AS "createdAt"
+        FROM polyagent_payments
+        ORDER BY CASE WHEN status IN ('unmatched', 'flagged') THEN 0 WHEN status = 'pending' THEN 1 ELSE 2 END, created_at DESC
+        LIMIT ${limit}
+      `;
+      return rows.map(rowToPayment);
+    },
+    async attachPayment(paymentId, userId, adminId, amountCents, now) {
+      return sql.begin(async (tx) => {
+        const rows = await tx<Array<Record<string, unknown>>>`
+          SELECT id, chain_id AS "chainId", tx_hash AS "txHash", log_index AS "logIndex", user_id AS "userId", asset, amount_raw AS "amountRaw", amount_cents AS "amountCents", price_usd AS "priceUsd", block_number AS "blockNumber", status, reason, created_at AS "createdAt"
+          FROM polyagent_payments WHERE id = ${paymentId} FOR UPDATE
+        `;
+        if (!rows[0]) throw new Error("Payment not found.");
+        const payment = rowToPayment(rows[0]);
+        if (payment.status === "credited") return { payment, credited: false };
+        await tx`UPDATE polyagent_payments SET user_id = ${userId}, status = 'credited', amount_cents = ${amountCents}, reason = NULL WHERE id = ${paymentId}`;
+        await tx`INSERT INTO polyagent_credit_accounts (user_id, balance_cents) VALUES (${userId}, 0) ON CONFLICT (user_id) DO NOTHING`;
+        const updated = await tx<Array<{ balanceCents: number }>>`
+          UPDATE polyagent_credit_accounts SET balance_cents = balance_cents + ${amountCents}
+          WHERE user_id = ${userId} RETURNING balance_cents AS "balanceCents"
+        `;
+        const after = Number(updated[0].balanceCents);
+        await tx`
+          INSERT INTO polyagent_credit_ledger (id, user_id, kind, amount_cents, balance_after_cents, payment_id, request_id, created_at)
+          VALUES (${`led_${paymentId}_attach`}, ${userId}, 'topup', ${amountCents}, ${after}, ${paymentId}, NULL, ${now})
+        `;
+        await tx`
+          INSERT INTO polyagent_credit_ledger (id, user_id, kind, amount_cents, balance_after_cents, payment_id, request_id, created_at)
+          VALUES (${`led_${paymentId}_audit`}, ${userId}, 'adjust', 0, ${after}, ${paymentId}, ${`admin:${adminId}`}, ${now})
+        `;
+        return { payment: { ...payment, userId, status: "credited" as PaymentStatus, amountCents, reason: null }, credited: true };
+      });
+    },
+    async flagPayment(paymentId, reason) {
+      await sql`UPDATE polyagent_payments SET status = 'flagged', reason = ${reason} WHERE id = ${paymentId}`;
+    },
+    async linkWallet(userId, address, now) {
+      const lower = address.toLowerCase();
+      const rows = await sql<Array<{ userId: string }>>`
+        INSERT INTO polyagent_wallets (user_id, address, linked_at) VALUES (${userId}, ${lower}, ${now})
+        ON CONFLICT (address) DO NOTHING RETURNING user_id AS "userId"
+      `;
+      if (rows[0]) return true;
+      const owner = await store.getWalletOwner(lower);
+      return owner === userId;
+    },
+    async getWallets(userId) {
+      const rows = await sql<Array<{ userId: string; address: string; linkedAt: number }>>`
+        SELECT user_id AS "userId", address, linked_at AS "linkedAt" FROM polyagent_wallets WHERE user_id = ${userId}
+      `;
+      return rows.map((r) => ({ userId: r.userId, address: r.address, linkedAt: Number(r.linkedAt) }));
+    },
+    async getWalletOwner(address) {
+      const rows = await sql<Array<{ userId: string }>>`
+        SELECT user_id AS "userId" FROM polyagent_wallets WHERE address = ${address.toLowerCase()}
+      `;
+      return rows[0]?.userId ?? null;
+    },
+    async putWalletNonce(address, nonce, expiresAt) {
+      await sql`
+        INSERT INTO polyagent_wallet_nonces (address, nonce, expires_at) VALUES (${address.toLowerCase()}, ${nonce}, ${expiresAt})
+        ON CONFLICT (address) DO UPDATE SET nonce = EXCLUDED.nonce, expires_at = EXCLUDED.expires_at
+      `;
+    },
+    async takeWalletNonce(address, now) {
+      const rows = await sql<Array<{ nonce: string; expiresAt: number }>>`
+        DELETE FROM polyagent_wallet_nonces WHERE address = ${address.toLowerCase()}
+        RETURNING nonce, expires_at AS "expiresAt"
+      `;
+      const row = rows[0];
+      if (!row || Number(row.expiresAt) <= now) return null;
+      return row.nonce;
+    },
+    async recordPriceReading(reading) {
+      await sql`
+        INSERT INTO polyagent_price_readings (recorded_at, sqrt_price_x96, eth_usd)
+        VALUES (${reading.recordedAt}, ${reading.sqrtPriceX96}, ${reading.ethUsd})
+      `;
+    },
+    async listPriceReadings(sinceMs) {
+      const rows = await sql<Array<{ recordedAt: number; sqrtPriceX96: string; ethUsd: number }>>`
+        SELECT recorded_at AS "recordedAt", sqrt_price_x96 AS "sqrtPriceX96", eth_usd AS "ethUsd"
+        FROM polyagent_price_readings WHERE recorded_at >= ${sinceMs} ORDER BY recorded_at ASC
+      `;
+      return rows.map((r) => ({ recordedAt: Number(r.recordedAt), sqrtPriceX96: r.sqrtPriceX96, ethUsd: r.ethUsd }));
+    },
+    async reserveCredits(userId, requestId, reserveCents, now) {
+      return sql.begin(async (tx) => {
+        const existing = await tx<Array<{ userId: string; reserveCents: number; settled: boolean }>>`
+          SELECT user_id AS "userId", reserve_cents AS "reserveCents", settled FROM polyagent_hosted_requests WHERE request_id = ${requestId}
+        `;
+        if (existing[0]) {
+          const account = await store.getCreditAccount(userId);
+          return { ok: true, balanceAfterCents: account?.balanceCents ?? 0 };
+        }
+        await tx`INSERT INTO polyagent_credit_accounts (user_id, balance_cents) VALUES (${userId}, 0) ON CONFLICT (user_id) DO NOTHING`;
+        const updated = await tx<Array<{ balanceCents: number }>>`
+          UPDATE polyagent_credit_accounts SET balance_cents = balance_cents - ${reserveCents}
+          WHERE user_id = ${userId} AND balance_cents >= ${reserveCents}
+          RETURNING balance_cents AS "balanceCents"
+        `;
+        if (!updated[0]) {
+          const account = await store.getCreditAccount(userId);
+          return { ok: false, balanceAfterCents: account?.balanceCents ?? 0 };
+        }
+        const after = Number(updated[0].balanceCents);
+        await tx`
+          INSERT INTO polyagent_hosted_requests (request_id, user_id, reserve_cents, settled, created_at)
+          VALUES (${requestId}, ${userId}, ${reserveCents}, FALSE, ${now})
+        `;
+        await tx`
+          INSERT INTO polyagent_credit_ledger (id, user_id, kind, amount_cents, balance_after_cents, payment_id, request_id, created_at)
+          VALUES (${`led_res_${requestId}`}, ${userId}, 'reserve', ${-reserveCents}, ${after}, NULL, ${requestId}, ${now})
+        `;
+        return { ok: true, balanceAfterCents: after };
+      });
+    },
+    async settleCredits(userId, requestId, actualCents, reserveCents, now) {
+      return sql.begin(async (tx) => {
+        const rows = await tx<Array<{ userId: string; settled: boolean }>>`
+          SELECT user_id AS "userId", settled FROM polyagent_hosted_requests WHERE request_id = ${requestId} FOR UPDATE
+        `;
+        if (!rows[0] || rows[0].userId !== userId || rows[0].settled) {
+          const account = await store.getCreditAccount(userId);
+          return { ok: false, balanceAfterCents: account?.balanceCents ?? 0 };
+        }
+        await tx`UPDATE polyagent_hosted_requests SET settled = TRUE WHERE request_id = ${requestId}`;
+        const release = Math.max(0, reserveCents - actualCents);
+        let after = 0;
+        if (release > 0) {
+          const updated = await tx<Array<{ balanceCents: number }>>`
+            UPDATE polyagent_credit_accounts SET balance_cents = balance_cents + ${release}
+            WHERE user_id = ${userId} RETURNING balance_cents AS "balanceCents"
+          `;
+          after = Number(updated[0].balanceCents);
+          await tx`
+            INSERT INTO polyagent_credit_ledger (id, user_id, kind, amount_cents, balance_after_cents, payment_id, request_id, created_at)
+            VALUES (${`led_rel_${requestId}`}, ${userId}, 'release', ${release}, ${after}, NULL, ${requestId}, ${now})
+          `;
+        } else {
+          const account = await store.getCreditAccount(userId);
+          after = account?.balanceCents ?? 0;
+        }
+        await tx`
+          INSERT INTO polyagent_credit_ledger (id, user_id, kind, amount_cents, balance_after_cents, payment_id, request_id, created_at)
+          VALUES (${`led_spend_${requestId}`}, ${userId}, 'spend', ${-actualCents}, ${after}, NULL, ${requestId}, ${now})
+        `;
+        return { ok: true, balanceAfterCents: after };
+      });
+    },
+    async releaseReserve(userId, requestId, reserveCents, now) {
+      await sql.begin(async (tx) => {
+        const rows = await tx<Array<{ userId: string; settled: boolean }>>`
+          SELECT user_id AS "userId", settled FROM polyagent_hosted_requests WHERE request_id = ${requestId} FOR UPDATE
+        `;
+        if (!rows[0] || rows[0].userId !== userId || rows[0].settled) return;
+        await tx`UPDATE polyagent_hosted_requests SET settled = TRUE WHERE request_id = ${requestId}`;
+        const updated = await tx<Array<{ balanceCents: number }>>`
+          UPDATE polyagent_credit_accounts SET balance_cents = balance_cents + ${reserveCents}
+          WHERE user_id = ${userId} RETURNING balance_cents AS "balanceCents"
+        `;
+        await tx`
+          INSERT INTO polyagent_credit_ledger (id, user_id, kind, amount_cents, balance_after_cents, payment_id, request_id, created_at)
+          VALUES (${`led_rel_${requestId}`}, ${userId}, 'release', ${reserveCents}, ${Number(updated[0].balanceCents)}, NULL, ${requestId}, ${now})
+        `;
+      });
+    },
+    async grantTrial(userId, cents, now) {
+      return sql.begin(async (tx) => {
+        const rows = await tx<Array<{ trialGrantedAt: number | null }>>`
+          SELECT trial_granted_at AS "trialGrantedAt" FROM polyagent_credit_accounts WHERE user_id = ${userId} FOR UPDATE
+        `;
+        if (!rows[0]) {
+          await tx`INSERT INTO polyagent_credit_accounts (user_id, balance_cents, trial_granted_at) VALUES (${userId}, ${cents}, ${now})`;
+          await tx`
+            INSERT INTO polyagent_credit_ledger (id, user_id, kind, amount_cents, balance_after_cents, payment_id, request_id, created_at)
+            VALUES (${`led_trial_${userId}`}, ${userId}, 'trial', ${cents}, ${cents}, NULL, NULL, ${now})
+          `;
+          return true;
+        }
+        if (rows[0].trialGrantedAt != null) return false;
+        const updated = await tx<Array<{ balanceCents: number }>>`
+          UPDATE polyagent_credit_accounts SET balance_cents = balance_cents + ${cents}, trial_granted_at = ${now}
+          WHERE user_id = ${userId} RETURNING balance_cents AS "balanceCents"
+        `;
+        await tx`
+          INSERT INTO polyagent_credit_ledger (id, user_id, kind, amount_cents, balance_after_cents, payment_id, request_id, created_at)
+          VALUES (${`led_trial_${userId}`}, ${userId}, 'trial', ${cents}, ${Number(updated[0].balanceCents)}, NULL, NULL, ${now})
+        `;
+        return true;
+      });
+    },
+    async totalBonusCents(userId) {
+      const rows = await sql<Array<{ total: number }>>`
+        SELECT COALESCE(SUM(amount_cents), 0)::bigint AS total FROM polyagent_credit_ledger WHERE user_id = ${userId} AND kind = 'bonus'
+      `;
+      return Number(rows[0]?.total ?? 0);
+    },
+    async listLedger(userId, limit = 100) {
+      const rows = await sql<CreditLedgerRow[]>`
+        SELECT id, user_id AS "userId", kind, amount_cents AS "amountCents", balance_after_cents AS "balanceAfterCents",
+          payment_id AS "paymentId", request_id AS "requestId", created_at AS "createdAt"
+        FROM polyagent_credit_ledger WHERE user_id = ${userId} ORDER BY created_at DESC LIMIT ${limit}
+      `;
+      return rows.map((r) => ({ ...r, amountCents: Number(r.amountCents), balanceAfterCents: Number(r.balanceAfterCents), createdAt: Number(r.createdAt) }));
+    },
+    async adminStats() {
+      const outstanding = await sql<Array<{ total: number }>>`SELECT COALESCE(SUM(balance_cents), 0)::bigint AS total FROM polyagent_credit_accounts`;
+      const spent = await sql<Array<{ total: number }>>`SELECT COALESCE(SUM(-amount_cents), 0)::bigint AS total FROM polyagent_credit_ledger WHERE kind = 'spend'`;
+      const credited = await sql<Array<{ kind: string; total: number }>>`
+        SELECT kind, COALESCE(SUM(amount_cents), 0)::bigint AS total FROM polyagent_credit_ledger
+        WHERE kind IN ('topup', 'bonus', 'trial') GROUP BY kind
+      `;
+      const creditedByKind: Record<string, number> = {};
+      for (const row of credited) creditedByKind[row.kind] = Number(row.total);
+      return { outstandingCents: Number(outstanding[0]?.total ?? 0), spentCents: Number(spent[0]?.total ?? 0), creditedByKind };
+    },
   };
+  return store;
 }
 
 let singleton: AccountStore | null = null;
 
+export function resetAccountStoreForTests(): void {
+  singleton = null;
+}
+
 export async function getAccountStore(): Promise<AccountStore> {
   if (singleton) return singleton;
   const url = process.env.POLYAGENT_DATABASE_URL || process.env.DATABASE_URL || "";
-  singleton = url ? await createPostgresStore(url) : new MemoryAccountStore();
+  if (!url) {
+    // Fail closed in production: a memory store on Vercel would silently
+    // lose every account on the next cold start. Dev/test may use memory.
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("Account storage is not configured. Set POLYAGENT_DATABASE_URL or DATABASE_URL.");
+    }
+    singleton = new MemoryAccountStore();
+    return singleton;
+  }
+  singleton = await createPostgresStore(url);
   return singleton;
 }

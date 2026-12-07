@@ -1,9 +1,10 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApprovalDialog } from "./components/ApprovalDialog";
 import { Connectors } from "./components/Connectors";
 import { Confetti, Mascot } from "./components/Mascot";
 import { Markdown } from "./components/Markdown";
 import { parseCodeResult } from "./lib/code-exec";
+import { formatCreditBalance } from "./lib/hosted";
 import { attachmentFromDocument, MAX_FILES, type FileAttachment } from "./lib/files";
 import { attachmentFromBlob, MAX_IMAGES, type ImageAttachment } from "./lib/images";
 import type { ResearchStep } from "./lib/research";
@@ -119,6 +120,19 @@ function Chat() {
   const recorderRef = useRef<MediaRecorder | null>(null);
   const xai = agent.provider.id === "xai";
   const historyUsage = usageOf(agent.messages);
+  // Chat is sendable with a BYO key, or in hosted mode (signed in, no
+  // key). Research, Draw, Hands-free, and Hold to talk need a BYO key:
+  // web/X search, image generation, and voice are not metered on the
+  // hosted path, so they stay off there.
+  const canChat = agent.keyStatus[agent.provider.keyAccount] === true || agent.hostedMode;
+  // A message the proxy refused for low balance comes back to the
+  // composer so the person can send the same draft again after topping up.
+  const blockedDraft = agent.blockedDraft;
+  useEffect(() => {
+    if (blockedDraft == null) return;
+    setText(blockedDraft);
+    agent.clearBlockedDraft();
+  }, [blockedDraft, agent]);
   async function addFiles(files: File[]) {
     const next = [...attachments];
     let error: string | null = null;
@@ -286,13 +300,13 @@ function Chat() {
       </div>
       <div className="composer">
         <div className="modes">
-          <button type="button" className={research ? "mode on" : "mode"} aria-pressed={research} disabled={!xai || agent.busy} onClick={() => { setResearch((value) => !value); setDraw(false); }}>Research</button>
-          <button type="button" className={draw ? "mode on" : "mode"} aria-pressed={draw} disabled={!xai || agent.busy} onClick={() => { setDraw((value) => !value); setResearch(false); }}>Draw</button>
-          <button type="button" className={handsFree ? "mode on" : "mode"} aria-pressed={handsFree} disabled={!xai || agent.busy} onClick={() => setHandsFree((value) => !value)}>Hands-free</button>
+          <button type="button" className={research ? "mode on" : "mode"} aria-pressed={research} disabled={!xai || agent.busy || agent.hostedMode} onClick={() => { setResearch((value) => !value); setDraw(false); }}>Research</button>
+          <button type="button" className={draw ? "mode on" : "mode"} aria-pressed={draw} disabled={!xai || agent.busy || agent.hostedMode} onClick={() => { setDraw((value) => !value); setResearch(false); }}>Draw</button>
+          <button type="button" className={handsFree ? "mode on" : "mode"} aria-pressed={handsFree} disabled={!xai || agent.busy || agent.hostedMode} onClick={() => setHandsFree((value) => !value)}>Hands-free</button>
           <button
             type="button"
             className="mode"
-            disabled={!text.trim() || agent.busy || !agent.keyStatus[agent.provider.keyAccount]}
+            disabled={!text.trim() || agent.busy || !canChat}
             onClick={() => {
               const err = agent.startBackground(text.trim());
               setAttachError(err ?? "Running in the background. Open Tasks to watch it.");
@@ -302,7 +316,7 @@ function Chat() {
           <button
             type="button"
             className={holding ? "mode on" : "mode"}
-            disabled={!xai || agent.busy || handsFree}
+            disabled={!xai || agent.busy || handsFree || agent.hostedMode}
             onPointerDown={() => void holdMic(true)}
             onPointerUp={() => holdMic(false)}
             onPointerLeave={() => { if (holding) holdMic(false); }}
@@ -331,7 +345,7 @@ function Chat() {
         <form onSubmit={(event) => { event.preventDefault(); submit(); }}>
           <textarea
             value={text}
-            placeholder={composerPlaceholder(agent.keyStatus[agent.provider.keyAccount] === true, agent.provider.label, draw, research)}
+            placeholder={composerPlaceholder(agent.keyStatus[agent.provider.keyAccount] === true, agent.provider.label, draw, research, agent.hostedMode)}
             onChange={(event) => setText(event.target.value)}
             onPaste={(event) => {
               const files = filesFromClipboard(event.clipboardData);
@@ -352,10 +366,18 @@ function Chat() {
             {agent.busy ? (
               <button className="stop" type="button" onClick={agent.stop}>Stop</button>
             ) : (
-              <button className="primary" type="submit" disabled={(!text.trim() && attachments.length === 0 && documents.length === 0) || (draw && !text.trim()) || !agent.keyStatus[agent.provider.keyAccount]}>{draw ? "Draw" : "Send"}</button>
+              <button className="primary" type="submit" disabled={(!text.trim() && attachments.length === 0 && documents.length === 0) || (draw && !text.trim()) || !canChat}>{draw ? "Draw" : "Send"}</button>
             )}
           </div>
         </form>
+        {agent.hostedMode && (
+          <div className="hint">
+            Poly credits: {agent.creditBalanceCents == null ? "…" : formatCreditBalance(agent.creditBalanceCents)}
+            {" · "}
+            <button className="ghost" type="button" onClick={() => void agent.openTopUp()}>Top up</button>
+            {" · "}chat tokens only — web/X search and voice need your own xAI key.
+          </div>
+        )}
         <input
           ref={fileRef}
           type="file"
@@ -528,9 +550,10 @@ function MicPicker({ deviceId, onChange }: { deviceId: string; onChange: (id: st
   );
 }
 
-function composerPlaceholder(hasKey: boolean, providerLabel: string, draw: boolean, research: boolean): string {
+function composerPlaceholder(hasKey: boolean, providerLabel: string, draw: boolean, research: boolean, hosted = false): string {
   const mode = draw ? "Describe an image" : research ? "What should I research?" : "Message Polyagent";
   if (hasKey) return mode;
+  if (hosted) return `${mode} · Poly credits`;
   return `${mode}. Add a ${providerLabel} API key in Settings`;
 }
 

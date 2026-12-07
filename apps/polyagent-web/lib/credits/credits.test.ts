@@ -1,0 +1,288 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { privateKeyToAccount } from "viem/accounts";
+import { MemoryAccountStore } from "../account-store.ts";
+import { createSession } from "../account.ts";
+import { TREASURY_DEFAULT } from "./constants.ts";
+import {
+  centsFromPolydash,
+  centsFromUsdc,
+  checkPriceGuard,
+  polydashUsdFromSqrtPrice,
+} from "./pricing.ts";
+import { processTransferLog } from "./watcher.ts";
+import { costCents, runHostedChat } from "./hosted.ts";
+import { walletLink, walletNonce } from "./wallets.ts";
+
+const NOW = 1_700_000_000_000;
+const WALLET = "0x1111111111111111111111111111111111111111";
+const TX = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+function usdcLog(overrides: Record<string, unknown> = {}) {
+  return {
+    chainId: 8453,
+    txHash: TX,
+    logIndex: 0,
+    tokenAddress: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    from: WALLET,
+    to: TREASURY_DEFAULT,
+    amountRaw: 1_000_000n,
+    blockNumber: 100n,
+    blockTimestampMs: NOW,
+    ...overrides,
+  };
+}
+
+async function linkedStore(): Promise<MemoryAccountStore> {
+  const store = new MemoryAccountStore();
+  await store.putUser({ id: "user-1", email: "ada@example.com", syncSalt: "salt", createdAt: NOW });
+  await store.linkWallet("user-1", WALLET, NOW);
+  return store;
+}
+
+describe("credits pricing (pure)", () => {
+  it("prices USDC at face value: 1,000,000 base units = 100 cents", () => {
+    assert.equal(centsFromUsdc(1_000_000n), 100);
+    assert.equal(centsFromUsdc(15_000n), 1);
+    assert.equal(centsFromUsdc(9_999n), 0);
+  });
+
+  it("prices $Polydash from slot0 and ETH/USD", () => {
+    const sqrt = 2n ** 96n;
+    // sqrt = 2^96 means 1 POLYDASH = 1 WETH at that price point.
+    assert.equal(polydashUsdFromSqrtPrice(sqrt, 3000), 3000);
+    assert.equal(centsFromPolydash(10n ** 18n, 0.0002), 0); // $0.0002 < 1 cent
+    assert.equal(centsFromPolydash(10n ** 18n, 0.02), 2);
+  });
+
+  it("rejects a price outside the 200 bps band, accepts one inside it", () => {
+    const sqrt = 2n ** 96n;
+    const readings = [{ recordedAt: NOW - 700_000, sqrtPriceX96: sqrt.toString(), ethUsd: 3000 }];
+    // Current price 4x the delayed reading: sqrt halved -> outside the band.
+    const outside = checkPriceGuard(readings, NOW, sqrt / 2n, 3000, 600, 200);
+    assert.equal(outside.ok, false);
+    assert.equal(outside.reason, "price_unavailable");
+    // Current price ~0.2% off: sqrt * 1.001 -> inside the band.
+    const inside = checkPriceGuard(readings, NOW, (sqrt * 1001n) / 1000n, 3000, 600, 200);
+    assert.equal(inside.ok, true);
+    // No reading old enough -> no price, not a guess.
+    const none = checkPriceGuard([{ recordedAt: NOW - 60_000, sqrtPriceX96: sqrt.toString(), ethUsd: 3000 }], NOW, sqrt, 3000, 600, 200);
+    assert.equal(none.ok, false);
+  });
+
+  it("marks up hosted cost in whole cents", () => {
+    assert.equal(costCents(1_000_000, 0, 2, 10, 0), 200);
+    assert.equal(costCents(0, 1_000_000, 2, 10, 1000), 1100); // 10% markup
+    assert.equal(costCents(1, 0, 2, 10, 0), 1); // ceiled, never undercharged
+  });
+});
+
+describe("credits watcher", () => {
+  it("credits a USDC payment at face value and a replay returns the existing credit", async () => {
+    const store = await linkedStore();
+    const deps = { headBlock: 200n, receiptOk: true };
+    const first = await processTransferLog(store, {}, usdcLog(), deps);
+    assert.equal(first.outcome, "credited");
+    assert.equal(first.amountCents, 100);
+    assert.equal((await store.getCreditAccount("user-1"))?.balanceCents, 100);
+    const second = await processTransferLog(store, {}, usdcLog(), deps);
+    assert.equal(second.outcome, "replay");
+    assert.equal((await store.getCreditAccount("user-1"))?.balanceCents, 100);
+    assert.equal((await store.listLedger("user-1")).filter((r) => r.kind === "topup").length, 1);
+  });
+
+  it("leaves a payment pending before confirmation depth", async () => {
+    const store = await linkedStore();
+    const outcome = await processTransferLog(store, {}, usdcLog(), { headBlock: 102n, receiptOk: true });
+    assert.equal(outcome.outcome, "pending");
+    assert.equal((await store.getCreditAccount("user-1"))?.balanceCents ?? 0, 0);
+  });
+
+  it("leaves an unlinked-wallet payment unmatched and does not credit it", async () => {
+    const store = new MemoryAccountStore();
+    const outcome = await processTransferLog(store, {}, usdcLog(), { headBlock: 200n, receiptOk: true });
+    assert.equal(outcome.outcome, "unmatched");
+    assert.equal(outcome.reason, "unlinked_wallet");
+    assert.equal(outcome.payment?.status, "unmatched");
+  });
+
+  it("rejects a $Polydash payment when the price band fails", async () => {
+    const store = await linkedStore();
+    const sqrt = 2n ** 96n;
+    await store.recordPriceReading({ recordedAt: NOW - 700_000, sqrtPriceX96: sqrt.toString(), ethUsd: 3000 });
+    const log = {
+      chainId: 4663,
+      txHash: TX,
+      logIndex: 0,
+      tokenAddress: "0x319525528f42167eF7fC18b77b889958080568e4",
+      from: WALLET,
+      to: TREASURY_DEFAULT,
+      amountRaw: 10n ** 18n,
+      blockNumber: 100n,
+      blockTimestampMs: NOW,
+    };
+    const outcome = await processTransferLog(store, {}, log, {
+      headBlock: 200n, receiptOk: true, currentPrice: { sqrtPriceX96: sqrt / 2n, ethUsd: 3000 }, now: NOW,
+    });
+    assert.equal(outcome.outcome, "unmatched");
+    assert.equal(outcome.reason, "price_unavailable");
+    assert.equal((await store.getCreditAccount("user-1"))?.balanceCents ?? 0, 0);
+  });
+
+  it("credits a $Polydash payment at the delayed guarded price", async () => {
+    const store = await linkedStore();
+    const sqrt = 2n ** 96n;
+    await store.recordPriceReading({ recordedAt: NOW - 700_000, sqrtPriceX96: sqrt.toString(), ethUsd: 3000 });
+    const log = {
+      chainId: 4663,
+      txHash: TX,
+      logIndex: 0,
+      tokenAddress: "0x319525528f42167eF7fC18b77b889958080568e4",
+      from: WALLET,
+      to: TREASURY_DEFAULT,
+      amountRaw: 10n ** 14n,
+      blockNumber: 100n,
+      blockTimestampMs: NOW,
+    };
+    const outcome = await processTransferLog(store, {}, log, {
+      headBlock: 200n, receiptOk: true, currentPrice: { sqrtPriceX96: sqrt, ethUsd: 3000 }, now: NOW,
+    });
+    assert.equal(outcome.outcome, "credited");
+    // 0.0001 POLYDASH at $3000 (sqrt = 2^96) = $0.30 = 30 cents.
+    assert.equal(outcome.amountCents, 30);
+    assert.equal((await store.getCreditAccount("user-1"))?.balanceCents, 30);
+  });
+
+  it("ignores a transfer of a non-allowlisted token", async () => {
+    const store = await linkedStore();
+    const outcome = await processTransferLog(store, {}, usdcLog({ tokenAddress: "0x80e0e24718dbFcad49ECAA6F1e6C89A190586cA8" }), { headBlock: 200n, receiptOk: true });
+    assert.equal(outcome.outcome, "ignored");
+  });
+
+  it("admin attach credits once and cannot double-credit", async () => {
+    const store = new MemoryAccountStore();
+    await store.putUser({ id: "user-1", email: "ada@example.com", syncSalt: "salt", createdAt: NOW });
+    const outcome = await processTransferLog(store, {}, usdcLog(), { headBlock: 200n, receiptOk: true });
+    assert.equal(outcome.outcome, "unmatched");
+    const payment = outcome.payment!;
+    const first = await store.attachPayment(payment.id, "user-1", "admin-1", 100, NOW);
+    assert.equal(first.credited, true);
+    assert.equal((await store.getCreditAccount("user-1"))?.balanceCents, 100);
+    const second = await store.attachPayment(payment.id, "user-1", "admin-1", 100, NOW);
+    assert.equal(second.credited, false);
+    assert.equal((await store.getCreditAccount("user-1"))?.balanceCents, 100);
+    // The audit row records the admin action.
+    assert.equal((await store.listLedger("user-1")).some((r) => r.kind === "adjust" && r.requestId === "admin:admin-1"), true);
+  });
+
+  it("grants the trial once per user", async () => {
+    const store = await linkedStore();
+    assert.equal(await store.grantTrial("user-1", 500, NOW), true);
+    assert.equal(await store.grantTrial("user-1", 500, NOW), false);
+    assert.equal((await store.getCreditAccount("user-1"))?.balanceCents, 500);
+  });
+});
+
+describe("wallet linking", () => {
+  it("links a wallet only with a valid one-time signature", async () => {
+    const account = privateKeyToAccount("0x0000000000000000000000000000000000000000000000000000000000000001");
+    const store = new MemoryAccountStore();
+    await store.putUser({ id: "user-1", email: "ada@example.com", syncSalt: "salt", createdAt: NOW });
+    const { sessionToken } = await createSession(store, { id: "user-1", email: "ada@example.com", syncSalt: "salt" }, NOW);
+    const auth = { authorization: `Bearer ${sessionToken}` };
+    const nonceRes = await walletNonce(store, new Request("https://polyagent.cloud/api/credits/wallets/nonce", {
+      method: "POST", headers: { ...auth, "content-type": "application/json" },
+      body: JSON.stringify({ address: account.address }),
+    }), NOW);
+    assert.equal(nonceRes.status, 200);
+    const { nonce, message } = await nonceRes.json() as { nonce: string; message: string };
+    const signature = await account.signMessage({ message });
+    const linkRes = await walletLink(store, new Request("https://polyagent.cloud/api/credits/wallets/link", {
+      method: "POST", headers: { ...auth, "content-type": "application/json" },
+      body: JSON.stringify({ address: account.address, signature }),
+    }), NOW);
+    assert.equal(linkRes.status, 200);
+    assert.equal(await store.getWalletOwner(account.address), "user-1");
+    // The nonce is one-time: a second link with the same signature fails.
+    const again = await walletLink(store, new Request("https://polyagent.cloud/api/credits/wallets/link", {
+      method: "POST", headers: { ...auth, "content-type": "application/json" },
+      body: JSON.stringify({ address: account.address, signature }),
+    }), NOW);
+    assert.equal(again.status, 400);
+    void nonce;
+  });
+});
+
+describe("hosted proxy reserve-then-settle", () => {
+  const env = {
+    POLYAGENT_XAI_API_KEY: "xai-test-key",
+    POLYAGENT_CREDITS_INPUT_USD_PER_MILLION: "2",
+    POLYAGENT_CREDITS_OUTPUT_USD_PER_MILLION: "10",
+    POLYAGENT_CREDITS_MARKUP_BPS: "0",
+  };
+
+  it("blocks the proxy when the balance cannot cover the reserve and never calls xAI", async () => {
+    const store = await linkedStore();
+    let calls = 0;
+    const result = await runHostedChat(store, env, "user-1", { input: "hello", requestId: "req-block-1" }, (async () => {
+      calls += 1;
+      return new Response("{}", { status: 200 });
+    }) as typeof fetch, NOW);
+    assert.equal(result.status, 402);
+    assert.equal(calls, 0);
+  });
+
+  it("reserves, meters from the response usage, and releases the rest", async () => {
+    const store = await linkedStore();
+    await store.grantTrial("user-1", 10_000, NOW);
+    const fetchImpl = (async () => new Response(JSON.stringify({
+      model: "grok-4.7",
+      output: [{ type: "message", content: [{ type: "output_text", text: "hi" }] }],
+      usage: { input_tokens: 100, output_tokens: 50 },
+    }), { status: 200 })) as typeof fetch;
+    const result = await runHostedChat(store, env, "user-1", { input: "hello", requestId: "req-ok-1" }, fetchImpl, NOW);
+    assert.equal(result.status, 200);
+    assert.equal(result.body.text, "hi");
+    // Actual cost: 100*$2/M + 50*$10/M = $0.0007 -> 1 cent (ceiled).
+    assert.equal(result.body.costCents, 1);
+    assert.equal(result.body.balanceCents, 10_000 - 1);
+    // A retry with the same request id does not double-charge: the reserve
+    // is recognised as already settled and the balance does not move again.
+    const retry = await runHostedChat(store, env, "user-1", { input: "hello", requestId: "req-ok-1" }, fetchImpl, NOW + 1000);
+    assert.equal(retry.status, 200);
+    assert.equal(retry.body.balanceCents, 10_000 - 1);
+  });
+
+  it("passes a Responses item array through to xAI instead of stringifying it", async () => {
+    const store = await linkedStore();
+    await store.grantTrial("user-1", 10_000, NOW);
+    let sent: unknown;
+    const fetchImpl = (async (_url: string | URL, init?: RequestInit) => {
+      sent = JSON.parse(String(init?.body ?? "{}"));
+      return new Response(JSON.stringify({
+        model: "grok-4.7",
+        output: [{ type: "message", content: [{ type: "output_text", text: "hi" }] }],
+        usage: { input_tokens: 100, output_tokens: 50 },
+      }), { status: 200 });
+    }) as typeof fetch;
+    const items = [{ role: "user", content: "hello" }, { role: "assistant", content: "hi there" }];
+    const result = await runHostedChat(store, env, "user-1", { input: items, requestId: "req-arr-1" }, fetchImpl, NOW);
+    assert.equal(result.status, 200);
+    assert.deepEqual((sent as { input: unknown }).input, items);
+  });
+
+  it("releases the reserve when xAI fails before usage is known", async () => {
+    const store = await linkedStore();
+    await store.grantTrial("user-1", 10_000, NOW);
+    const fetchImpl = (async () => new Response(JSON.stringify({ error: { message: "no usage left" } }), { status: 402 })) as typeof fetch;
+    const result = await runHostedChat(store, env, "user-1", { input: "hello", requestId: "req-fail-1" }, fetchImpl, NOW);
+    assert.equal(result.ok, false);
+    assert.equal((await store.getCreditAccount("user-1"))?.balanceCents, 10_000);
+  });
+
+  it("503s when the xAI key is not configured", async () => {
+    const store = await linkedStore();
+    const result = await runHostedChat(store, {}, "user-1", { input: "hello" }, fetch, NOW);
+    assert.equal(result.status, 503);
+  });
+});
