@@ -4,6 +4,8 @@
  * Memories are user-visible and editable; nothing here is hidden.
  */
 
+import { isImageAttachment, type ImageAttachment } from "./images";
+
 export interface SqlStatement {
   bind(values: Array<string | number | null>): void;
   step(): boolean;
@@ -33,6 +35,11 @@ export interface ConversationRecord {
   updatedAt: number;
 }
 
+export interface StoredCitation {
+  url: string;
+  title: string;
+}
+
 export interface StoredMessage {
   id: string;
   conversationId: string;
@@ -43,6 +50,9 @@ export interface StoredMessage {
   createdAt: number;
   promptTokens: number;
   completionTokens: number;
+  images?: ImageAttachment[];
+  citations?: StoredCitation[];
+  stopped: boolean;
 }
 
 export interface RoutineRecord {
@@ -78,7 +88,10 @@ CREATE TABLE IF NOT EXISTS messages (
   tool_call_id TEXT,
   created_at INTEGER NOT NULL,
   prompt_tokens INTEGER NOT NULL DEFAULT 0,
-  completion_tokens INTEGER NOT NULL DEFAULT 0
+  completion_tokens INTEGER NOT NULL DEFAULT 0,
+  images TEXT,
+  citations TEXT,
+  stopped INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS routines (
   id TEXT PRIMARY KEY,
@@ -131,6 +144,7 @@ export class MemoryStore {
 
   static open(db: SqlDatabase): MemoryStore {
     db.exec(SCHEMA);
+    migrate(db);
     return new MemoryStore(db);
   }
 
@@ -226,11 +240,16 @@ export class MemoryStore {
     toolCallId?: string | null;
     promptTokens?: number;
     completionTokens?: number;
+    images?: ImageAttachment[];
+    citations?: StoredCitation[];
+    stopped?: boolean;
     now?: number;
     id?: string;
   }): StoredMessage {
     const now = input.now ?? Date.now();
     const id = input.id ?? newId();
+    const images = (input.images ?? []).filter(isImageAttachment);
+    const citations = (input.citations ?? []).filter((citation) => citation.url.startsWith("https://") || citation.url.startsWith("http://"));
     const record: StoredMessage = {
       id,
       conversationId: input.conversationId,
@@ -241,11 +260,14 @@ export class MemoryStore {
       createdAt: now,
       promptTokens: input.promptTokens ?? 0,
       completionTokens: input.completionTokens ?? 0,
+      images: images.length ? images : undefined,
+      citations: citations.length ? citations : undefined,
+      stopped: input.stopped === true,
     };
     this.db.run(
       `INSERT INTO messages
-        (id, conversation_id, role, content, tool_calls, tool_call_id, created_at, prompt_tokens, completion_tokens)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (id, conversation_id, role, content, tool_calls, tool_call_id, created_at, prompt_tokens, completion_tokens, images, citations, stopped)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         record.id,
         record.conversationId,
@@ -256,6 +278,9 @@ export class MemoryStore {
         record.createdAt,
         record.promptTokens,
         record.completionTokens,
+        record.images ? JSON.stringify(record.images) : null,
+        record.citations ? JSON.stringify(record.citations) : null,
+        record.stopped ? 1 : 0,
       ],
     );
     this.touchConversation(input.conversationId, now);
@@ -354,6 +379,70 @@ function mapMemory(row: Record<string, string | number | null>): MemoryRecord {
   };
 }
 
+const STOP_WORDS = new Set([
+  "the", "and", "for", "you", "your", "that", "this", "with", "have", "from", "about",
+  "what", "when", "where", "which", "would", "could", "should", "there", "their", "them",
+  "just", "like", "into", "been", "were", "they", "will", "does", "did", "today", "please",
+]);
+
+/** Rank notes by keyword overlap with the user message, then by recency. At most `limit`. */
+export function relevantMemories(memories: MemoryRecord[], query: string, limit = 12): MemoryRecord[] {
+  const tokens = [...new Set(
+    query.toLowerCase().split(/[^a-z0-9]+/).filter((token) => token.length >= 3 && !STOP_WORDS.has(token)),
+  )];
+  const ranked = memories.map((memory) => {
+    const title = memory.title.toLowerCase();
+    const body = memory.body.toLowerCase();
+    let score = 0;
+    for (const token of tokens) {
+      if (title.includes(token)) score += 2;
+      else if (body.includes(token)) score += 1;
+    }
+    return { memory, score };
+  });
+  ranked.sort((a, b) => b.score - a.score || b.memory.updatedAt - a.memory.updatedAt);
+  return ranked.slice(0, Math.max(0, limit)).map((item) => item.memory);
+}
+
+function migrate(db: SqlDatabase): void {
+  const existing = new Set(rows(db, "PRAGMA table_info(messages)").map((row) => text(row.name)));
+  if (!existing.has("images")) db.exec("ALTER TABLE messages ADD COLUMN images TEXT");
+  if (!existing.has("citations")) db.exec("ALTER TABLE messages ADD COLUMN citations TEXT");
+  if (!existing.has("stopped")) db.exec("ALTER TABLE messages ADD COLUMN stopped INTEGER NOT NULL DEFAULT 0");
+}
+
+function parseImages(raw: string | number | null | undefined): ImageAttachment[] | undefined {
+  if (typeof raw !== "string" || !raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return undefined;
+    const images = parsed.filter(isImageAttachment);
+    return images.length ? images : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function parseCitations(raw: string | number | null | undefined): StoredCitation[] | undefined {
+  if (typeof raw !== "string" || !raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return undefined;
+    const citations: StoredCitation[] = [];
+    for (const entry of parsed) {
+      if (!entry || typeof entry !== "object") continue;
+      const url = (entry as { url?: unknown }).url;
+      const title = (entry as { title?: unknown }).title;
+      if (typeof url !== "string") continue;
+      if (!url.startsWith("https://") && !url.startsWith("http://")) continue;
+      citations.push({ url, title: typeof title === "string" ? title : "" });
+    }
+    return citations.length ? citations : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function mapMessage(row: Record<string, string | number | null>): StoredMessage {
   const role = text(row.role);
   if (role !== "user" && role !== "assistant" && role !== "tool") {
@@ -369,6 +458,9 @@ function mapMessage(row: Record<string, string | number | null>): StoredMessage 
     createdAt: num(row.created_at),
     promptTokens: num(row.prompt_tokens),
     completionTokens: num(row.completion_tokens),
+    images: parseImages(row.images),
+    citations: parseCitations(row.citations),
+    stopped: num(row.stopped) === 1,
   };
 }
 

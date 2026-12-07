@@ -2,7 +2,8 @@ import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
 import initSqlJs from "sql.js";
-import { MemoryStore } from "./memory";
+import { systemPrompt } from "./prompt";
+import { MemoryStore, relevantMemories } from "./memory";
 
 const require = createRequire(import.meta.url);
 
@@ -89,5 +90,69 @@ describe("memory", () => {
     expect(store.listMcpServers()[0].name).toBe("Polypad");
     store.deleteMcpServer("polypad");
     expect(store.listMcpServers()).toEqual([]);
+  });
+
+  it("migrates an older messages table and keeps image attachments", () => {
+    const db = new SQL.Database();
+    db.run(`CREATE TABLE messages (
+      id TEXT PRIMARY KEY,
+      conversation_id TEXT NOT NULL,
+      role TEXT NOT NULL,
+      content TEXT NOT NULL,
+      tool_calls TEXT,
+      tool_call_id TEXT,
+      created_at INTEGER NOT NULL,
+      prompt_tokens INTEGER NOT NULL DEFAULT 0,
+      completion_tokens INTEGER NOT NULL DEFAULT 0
+    )`);
+    db.run(
+      "INSERT INTO messages (id, conversation_id, role, content, tool_calls, tool_call_id, created_at, prompt_tokens, completion_tokens) VALUES ('m1', 'c1', 'user', 'Hello', NULL, NULL, 1, 0, 0)",
+    );
+    const store = MemoryStore.open(db as never);
+    const prior = store.listMessages("c1");
+    expect(prior[0].content).toBe("Hello");
+    expect(prior[0].stopped).toBe(false);
+    expect(prior[0].images).toBeUndefined();
+    const conversation = store.createConversation("Images", 2);
+    const image = { mediaType: "image/png" as const, dataUrl: "data:image/png;base64,aaaa" };
+    store.appendMessage({
+      conversationId: conversation.id,
+      role: "user",
+      content: "See this",
+      images: [image],
+      now: 3,
+    });
+    store.appendMessage({
+      conversationId: conversation.id,
+      role: "assistant",
+      content: "A dot.",
+      citations: [{ url: "https://x.ai/news", title: "1" }],
+      stopped: true,
+      now: 4,
+    });
+    const reopened = MemoryStore.open(new SQL.Database(store.export()) as never);
+    const messages = reopened.listMessages(conversation.id);
+    expect(messages[0].images).toEqual([image]);
+    expect(messages[1].stopped).toBe(true);
+    expect(messages[1].citations).toEqual([{ url: "https://x.ai/news", title: "1" }]);
+    expect(reopened.listMessages("c1")[0].content).toBe("Hello");
+  });
+
+  it("ranks notes that share words with the user message ahead of newer unrelated notes", () => {
+    const memories = [
+      { id: "old", title: "Solana wallet", body: "Prefers Phantom for Solana.", createdAt: 1, updatedAt: 1 },
+      ...Array.from({ length: 12 }, (_, index) => ({
+        id: `n${index}`,
+        title: `Note ${index}`,
+        body: "Unrelated weather remark.",
+        createdAt: 100 - index,
+        updatedAt: 100 - index,
+      })),
+    ];
+    const picked = relevantMemories(memories, "what happened on X today about solana");
+    expect(picked).toHaveLength(12);
+    expect(picked[0].id).toBe("old");
+    expect(picked.some((memory) => memory.id === "n11")).toBe(false);
+    expect(systemPrompt({ memories: picked.slice(0, 1), walletWrites: false })).toContain("memory_write");
   });
 });

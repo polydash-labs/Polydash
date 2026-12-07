@@ -11,15 +11,16 @@ import {
   mergeToolDeltas,
   PROVIDERS,
   readSseStream,
+  streamChat,
   takeSseEvents,
 } from "./router";
 
 describe("router", () => {
-  it("defaults to xAI Grok on the OpenAI-compatible API", () => {
+  it("defaults to xAI Grok 4.7", () => {
     const provider = defaultProvider();
     expect(provider.id).toBe("xai");
     expect(provider.baseUrl).toBe("https://api.x.ai/v1");
-    expect(provider.defaultModel).toBe("grok-4");
+    expect(provider.defaultModel).toBe("grok-4.7");
     expect(provider.keyAccount).toBe("provider:xai");
     expect(PROVIDERS.map((item) => item.id)).toEqual(["xai", "openai", "openrouter", "custom"]);
   });
@@ -123,5 +124,40 @@ describe("router", () => {
       promptTokens: 1001,
       completionTokens: 502,
     });
+    expect(collected.aborted).toBe(false);
+  });
+
+  it("aborts a chat stream and drops a tool call that has not run", async () => {
+    const controller = new AbortController();
+    const encoder = new TextEncoder();
+    const fetchImpl: typeof fetch = async () =>
+      new Response(
+        new ReadableStream({
+          start(stream) {
+            stream.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"Hi"}}]}\n\n'));
+            stream.enqueue(
+              encoder.encode(
+                'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"memory_write","arguments":"{}"}}]}}]}\n\n',
+              ),
+            );
+            stream.enqueue(encoder.encode("data: [DONE]\n\n"));
+            stream.close();
+          },
+        }),
+        { status: 200 },
+      );
+    const collected = await streamChat({
+      url: "https://example.test/v1/chat/completions",
+      apiKey: "test-key",
+      body: { model: "gpt-4o" },
+      fetchImpl,
+      signal: controller.signal,
+      onDelta: (delta) => {
+        if (delta.content) controller.abort();
+      },
+    });
+    expect(collected.aborted).toBe(true);
+    expect(collected.content).toBe("Hi");
+    expect(collected.toolCalls).toEqual([]);
   });
 });

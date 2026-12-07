@@ -150,6 +150,36 @@ a { color: var(--accent); }
   border-radius: 14px;
   padding: 8px;
 }
+.composer-actions { display: flex; flex-direction: column; gap: 8px; justify-content: flex-end; }
+.thumbs { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 8px; }
+.thumb { position: relative; width: 72px; height: 72px; }
+.thumb img { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); display: block; }
+.thumb button {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.7);
+  color: white;
+  line-height: 1;
+  padding: 0;
+}
+.stop {
+  border: 1px solid var(--danger);
+  color: var(--danger);
+  background: transparent;
+  font-weight: 650;
+  padding: 10px 14px;
+  border-radius: 12px;
+}
+.sources { margin-top: 8px; color: var(--muted); font-size: 13px; }
+.sources summary { cursor: pointer; }
+.sources ul { margin: 6px 0 0; padding-left: 18px; }
+.sources a { color: var(--accent); }
+.stopped { color: var(--faint); font-size: 12px; margin-top: 6px; }
 textarea { width: 100%; resize: vertical; min-height: 88px; }
 .primary {
   background: var(--accent);
