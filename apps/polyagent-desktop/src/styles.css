@@ -151,6 +151,37 @@ a { color: var(--accent); }
   padding: 8px;
 }
 .composer-actions { display: flex; flex-direction: column; gap: 8px; justify-content: flex-end; }
+.modes { display: flex; gap: 8px; margin: 0 0 8px; }
+.mode {
+  border: 1px solid var(--line);
+  background: transparent;
+  border-radius: 999px;
+  padding: 4px 10px;
+  color: var(--muted);
+}
+.mode.on { border-color: var(--accent); color: var(--ink); box-shadow: 0 0 12px rgba(0, 230, 118, 0.35); }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 8px; }
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 4px 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.chip button { border: 0; background: transparent; color: var(--faint); padding: 0 2px; }
+.research { margin: 0 0 12px; padding: 0; list-style: none; display: grid; gap: 6px; }
+.research li { display: flex; gap: 8px; color: var(--muted); font-size: 13px; }
+.research li span { font-family: var(--mono); font-size: 11px; color: var(--faint); width: 36px; }
+.research li.done { color: var(--ink); }
+.research li.running { color: var(--accent); }
+.generated { display: grid; gap: 8px; margin: 8px 0; }
+.generated img { max-width: min(420px, 100%); border-radius: 12px; border: 1px solid var(--line); }
+.generated a { color: var(--accent); font-size: 13px; }
+.code-result pre { white-space: pre-wrap; background: #0d0f0b; border-radius: 10px; padding: 10px; overflow: auto; }
+.code-result .stderr { color: var(--copper); }
 .thumbs { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 8px; }
 .thumb { position: relative; width: 72px; height: 72px; }
 .thumb img { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); display: block; }

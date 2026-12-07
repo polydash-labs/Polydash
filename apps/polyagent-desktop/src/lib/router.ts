@@ -4,6 +4,8 @@
  * providers stay on chat completions. No API keys live in this module.
  */
 
+import { modelToolContent } from "./code-exec";
+import { userPromptText, type FileAttachment } from "./files";
 import { chatContentParts, isImageAttachment, modelAcceptsImages, type ImageAttachment } from "./images";
 
 export interface Provider {
@@ -103,6 +105,7 @@ export interface ChatMessage {
   role: "system" | "user" | "assistant" | "tool";
   content: string;
   images?: ImageAttachment[];
+  files?: FileAttachment[];
   toolCallId?: string;
   name?: string;
   toolCalls?: ToolCall[];
@@ -156,7 +159,7 @@ export function buildChatRequest(input: {
     if (message.role === "tool") {
       return {
         role: "tool",
-        content: message.content,
+        content: modelToolContent(message.content),
         tool_call_id: message.toolCallId ?? "",
       };
     }
@@ -172,11 +175,11 @@ export function buildChatRequest(input: {
       };
     }
     const images = (message.images ?? []).filter(isImageAttachment);
+    const text = userPromptText(message.content, message.files).trim();
     if (message.role === "user" && images.length > 0 && imagesOk) {
-      const text = message.content.trim() || "What's in this image?";
-      return { role: "user", content: chatContentParts(text, images) };
+      return { role: "user", content: chatContentParts(text || "What's in this image?", images) };
     }
-    return { role: message.role, content: message.content };
+    return { role: message.role, content: message.role === "user" ? text || message.content : message.content };
   });
 
   const body: Record<string, unknown> = {

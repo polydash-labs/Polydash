@@ -1,3 +1,4 @@
+import { runUserCode } from "./code-exec";
 import type { CloudComputer } from "./computer";
 import type { MemoryStore } from "./memory";
 import type { ToolDefinition } from "./router";
@@ -63,6 +64,18 @@ export const BUILTIN_TOOLS: ToolDefinition[] = [
     },
   },
   {
+    name: "computer_run_code",
+    description: "Run one Python or JavaScript program on the E2B cloud computer. The computer must already be running. Requires approval. Returns stdout, stderr, and small files the program writes next to itself.",
+    parameters: {
+      type: "object",
+      properties: {
+        language: { type: "string", enum: ["python", "javascript"] },
+        code: { type: "string", description: "The full program source." },
+      },
+      required: ["language", "code"],
+    },
+  },
+  {
     name: "computer_browser",
     description: "Open a URL, click, type, press a key, or take a screenshot on the cloud computer. Requires approval except screenshots.",
     parameters: {
@@ -111,6 +124,8 @@ export async function executeBuiltin(name: string, args: Record<string, unknown>
     }
     case "computer_status":
       return JSON.stringify(await ctx.computer.status());
+    case "computer_run_code":
+      return await runUserCode(ctx.computer, String(args.language ?? ""), String(args.code ?? ""));
     case "computer_start":
       return JSON.stringify(await ctx.computer.start());
     case "computer_shell": {

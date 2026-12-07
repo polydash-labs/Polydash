@@ -10,6 +10,8 @@
  * There is no [DONE] sentinel.
  */
 
+import { modelToolContent } from "./code-exec";
+import { userPromptText } from "./files";
 import { isImageAttachment, modelAcceptsImages, responsesContentParts, type ImageAttachment } from "./images";
 import {
   EMPTY_USAGE,
@@ -262,7 +264,7 @@ export function toResponsesInput(messages: ChatMessage[], imagesOk: boolean): un
       items.push({
         type: "function_call_output",
         call_id: message.toolCallId ?? "",
-        output: message.content,
+        output: modelToolContent(message.content),
       });
       continue;
     }
@@ -279,12 +281,12 @@ export function toResponsesInput(messages: ChatMessage[], imagesOk: boolean): un
       continue;
     }
     const images = imagesOk ? usableImages(message.images) : [];
+    const text = message.role === "user" ? userPromptText(message.content, message.files).trim() : message.content;
     if (message.role === "user" && images.length > 0) {
-      const text = message.content.trim() || "What's in this image?";
-      items.push({ role: "user", content: responsesContentParts(text, images) });
+      items.push({ role: "user", content: responsesContentParts(text || "What's in this image?", images) });
       continue;
     }
-    items.push({ role: message.role, content: message.content });
+    items.push({ role: message.role, content: message.role === "user" ? text || message.content : message.content });
   }
   return items;
 }

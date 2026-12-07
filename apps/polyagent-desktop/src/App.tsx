@@ -3,7 +3,10 @@ import { ApprovalDialog } from "./components/ApprovalDialog";
 import { Connectors } from "./components/Connectors";
 import { Confetti, Mascot } from "./components/Mascot";
 import { Markdown } from "./components/Markdown";
+import { parseCodeResult } from "./lib/code-exec";
+import { attachmentFromDocument, MAX_FILES, type FileAttachment } from "./lib/files";
 import { attachmentFromBlob, MAX_IMAGES, type ImageAttachment } from "./lib/images";
+import type { ResearchStep } from "./lib/research";
 import { getProvider, PROVIDERS, type Citation } from "./lib/router";
 import { AGENT_WALLET, predictWalletAddress, readWallet, SESSION_KEY_FIX_PR, type WalletView } from "./lib/wallet";
 import { POLYPAD_MCP_URL, POLYPAD_MCP_VERSION, type McpServerConfig } from "./lib/mcp";
@@ -84,8 +87,13 @@ function Chat() {
   const agent = useAgent();
   const [text, setText] = useState("");
   const [attachments, setAttachments] = useState<ImageAttachment[]>([]);
+  const [documents, setDocuments] = useState<FileAttachment[]>([]);
+  const [research, setResearch] = useState(false);
+  const [draw, setDraw] = useState(false);
   const [attachError, setAttachError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const docRef = useRef<HTMLInputElement>(null);
+  const xai = agent.provider.id === "xai";
   const historyUsage = usageOf(agent.messages);
   async function addFiles(files: File[]) {
     const next = [...attachments];
@@ -104,15 +112,35 @@ function Chat() {
     setAttachments(next);
     setAttachError(error);
   }
+  async function addDocuments(files: File[]) {
+    const next = [...documents];
+    let error: string | null = null;
+    for (const file of files) {
+      if (next.length >= MAX_FILES) {
+        error = "You can attach up to 4 files.";
+        break;
+      }
+      try {
+        next.push(await attachmentFromDocument(file));
+      } catch (err) {
+        error = err instanceof Error ? err.message : "Could not read that file.";
+      }
+    }
+    setDocuments(next);
+    setAttachError(error);
+  }
   function submit() {
     if (agent.busy) return;
     const next = text;
     const images = attachments;
-    if (!next.trim() && images.length === 0) return;
+    const files = documents;
+    if (!next.trim() && images.length === 0 && files.length === 0) return;
+    if (draw && !next.trim()) return;
     setText("");
     setAttachments([]);
+    setDocuments([]);
     setAttachError(null);
-    void agent.send(next, images);
+    void agent.send(next, { images, files, research: research && !draw, draw });
   }
   return (
     <>
@@ -147,9 +175,12 @@ function Chat() {
               {message.role === "assistant" && <Mascot size={28} />}
               <span>{message.role === "tool" ? "Tool" : message.role === "user" ? "You" : "Polyagent"}</span>
             </div>
-            {message.role === "tool" ? <div className="tool">{message.content}</div> : (
+            {message.role === "tool" ? <ToolBody content={message.content} /> : (
               <>
+                {message.files && message.files.length > 0 && <FileChips files={message.files} />}
                 {message.images && message.images.length > 0 && <Thumbnails images={message.images} />}
+                {message.research && message.research.length > 0 && <ResearchList steps={message.research} />}
+                {message.generatedImages && message.generatedImages.length > 0 && <GeneratedImages images={message.generatedImages} />}
                 {message.content ? <Markdown text={message.content} /> : null}
                 {message.stopped && <div className="stopped">Stopped</div>}
                 {message.citations && message.citations.length > 0 && <Sources citations={message.citations} />}
@@ -163,14 +194,29 @@ function Chat() {
             <Markdown text={agent.draft} />
           </article>
         )}
+        {agent.researchSteps && agent.researchSteps.length > 0 && <ResearchList steps={agent.researchSteps} live />}
         {agent.busy && !agent.draft && (
           <div className="thinking">
             <Mascot mood="think" size={48} />
-            <span>Thinking…</span>
+            <span>{draw ? "Drawing…" : research ? "Researching…" : "Thinking…"}</span>
           </div>
         )}
       </div>
       <div className="composer">
+        <div className="modes">
+          <button type="button" className={research ? "mode on" : "mode"} aria-pressed={research} disabled={!xai || agent.busy} onClick={() => { setResearch((value) => !value); setDraw(false); }}>Research</button>
+          <button type="button" className={draw ? "mode on" : "mode"} aria-pressed={draw} disabled={!xai || agent.busy} onClick={() => { setDraw((value) => !value); setResearch(false); }}>Draw</button>
+        </div>
+        {documents.length > 0 && (
+          <div className="chips">
+            {documents.map((file, index) => (
+              <span className="chip" key={`${file.name}-${index}`}>
+                {file.name}
+                <button type="button" aria-label={`Remove ${file.name}`} onClick={() => setDocuments(documents.filter((_, item) => item !== index))}>×</button>
+              </span>
+            ))}
+          </div>
+        )}
         {attachments.length > 0 && (
           <div className="thumbs">
             {attachments.map((image, index) => (
@@ -184,7 +230,7 @@ function Chat() {
         <form onSubmit={(event) => { event.preventDefault(); submit(); }}>
           <textarea
             value={text}
-            placeholder={agent.keyStatus[agent.provider.keyAccount] ? "Message Polyagent" : `Add a ${agent.provider.label} API key in Settings`}
+            placeholder={composerPlaceholder(agent.keyStatus[agent.provider.keyAccount] === true, agent.provider.label, draw, research)}
             onChange={(event) => setText(event.target.value)}
             onPaste={(event) => {
               const files = filesFromClipboard(event.clipboardData);
@@ -201,10 +247,11 @@ function Chat() {
           />
           <div className="composer-actions">
             <button className="ghost" type="button" onClick={() => fileRef.current?.click()} disabled={agent.busy}>Image</button>
+            <button className="ghost" type="button" onClick={() => docRef.current?.click()} disabled={agent.busy || draw}>File</button>
             {agent.busy ? (
               <button className="stop" type="button" onClick={agent.stop}>Stop</button>
             ) : (
-              <button className="primary" type="submit" disabled={(!text.trim() && attachments.length === 0) || !agent.keyStatus[agent.provider.keyAccount]}>Send</button>
+              <button className="primary" type="submit" disabled={(!text.trim() && attachments.length === 0 && documents.length === 0) || (draw && !text.trim()) || !agent.keyStatus[agent.provider.keyAccount]}>{draw ? "Draw" : "Send"}</button>
             )}
           </div>
         </form>
@@ -220,10 +267,91 @@ function Chat() {
             if (files.length) void addFiles(files);
           }}
         />
+        <input
+          ref={docRef}
+          type="file"
+          accept=".txt,.md,.markdown,.csv,.tsv,.json,.pdf,.docx,text/plain,text/markdown,text/csv,application/pdf,application/json"
+          multiple
+          hidden
+          onChange={(event) => {
+            const files = event.target.files ? [...event.target.files] : [];
+            event.target.value = "";
+            if (files.length) void addDocuments(files);
+          }}
+        />
         {attachError && <p className="error">{attachError}</p>}
-        <div className="hint">Enter to send. Shift+Enter for a new line. Paste or attach a PNG, JPEG, or WebP, up to 4 MB. Stop keeps the partial answer.</div>
+        <div className="hint">
+          {draw
+            ? "Draw uses grok-imagine-image-2.0 on your xAI key. The listed price is $0.04 per image."
+            : research
+              ? "Research plans, searches the web and X, then writes a cited report. X search is billed per post and profile."
+              : "Enter to send. Shift+Enter for a new line. Images up to 4 MB. Files up to 2 MB: text, Markdown, CSV, JSON, PDF, or Word. Stop keeps the partial answer."}
+        </div>
       </div>
     </>
+  );
+}
+
+function FileChips({ files }: { files: FileAttachment[] }) {
+  return (
+    <div className="chips">
+      {files.map((file) => (
+        <span className="chip" key={`${file.name}-${file.bytes}`}>{file.name}</span>
+      ))}
+    </div>
+  );
+}
+
+function ResearchList({ steps, live = false }: { steps: ResearchStep[]; live?: boolean }) {
+  return (
+    <ol className={live ? "research live" : "research"}>
+      {steps.map((step, index) => (
+        <li key={`${step.source}-${step.title}-${index}`} className={step.status}>
+          <span>{step.status === "done" ? "Done" : step.status === "running" ? "Now" : "Next"}</span>
+          {step.title}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function GeneratedImages({ images }: { images: ImageAttachment[] }) {
+  return (
+    <div className="generated">
+      {images.map((image, index) => (
+        <figure key={`${image.dataUrl.slice(0, 32)}-${index}`}>
+          <img src={image.dataUrl} alt="Generated" />
+          <a href={image.dataUrl} download={`polyagent-${index + 1}.${image.mediaType === "image/png" ? "png" : image.mediaType === "image/webp" ? "webp" : "jpg"}`}>Save</a>
+        </figure>
+      ))}
+    </div>
+  );
+}
+
+function ToolBody({ content }: { content: string }) {
+  const result = parseCodeResult(content);
+  if (!result) return <div className="tool">{content}</div>;
+  return (
+    <div className="code-result">
+      <div className="who">{result.language} · exit {result.exitCode}</div>
+      {result.stdout && <pre>{result.stdout}</pre>}
+      {result.stderr && <pre className="stderr">{result.stderr}</pre>}
+      {result.files.length > 0 && (
+        <div className="generated">
+          {result.files.map((file) => file.dataUrl ? (
+            <figure key={file.name}>
+              <img src={file.dataUrl} alt={file.name} />
+              <a href={file.dataUrl} download={file.name}>Save {file.name}</a>
+            </figure>
+          ) : (
+            <div key={file.name} className="file-out">
+              <strong>{file.name}</strong>
+              <pre>{file.text}</pre>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -264,6 +392,12 @@ function Sources({ citations }: { citations: Citation[] }) {
       </ul>
     </details>
   );
+}
+
+function composerPlaceholder(hasKey: boolean, providerLabel: string, draw: boolean, research: boolean): string {
+  const mode = draw ? "Describe an image" : research ? "What should I research?" : "Message Polyagent";
+  if (hasKey) return mode;
+  return `${mode}. Add a ${providerLabel} API key in Settings`;
 }
 
 function filesFromClipboard(data: DataTransfer | null): File[] {
