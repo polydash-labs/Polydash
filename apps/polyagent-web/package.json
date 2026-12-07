@@ -8,12 +8,13 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "node --experimental-strip-types --test lib/releases.test.ts lib/connectors.test.ts lib/oauth-broker.test.ts"
+    "test": "node --experimental-strip-types --test lib/releases.test.ts lib/connectors.test.ts lib/oauth-broker.test.ts lib/account.test.ts"
   },
   "dependencies": {
     "@fontsource/inter": "^5.3.1",
     "@fontsource/jetbrains-mono": "^5.3.1",
     "next": "^15.5.6",
+    "postgres": "^4.2.0",
     "react": "^19.1.1",
     "react-dom": "^19.1.1"
   },

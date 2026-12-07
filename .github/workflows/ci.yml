@@ -81,7 +81,10 @@ jobs:
       - name: Gas report
         run: forge test --gas-report --no-match-test "invariant_vault_and_manager_stay_put|test_live_lifecycle|test_fork_adapter_swaps_weth_for_usdg_in_the_real_pool|test_fork_liveFactoryUntouched_realFixedPoolCycle" | tee gas-report.txt
       - name: Gas snapshot
-        run: forge snapshot --snap .gas-snapshot --no-match-test "invariant_vault_and_manager_stay_put|test_live_lifecycle|test_fork_adapter_swaps_weth_for_usdg_in_the_real_pool|test_fork_liveFactoryUntouched_realFixedPoolCycle"
+        # Same retry as Test. The snapshot runs the suite again, and a live
+        # Alchemy 429 shows up as EvmError: Revert. --rerun repeats only the
+        # tests that failed; it does not drop them.
+        run: forge snapshot --snap .gas-snapshot --no-match-test "invariant_vault_and_manager_stay_put|test_live_lifecycle|test_fork_adapter_swaps_weth_for_usdg_in_the_real_pool|test_fork_liveFactoryUntouched_realFixedPoolCycle" || forge snapshot --snap .gas-snapshot --rerun
       - name: Coverage
         run: |
           forge coverage --ir-minimum --no-match-coverage "test|script" --no-match-test "invariant_vault_and_manager_stay_put|test_live_lifecycle|test_fork_adapter_swaps_weth_for_usdg_in_the_real_pool|test_fork_liveFactoryUntouched_realFixedPoolCycle" --report summary --report lcov | tee coverage-summary.txt

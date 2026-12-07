@@ -18,6 +18,7 @@ function task(patch: Partial<TaskRecord>): TaskRecord {
     lastRunAt: null,
     runner: "local",
     createdAt: 0,
+    updatedAt: 0,
     ...patch,
   };
 }

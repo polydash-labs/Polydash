@@ -19,7 +19,9 @@ export default function PrivacyPage() {
         <li>Starting the cloud computer sends the E2B API key to E2B and runs a desktop sandbox there. Files and shell output from that sandbox come back to the app.</li>
         <li>Update checks, when you run them in the installed app, request the updater manifest from the Polyagent GitHub release named <span className="mono">polyagent-stable</span>.</li>
       </ul>
-      <p>This download site asks GitHub, from the server, for the list of releases so the buttons can point at installer files. It does not ask who you are.</p>
+      <h2>Optional account</h2>
+      <p>You can use Polyagent with no account. If you sign in, the download site stores your email, a public sync salt, a hash of the session token, and ciphertext. The sync passphrase and the derived key stay on the device. The server cannot read chats, notes, projects, or tasks. API keys are included only if you turn that option on, and then only as ciphertext. Wallet keys and connector tokens are not synced.</p>
+      <p>This download site asks GitHub, from the server, for the list of releases so the buttons can point at installer files. It does not ask who you are unless you start account sign-in.</p>
     </main>
   );
 }

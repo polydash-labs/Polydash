@@ -139,6 +139,20 @@ Tool calls in a task use the same approval gate as chat. Reads pass. Sends, spen
 
 The global hotkey is Meta+Shift+P (Command+Shift+P on macOS).
 
+## Account and sync
+
+The app is fully usable with no account. Sign-in is optional and lives in Settings → Account.
+
+An email code is the default. GitHub sign-in is available when the download site has a GitHub OAuth app for accounts. The session token is stored in the OS keychain under `polyagent:session`. It is not written to SQLite.
+
+Sync is end to end encrypted. You choose a passphrase of at least 8 characters. The account service returns a public salt. This device derives a 256-bit key with PBKDF2-SHA256 (210,000 rounds) and stores that key in the keychain under `polyagent:sync-key`. The passphrase and the key are not uploaded. Chats, messages, projects, pinned files, notes, and tasks are encrypted with AES-GCM before they leave the machine. The server stores the ciphertext, a random nonce, the record id, and a timestamp. Deleting a record sends a newer tombstone, also encrypted.
+
+API keys are not part of that sync. The checkbox **Also sync API keys** opts in the model provider keys (`xai`, `openai`, `openrouter`, `custom`) and the E2B key, still encrypted with the same passphrase. Wallet keys and connector tokens are never synced. Turn the checkbox off to stop sending them. **Remove synced keys** calls `DELETE /api/sync/api-keys` and deletes ciphertext already stored for that collection.
+
+Sync runs when you press **Sync now**, and every 60 seconds while a session and a sync key are present. The account service URL defaults to `https://polyagent.cloud`. Point it at `http://127.0.0.1:3000` to use a local download-site dev server. Without `RESEND_API_KEY` on that server, a development response includes the code in the panel so you can try the flow. Production does not.
+
+Last write wins by timestamp. Schedules still run only on a desktop that is open or in the tray. A phone that syncs a task does not run it.
+
 ## Wallet
 
 Reads use the Arbitrum One contracts:
