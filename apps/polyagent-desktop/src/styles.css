@@ -181,7 +181,15 @@ a { color: var(--accent); }
 .generated img { max-width: min(420px, 100%); border-radius: 12px; border: 1px solid var(--line); }
 .generated a { color: var(--accent); font-size: 13px; }
 .code-result pre { white-space: pre-wrap; background: #0d0f0b; border-radius: 10px; padding: 10px; overflow: auto; }
-.code-result .stderr { color: var(--copper); }
+.voice-panel {
+  border: 1px solid rgba(0, 230, 118, 0.35);
+  border-radius: 16px;
+  padding: 12px;
+  margin: 0 auto 16px;
+  max-width: 760px;
+}
+.voice-lines { display: grid; gap: 6px; margin-top: 8px; }
+.speak { margin-top: 8px; }
 .thumbs { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 8px; }
 .thumb { position: relative; width: 72px; height: 72px; }
 .thumb img { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); display: block; }

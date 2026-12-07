@@ -21,7 +21,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' https: http://127.0.0.1:* ipc: http://ipc.localhost; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-src https: blob:; script-src 'self'"
+      "csp": "default-src 'self'; connect-src 'self' https: wss://api.x.ai http://127.0.0.1:* ipc: http://ipc.localhost; img-src 'self' data: blob: https:; media-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-src https: blob:; script-src 'self'"
     }
   },
   "bundle": {
@@ -35,6 +35,9 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "macOS": {
+      "infoPlist": "Info.plist"
+    },
     "resources": {
       "../computer-host/": "computer-host/"
     }

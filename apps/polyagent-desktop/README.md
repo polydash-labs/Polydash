@@ -75,6 +75,18 @@ Attach or paste a PNG, JPEG, or WebP in the composer, up to 4 MB and 4 images. T
 
 The header shows prompt and completion tokens for the current turn and the open chat. Responses API `input_tokens` and `output_tokens` map onto those counts. Dollar figures appear only after you type USD per million tokens in Settings. Those rates are yours; the app does not ship a price list. X search is billed by xAI per post and profile it fetches, on top of tokens.
 
+## Voice
+
+Voice uses the same xAI key as chat. It is not stored anywhere except the OS keychain, and it is sent only to `api.x.ai`.
+
+Hold to talk records a clip and posts it to `POST https://api.x.ai/v1/stt` with model `grok-voice-transcribe-2.0`. The transcript is sent as a normal message, so tools still go through the approval dialog. xAI's models page lists REST transcription at $0.10 per hour of audio.
+
+Speak on an assistant message, and the Read replies aloud setting, call `POST https://api.x.ai/v1/tts`. The default voice is `eve`. Settings also offers `ara` and `rex`, or a custom voice id from `GET /v1/tts/voices`. Speed is the documented `0.7` to `1.5` range and applies to read-aloud. Text to speech is listed at $15 per million characters.
+
+Hands-free opens `wss://api.x.ai/v1/realtime?model=grok-voice-latest`. `grok-voice-latest` is the alias for `grok-voice-3.0`. The browser cannot set an Authorization header on a WebSocket, so the app first calls `POST https://api.x.ai/v1/realtime/client_secrets` and connects with the `xai-client-secret.` subprotocol. The long-lived key is not put on the socket. The session uses server voice activity detection and PCM at 24 kHz. Web and X search can run on xAI's side. Client tools, including `computer_run_code`, still wait for the approval dialog. Speech-to-speech is listed at $0.08 per minute, plus $0.004 per text input.
+
+Allow microphone in Settings asks the OS for the mic and lists input devices. macOS shows the reason from `NSMicrophoneUsageDescription` in `src-tauri/Info.plist`. Windows WebView2 and Linux WebKit show the system prompt for the same `getUserMedia` call. The chosen device id is saved in the local database, not the keychain.
+
 ## Tools
 
 Polypad is connected out of the box through the `polypad-agent` package (npm 2.1.0) to the MCP endpoint in this repo:
