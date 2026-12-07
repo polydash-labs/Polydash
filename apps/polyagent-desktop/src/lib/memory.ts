@@ -4,7 +4,10 @@
  * Memories are user-visible and editable; nothing here is hidden.
  */
 
+import type { FileAttachment } from "./files";
+import { isFileAttachment } from "./files";
 import { isImageAttachment, type ImageAttachment } from "./images";
+import type { ResearchStep } from "./research";
 
 export interface SqlStatement {
   bind(values: Array<string | number | null>): void;
@@ -52,6 +55,9 @@ export interface StoredMessage {
   completionTokens: number;
   images?: ImageAttachment[];
   citations?: StoredCitation[];
+  files?: FileAttachment[];
+  generatedImages?: ImageAttachment[];
+  research?: ResearchStep[];
   stopped: boolean;
 }
 
@@ -91,7 +97,10 @@ CREATE TABLE IF NOT EXISTS messages (
   completion_tokens INTEGER NOT NULL DEFAULT 0,
   images TEXT,
   citations TEXT,
-  stopped INTEGER NOT NULL DEFAULT 0
+  stopped INTEGER NOT NULL DEFAULT 0,
+  files TEXT,
+  generated_images TEXT,
+  research TEXT
 );
 CREATE TABLE IF NOT EXISTS routines (
   id TEXT PRIMARY KEY,
@@ -242,6 +251,9 @@ export class MemoryStore {
     completionTokens?: number;
     images?: ImageAttachment[];
     citations?: StoredCitation[];
+    files?: FileAttachment[];
+    generatedImages?: ImageAttachment[];
+    research?: ResearchStep[];
     stopped?: boolean;
     now?: number;
     id?: string;
@@ -250,6 +262,9 @@ export class MemoryStore {
     const id = input.id ?? newId();
     const images = (input.images ?? []).filter(isImageAttachment);
     const citations = (input.citations ?? []).filter((citation) => citation.url.startsWith("https://") || citation.url.startsWith("http://"));
+    const files = (input.files ?? []).filter(isFileAttachment);
+    const generatedImages = (input.generatedImages ?? []).filter(isImageAttachment);
+    const research = (input.research ?? []).filter(isResearchStep);
     const record: StoredMessage = {
       id,
       conversationId: input.conversationId,
@@ -262,12 +277,15 @@ export class MemoryStore {
       completionTokens: input.completionTokens ?? 0,
       images: images.length ? images : undefined,
       citations: citations.length ? citations : undefined,
+      files: files.length ? files : undefined,
+      generatedImages: generatedImages.length ? generatedImages : undefined,
+      research: research.length ? research : undefined,
       stopped: input.stopped === true,
     };
     this.db.run(
       `INSERT INTO messages
-        (id, conversation_id, role, content, tool_calls, tool_call_id, created_at, prompt_tokens, completion_tokens, images, citations, stopped)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (id, conversation_id, role, content, tool_calls, tool_call_id, created_at, prompt_tokens, completion_tokens, images, citations, stopped, files, generated_images, research)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         record.id,
         record.conversationId,
@@ -281,6 +299,9 @@ export class MemoryStore {
         record.images ? JSON.stringify(record.images) : null,
         record.citations ? JSON.stringify(record.citations) : null,
         record.stopped ? 1 : 0,
+        record.files ? JSON.stringify(record.files) : null,
+        record.generatedImages ? JSON.stringify(record.generatedImages) : null,
+        record.research ? JSON.stringify(record.research) : null,
       ],
     );
     this.touchConversation(input.conversationId, now);
@@ -409,6 +430,39 @@ function migrate(db: SqlDatabase): void {
   if (!existing.has("images")) db.exec("ALTER TABLE messages ADD COLUMN images TEXT");
   if (!existing.has("citations")) db.exec("ALTER TABLE messages ADD COLUMN citations TEXT");
   if (!existing.has("stopped")) db.exec("ALTER TABLE messages ADD COLUMN stopped INTEGER NOT NULL DEFAULT 0");
+  if (!existing.has("files")) db.exec("ALTER TABLE messages ADD COLUMN files TEXT");
+  if (!existing.has("generated_images")) db.exec("ALTER TABLE messages ADD COLUMN generated_images TEXT");
+  if (!existing.has("research")) db.exec("ALTER TABLE messages ADD COLUMN research TEXT");
+}
+
+function isResearchStep(value: unknown): value is ResearchStep {
+  if (!value || typeof value !== "object") return false;
+  const step = value as ResearchStep;
+  return typeof step.title === "string" && typeof step.query === "string" && typeof step.source === "string" && typeof step.status === "string";
+}
+
+function parseFiles(raw: string | number | null | undefined): FileAttachment[] | undefined {
+  return parseArray(raw, isFileAttachment);
+}
+
+function parseGenerated(raw: string | number | null | undefined): ImageAttachment[] | undefined {
+  return parseArray(raw, isImageAttachment);
+}
+
+function parseResearch(raw: string | number | null | undefined): ResearchStep[] | undefined {
+  return parseArray(raw, isResearchStep);
+}
+
+function parseArray<T>(raw: string | number | null | undefined, guard: (value: unknown) => value is T): T[] | undefined {
+  if (typeof raw !== "string" || !raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return undefined;
+    const items = parsed.filter(guard);
+    return items.length ? items : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function parseImages(raw: string | number | null | undefined): ImageAttachment[] | undefined {
@@ -460,6 +514,9 @@ function mapMessage(row: Record<string, string | number | null>): StoredMessage 
     completionTokens: num(row.completion_tokens),
     images: parseImages(row.images),
     citations: parseCitations(row.citations),
+    files: parseFiles(row.files),
+    generatedImages: parseGenerated(row.generated_images),
+    research: parseResearch(row.research),
     stopped: num(row.stopped) === 1,
   };
 }

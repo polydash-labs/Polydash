@@ -67,6 +67,12 @@ Stop aborts the stream. The partial answer stays in the thread and is marked Sto
 
 Attach or paste a PNG, JPEG, or WebP in the composer, up to 4 MB and 4 images. The file is stored in SQLite next to the message (a column added to existing databases, not a reset) and sent as an image content part when the model can view images. `grok-4.7` can. Thumbnails render in the thread. Image-generation model names are not treated as vision models.
 
+**Research** is a composer toggle on xAI. It asks for a short plan, runs up to four web and X searches, then writes a markdown report. The steps stay visible while it runs and under the finished report, with the same collapsed source list. Research turns search on for that turn. Each search is its own Responses API call, so token use and X search fetch fees add up. X search is billed per fetched post and profile.
+
+**Draw** is a composer toggle on xAI. It calls `POST https://api.x.ai/v1/images/generations` with model `grok-imagine-image-2.0` and `response_format: "b64_json"`, using the same xAI key. The image renders in the thread with a Save link. xAI's models page lists that model at $0.04 per image. The request asks for one image and leaves quality at the service default (`auto`, which the docs say currently uses low for generation and bills the quality that is served).
+
+**Files** are text, Markdown, CSV, TSV, JSON, PDF, and Word `.docx`, up to 2 MB and 4 files. Text is extracted on this computer and sent as context. PDF text comes from the page content streams. Word text comes from `word/document.xml`. Scanned PDFs and unusual encodings can come back empty. The chip in the thread is the file name.
+
 The header shows prompt and completion tokens for the current turn and the open chat. Responses API `input_tokens` and `output_tokens` map onto those counts. Dollar figures appear only after you type USD per million tokens in Settings. Those rates are yours; the app does not ship a price list. X search is billed by xAI per post and profile it fetches, on top of tokens.
 
 ## Tools
@@ -80,6 +86,8 @@ The server identifies itself as 2.7.0 in `polypad/web/lib/agents-api/v2/mcp.ts`.
 Add another server from Connectors. HTTP uses streamable HTTP JSON-RPC. stdio is a process the app spawns; the command is an executable plus arguments, not a shell string.
 
 On xAI, web search and X search sit beside these tools. The model can search and then call a local tool in the same turn. Server search runs on xAI. Memory, the cloud computer, and MCP tools still go through `classifyToolCall` and the approval dialog, including a `memory_write` the model proposes after you state a durable fact or preference. A denied call is not executed. Stop during a turn drops any tool that has not started.
+
+`computer_run_code` runs one Python or JavaScript program on the E2B computer. It always asks for approval. The computer has to be running already; the tool does not start a sandbox. The source is written to a file under `/tmp/polyagent-run`, and the shell command is only `python3` or `node` plus that path. Stdout, stderr, and small files the program writes next to itself show under the tool result. Starting the computer can still incur an E2B charge, which is the existing Computer panel approval.
 
 ## Connectors
 

@@ -40,6 +40,9 @@ export function classifyToolCall(input: ToolApprovalInput): ApprovalDecision {
   if (name === "computer_start") {
     return decision("spend", "Starting a cloud computer can incur E2B charges.");
   }
+  if (name === "computer_run_code") {
+    return decision("mutate", "This runs a program on the cloud computer.");
+  }
   if (name === "computer_write_file" || name === "memory_write") {
     return decision("mutate", "This writes data the agent will keep.");
   }

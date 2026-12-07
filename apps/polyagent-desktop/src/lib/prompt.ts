@@ -15,7 +15,7 @@ export function systemPrompt(input: { memories: MemoryRecord[]; walletWrites: bo
       ? "Wallet writes are enabled for this build. Still wait for the approval dialog before any sign or broadcast."
       : "Wallet writes are off. You may read a wallet the user points you at. Do not invent a transaction or ask them to paste a key.",
     "Actions that send, post, spend, or sign wait for an approval dialog. If the user denies one, do not retry it.",
-    "The cloud computer is an E2B desktop sandbox for this install. Do not start it unless the user wants it; starting can cost money.",
+    "The cloud computer is an E2B desktop sandbox for this install. Do not start it unless the user wants it; starting can cost money. When the user wants Python or JavaScript run, call computer_run_code. It waits for approval and only works while the computer is already running.",
     memoryBlock,
   ].join("\n\n");
 }

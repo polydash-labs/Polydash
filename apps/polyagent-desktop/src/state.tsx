@@ -3,6 +3,8 @@ import { runTurn } from "./lib/agent";
 import { classifyToolCall, readWalletBuildFlag, walletWritesEnabled, type ApprovalDecision } from "./lib/approvals";
 import { BUILTIN_TOOLS, executeBuiltin, isBuiltin } from "./lib/builtins";
 import { COMPUTER_SETUP_MESSAGE, E2bDesktopComputer, SetupComputer, type CloudComputer, type ComputerStatus } from "./lib/computer";
+import { userPromptText, type FileAttachment } from "./lib/files";
+import { generateImage } from "./lib/imagine";
 import type { ImageAttachment } from "./lib/images";
 import { MemoryStore, relevantMemories, type ConversationRecord, type MemoryRecord, type RoutineRecord, type StoredMessage } from "./lib/memory";
 import { connectorKeyAccount, enabledTools, persistableConfig } from "./lib/connectors";
@@ -23,7 +25,8 @@ import {
 import { checkForUpdate, computerCall, inTauri, keychainDelete, keychainGet, keychainHas, keychainSet, notify, readDatabase, stdioRequest, stdioStart, stdioStop, writeDatabase } from "./lib/platform";
 import { systemPrompt } from "./lib/prompt";
 import { parseCron, routineDue } from "./lib/routines";
-import { responsesCompleter } from "./lib/responses";
+import { runResearch, type ResearchStep } from "./lib/research";
+import { buildResponsesRequest, responsesCompleter, streamResponses } from "./lib/responses";
 import {
   addUsage,
   buildChatRequest,
@@ -90,6 +93,7 @@ interface AgentApi {
   activeId: string | null;
   messages: StoredMessage[];
   draft: string;
+  researchSteps: ResearchStep[] | null;
   busy: boolean;
   error: string | null;
   taskUsage: Usage;
@@ -97,7 +101,7 @@ interface AgentApi {
   provider: ReturnType<typeof getProvider>;
   modelLabel: string;
   pending: PendingApproval | null;
-  send: (text: string, images?: ImageAttachment[]) => Promise<void>;
+  send: (text: string, payload?: { images?: ImageAttachment[]; files?: FileAttachment[]; research?: boolean; draw?: boolean }) => Promise<void>;
   stop: () => void;
   openConversation: (id: string) => void;
   newChat: () => void;
@@ -156,6 +160,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [messages, setMessages] = useState<StoredMessage[]>([]);
   const [draft, setDraft] = useState("");
+  const [researchSteps, setResearchSteps] = useState<ResearchStep[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [taskUsage, setTaskUsage] = useState<Usage>(EMPTY_USAGE);
@@ -389,26 +394,150 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       busyRef.current = false;
       setBusy(false);
       setDraft("");
+      setResearchSteps(null);
     }
   }, [ask, computer, persist, reloadLists]);
 
-  const send = useCallback(async (text: string, images: ImageAttachment[] = []) => {
+  const runDraw = useCallback(async (conversationId: string, prompt: string) => {
+    const store = storeRef.current;
+    if (!store) return;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    busyRef.current = true;
+    setBusy(true);
+    setError(null);
+    const settingsNow = settingsRef.current;
+    const provider = getProvider(settingsNow.providerId);
+    try {
+      if (provider.id !== "xai") throw new Error("Image generation uses an xAI key. Switch the provider to xAI Grok.");
+      const key = await keychainGet(provider.keyAccount);
+      if (!key) throw new Error(`Add a ${provider.label} API key in Settings.`);
+      const image = await generateImage({ apiKey: key, prompt, signal: controller.signal });
+      store.appendMessage({
+        conversationId,
+        role: "assistant",
+        content: "",
+        generatedImages: [image],
+      });
+      reloadLists();
+      persist();
+    } catch (err) {
+      if (!isAbortError(err) && !controller.signal.aborted) {
+        setError(err instanceof Error ? err.message : "Image generation failed.");
+      }
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
+      busyRef.current = false;
+      setBusy(false);
+      setDraft("");
+    }
+  }, [persist, reloadLists]);
+
+  const runResearchTurn = useCallback(async (conversationId: string) => {
+    const store = storeRef.current;
+    if (!store) return;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    busyRef.current = true;
+    setBusy(true);
+    setError(null);
+    setTaskUsage(EMPTY_USAGE);
+    setResearchSteps([]);
+    const settingsNow = settingsRef.current;
+    const provider = getProvider(settingsNow.providerId);
+    try {
+      if (provider.id !== "xai") throw new Error("Research mode uses xAI web and X search. Switch the provider to xAI Grok.");
+      const prior = store.listMessages(conversationId);
+      const lastUser = [...prior].reverse().find((message) => message.role === "user");
+      const question = lastUser?.content.trim() || "Research the attached files.";
+      const context = userPromptText("", lastUser?.files);
+      const result = await runResearch({
+        question,
+        context,
+        signal: controller.signal,
+        onProgress: (steps) => {
+          if (activeRef.current === conversationId) setResearchSteps(steps);
+        },
+        ask: async (call) => {
+          const key = await keychainGet(provider.keyAccount);
+          if (!key) throw new Error(`Add a ${provider.label} API key in Settings.`);
+          const request = buildResponsesRequest({
+            provider,
+            model: settingsNow.model,
+            messages: call.messages,
+            tools: [],
+            webSearch: call.webSearch,
+            xSearch: call.xSearch,
+          });
+          let streamed = "";
+          const collected = await streamResponses({
+            url: request.url,
+            apiKey: key,
+            body: request.body,
+            signal: controller.signal,
+            onDelta: call.phase === "report"
+              ? (text) => {
+                  streamed += text;
+                  if (activeRef.current === conversationId) setDraft(streamed);
+                }
+              : undefined,
+          });
+          return {
+            content: collected.content,
+            citations: collected.citations,
+            usage: collected.usage,
+            aborted: collected.aborted,
+          };
+        },
+      });
+      store.appendMessage({
+        conversationId,
+        role: "assistant",
+        content: result.report,
+        citations: result.citations,
+        research: result.steps,
+        stopped: result.stopped,
+        promptTokens: result.usage.promptTokens,
+        completionTokens: result.usage.completionTokens,
+      });
+      setTaskUsage(result.usage);
+      reloadLists();
+      persist();
+    } catch (err) {
+      if (!isAbortError(err) && !controller.signal.aborted) {
+        setError(err instanceof Error ? err.message : "Research failed.");
+      }
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
+      busyRef.current = false;
+      setBusy(false);
+      setDraft("");
+      setResearchSteps(null);
+    }
+  }, [persist, reloadLists]);
+
+  const send = useCallback(async (text: string, payload: { images?: ImageAttachment[]; files?: FileAttachment[]; research?: boolean; draw?: boolean } = {}) => {
     const store = storeRef.current;
     const trimmed = text.trim();
+    const images = payload.images ?? [];
+    const files = payload.files ?? [];
     if (!store || busyRef.current) return;
-    if (!trimmed && images.length === 0) return;
+    if (!trimmed && images.length === 0 && files.length === 0) return;
+    if (payload.draw && !trimmed) return;
     let id = activeRef.current;
     if (!id) {
-      const created = store.createConversation((trimmed || "Image").slice(0, 48));
+      const created = store.createConversation((trimmed || (payload.draw ? "Image" : "File")).slice(0, 48));
       id = created.id;
       activeRef.current = id;
       setActiveId(id);
     }
-    store.appendMessage({ conversationId: id, role: "user", content: trimmed, images });
+    store.appendMessage({ conversationId: id, role: "user", content: trimmed, images, files });
     reloadLists();
     persist();
-    await runPrompt(id);
-  }, [persist, reloadLists, runPrompt]);
+    if (payload.draw) await runDraw(id, trimmed);
+    else if (payload.research) await runResearchTurn(id);
+    else await runPrompt(id);
+  }, [persist, reloadLists, runDraw, runPrompt, runResearchTurn]);
 
   useEffect(() => {
     let cancelled = false;
@@ -489,6 +618,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       activeId,
       messages,
       draft,
+      researchSteps,
       busy,
       error,
       taskUsage,
@@ -661,6 +791,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     computerStatus,
     conversations,
     draft,
+    researchSteps,
     error,
     keyStatus,
     loadTools,
@@ -776,6 +907,7 @@ function storedToChat(message: StoredMessage): ChatMessage {
     role: message.role,
     content: message.content,
     images: message.images,
+    files: message.files,
     toolCallId: message.toolCallId ?? undefined,
     toolCalls,
   };
