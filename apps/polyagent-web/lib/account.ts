@@ -165,13 +165,20 @@ export async function pushBlobs(store: AccountStore, request: Request, now = Dat
   const blobs = Array.isArray(body.blobs) ? body.blobs : null;
   if (!blobs || blobs.length > MAX_BLOBS) return json({ error: "Send at most 100 records." }, 400);
   let stored = 0;
+  // Conflict metadata for versions this batch lost (see resolveBlobWrite
+  // in account-store.ts): the newer version won, the older copy is kept
+  // on the server and comes back on pull — it is not deleted. The
+  // ciphertext itself is never echoed here; the client already holds
+  // its own copy, and the displaced server version arrives via pull.
+  const conflicts: Array<{ collection: string; id: string; updatedAt: number; supersededByUpdatedAt: number }> = [];
   for (const blob of blobs) {
     const row = parseBlob(blob);
     if (!row) return json({ error: "A record was not a ciphertext blob." }, 400);
-    await store.putBlob(session.userId, row);
+    const result = await store.putBlob(session.userId, row, now);
+    if (result.conflict) conflicts.push(result.conflict);
     stored += 1;
   }
-  return json({ ok: true, stored });
+  return json({ ok: true, stored, conflicts });
 }
 
 export async function pullBlobs(store: AccountStore, request: Request, now = Date.now()): Promise<Response> {
@@ -180,7 +187,11 @@ export async function pullBlobs(store: AccountStore, request: Request, now = Dat
   const since = Number(new URL(request.url).searchParams.get("since") ?? "0");
   if (!Number.isFinite(since) || since < 0) return json({ error: "since must be a time." }, 400);
   const blobs = await store.listBlobs(session.userId, since);
-  return json({ ok: true, blobs });
+  // Losing versions from past writes, encrypted as the client sent them.
+  // The client decrypts them with its own sync passphrase; the server
+  // never sees plaintext.
+  const conflicts = await store.listConflicts(session.userId);
+  return json({ ok: true, blobs, conflicts });
 }
 
 export async function deleteSyncedSecrets(store: AccountStore, request: Request, now = Date.now()): Promise<Response> {

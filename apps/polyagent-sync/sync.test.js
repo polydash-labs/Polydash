@@ -42,6 +42,20 @@ describe("sync crypto", () => {
     assert.deepEqual(merged.find((record) => record.id === "a")?.body, { title: "new" });
     assert.equal(merged.find((record) => record.id === "b")?.deleted, true);
   });
+
+  it("on an exact tie the remote record wins (the server keeps the loser as a conflict)", () => {
+    const merged = mergeRecords(
+      [{ id: "a", updatedAt: 10, body: { title: "local" } }],
+      [{ id: "a", updatedAt: 10, body: { title: "remote" } }],
+    );
+    assert.deepEqual(merged.find((record) => record.id === "a")?.body, { title: "remote" });
+    // And a strictly older remote record never overwrites a newer local one.
+    const kept = mergeRecords(
+      [{ id: "a", updatedAt: 20, body: { title: "local" } }],
+      [{ id: "a", updatedAt: 10, body: { title: "remote" } }],
+    );
+    assert.deepEqual(kept.find((record) => record.id === "a")?.body, { title: "local" });
+  });
 });
 
 describe("xAI responses helper", () => {

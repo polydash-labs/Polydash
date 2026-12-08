@@ -29,6 +29,77 @@ export interface CipherRow {
   updatedAt: number;
 }
 
+/**
+ * A version that lost a sync write. The server never throws a version
+ * away: whichever side of a write loses is kept here, encrypted exactly
+ * as the client sent it, so the owner can read it back with their sync
+ * passphrase. Pull returns conflicts alongside blobs; push reports how
+ * many this batch created.
+ */
+export interface ConflictRow {
+  collection: string;
+  id: string;
+  nonce: string;
+  ciphertext: string;
+  /** updatedAt of the losing version. */
+  updatedAt: number;
+  /** updatedAt of the version that won. */
+  supersededByUpdatedAt: number;
+  /** Server time the conflict was recorded. */
+  recordedAt: number;
+}
+
+export type PutBlobOutcome = "stored" | "kept-newer";
+
+export interface PutBlobResult {
+  outcome: PutBlobOutcome;
+  /** Metadata for the version that lost this write, if one was kept. */
+  conflict?: { collection: string; id: string; updatedAt: number; supersededByUpdatedAt: number };
+}
+
+export function conflictMeta(row: ConflictRow): PutBlobResult["conflict"] {
+  return { collection: row.collection, id: row.id, updatedAt: row.updatedAt, supersededByUpdatedAt: row.supersededByUpdatedAt };
+}
+
+/**
+ * Conflict rule, shared by the memory and Postgres stores.
+ *
+ * Last write wins by updatedAt decides which version is live, but the
+ * losing version is kept as a conflict row — never silently discarded.
+ * - No existing row: store it.
+ * - Identical blob (same nonce + ciphertext): store it, no conflict —
+ *   the content is the same, so nothing was lost.
+ * - Same updatedAt, different ciphertext: the incoming version wins
+ *   (the old tie-break) and NO conflict is recorded. A re-push of an
+ *   unchanged record re-encrypts it with a fresh nonce, so the server
+ *   cannot tell "same content, new encryption" from a simultaneous
+ *   edit at the same millisecond — and recording one would flood the
+ *   conflict log on every mobile sync, which re-pushes everything.
+ * - Incoming newer: store it, keep the displaced row as a conflict.
+ * - Incoming older: keep the live row, keep the incoming row as a
+ *   conflict. The pushing client learns about it from the push
+ *   response; every client learns about it on pull.
+ */
+export function resolveBlobWrite(
+  existing: CipherRow | null,
+  incoming: CipherRow,
+  now = Date.now(),
+): { outcome: PutBlobOutcome; conflict?: ConflictRow } {
+  if (!existing) return { outcome: "stored" };
+  if (existing.nonce === incoming.nonce && existing.ciphertext === incoming.ciphertext) return { outcome: "stored" };
+  if (incoming.updatedAt === existing.updatedAt) return { outcome: "stored" };
+  if (incoming.updatedAt > existing.updatedAt) {
+    return {
+      outcome: "stored",
+      conflict: { ...existing, supersededByUpdatedAt: incoming.updatedAt, recordedAt: now },
+    };
+  }
+  return {
+    outcome: "kept-newer",
+    conflict: { ...incoming, supersededByUpdatedAt: existing.updatedAt, recordedAt: now },
+  };
+}
+
 export type LedgerKind = "topup" | "bonus" | "trial" | "reserve" | "spend" | "release" | "adjust";
 
 export interface CreditAccount {
@@ -100,8 +171,10 @@ export interface AccountStore {
   deleteSession(hash: string): Promise<void>;
   putOauthState(row: { hash: string; expiresAt: number }): Promise<void>;
   takeOauthState(hash: string, now: number): Promise<boolean>;
-  putBlob(userId: string, row: CipherRow): Promise<void>;
+  putBlob(userId: string, row: CipherRow, now?: number): Promise<PutBlobResult>;
   listBlobs(userId: string, since: number): Promise<CipherRow[]>;
+  /** Losing versions kept by resolveBlobWrite, most recent first (cap 100). */
+  listConflicts(userId: string): Promise<ConflictRow[]>;
   deleteCollection(userId: string, collection: string): Promise<void>;
 
   // --- Credits v1 ---
@@ -160,6 +233,7 @@ export class MemoryAccountStore implements AccountStore {
   sessions = new Map<string, { userId: string; expiresAt: number }>();
   states = new Map<string, { expiresAt: number }>();
   blobs = new Map<string, CipherRow & { userId: string }>();
+  conflicts: Array<ConflictRow & { userId: string }> = [];
   creditAccounts = new Map<string, CreditAccount>();
   ledger: CreditLedgerRow[] = [];
   payments = new Map<string, PaymentRow>();
@@ -240,16 +314,32 @@ export class MemoryAccountStore implements AccountStore {
     return Boolean(row && row.expiresAt > now);
   }
 
-  async putBlob(userId: string, row: CipherRow): Promise<void> {
+  async putBlob(userId: string, row: CipherRow, now = Date.now()): Promise<PutBlobResult> {
     const key = `${userId}\n${row.collection}\n${row.id}`;
-    const current = this.blobs.get(key);
-    if (current && current.updatedAt > row.updatedAt) return;
-    this.blobs.set(key, { ...row, userId });
+    const current = this.blobs.get(key) ?? null;
+    const decision = resolveBlobWrite(current ? { ...current } : null, row, now);
+    if (decision.outcome === "stored") this.blobs.set(key, { ...row, userId });
+    if (decision.conflict) {
+      const already = this.conflicts.some(
+        (item) => item.userId === userId && item.collection === decision.conflict!.collection && item.id === decision.conflict!.id
+          && item.updatedAt === decision.conflict!.updatedAt && item.nonce === decision.conflict!.nonce,
+      );
+      if (!already) this.conflicts.push({ ...decision.conflict, userId });
+    }
+    return { outcome: decision.outcome, conflict: decision.conflict ? conflictMeta(decision.conflict) : undefined };
   }
 
   async listBlobs(userId: string, since: number): Promise<CipherRow[]> {
     return [...this.blobs.values()]
       .filter((row) => row.userId === userId && row.updatedAt > since)
+      .map(({ userId: _userId, ...row }) => row);
+  }
+
+  async listConflicts(userId: string): Promise<ConflictRow[]> {
+    return this.conflicts
+      .filter((row) => row.userId === userId)
+      .slice(-100)
+      .reverse()
       .map(({ userId: _userId, ...row }) => row);
   }
 
@@ -526,6 +616,17 @@ CREATE TABLE IF NOT EXISTS polyagent_blobs (
   updated_at BIGINT NOT NULL,
   PRIMARY KEY (user_id, collection, id)
 );
+CREATE TABLE IF NOT EXISTS polyagent_blob_conflicts (
+  user_id TEXT NOT NULL,
+  collection TEXT NOT NULL,
+  id TEXT NOT NULL,
+  nonce TEXT NOT NULL,
+  ciphertext TEXT NOT NULL,
+  updated_at BIGINT NOT NULL,
+  superseded_by_updated_at BIGINT NOT NULL,
+  recorded_at BIGINT NOT NULL,
+  PRIMARY KEY (user_id, collection, id, updated_at)
+);
 CREATE TABLE IF NOT EXISTS polyagent_credit_accounts (
   user_id TEXT PRIMARY KEY,
   balance_cents BIGINT NOT NULL DEFAULT 0,
@@ -704,20 +805,61 @@ export async function createPostgresStore(databaseUrl: string): Promise<AccountS
       `;
       return Boolean(rows[0] && Number(rows[0].expiresAt) > now);
     },
-    async putBlob(userId, row) {
-      await sql`
-        INSERT INTO polyagent_blobs (user_id, collection, id, nonce, ciphertext, updated_at)
-        VALUES (${userId}, ${row.collection}, ${row.id}, ${row.nonce}, ${row.ciphertext}, ${row.updatedAt})
-        ON CONFLICT (user_id, collection, id) DO UPDATE
-          SET nonce = EXCLUDED.nonce, ciphertext = EXCLUDED.ciphertext, updated_at = EXCLUDED.updated_at
-          WHERE polyagent_blobs.updated_at <= EXCLUDED.updated_at
-      `;
+    async putBlob(userId, row, now = Date.now()) {
+      // Same rule as the memory store (resolveBlobWrite): last write wins
+      // by updatedAt, and the losing version is kept as a conflict row.
+      // The SELECT ... FOR UPDATE holds the row lock to commit, so two
+      // concurrent pushes of the same record serialize here instead of
+      // racing the old ON CONFLICT ... WHERE clause.
+      return sql.begin(async (tx) => {
+        const existing = await tx<Array<{ collection: string; id: string; nonce: string; ciphertext: string; updatedAt: number | string }>>`
+          SELECT collection, id, nonce, ciphertext, updated_at AS "updatedAt"
+          FROM polyagent_blobs
+          WHERE user_id = ${userId} AND collection = ${row.collection} AND id = ${row.id}
+          FOR UPDATE
+        `;
+        const current = existing[0]
+          ? { collection: existing[0].collection, id: existing[0].id, nonce: existing[0].nonce, ciphertext: existing[0].ciphertext, updatedAt: Number(existing[0].updatedAt) }
+          : null;
+        const decision = resolveBlobWrite(current, row, now);
+        if (decision.outcome === "stored") {
+          await tx`
+            INSERT INTO polyagent_blobs (user_id, collection, id, nonce, ciphertext, updated_at)
+            VALUES (${userId}, ${row.collection}, ${row.id}, ${row.nonce}, ${row.ciphertext}, ${row.updatedAt})
+            ON CONFLICT (user_id, collection, id) DO UPDATE
+              SET nonce = EXCLUDED.nonce, ciphertext = EXCLUDED.ciphertext, updated_at = EXCLUDED.updated_at
+          `;
+        }
+        if (decision.conflict) {
+          await tx`
+            INSERT INTO polyagent_blob_conflicts (user_id, collection, id, nonce, ciphertext, updated_at, superseded_by_updated_at, recorded_at)
+            VALUES (${userId}, ${decision.conflict.collection}, ${decision.conflict.id}, ${decision.conflict.nonce}, ${decision.conflict.ciphertext}, ${decision.conflict.updatedAt}, ${decision.conflict.supersededByUpdatedAt}, ${decision.conflict.recordedAt})
+            ON CONFLICT (user_id, collection, id, updated_at) DO NOTHING
+          `;
+        }
+        return { outcome: decision.outcome, conflict: decision.conflict ? conflictMeta(decision.conflict) : undefined };
+      });
     },
     async listBlobs(userId, since) {
-      return sql<CipherRow[]>`
+      const rows = await sql<CipherRow[]>`
         SELECT collection, id, nonce, ciphertext, updated_at AS "updatedAt"
         FROM polyagent_blobs WHERE user_id = ${userId} AND updated_at > ${since}
       `;
+      return rows.map((row) => ({ ...row, updatedAt: Number(row.updatedAt) }));
+    },
+    async listConflicts(userId) {
+      const rows = await sql<ConflictRow[]>`
+        SELECT collection, id, nonce, ciphertext, updated_at AS "updatedAt",
+          superseded_by_updated_at AS "supersededByUpdatedAt", recorded_at AS "recordedAt"
+        FROM polyagent_blob_conflicts WHERE user_id = ${userId}
+        ORDER BY recorded_at DESC LIMIT 100
+      `;
+      return rows.map((row) => ({
+        ...row,
+        updatedAt: Number(row.updatedAt),
+        supersededByUpdatedAt: Number(row.supersededByUpdatedAt),
+        recordedAt: Number(row.recordedAt),
+      }));
     },
     async deleteCollection(userId, collection) {
       await sql`DELETE FROM polyagent_blobs WHERE user_id = ${userId} AND collection = ${collection}`;

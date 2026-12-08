@@ -1304,7 +1304,11 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       store.setSetting("syncCursor", String(result.since));
       reloadLists();
       persist();
-      const note = `Synced ${result.pushed} up and ${result.pulled} down.`;
+      let note = `Synced ${result.pushed} up and ${result.pulled} down.`;
+      const conflictCount = result.conflicts.length + result.pushedConflicts;
+      if (conflictCount > 0) {
+        note += ` ${conflictCount} sync conflict${conflictCount === 1 ? "" : "s"} — the newer version won, and the older copy is kept on the server, not deleted.`;
+      }
       setSyncNote(note);
       return null;
     } catch (err) {
