@@ -334,9 +334,28 @@ export function ProofContent({ snapshot }: { snapshot: ProofSnapshot }) {
                         <p className="mt-4 border-t border-white/10 pt-3 text-[12.5px] leading-relaxed text-white/50">
                           The fee wallet on this chain also received {c.nonProductInflows.count} transfer{c.nonProductInflows.count === 1 ? '' : 's'} totaling{' '}
                           {formatUsd(c.nonProductInflows.totalUsd)} that are not pay-per-call payments
-                          (escrow funding and fees pass through the same wallet), so the wallet
-                          balance ({formatUsd(c.walletBalanceUsd ?? 0)}) is higher than settled
-                          pay-per-call volume. We count only exact product-price payments.
+                          (escrow funding and fees pass through the same wallet).
+                          {c.walletBalanceUsd != null && c.settledUsd != null ? (
+                            c.walletBalanceUsd > c.settledUsd ? (
+                              <>
+                                {' '}The wallet balance ({formatUsd(c.walletBalanceUsd)}) is higher than settled
+                                pay-per-call volume.
+                              </>
+                            ) : c.walletBalanceUsd < c.settledUsd ? (
+                              <>
+                                {' '}Settled money has since left the wallet, so its balance now ({formatUsd(c.walletBalanceUsd)}) is
+                                lower than settled pay-per-call volume.
+                              </>
+                            ) : (
+                              <>
+                                {' '}The wallet balance ({formatUsd(c.walletBalanceUsd)}) matches settled
+                                pay-per-call volume.
+                              </>
+                            )
+                          ) : (
+                            <> The wallet balance could not be read right now.</>
+                          )}{' '}
+                          We count only exact product-price payments.
                         </p>
                       ) : null}
                     </>
@@ -387,6 +406,8 @@ export function ProofContent({ snapshot }: { snapshot: ProofSnapshot }) {
                 <p className="text-2xl font-bold text-emerald-300">{usage.total.toLocaleString('en-US')} calls</p>
                 <p className="mt-1 text-[13px] text-white/60">
                   {usage.ok?.toLocaleString('en-US')} answered OK · {usage.errors?.toLocaleString('en-US')} returned an error
+                  {usage.clientErrors ? ` · ${usage.clientErrors.toLocaleString('en-US')} refused for bad input` : ''}
+                  {usage.needsInput ? ` · ${usage.needsInput.toLocaleString('en-US')} answered with a help card` : ''}
                   {usage.rateLimited ? ` · ${usage.rateLimited} rate-limited` : ''}
                 </p>
                 <p className="mt-3 text-[13px] leading-relaxed text-white/60">

@@ -42,23 +42,35 @@ export async function SettleVolume() {
         </span>
       </p>
       <p className="mt-2 text-[13px] leading-relaxed text-white/70">
-        <span className="font-semibold text-white">
-          {fmt(volume.weekUsd ?? 0)} this week{weekCount ? ` · ${weekCount}` : ''}.
-        </span>{' '}
-        {volume.allTimeCount != null &&
+        {volume.weekUsd != null && volume.weekCount != null ? (
+          <>
+            <span className="font-semibold text-white">
+              {fmt(volume.weekUsd)} this week{weekCount ? ` · ${weekCount}` : ''}.
+            </span>{' '}
+          </>
+        ) : (
+          <>
+            <span className="font-semibold text-white">This week&apos;s split is unavailable right now.</span>{' '}
+            One chain&apos;s transfer records could not be read — the all-time total above counts only
+            the chain that could be verified.{' '}
+          </>
+        )}
+        {volume.weekUsd != null &&
+        volume.allTimeCount != null &&
         volume.weekCount != null &&
         volume.weekCount < volume.allTimeCount ? (
           <>
             {volume.weekCount} of the {volume.allTimeCount} payments landed in the last 7 days —
-            the rest predate the window (the first two were Nov 18 pre-launch tests), so this
-            week&apos;s total is slightly below the all-time total.{' '}
+            the rest predate the window, so this week&apos;s total is below the all-time total.{' '}
           </>
-        ) : (
+        ) : volume.weekUsd != null &&
+          volume.allTimeCount != null &&
+          volume.weekCount != null ? (
           <>
             Every payment settled so far landed inside the last 7 days — so this week&apos;s total
             is the all-time total for now.{' '}
           </>
-        )}
+        ) : null}
         {volume.note}
       </p>
       <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-[13px] text-white/55">
@@ -72,13 +84,23 @@ export async function SettleVolume() {
         ))}
       </div>
       <p className="mt-3 text-[12px] leading-relaxed text-white/40">
-        Read live from the chains just now — the fee wallet&apos;s USDC balance on Base and USDG
-        balance on Robinhood Chain, and the payment count from the same wallet&apos;s transfer
-        records. No estimates. Live data:{' '}
+        Read live from the chains just now — inbound transfers of the settlement token to the fee
+        wallet, counted only when the amount is exactly a product price ($0.01 or $0.05). The same
+        method /proof uses, so the two pages agree. No estimates. Live data:{' '}
         <Link href="/api/x402/volume" className="text-emerald-300 hover:underline">
           /api/x402/volume
         </Link>
       </p>
+      {volume.chains.some((c) => c.walletBalanceUsd != null) ? (
+        <p className="mt-2 text-[12px] leading-relaxed text-white/40">
+          Fee-wallet balances right now:{' '}
+          {volume.chains
+            .filter((c) => c.walletBalanceUsd != null)
+            .map((c) => `${c.symbol} ${fmt(c.walletBalanceUsd ?? 0)} on ${c.chainId === 8453 ? 'Base' : 'Robinhood Chain'}`)
+            .join(' · ')}{' '}
+          — that&apos;s what&apos;s left in the wallet, not what settled.
+        </p>
+      ) : null}
     </div>
   );
 }
