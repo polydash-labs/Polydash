@@ -37,32 +37,49 @@ export default async function HomePage() {
           <a className="btn" href="#download">Download the app</a>
         </p>
       </section>
-      <section id="screenshots" aria-label="App screenshots">
+      <section id="screenshots" aria-label="See it in action">
         <h2>See it in action</h2>
         <div className="shots">
-          <figure className="shot">
-            <div className="shot-frame">
-              <span className="shot-label">Chat view</span>
-              <span className="shot-soon">Real app screenshot — not captured yet</span>
-            </div>
-            <figcaption>Ask a question, get an answer, keep the thread.</figcaption>
-          </figure>
-          <figure className="shot">
-            <div className="shot-frame">
-              <span className="shot-label">Approval dialog</span>
-              <span className="shot-soon">Real app screenshot — not captured yet</span>
-            </div>
-            <figcaption>Spending, sending, or posting waits for your OK.</figcaption>
-          </figure>
-          <figure className="shot">
-            <div className="shot-frame">
-              <span className="shot-label">Cost meter</span>
-              <span className="shot-soon">Real app screenshot — not captured yet</span>
-            </div>
-            <figcaption>See what each reply costs before it adds up.</figcaption>
-          </figure>
+          <a className="shot" href="/chat">
+            <span className="shot-visual">
+              <span className="msg msg-user">
+                <span className="msg-role">You</span>
+                <span className="msg-text">What did my last reply cost?</span>
+              </span>
+              <span className="msg">
+                <span className="msg-role">Polyagent · GPT-5.2</span>
+                <span className="msg-text">0.4¢ — a short reply. You have 500 credits ($5.00) on your balance.</span>
+                <span className="msg-cost">0.4¢ · GPT-5.2</span>
+              </span>
+            </span>
+            <span className="shot-title">Chat</span>
+            <span className="shot-cap">Ask a question, get an answer, keep the thread.</span>
+            <span className="shot-link">Try hosted chat →</span>
+          </a>
+          <a className="shot" href="/approvals">
+            <span className="shot-visual">
+              <span className="mock-approval-title">Send 25 USDG</span>
+              <span className="mock-approval-sub">Agent wallet · $100/day limit</span>
+              <span className="mock-approval-btns">
+                <span className="mock-btn mock-btn-deny">Deny</span>
+                <span className="mock-btn">Approve</span>
+              </span>
+            </span>
+            <span className="shot-title">Approvals</span>
+            <span className="shot-cap">Spending, sending, or posting waits for your OK.</span>
+            <span className="shot-link">How approvals work →</span>
+          </a>
+          <a className="shot" href="/pricing">
+            <span className="shot-visual">
+              <span className="balance-line">Balance: <strong>500 credits ($5.00)</strong></span>
+              <span className="mock-row"><span>Last reply</span><span>0.4¢ · GPT-5.2</span></span>
+              <span className="mock-row"><span>Free trial</span><span>$5 on sign-up</span></span>
+            </span>
+            <span className="shot-title">Cost meter</span>
+            <span className="shot-cap">See what each reply costs before it adds up.</span>
+            <span className="shot-link">See pricing →</span>
+          </a>
         </div>
-        <p className="note">Screenshots are captured from the real desktop app. These slots are waiting on the first captures.</p>
       </section>
       <div className="downloads" id="download">
         <Download os="macOS" asset={downloads?.mac ?? null} />
