@@ -292,7 +292,7 @@ export function Connectors() {
         {custom.transport === "http" && custom.auth === "apikey" && (
           <>
             <label className="field">Key header<input value={custom.apiKeyHeader} onChange={(event) => setCustom({ ...custom, apiKeyHeader: event.target.value })} placeholder="x-api-key" /></label>
-            <label className="field">API key<input type="password" autoComplete="off" value={custom.apiKey} onChange={(event) => setCustom({ ...custom, apiKey: event.target.value })} placeholder="Paste the key — it goes to the OS keychain, not the config" /></label>
+            <label className="field">API key<input type="password" autoComplete="off" value={custom.apiKey} onChange={(event) => { const next = event.target.value; setCustom({ ...custom, apiKey: next }); }} placeholder="Paste the key — it goes to the OS keychain, not the config" /></label>
           </>
         )}
         <button className="primary" type="button" onClick={() => void addCustom()}>Add connector</button>

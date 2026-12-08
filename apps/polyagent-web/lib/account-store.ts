@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type postgres from "postgres";
 import { nextRunAt, type RoutineRecord, type RoutineRunRecord, type RoutineRunStatus, type RoutineSchedule } from "./routines.ts";
 
 /**
@@ -859,9 +860,18 @@ function rowToPayment(row: Record<string, unknown>): PaymentRow {
   };
 }
 
-export async function createPostgresStore(databaseUrl: string): Promise<AccountStore> {
-  const postgres = (await import("postgres")).default;
-  const sql = postgres(databaseUrl, {
+export async function createPostgresStore(
+  databaseUrl: string,
+  // Test seam: pass a fake `postgres` opener instead of the real client.
+  // (The test used to mock the "postgres" module with node:test's
+  // experimental module mocking; that behaves differently on Node 22 vs 24
+  // for this CJS package's dynamic import — CI on Node 22 got
+  // "postgres is not a function" while Node 24 passed. Injection works
+  // the same everywhere, and production always uses the real client.)
+  open: typeof postgres | null = null,
+): Promise<AccountStore> {
+  const impl = open ?? (await import("postgres")).default;
+  const sql = impl(databaseUrl, {
     max: 1,
     ssl: databaseUrl.includes("localhost") ? false : "require",
     idle_timeout: 20,

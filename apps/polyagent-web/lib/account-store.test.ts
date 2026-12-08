@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { describe, it, mock } from "node:test";
+import { describe, it } from "node:test";
 import type { CipherRow, ConflictRow } from "./account-store.ts";
 import { createPostgresStore } from "./account-store.ts";
 
@@ -80,8 +80,7 @@ function createFakePostgres(state: FakeState) {
 describe("Postgres account store (mocked database)", () => {
   it("round-trips blobs and keeps losing versions as conflicts", async () => {
     const state: FakeState = { blobs: new Map(), conflicts: [], schemaSeen: [], calls: [], lastOptions: null };
-    mock.module("postgres", { exports: { default: createFakePostgres(state) } } as never);
-    const store = await createPostgresStore("postgres://user:pass@db.example.com:5432/polyagent");
+    const store = await createPostgresStore("postgres://user:pass@db.example.com:5432/polyagent", createFakePostgres(state) as never);
     assert.equal(state.lastOptions?.ssl, "require");
     assert.match(state.schemaSeen.join("\n"), /CREATE TABLE IF NOT EXISTS polyagent_blob_conflicts/);
 
@@ -120,13 +119,11 @@ describe("Postgres account store (mocked database)", () => {
     // The conflict path really ran SQL against the conflicts table.
     assert.equal(state.calls.some((call) => call.includes("INSERT INTO polyagent_blob_conflicts")), true);
     assert.equal(state.calls.some((call) => call.includes("FOR UPDATE")), true);
-    mock.reset();
   });
 
   it("scopes blobs and conflicts per user", async () => {
     const state: FakeState = { blobs: new Map(), conflicts: [], schemaSeen: [], calls: [], lastOptions: null };
-    mock.module("postgres", { exports: { default: createFakePostgres(state) } } as never);
-    const store = await createPostgresStore("postgres://user:pass@db.example.com:5432/polyagent");
+    const store = await createPostgresStore("postgres://user:pass@db.example.com:5432/polyagent", createFakePostgres(state) as never);
     await store.putBlob("user-a", { collection: "memories", id: "n", nonce: "bm9uY2Ux", ciphertext: "Y2lwaGVyLWE", updatedAt: 10 }, 100);
     await store.putBlob("user-b", { collection: "memories", id: "n", nonce: "bm9uY2Uy", ciphertext: "Y2lwaGVyLWI", updatedAt: 5 }, 200);
     await store.putBlob("user-b", { collection: "memories", id: "n", nonce: "bm9uY2Uz", ciphertext: "Y2lwaGVyLWIy", updatedAt: 20 }, 300);
@@ -136,6 +133,5 @@ describe("Postgres account store (mocked database)", () => {
     // user-b's older write lost to its own newer write, not to user-a's.
     assert.equal((await store.listConflicts("user-b")).length, 1);
     assert.equal((await store.listConflicts("user-b"))[0].ciphertext, "Y2lwaGVyLWI");
-    mock.reset();
   });
 });

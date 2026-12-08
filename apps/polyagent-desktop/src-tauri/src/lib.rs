@@ -150,7 +150,7 @@ fn localfs_canonicalize(path: String) -> Result<serde_json::Value, String> {
     if !resolved.is_dir() {
         return Err("That is a file, not a folder. Share the folder it lives in.".into());
     }
-    let home = dirs::home_dir().map(display_path).unwrap_or_default();
+    let home = dirs::home_dir().as_deref().map(display_path).unwrap_or_default();
     Ok(serde_json::json!({ "path": display_path(&resolved), "home": home }))
 }
 
