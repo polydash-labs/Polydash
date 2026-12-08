@@ -24,6 +24,10 @@ interface ChatMessage {
   /** What the reply's searches cost, in cents, when search was on. */
   searchCents?: number;
   search?: SearchCounts;
+  /** A generated image on this reply (hosted image generation). */
+  image?: { mediaType: string; dataUrl: string };
+  /** What the generated image cost, in cents, when one was generated. */
+  imageCents?: number;
 }
 
 interface Conversation {
@@ -41,6 +45,22 @@ interface Balance {
 
 function dollars(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`;
+}
+
+/**
+ * "draw me X" in plain chat — the same rule as the server
+ * (lib/credits/voice-image.ts) and the desktop
+ * (apps/polyagent-desktop/src/lib/hosted-voice.ts): a draw verb up
+ * front, or a generate/create/make verb with an image noun.
+ */
+function isDrawRequest(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  if (/^\s*(draw|paint|sketch)\s+(me|a|an|the|us|my)\b/i.test(trimmed)) {
+    if (/\b(conclusion|line|attention|breath|blood|comparison|distinction|map|diagram of (a|the) process)\b/i.test(trimmed)) return false;
+    return true;
+  }
+  return /^\s*(generate|create|make)\b.*\b(image|picture|photo|drawing|painting|portrait|illustration|artwork|poster|logo)\b/i.test(trimmed);
 }
 
 /** "2 web searches ($0.01)" / "20 X posts + 2 profiles ($0.12)" for the cost line. */
@@ -112,7 +132,11 @@ export default function ChatClient() {
   const [streamError, setStreamError] = useState("");
   const [needsTopup, setNeedsTopup] = useState(false);
   const [lastFailed, setLastFailed] = useState("");
+  const [recording, setRecording] = useState(false);
+  const [speakingIndex, setSpeakingIndex] = useState<number | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const micRef = useRef<{ recorder: MediaRecorder; startedAt: number } | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
   const active = conversations.find((c) => c.id === activeId) ?? null;
@@ -194,6 +218,197 @@ export default function ChatClient() {
     setConversations((prev) => prev.map((conv) => (conv.id === id ? updater(conv) : conv)));
   }
 
+  /** One hosted image for a "draw me X" message, billed per image. */
+  async function sendImage(convId: string, prompt: string) {
+    const assistantMessage: ChatMessage = { role: "assistant", content: "" };
+    updateConversation(convId, (conv) => ({ ...conv, messages: [...conv.messages, assistantMessage] }));
+    setStreaming(true);
+    try {
+      const res = await fetch("/api/credits/image/generate", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ prompt }),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        image?: { mediaType: string; dataUrl: string };
+        costCents?: number;
+        balanceCents?: number;
+        error?: string;
+      };
+      if (!res.ok) {
+        updateConversation(convId, (conv) => ({ ...conv, messages: conv.messages.slice(0, -1) }));
+        if (res.status === 402) {
+          setNeedsTopup(true);
+          setLastFailed(prompt);
+        } else {
+          setStreamError(body.error ?? "Image generation did not answer. Nothing was charged.");
+        }
+        return;
+      }
+      if (!body.image) {
+        updateConversation(convId, (conv) => ({ ...conv, messages: conv.messages.slice(0, -1) }));
+        setStreamError("Image generation returned no image. Nothing was charged.");
+        return;
+      }
+      if (typeof body.balanceCents === "number") {
+        setBalance((prev) => (prev ? { ...prev, balanceCents: body.balanceCents as number } : prev));
+      }
+      const imageCents = typeof body.costCents === "number" ? body.costCents : undefined;
+      updateConversation(convId, (conv) => ({
+        ...conv,
+        updatedAt: Date.now(),
+        messages: conv.messages.map((m, i) =>
+          i === conv.messages.length - 1
+            ? {
+                ...m,
+                image: body.image,
+                imageCents,
+                content:
+                  imageCents !== undefined
+                    ? `Here's your image — ${dollars(imageCents)} in Poly credits.`
+                    : "Here's your image.",
+              }
+            : m,
+        ),
+      }));
+    } catch {
+      updateConversation(convId, (conv) => ({ ...conv, messages: conv.messages.slice(0, -1) }));
+      setStreamError("Couldn't reach the server. Check your connection and try again.");
+    } finally {
+      setStreaming(false);
+    }
+  }
+
+  function blobToBase64(blob: Blob): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = String(reader.result ?? "");
+        resolve(result.split(",")[1] ?? "");
+      };
+      reader.onerror = () => reject(new Error("Could not read the recording."));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  /** Send a recorded clip to hosted transcription; the transcript lands in the composer. */
+  async function transcribeBlob(blob: Blob, durationSeconds: number) {
+    setStreamError("");
+    try {
+      const audioBase64 = await blobToBase64(blob);
+      const res = await fetch("/api/credits/voice/transcribe", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ audioBase64, mimeType: blob.type || "audio/webm", durationSeconds }),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        text?: string;
+        balanceCents?: number;
+        error?: string;
+      };
+      if (!res.ok) {
+        if (res.status === 402) {
+          setNeedsTopup(true);
+        } else {
+          setStreamError(body.error ?? "Transcription did not answer. Nothing was charged.");
+        }
+        return;
+      }
+      if (typeof body.balanceCents === "number") {
+        setBalance((prev) => (prev ? { ...prev, balanceCents: body.balanceCents as number } : prev));
+      }
+      if (body.text) {
+        setInput((prev) => (prev ? `${prev} ${body.text as string}` : (body.text as string)));
+      } else {
+        setStreamError("No speech was heard.");
+      }
+    } catch {
+      setStreamError("Couldn't reach the server. Check your connection and try again.");
+    }
+  }
+
+  /** Hold-to-talk: record while held, transcribe on release. */
+  async function toggleMic() {
+    if (recording) {
+      micRef.current?.recorder.stop();
+      return;
+    }
+    if (streaming || !token) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      const chunks: Blob[] = [];
+      recorder.ondataavailable = (event) => {
+        if (event.data.size) chunks.push(event.data);
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((track) => track.stop());
+        setRecording(false);
+        const startedAt = micRef.current?.startedAt ?? Date.now();
+        micRef.current = null;
+        const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+        void transcribeBlob(blob, Math.max(1, (Date.now() - startedAt) / 1000));
+      };
+      recorder.start();
+      micRef.current = { recorder, startedAt: Date.now() };
+      setRecording(true);
+      setStreamError("");
+    } catch {
+      setStreamError("The microphone is unavailable. Check the browser permission and try again.");
+    }
+  }
+
+  /** Read an assistant reply aloud, billed per character. Tap again to stop. */
+  async function speakMessage(index: number, text: string) {
+    if (speakingIndex === index) {
+      audioRef.current?.pause();
+      audioRef.current = null;
+      setSpeakingIndex(null);
+      return;
+    }
+    audioRef.current?.pause();
+    audioRef.current = null;
+    try {
+      const res = await fetch("/api/credits/voice/speak", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        audioBase64?: string;
+        mimeType?: string;
+        balanceCents?: number;
+        error?: string;
+      };
+      if (!res.ok) {
+        setStreamError(body.error ?? "Read-aloud did not answer. Nothing was charged.");
+        return;
+      }
+      if (!body.audioBase64) {
+        setStreamError("Read-aloud returned no audio. Nothing was charged.");
+        return;
+      }
+      if (typeof body.balanceCents === "number") {
+        setBalance((prev) => (prev ? { ...prev, balanceCents: body.balanceCents as number } : prev));
+      }
+      const bytes = Uint8Array.from(atob(body.audioBase64), (char) => char.charCodeAt(0));
+      const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: body.mimeType || "audio/mpeg" }));
+      const audio = new Audio(url);
+      audioRef.current = audio;
+      setSpeakingIndex(index);
+      audio.onended = () => {
+        URL.revokeObjectURL(url);
+        if (audioRef.current === audio) {
+          audioRef.current = null;
+          setSpeakingIndex(null);
+        }
+      };
+      await audio.play();
+    } catch {
+      setStreamError("Couldn't play that reply.");
+    }
+  }
+
   async function send(userText: string) {
     const text = userText.trim();
     if (!text || streaming || !token) return;
@@ -218,6 +433,12 @@ export default function ChatClient() {
       }));
     }
     setInput("");
+    // "draw me X" goes to hosted image generation (one flat price per
+    // image) instead of the chat stream.
+    if (isDrawRequest(text)) {
+      void sendImage(convId, text);
+      return;
+    }
     const history: ChatMessage[] = [...(active?.messages ?? []), userMessage];
     // The assistant's reply streams in as one message that grows.
     const assistantMessage: ChatMessage = { role: "assistant", content: "" };
@@ -454,7 +675,22 @@ export default function ChatClient() {
                   {message.role === "user" ? (
                     <p className="msg-text">{message.content}</p>
                   ) : (
-                    <Markdown text={message.content} />
+                    <>
+                      {message.image && (
+                        <img src={message.image.dataUrl} alt="Generated image" className="msg-image" />
+                      )}
+                      <Markdown text={message.content} />
+                      {message.content.trim() && (
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => void speakMessage(i, message.content)}
+                          disabled={streaming}
+                        >
+                          {speakingIndex === i ? "Stop" : "Listen"}
+                        </button>
+                      )}
+                    </>
                   )}
                   {message.role === "assistant" && message.citations && message.citations.length > 0 && (
                     <details className="msg-sources">
@@ -472,13 +708,23 @@ export default function ChatClient() {
                       </ul>
                     </details>
                   )}
-                  {message.role === "assistant" && message.costCents !== undefined && (
+                  {(message.role === "assistant" && (message.costCents !== undefined || message.imageCents !== undefined)) && (
                     <p className="msg-cost">
-                      Cost {dollars(message.costCents)}
-                      {message.search && message.searchCents !== undefined && searchLabel(message.search, message.searchCents)
-                        ? ` · ${searchLabel(message.search, message.searchCents)}`
-                        : ""}
-                      {message.usage ? ` · ${message.usage.inputTokens + message.usage.outputTokens} tokens` : ""}
+                      {message.costCents !== undefined && (
+                        <>
+                          Cost {dollars(message.costCents)}
+                          {message.search && message.searchCents !== undefined && searchLabel(message.search, message.searchCents)
+                            ? ` · ${searchLabel(message.search, message.searchCents)}`
+                            : ""}
+                          {message.usage ? ` · ${message.usage.inputTokens + message.usage.outputTokens} tokens` : ""}
+                        </>
+                      )}
+                      {message.imageCents !== undefined && (
+                        <>
+                          {message.costCents !== undefined ? " · " : ""}
+                          Image {dollars(message.imageCents)}
+                        </>
+                      )}
                     </p>
                   )}
                 </article>
@@ -528,17 +774,29 @@ export default function ChatClient() {
                 Stop
               </button>
             ) : (
-              <button type="submit" className="btn btn-primary" disabled={!input.trim()}>
-                Send
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => void toggleMic()}
+                  aria-label={recording ? "Stop recording" : "Record a voice message"}
+                >
+                  {recording ? "Stop recording" : "Mic"}
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={!input.trim()}>
+                  Send
+                </button>
+              </>
             )}
           </form>
           <p className="note">
             Hosted chat is billed per reply from your Poly credit balance.
             Web or X search, when on, is billed per search on top of the
-            reply — the cost line under each reply shows it. Your chats
-            are stored in this browser only — clearing browser data loses
-            them.
+            reply — the cost line under each reply shows it. Voice input
+            is billed per minute of audio, read-aloud per character, and
+            each generated image (“draw me…”) at one flat price per
+            image. Your chats are stored in this browser only — clearing
+            browser data loses them.
           </p>
         </section>
       </div>

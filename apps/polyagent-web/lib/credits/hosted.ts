@@ -20,9 +20,10 @@
  * cap so the server never debits more than it reserved. Search is OFF
  * until the prices are set (they default to 0): a search request with
  * no prices configured 503s with a plain-language "not set up yet"
- * message and never calls xAI. No image generation or voice on the
- * hosted path — bills the server cannot meter are bills Jonathan pays
- * without a debit.
+ * message and never calls xAI. Voice and image live on their own
+ * hosted routes (lib/credits/voice-image.ts): transcription, read-aloud,
+ * and image generation, each metered through Poly credits with the
+ * same reserve-then-settle and config-gate pattern.
  *
  * Limits: one hosted request per user at a time, a max output-token cap,
  * and a per-minute request cap. (The in-process caps below are per

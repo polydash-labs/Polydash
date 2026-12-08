@@ -21,6 +21,7 @@ import {
 } from "./lib/local-files";
 import { deleteSyncedApiKeys, requestMagicCode, verifyMagicCode, fetchSession, githubSignInUrl } from "./lib/account-client";
 import { fetchHostedBalance, hostedPayUrl, hostedResponsesCompleter, isInsufficientBalanceError } from "./lib/hosted";
+import { generateHostedImage, speakHostedText, transcribeHostedAudio } from "./lib/hosted-voice";
 import { MemoryStore, relevantMemories, scopedMemories, type ConversationRecord, type MemoryRecord, type MessageSearchHit, type ProjectFileRecord, type ProjectRecord, type RoutineRecord, type StoredMessage, type TaskKind, type TaskRecord } from "./lib/memory";
 import { fetchProviderModels, fallbackModelFor, rateForModel, HOSTED_MODELS } from "./lib/models";
 import { connectorKeyAccount, enabledTools, persistableConfig } from "./lib/connectors";
@@ -188,7 +189,7 @@ interface AgentApi {
   retryLast: () => Promise<void>;
   /** Drop the last assistant reply and re-run the turn. */
   regenerateLast: () => Promise<void>;
-  transcribe: (audio: Blob) => Promise<string>;
+  transcribe: (audio: Blob, durationSeconds?: number) => Promise<string>;
   speak: (id: string, text: string) => Promise<void>;
   stopSpeaking: () => void;
   speakingId: string | null;
@@ -393,6 +394,19 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     if (balance) setCreditBalanceCents(balance.balanceCents);
   }, []);
 
+  /**
+   * Hosted voice/image applies when chat itself is hosted: the xAI
+   * provider with no stored key and a Polyagent session. A stored key
+   * always wins (BYO voice/image, unmetered). The session token is
+   * read fresh each call so signing out mid-session cannot reuse one.
+   */
+  const useHostedVoice = useCallback(async (): Promise<string | null> => {
+    const provider = getProvider(settingsRef.current.providerId);
+    if (provider.id !== "xai") return null;
+    if (await keychainHas(provider.keyAccount).catch(() => false)) return null;
+    return keychainGet(SESSION_ACCOUNT).catch(() => null);
+  }, []);
+
   /** Open the top-up pay page in the system browser, like connector login. */
   const openTopUp = useCallback(async () => {
     const sessionToken = await keychainGet(SESSION_ACCOUNT).catch(() => null);
@@ -485,6 +499,35 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       stopSpeaking();
       return;
     }
+    // Hosted read-aloud: metered per character through Poly credits.
+    // The proxy 503s with a plain-language "isn't set up yet" message
+    // when TTS pricing is not configured — surfaced as-is.
+    const hostedToken = await useHostedVoice();
+    if (hostedToken) {
+      const spoken = await speakHostedText({
+        baseUrl: settingsRef.current.accountBaseUrl || DEFAULT_SETTINGS.accountBaseUrl,
+        sessionToken: hostedToken,
+        text: trimmed,
+        voiceId: settingsRef.current.voiceId,
+        speed: settingsRef.current.voiceSpeed,
+      });
+      stopSpeaking();
+      const bytes = Uint8Array.from(atob(spoken.audioBase64), (char) => char.charCodeAt(0));
+      const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: spoken.mimeType }));
+      const audio = new Audio(url);
+      speechRef.current = audio;
+      setSpeakingId(id);
+      audio.onended = () => {
+        URL.revokeObjectURL(url);
+        if (speechRef.current === audio) {
+          speechRef.current = null;
+          setSpeakingId(null);
+        }
+      };
+      await audio.play();
+      void refreshCreditBalance();
+      return;
+    }
     const provider = getProvider(settingsRef.current.providerId);
     if (provider.id !== "xai") throw new Error("Read-aloud uses an xAI key. Switch the provider to xAI Grok.");
     const key = await keychainGet(provider.keyAccount);
@@ -513,9 +556,25 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       }
     };
     await audio.play();
-  }, [speakingId, stopSpeaking]);
+  }, [speakingId, stopSpeaking, useHostedVoice, refreshCreditBalance]);
 
-  const transcribe = useCallback(async (audio: Blob) => {
+  const transcribe = useCallback(async (audio: Blob, durationSeconds?: number) => {
+    // Hosted transcription: metered per minute of audio through Poly
+    // credits. durationSeconds comes from the recording session (the
+    // server bills ceiled minutes of the reported length — see the
+    // metering-gap note in lib/credits/voice-image.ts).
+    const hostedToken = await useHostedVoice();
+    if (hostedToken) {
+      const result = await transcribeHostedAudio({
+        baseUrl: settingsRef.current.accountBaseUrl || DEFAULT_SETTINGS.accountBaseUrl,
+        sessionToken: hostedToken,
+        audio,
+        durationSeconds,
+      });
+      if (!result.text) throw new Error("No speech was heard.");
+      void refreshCreditBalance();
+      return result.text;
+    }
     const provider = getProvider(settingsRef.current.providerId);
     if (provider.id !== "xai") throw new Error("Transcription uses an xAI key. Switch the provider to xAI Grok.");
     const key = await keychainGet(provider.keyAccount);
@@ -523,7 +582,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     const text = await transcribeAudio({ apiKey: key, audio });
     if (!text) throw new Error("No speech was heard.");
     return text;
-  }, []);
+  }, [useHostedVoice, refreshCreditBalance]);
 
   const mintVoiceSecret = useCallback(async () => {
     const provider = getProvider(settingsRef.current.providerId);
@@ -904,6 +963,28 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     const settingsNow = settingsRef.current;
     const provider = getProvider(settingsNow.providerId);
     try {
+      // Hosted draw: one flat per-image price through Poly credits.
+      // The proxy 503s with a plain-language "isn't set up yet"
+      // message when image pricing is not configured.
+      const hostedToken = await useHostedVoice();
+      if (hostedToken) {
+        const result = await generateHostedImage({
+          baseUrl: settingsNow.accountBaseUrl || DEFAULT_SETTINGS.accountBaseUrl,
+          sessionToken: hostedToken,
+          prompt,
+          signal: controller.signal,
+        });
+        store.appendMessage({
+          conversationId,
+          role: "assistant",
+          content: `Here's your image — $${(result.costCents / 100).toFixed(2)} in Poly credits.`,
+          generatedImages: [result.image],
+        });
+        reloadLists();
+        persist();
+        void refreshCreditBalance();
+        return;
+      }
       if (provider.id !== "xai") throw new Error("Image generation uses an xAI key. Switch the provider to xAI Grok.");
       const key = await keychainGet(provider.keyAccount);
       if (!key) throw new Error(`Add a ${provider.label} API key in Settings.`);
@@ -926,7 +1007,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       setBusy(false);
       setDraft("");
     }
-  }, [persist, reloadLists]);
+  }, [persist, reloadLists, useHostedVoice, refreshCreditBalance]);
 
   const runResearchTurn = useCallback(async (conversationId: string) => {
     const store = storeRef.current;

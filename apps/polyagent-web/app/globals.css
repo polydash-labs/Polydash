@@ -202,6 +202,7 @@ header.site nav .btn { padding: 6px 14px; border-radius: 999px; font-size: 14px;
 .msg-role { margin: 0 0 4px; font-size: 13px; color: var(--faint); font-weight: 600; }
 .msg-text { margin: 0; white-space: pre-wrap; }
 .msg-cost { margin: 8px 0 0; font-size: 13px; color: var(--faint); }
+.msg-image { display: block; max-width: 100%; height: auto; border-radius: 12px; margin: 4px 0 10px; }
 .msg-sources { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
 .msg-sources summary { cursor: pointer; }
 .msg-sources ul { margin: 6px 0 0; padding-left: 18px; }

@@ -6,6 +6,7 @@ import { Markdown } from "./components/Markdown";
 import { parseCodeResult } from "./lib/code-exec";
 import { CONTEXT_MAX_MESSAGES, CONTEXT_WARN_MESSAGES } from "./lib/context";
 import { formatCreditBalance } from "./lib/hosted";
+import { isDrawRequest } from "./lib/hosted-voice";
 import { attachmentFromDocument, MAX_FILES, type FileAttachment } from "./lib/files";
 import { attachmentFromBlob, MAX_IMAGES, type ImageAttachment } from "./lib/images";
 import type { ResearchStep } from "./lib/research";
@@ -305,6 +306,7 @@ function Chat() {
   const fileRef = useRef<HTMLInputElement>(null);
   const docRef = useRef<HTMLInputElement>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const micStartRef = useRef<number | null>(null);
   const xai = agent.provider.id === "xai";
   const historyUsage = usageOf(agent.messages);
   let lastAssistantIndex = -1;
@@ -315,14 +317,16 @@ function Chat() {
     }
   }
   // Chat is sendable with a BYO key, or in hosted mode (signed in, no
-  // key). Research, Draw, Hands-free, and Hold to talk need a BYO key:
-  // web/X search, image generation, and voice are not metered on the
-  // hosted path, so they stay off there.
+  // key). Research and Hands-free need a BYO key: research runs
+  // against xAI directly and the realtime voice socket needs a client
+  // secret minted from a key. Draw, Hold to talk, and Speak also run
+  // hosted — metered through Poly credits — and say so plainly when
+  // their price is not configured instead of failing silently.
   const canChat = agent.keyStatus[agent.provider.keyAccount] === true || agent.hostedMode;
   // Modes that need a BYO xAI key stay visible but say why they are off,
   // instead of silently disabling with no explanation.
   const modeReason = agent.hostedMode
-    ? "Research, drawing, and voice need your own xAI key — add it in Settings."
+    ? "Research and hands-free need your own xAI key — add it in Settings. Draw, hold-to-talk, and read-aloud run on Poly credits."
     : !xai
       ? "Research, drawing, and voice need the xAI provider — pick xAI in Settings."
       : null;
@@ -380,7 +384,10 @@ function Chat() {
     setAttachments([]);
     setDocuments([]);
     setAttachError(null);
-    void agent.send(next, { images, files, research: research && !draw, draw });
+    // "draw me X" in plain chat is a draw in hosted mode too — the
+    // proxy bills one image through Poly credits.
+    const drawNow = draw || (agent.hostedMode && isDrawRequest(next));
+    void agent.send(next, { images, files, research: research && !drawNow, draw: drawNow });
   }
   async function holdMic(down: boolean) {
     if (!down) {
@@ -399,9 +406,15 @@ function Chat() {
       recorder.onstop = () => {
         stream.getTracks().forEach((track) => track.stop());
         const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
-        void agent.transcribe(blob).then((text) => agent.send(text)).catch((err: Error) => setAttachError(err.message));
+        // How long the person spoke — the hosted proxy bills ceiled
+        // minutes of the reported length (see lib/credits/voice-image.ts).
+        const startedAt = micStartRef.current;
+        micStartRef.current = null;
+        const durationSeconds = startedAt == null ? undefined : Math.max(1, (Date.now() - startedAt) / 1000);
+        void agent.transcribe(blob, durationSeconds).then((text) => agent.send(text)).catch((err: Error) => setAttachError(err.message));
       };
       recorder.start();
+      micStartRef.current = Date.now();
       recorderRef.current = recorder;
       setHolding(true);
       setAttachError(null);
@@ -548,7 +561,7 @@ function Chat() {
       >
         <div className="modes">
           <button type="button" className={research ? "mode on" : "mode"} aria-pressed={research} disabled={!xai || agent.busy || agent.hostedMode} onClick={() => { setResearch((value) => !value); setDraw(false); }}>Research</button>
-          <button type="button" className={draw ? "mode on" : "mode"} aria-pressed={draw} disabled={!xai || agent.busy || agent.hostedMode} onClick={() => { setDraw((value) => !value); setResearch(false); }}>Draw</button>
+          <button type="button" className={draw ? "mode on" : "mode"} aria-pressed={draw} disabled={!xai || agent.busy} onClick={() => { setDraw((value) => !value); setResearch(false); }}>Draw</button>
           <button type="button" className={handsFree ? "mode on" : "mode"} aria-pressed={handsFree} disabled={!xai || agent.busy || agent.hostedMode} onClick={() => setHandsFree((value) => !value)}>Hands-free</button>
           <button
             type="button"
@@ -569,7 +582,7 @@ function Chat() {
           <button
             type="button"
             className={holding ? "mode on" : "mode"}
-            disabled={!xai || agent.busy || handsFree || agent.hostedMode}
+            disabled={!xai || agent.busy || handsFree}
             onPointerDown={() => void holdMic(true)}
             onPointerUp={() => holdMic(false)}
             onPointerLeave={() => { if (holding) holdMic(false); }}

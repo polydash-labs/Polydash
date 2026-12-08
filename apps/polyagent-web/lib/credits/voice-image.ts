@@ -1,0 +1,474 @@
+/**
+ * Hosted voice + image (xAI, metered through Poly credits).
+ *
+ * Three hosted endpoints, all behind the same config-gate pattern as
+ * hosted live search (lib/credits/hosted.ts): the price vars default
+ * to 0 = off, and an unpriced request 503s with a plain-language
+ * message naming the var before xAI is ever called. Nothing is faked,
+ * nothing is silently dropped.
+ *
+ *   POST /api/credits/voice/transcribe — speech-to-text
+ *     xAI POST /v1/stt, model grok-voice-transcribe-2.0. The client
+ *     sends { audioBase64, mimeType, durationSeconds }; the proxy
+ *     forwards the audio as multipart/form-data. xAI's published REST
+ *     STT price is $0.10/hr, so the price var is per minute:
+ *     POLYAGENT_CREDITS_STT_USD_PER_MINUTE (set 0.002 to cover it
+ *     with a little headroom). Billed minutes are ceiled.
+ *   POST /api/credits/voice/speak — text-to-speech
+ *     xAI POST /v1/tts, voice eve/ara/rex, speed 0.7–1.5. xAI's
+ *     published TTS price is $15 per 1M characters, so the price var
+ *     is per million characters:
+ *     POLYAGENT_CREDITS_TTS_USD_PER_MILLION_CHARS.
+ *   POST /api/credits/image/generate — "draw me X"
+ *     xAI POST /v1/images/generations, model grok-imagine-image-2.0
+ *     (the same model + response shape as the desktop's BYO draw in
+ *     apps/polyagent-desktop/src/lib/imagine.ts), n: 1,
+ *     response_format b64_json. xAI's published price is $0.04 per
+ *     image, so the price var is per image:
+ *     POLYAGENT_CREDITS_IMAGE_USD_PER_IMAGE.
+ *
+ * The token markup (POLYAGENT_CREDITS_MARKUP_BPS) applies to all
+ * three, and costs are ceiled to whole cents like token cost, so the
+ * server never undercharges.
+ *
+ * Metering: reserve-then-settle, same store calls as hosted chat.
+ * TTS and image costs are deterministic from the request (characters
+ * / one image), so reserve == settle exactly. STT cost comes from the
+ * audio length, which the server does not decode — see the metering
+ * gap below.
+ *
+ * METERING GAP (STT duration is client-reported): xAI's STT response
+ * carries no duration and no usage object, so the server cannot verify
+ * how long the audio was. The client reports durationSeconds (measured
+ * from the MediaRecorder session) and the server bills ceiled minutes
+ * of it. A modified client could under-report its duration and underpay.
+ * Bounds limit the exposure: duration must be 1–600 seconds and the
+ * audio at most 10 MB, and the reserve is the billed amount — the
+ * server never debits more than it reserved. A server-side duration
+ * probe (ffprobe / decoding the container) would close this gap; it
+ * is not built here.
+ *
+ * Privacy: audio bytes and image prompts are the user's data. They are
+ * forwarded to xAI for that one call only, never stored server-side
+ * beyond the turn, never logged, and never written to the ledger (the
+ * ledger records cents + request id, like hosted chat).
+ */
+
+import type { AccountStore } from "../account-store.ts";
+import { envNum } from "./constants.ts";
+
+export const XAI_STT_URL = "https://api.x.ai/v1/stt";
+export const STT_MODEL = "grok-voice-transcribe-2.0";
+export const XAI_TTS_URL = "https://api.x.ai/v1/tts";
+export const XAI_IMAGE_GENERATIONS_URL = "https://api.x.ai/v1/images/generations";
+export const IMAGE_MODEL = "grok-imagine-image-2.0";
+
+export const TTS_VOICES = ["eve", "ara", "rex"] as const;
+export const DEFAULT_TTS_VOICE = "eve";
+export const TTS_MIN_SPEED = 0.7;
+export const TTS_MAX_SPEED = 1.5;
+export const TTS_MAX_CHARS = 8_000;
+export const IMAGE_MAX_PROMPT_CHARS = 4_000;
+/** Audio the proxy will accept in one transcription: 10 MB. */
+export const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
+/** Longest single transcription the proxy will bill: 10 minutes. */
+export const MAX_AUDIO_SECONDS = 600;
+
+export const AUDIO_MIME_TYPES = new Set([
+  "audio/webm",
+  "audio/mp4",
+  "audio/mpeg",
+  "audio/wav",
+  "audio/x-wav",
+  "audio/ogg",
+]);
+
+function audioFilename(mimeType: string): string {
+  if (mimeType === "audio/mp4") return "speech.m4a";
+  if (mimeType === "audio/mpeg") return "speech.mp3";
+  if (mimeType === "audio/wav" || mimeType === "audio/x-wav") return "speech.wav";
+  if (mimeType === "audio/ogg") return "speech.ogg";
+  return "speech.webm";
+}
+
+type Env = Record<string, string | undefined>;
+
+export interface VoiceImagePricing {
+  sttUsdPerMinute: number;
+  ttsUsdPerMillionChars: number;
+  imageUsdPerImage: number;
+  markupBps: number;
+}
+
+export function hostedVoiceImagePricing(env: Env): VoiceImagePricing {
+  return {
+    sttUsdPerMinute: envNum(env, "POLYAGENT_CREDITS_STT_USD_PER_MINUTE", 0),
+    ttsUsdPerMillionChars: envNum(env, "POLYAGENT_CREDITS_TTS_USD_PER_MILLION_CHARS", 0),
+    imageUsdPerImage: envNum(env, "POLYAGENT_CREDITS_IMAGE_USD_PER_IMAGE", 0),
+    markupBps: Math.max(0, Math.trunc(envNum(env, "POLYAGENT_CREDITS_MARKUP_BPS", 0))),
+  };
+}
+
+/** Whole cents for a transcription of `durationSeconds` (minutes ceiled). */
+export function sttCostCents(durationSeconds: number, pricing: VoiceImagePricing): number {
+  const minutes = Math.ceil(Math.max(0, durationSeconds) / 60);
+  return Math.ceil(minutes * pricing.sttUsdPerMinute * (1 + pricing.markupBps / 10_000) * 100);
+}
+
+/** Whole cents to read `chars` characters aloud. */
+export function ttsCostCents(chars: number, pricing: VoiceImagePricing): number {
+  return Math.ceil((Math.max(0, chars) / 1_000_000) * pricing.ttsUsdPerMillionChars * (1 + pricing.markupBps / 10_000) * 100);
+}
+
+/** Whole cents for one generated image. */
+export function imageCostCents(pricing: VoiceImagePricing): number {
+  return Math.ceil(pricing.imageUsdPerImage * (1 + pricing.markupBps / 10_000) * 100);
+}
+
+export function sttConfigError(pricing: VoiceImagePricing): string | null {
+  if (pricing.sttUsdPerMinute <= 0) {
+    return "Voice input isn't set up yet — it needs a price. Set POLYAGENT_CREDITS_STT_USD_PER_MINUTE.";
+  }
+  return null;
+}
+
+export function ttsConfigError(pricing: VoiceImagePricing): string | null {
+  if (pricing.ttsUsdPerMillionChars <= 0) {
+    return "Read-aloud isn't set up yet — it needs a price. Set POLYAGENT_CREDITS_TTS_USD_PER_MILLION_CHARS.";
+  }
+  return null;
+}
+
+export function imageConfigError(pricing: VoiceImagePricing): string | null {
+  if (pricing.imageUsdPerImage <= 0) {
+    return "Image generation isn't set up yet — it needs a price. Set POLYAGENT_CREDITS_IMAGE_USD_PER_IMAGE.";
+  }
+  return null;
+}
+
+/**
+ * "draw me X" in plain chat: a draw verb up front, or a
+ * generate/create/make verb with an image noun. "Draw a conclusion"
+ * and "tell me about drawing" are not draw requests. The full message
+ * is the image prompt — nothing is stripped from it.
+ */
+export function isDrawRequest(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  if (/^\s*(draw|paint|sketch)\s+(me|a|an|the|us|my)\b/i.test(trimmed)) {
+    // "Draw a conclusion / line / breath / map" is not a picture.
+    if (/\b(conclusion|line|attention|breath|blood|comparison|distinction|map|diagram of (a|the) process)\b/i.test(trimmed)) return false;
+    return true;
+  }
+  return /^\s*(generate|create|make)\b.*\b(image|picture|photo|drawing|painting|portrait|illustration|artwork|poster|logo)\b/i.test(trimmed);
+}
+
+export interface ParsedAudio {
+  bytes: Uint8Array;
+  mimeType: string;
+  durationSeconds: number;
+}
+
+/** Validate a transcription request body. The audio is base64 in JSON
+ *  (the desktop and web clients both record with MediaRecorder and
+ *  already hold the bytes); multipart upload is the xAI side only. */
+export function parseAudioInput(body: Record<string, unknown>): { audio: ParsedAudio } | { error: string } {
+  const base64 = body.audioBase64;
+  if (typeof base64 !== "string" || base64.trim() === "") {
+    return { error: "Send the audio as audioBase64." };
+  }
+  let bytes: Buffer;
+  try {
+    bytes = Buffer.from(base64.trim(), "base64");
+  } catch {
+    return { error: "The audio was not valid base64." };
+  }
+  if (bytes.length === 0) return { error: "That recording is empty." };
+  if (bytes.length > MAX_AUDIO_BYTES) {
+    return { error: "That recording is larger than 10 MB. Record a shorter clip." };
+  }
+  const mimeType = typeof body.mimeType === "string" ? body.mimeType.trim().toLowerCase() : "";
+  if (!AUDIO_MIME_TYPES.has(mimeType)) {
+    return { error: "Send the recording as WebM, MP4, MP3, WAV, or Ogg audio." };
+  }
+  const durationSeconds = typeof body.durationSeconds === "number" ? body.durationSeconds : NaN;
+  if (!Number.isFinite(durationSeconds) || durationSeconds < 1 || durationSeconds > MAX_AUDIO_SECONDS) {
+    return { error: `Send how long the recording is (durationSeconds, 1–${MAX_AUDIO_SECONDS}).` };
+  }
+  return { audio: { bytes: new Uint8Array(bytes), mimeType, durationSeconds } };
+}
+
+export interface ParsedTts {
+  text: string;
+  voiceId: string;
+  speed: number;
+}
+
+export function parseTtsInput(body: Record<string, unknown>): { tts: ParsedTts } | { error: string } {
+  const text = typeof body.text === "string" ? body.text.replace(/\s+/g, " ").trim() : "";
+  if (!text) return { error: "There is nothing to read aloud." };
+  if (text.length > TTS_MAX_CHARS) {
+    return { error: `Read-aloud takes at most ${TTS_MAX_CHARS.toLocaleString()} characters at a time.` };
+  }
+  const rawVoice = typeof body.voiceId === "string" ? body.voiceId.trim().toLowerCase() : "";
+  const voiceId = /^[a-z0-9_-]{1,64}$/.test(rawVoice) ? rawVoice : DEFAULT_TTS_VOICE;
+  const rawSpeed = typeof body.speed === "number" ? body.speed : 1;
+  const speed = Number.isFinite(rawSpeed)
+    ? Math.min(TTS_MAX_SPEED, Math.max(TTS_MIN_SPEED, rawSpeed))
+    : 1;
+  return { tts: { text, voiceId, speed } };
+}
+
+export function parseImagePrompt(body: Record<string, unknown>): { prompt: string } | { error: string } {
+  const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
+  if (!prompt) return { error: "Describe the image to generate." };
+  if (prompt.length > IMAGE_MAX_PROMPT_CHARS) {
+    return { error: "That image prompt is too long — keep it under 4,000 characters." };
+  }
+  return { prompt };
+}
+
+export interface HostedResult {
+  ok: boolean;
+  status: number;
+  body: Record<string, unknown>;
+}
+
+function newRequestId(userId: string, now: number): string {
+  return `req_${userId}_${now}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function requestIdOf(body: Record<string, unknown>, userId: string, now: number): string {
+  return typeof body.requestId === "string" && body.requestId.length >= 8 && body.requestId.length <= 128
+    ? body.requestId
+    : newRequestId(userId, now);
+}
+
+function parseSttText(payload: unknown): string | null {
+  if (!payload || typeof payload !== "object") return null;
+  const text = (payload as { text?: unknown }).text;
+  return typeof text === "string" ? text.trim() : null;
+}
+
+export interface GeneratedImage {
+  mediaType: "image/png" | "image/jpeg" | "image/webp";
+  dataUrl: string;
+}
+
+/** The xAI images response shape (same as the desktop BYO parser):
+ *  data[0].b64_json (+ mime_type). Null when there is no image. */
+export function generatedImageFromPayload(payload: unknown): GeneratedImage | null {
+  const data = payload && typeof payload === "object" ? (payload as { data?: unknown }).data : undefined;
+  const first = Array.isArray(data) ? data[0] : undefined;
+  if (!first || typeof first !== "object") return null;
+  const record = first as { b64_json?: unknown; mime_type?: unknown };
+  if (typeof record.b64_json !== "string" || !record.b64_json.trim()) return null;
+  const mediaType =
+    record.mime_type === "image/png" || record.mime_type === "image/webp" ? record.mime_type : "image/jpeg";
+  return { mediaType, dataUrl: `data:${mediaType};base64,${record.b64_json.trim()}` };
+}
+
+async function reserveOr402(
+  store: AccountStore,
+  userId: string,
+  requestId: string,
+  reserveCents: number,
+  now: number,
+): Promise<HostedResult | null> {
+  const reserved = await store.reserveCredits(userId, requestId, reserveCents, now);
+  if (reserved.ok) return null;
+  return {
+    ok: false,
+    status: 402,
+    body: {
+      error: "Not enough Poly credits to reserve this. Top up to continue.",
+      balanceCents: reserved.balanceAfterCents,
+      reserveCents,
+    },
+  };
+}
+
+export async function runHostedTranscribe(
+  store: AccountStore,
+  env: Env,
+  userId: string,
+  body: Record<string, unknown>,
+  fetchImpl: typeof fetch = fetch,
+  now = Date.now(),
+): Promise<HostedResult> {
+  const apiKey = env.POLYAGENT_XAI_API_KEY;
+  if (!apiKey) {
+    return { ok: false, status: 503, body: { error: "Hosted voice isn't configured. Set POLYAGENT_XAI_API_KEY." } };
+  }
+  const pricing = hostedVoiceImagePricing(env);
+  const configError = sttConfigError(pricing);
+  if (configError) return { ok: false, status: 503, body: { error: configError } };
+  const parsed = parseAudioInput(body);
+  if ("error" in parsed) return { ok: false, status: 400, body: { error: parsed.error } };
+  const { audio } = parsed;
+  const reserveCents = sttCostCents(audio.durationSeconds, pricing);
+  const requestId = requestIdOf(body, userId, now);
+  const refused = await reserveOr402(store, userId, requestId, reserveCents, now);
+  if (refused) return refused;
+  let response: Response;
+  try {
+    const form = new FormData();
+    form.append("model", STT_MODEL);
+    form.append("language", "en");
+    form.append("format", "true");
+    form.append("file", new Blob([audio.bytes as BlobPart], { type: audio.mimeType }), audioFilename(audio.mimeType));
+    response = await fetchImpl(XAI_STT_URL, {
+      method: "POST",
+      headers: { authorization: `Bearer ${apiKey}` },
+      body: form,
+    });
+  } catch {
+    await store.releaseReserve(userId, requestId, reserveCents, now);
+    return { ok: false, status: 502, body: { error: "Could not reach xAI. Your credits were not spent." } };
+  }
+  const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!response.ok) {
+    await store.releaseReserve(userId, requestId, reserveCents, now);
+    return { ok: false, status: 502, body: { error: `Transcription failed (${response.status}). Your credits were not spent.` } };
+  }
+  const text = parseSttText(payload);
+  if (text === null) {
+    await store.releaseReserve(userId, requestId, reserveCents, now);
+    return { ok: false, status: 502, body: { error: "xAI returned a transcription with no text. Your credits were not spent." } };
+  }
+  // The provider did the work even when nothing was heard, so the
+  // reserve settles — the client says "No speech was heard" for "".
+  const settled = await store.settleCredits(userId, requestId, reserveCents, reserveCents, now);
+  return {
+    ok: true,
+    status: 200,
+    body: {
+      ok: true,
+      text,
+      durationSeconds: audio.durationSeconds,
+      billedMinutes: Math.ceil(audio.durationSeconds / 60),
+      costCents: reserveCents,
+      balanceCents: settled.balanceAfterCents,
+      requestId,
+    },
+  };
+}
+
+export async function runHostedSpeak(
+  store: AccountStore,
+  env: Env,
+  userId: string,
+  body: Record<string, unknown>,
+  fetchImpl: typeof fetch = fetch,
+  now = Date.now(),
+): Promise<HostedResult> {
+  const apiKey = env.POLYAGENT_XAI_API_KEY;
+  if (!apiKey) {
+    return { ok: false, status: 503, body: { error: "Hosted voice isn't configured. Set POLYAGENT_XAI_API_KEY." } };
+  }
+  const pricing = hostedVoiceImagePricing(env);
+  const configError = ttsConfigError(pricing);
+  if (configError) return { ok: false, status: 503, body: { error: configError } };
+  const parsed = parseTtsInput(body);
+  if ("error" in parsed) return { ok: false, status: 400, body: { error: parsed.error } };
+  const { tts } = parsed;
+  const reserveCents = ttsCostCents(tts.text.length, pricing);
+  const requestId = requestIdOf(body, userId, now);
+  const refused = await reserveOr402(store, userId, requestId, reserveCents, now);
+  if (refused) return refused;
+  let response: Response;
+  try {
+    response = await fetchImpl(XAI_TTS_URL, {
+      method: "POST",
+      headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
+      body: JSON.stringify({ text: tts.text, voice_id: tts.voiceId, language: "en", speed: tts.speed }),
+    });
+  } catch {
+    await store.releaseReserve(userId, requestId, reserveCents, now);
+    return { ok: false, status: 502, body: { error: "Could not reach xAI. Your credits were not spent." } };
+  }
+  if (!response.ok) {
+    await store.releaseReserve(userId, requestId, reserveCents, now);
+    return { ok: false, status: 502, body: { error: `Read-aloud failed (${response.status}). Your credits were not spent.` } };
+  }
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes.length === 0) {
+    await store.releaseReserve(userId, requestId, reserveCents, now);
+    return { ok: false, status: 502, body: { error: "xAI returned no audio. Your credits were not spent." } };
+  }
+  const settled = await store.settleCredits(userId, requestId, reserveCents, reserveCents, now);
+  let audioBase64 = "";
+  const chunk = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunk) {
+    audioBase64 += String.fromCharCode(...bytes.subarray(index, index + chunk));
+  }
+  return {
+    ok: true,
+    status: 200,
+    body: {
+      ok: true,
+      audioBase64: Buffer.from(audioBase64, "binary").toString("base64"),
+      mimeType: response.headers.get("content-type")?.split(";")[0].trim() || "audio/mpeg",
+      chars: tts.text.length,
+      costCents: reserveCents,
+      balanceCents: settled.balanceAfterCents,
+      requestId,
+    },
+  };
+}
+
+export async function runHostedImage(
+  store: AccountStore,
+  env: Env,
+  userId: string,
+  body: Record<string, unknown>,
+  fetchImpl: typeof fetch = fetch,
+  now = Date.now(),
+): Promise<HostedResult> {
+  const apiKey = env.POLYAGENT_XAI_API_KEY;
+  if (!apiKey) {
+    return { ok: false, status: 503, body: { error: "Image generation isn't configured. Set POLYAGENT_XAI_API_KEY." } };
+  }
+  const pricing = hostedVoiceImagePricing(env);
+  const configError = imageConfigError(pricing);
+  if (configError) return { ok: false, status: 503, body: { error: configError } };
+  const parsed = parseImagePrompt(body);
+  if ("error" in parsed) return { ok: false, status: 400, body: { error: parsed.error } };
+  const reserveCents = imageCostCents(pricing);
+  const requestId = requestIdOf(body, userId, now);
+  const refused = await reserveOr402(store, userId, requestId, reserveCents, now);
+  if (refused) return refused;
+  let response: Response;
+  try {
+    response = await fetchImpl(XAI_IMAGE_GENERATIONS_URL, {
+      method: "POST",
+      headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
+      body: JSON.stringify({ model: IMAGE_MODEL, prompt: parsed.prompt, n: 1, response_format: "b64_json" }),
+    });
+  } catch {
+    await store.releaseReserve(userId, requestId, reserveCents, now);
+    return { ok: false, status: 502, body: { error: "Could not reach xAI. Your credits were not spent." } };
+  }
+  const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!response.ok) {
+    await store.releaseReserve(userId, requestId, reserveCents, now);
+    return { ok: false, status: 502, body: { error: `Image generation failed (${response.status}). Your credits were not spent.` } };
+  }
+  const image = generatedImageFromPayload(payload);
+  if (!image) {
+    await store.releaseReserve(userId, requestId, reserveCents, now);
+    return { ok: false, status: 502, body: { error: "xAI returned an image response with no image data. Your credits were not spent." } };
+  }
+  const settled = await store.settleCredits(userId, requestId, reserveCents, reserveCents, now);
+  return {
+    ok: true,
+    status: 200,
+    body: {
+      ok: true,
+      image,
+      costCents: reserveCents,
+      balanceCents: settled.balanceAfterCents,
+      requestId,
+    },
+  };
+}
