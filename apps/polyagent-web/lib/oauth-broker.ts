@@ -5,7 +5,7 @@
  */
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
-export const BROKER_PROVIDERS = ["github", "google", "slack", "x", "notion", "vercel"] as const;
+export const BROKER_PROVIDERS = ["github", "google", "slack", "x", "notion", "vercel", "linear", "spotify"] as const;
 export type BrokerProvider = (typeof BROKER_PROVIDERS)[number];
 
 export const TICKET_TTL_SECONDS = 600;
@@ -15,6 +15,7 @@ export const CONNECTOR_SCOPES: Record<string, readonly string[]> = {
   github: ["read:user", "user:email", "read:org", "repo"],
   gmail: ["openid", "email", "https://www.googleapis.com/auth/gmail.readonly"],
   gdrive: ["openid", "email", "https://www.googleapis.com/auth/drive.readonly"],
+  gcal: ["openid", "email", "https://www.googleapis.com/auth/calendar.readonly"],
   slack: [
     "channels:history",
     "channels:read",
@@ -33,6 +34,22 @@ export const CONNECTOR_SCOPES: Record<string, readonly string[]> = {
   x: ["tweet.read", "users.read", "offline.access"],
   notion: [],
   vercel: ["openid", "email", "offline_access"],
+  // Linear has one read scope for everything read-only; there is no
+  // finer split. No write scope is ever requested.
+  linear: ["read"],
+  // Spotify: read-only scopes, plus user-modify-playback-state so the
+  // approval-gated play/pause tools can work at all. That scope is only
+  // ever used after the user approves a play or pause; the login screen
+  // and the Spotify card both say so plainly.
+  spotify: [
+    "user-read-private",
+    "user-read-email",
+    "playlist-read-private",
+    "playlist-read-collaborative",
+    "user-read-playback-state",
+    "user-library-read",
+    "user-modify-playback-state",
+  ],
 };
 
 const AUTHORIZE: Record<BrokerProvider, string> = {
@@ -42,6 +59,8 @@ const AUTHORIZE: Record<BrokerProvider, string> = {
   x: "https://x.com/i/oauth2/authorize",
   notion: "https://api.notion.com/v1/oauth/authorize",
   vercel: "https://vercel.com/oauth/authorize",
+  linear: "https://linear.app/oauth/authorize",
+  spotify: "https://accounts.spotify.com/authorize",
 };
 
 const TOKEN: Record<BrokerProvider, string> = {
@@ -51,6 +70,8 @@ const TOKEN: Record<BrokerProvider, string> = {
   x: "https://api.x.com/2/oauth2/token",
   notion: "https://api.notion.com/v1/oauth/token",
   vercel: "https://api.vercel.com/login/oauth/token",
+  linear: "https://api.linear.app/oauth/token",
+  spotify: "https://accounts.spotify.com/api/token",
 };
 
 export function isProvider(value: string): value is BrokerProvider {
@@ -75,7 +96,7 @@ export function credentials(provider: BrokerProvider, env: Record<string, string
 }
 
 export function connectorFor(provider: BrokerProvider, connector: string | null): string | null {
-  if (provider === "google") return connector === "gmail" || connector === "gdrive" ? connector : null;
+  if (provider === "google") return connector === "gmail" || connector === "gdrive" || connector === "gcal" ? connector : null;
   if (!connector || connector === provider) return provider;
   return null;
 }
@@ -336,6 +357,24 @@ async function accountFor(provider: BrokerProvider, accessToken: string, fetchIm
       const body = (await response.json()) as { email?: string; preferred_username?: string };
       return body.email || body.preferred_username || "";
     }
+    if (provider === "linear") {
+      // Linear has no /me endpoint: the viewer query is the identity call.
+      const response = await fetchImpl("https://api.linear.app/graphql", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ query: "query { viewer { name email } }" }),
+      });
+      if (!response.ok) return "";
+      const body = (await response.json()) as { data?: { viewer?: { name?: string; email?: string } } };
+      const viewer = body.data?.viewer;
+      return viewer?.email || viewer?.name || "";
+    }
+    if (provider === "spotify") {
+      const response = await fetchImpl("https://api.spotify.com/v1/me", { headers: { Authorization: `Bearer ${accessToken}` } });
+      if (!response.ok) return "";
+      const body = (await response.json()) as { display_name?: string; id?: string; email?: string };
+      return body.display_name || body.email || body.id || "";
+    }
   } catch {
     return "";
   }
@@ -487,6 +526,13 @@ export async function handleRevoke(request: Request, providerName: string, env: 
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({ token, client_id: creds.id, client_secret: creds.secret }),
       });
+    } else if (providerName === "linear" || providerName === "spotify") {
+      // Neither Linear nor Spotify offers a token-revocation endpoint,
+      // so there is nothing server-side to revoke. Say so honestly:
+      // the desktop deletes its keychain copy either way, and the
+      // user removes Polyagent in the provider's settings to kill the
+      // live token. Do not claim a revoke that did not happen.
+      return json({ revoked: false });
     }
     return json({ revoked: true });
   } catch {
