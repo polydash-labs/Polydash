@@ -544,7 +544,13 @@ export async function runHostedChat(
         + searchCents,
       reserveCents,
     );
-    const settled = await store.settleCredits(userId, requestId, actualCents, reserveCents, now);
+    // The usage detail is recorded on the settle, in the same
+    // transaction as the debit — this is the API-call log.
+    const settled = await store.settleCredits(userId, requestId, actualCents, reserveCents, now, {
+      kind: "chat", model: typeof payload.model === "string" ? payload.model : model,
+      inputTokens: counted.inputTokens, outputTokens: counted.outputTokens, cachedTokens: counted.cachedTokens,
+      searchCalls: searchUsage.webCalls,
+    });
     const text = extractOutputText(payload);
     const citations = citationsFromResponsesPayload(payload);
     return {
@@ -1043,7 +1049,13 @@ export async function runHostedChatStream(
                     + searchCents,
                   reserveCents,
                 );
-                const settled = await store.settleCredits(userId, requestId, actualCents, reserveCents, now);
+                // The usage detail is recorded on the settle, in the same
+                // transaction as the debit — this is the API-call log.
+                const settled = await store.settleCredits(userId, requestId, actualCents, reserveCents, now, {
+                  kind: "chat", model: typeof resp?.model === "string" ? resp.model : model,
+                  inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, cachedTokens: usage.cachedTokens,
+                  searchCalls: searchUsage.webCalls,
+                });
                 closed = true; // settled — do not release afterwards
                 finished = true;
                 if (resp) {
