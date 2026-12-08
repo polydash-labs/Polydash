@@ -5,6 +5,7 @@ import { Markdown } from "@/components/markdown";
 import { POLYPAD_QUICK_ACTIONS, POLYPAD_READONLY_TOOL_DEFS, polypadActionPrompt } from "@/lib/polypad-actions";
 import { privyEnabled } from "@/lib/privy-config";
 import { PrivySignInPanel } from "@/components/privy/privy-auth";
+import { WalletSignInPanel } from "@/components/wallet/wallet-auth";
 import type { AgentWalletRead } from "@/lib/credits/agent-wallet";
 import { capSummary, formatEthBalance, formatUsd, topUpHref, truncateAddress } from "@/lib/wallet-display";
 
@@ -787,6 +788,7 @@ export default function ChatClient() {
             finish it. Open this page from the Polyagent app instead.
           </p>
         )}
+        <WalletSignInPanel onSession={(sessionToken) => void handlePrivySession(sessionToken)} />
         {loadError && <p className="notice">{loadError}</p>}
         <p>
           <a className="btn" href="/">Back to the homepage</a>

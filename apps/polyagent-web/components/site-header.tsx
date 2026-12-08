@@ -10,6 +10,7 @@
 
 import { useEffect, useState } from "react";
 import { HeaderPrivyButton } from "@/components/privy/privy-auth";
+import { HeaderWalletButton } from "@/components/wallet/wallet-auth";
 
 const LINKS = [
   { href: "/chat", label: "Chat" },
@@ -51,6 +52,7 @@ export function SiteHeader() {
           </a>
         ))}
         <HeaderPrivyButton />
+        <HeaderWalletButton />
       </nav>
       <button
         type="button"
@@ -77,6 +79,7 @@ export function SiteHeader() {
         </nav>
         <div className="menu-signin">
           <HeaderPrivyButton />
+          <HeaderWalletButton />
         </div>
       </div>
     </header>
