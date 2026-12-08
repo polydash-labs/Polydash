@@ -853,6 +853,9 @@ pub fn run() {
                 )),
                 Err(err) => startup_log(&format!("global shortcut registration failed: {err}")),
             }
+            // Reached only after the main window was created, so a log that
+            // ends here means startup died before the window, not after it.
+            startup_log("setup complete");
             Ok(())
         })
         .on_window_event(|window, event| {
