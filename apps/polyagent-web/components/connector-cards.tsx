@@ -19,6 +19,11 @@ type Status = "checking" | "configured" | "not-set-up" | "unknown";
 function brokerProviders(): string[] {
   const seen = new Set<string>();
   for (const item of CONNECTORS) {
+    // Native-first connectors (Notion, Vercel) sign in through the
+    // service's own login; the broker is only their fallback, so its
+    // configured state says nothing about whether they work — do not
+    // fetch it, and never show them as "Not set up yet" on its account.
+    if (item.nativeFirst) continue;
     if (item.connect.kind === "broker") seen.add(item.connect.provider);
   }
   return [...seen];
@@ -27,6 +32,7 @@ function brokerProviders(): string[] {
 function statusPill(item: Connector, status: Status): { text: string; className: string } {
   if (item.connect.kind === "builtin") return { text: "Built in", className: "conn-status conn-status-ok" };
   if (item.connect.kind === "token") return { text: "Desktop setup", className: "conn-status" };
+  if (item.nativeFirst) return { text: "Desktop login", className: "conn-status conn-status-ok" };
   if (status === "checking") return { text: "Checking…", className: "conn-status" };
   if (status === "configured") return { text: "Ready to connect", className: "conn-status conn-status-ok" };
   if (status === "not-set-up") return { text: "Not set up yet", className: "conn-status conn-status-off" };
@@ -42,6 +48,25 @@ function ConnectPanel({ item, status }: { item: Connector; status: Status }) {
         <p>Built in — no sign-in needed.</p>
         <p>
           <a href={cta.href}>{cta.label} →</a>
+        </p>
+      </div>
+    );
+  }
+  if (item.nativeFirst) {
+    // Notion and Vercel sign in through the service's own MCP login
+    // first — the broker's "Not set up yet" state does not apply to
+    // them, and saying so would talk Jon out of a sign-in that works.
+    return (
+      <div className="conn-body">
+        <p>{item.detail}</p>
+        <p>
+          Sign in from the Polyagent desktop app: Connectors → {item.name} → Sign in. It uses{" "}
+          {item.name}&apos;s own login first — no setup needed on polyagent.cloud to try it.
+        </p>
+        <p>
+          <a className="btn" href={cta.href}>
+            {cta.label} →
+          </a>
         </p>
       </div>
     );

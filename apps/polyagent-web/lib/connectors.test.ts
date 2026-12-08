@@ -41,6 +41,19 @@ describe("connectors page catalog", () => {
     assert.match(spotify?.detail ?? "", /always ask you first/);
   });
 
+  it("marks Notion and Vercel as native-first login, nothing else", () => {
+    // Notion and Vercel sign in through the service's own MCP login
+    // first; the broker is only their fallback, so a missing broker
+    // client must never make their card read "Not set up yet".
+    assert.deepEqual(
+      CONNECTORS.filter((item) => item.nativeFirst).map((item) => item.id),
+      ["notion", "vercel"],
+    );
+    for (const item of CONNECTORS) {
+      if (item.nativeFirst) assert.equal(item.connect.kind, "broker");
+    }
+  });
+
   it("gives every card a real tap action", () => {
     // Every connector card must do something on tap: the card shows the
     // live status and the exact connect step. A broker provider must exist
