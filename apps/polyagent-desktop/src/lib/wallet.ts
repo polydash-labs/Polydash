@@ -57,6 +57,8 @@ export const sessionAbi = parseAbi([
   "function getSpent(address safe, address key, address token) view returns (uint256 dailySpent, uint256 day)",
 ]);
 
+export const erc20Abi = parseAbi(["function balanceOf(address account) view returns (uint256)"]);
+
 export function dailyCapFromDollars(dollars: number): bigint {
   if (!Number.isFinite(dollars) || dollars < 1 || dollars > 5000) {
     throw new Error("Daily cap must be between $1 and $5000.");
@@ -113,6 +115,13 @@ export interface WalletView {
   address: Address;
   ethBalance: string;
   ethBalanceWei: string;
+  /**
+   * Balance of the factory's cap token (USDG, 6 decimals) in dollars,
+   * or null when the token balance could not be read. A POLYDASH
+   * balance is not readable from this Arbitrum read path — POLYDASH
+   * lives on Robinhood Chain — so it is never shown here.
+   */
+  capTokenBalance: string | null;
   isPolypadWallet: boolean;
   owners: Address[];
   threshold: string;
@@ -180,6 +189,15 @@ export async function readWallet(input: { address: string; rpcUrl?: string }): P
   let agentKey: Address | null = null;
   let frozen: boolean | null = null;
   let policy: WalletView["policy"] = null;
+  let capTokenBalance: string | null = null;
+  try {
+    capTokenBalance = formatUnits(
+      await client.readContract({ address: capToken, abi: erc20Abi, functionName: "balanceOf", args: [address] }),
+      6,
+    );
+  } catch {
+    capTokenBalance = null;
+  }
   try {
     const key = await client.readContract({ address: session, abi: sessionAbi, functionName: "agentKeyOf", args: [address] });
     agentKey = key;
@@ -228,6 +246,7 @@ export async function readWallet(input: { address: string; rpcUrl?: string }): P
     address,
     ethBalance: formatEther(balance),
     ethBalanceWei: balance.toString(),
+    capTokenBalance,
     isPolypadWallet,
     owners,
     threshold,

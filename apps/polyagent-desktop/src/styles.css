@@ -198,6 +198,21 @@ a { color: var(--accent); }
 }
 .topbar h2 { margin: 0; font-size: 16px; font-weight: 560; letter-spacing: -0.02em; }
 .topbar .sub { color: var(--faint); font-size: 12px; margin-top: 2px; }
+.wallet-strip {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.wallet-strip b { color: var(--ink); font-weight: 500; }
+
+.wallet-strip .pill b { color: var(--ink); }
+
 .usage-panel {
   display: flex;
   gap: 8px;

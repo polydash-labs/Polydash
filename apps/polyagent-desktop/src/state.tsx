@@ -29,6 +29,7 @@ import { connectorKeyAccount, enabledTools, persistableConfig } from "./lib/conn
 import { executeGoogleTool, googleToolsFor, isGoogleServerId } from "./lib/google";
 import { parseConnectorSecret, secretNeedsAuth, tokenNeedsRefresh } from "./lib/oauth";
 import { refreshConnectorSecret } from "./lib/oauth-flow";
+import { readWallet, type WalletView } from "./lib/wallet";
 import {
   authHeaders,
   callStdioTool,
@@ -80,6 +81,8 @@ export interface Settings {
   model: string;
   customBaseUrl: string;
   walletWrites: boolean;
+  /** Saved agent-wallet address (Arbitrum), so the chat strip can read it without re-typing. */
+  agentWalletAddress: string;
   usdPerMillionInput: number;
   usdPerMillionOutput: number;
   arbitrumRpc: string;
@@ -113,6 +116,7 @@ const DEFAULT_SETTINGS: Settings = {
   model: "",
   customBaseUrl: "",
   walletWrites: false,
+  agentWalletAddress: "",
   usdPerMillionInput: 0,
   usdPerMillionOutput: 0,
   arbitrumRpc: "",
@@ -240,6 +244,14 @@ interface AgentApi {
   refreshCreditBalance: () => Promise<void>;
   /** Open the top-up pay page in the system browser. */
   openTopUp: () => Promise<void>;
+  /** Latest live read of the saved agent wallet, when one is saved. */
+  walletView: WalletView | null;
+  /** "none" until an address is saved; "error" when the read failed. */
+  walletStatus: "none" | "loading" | "ready" | "error";
+  /** Plain-language reason the last wallet read failed, when it did. */
+  walletError: string | null;
+  /** Re-read the saved agent wallet now. Silent when none is saved. */
+  refreshWallet: () => Promise<void>;
   /** A message kept for re-send after the proxy refused the reserve. */
   blockedDraft: string | null;
   clearBlockedDraft: () => void;
@@ -397,6 +409,41 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
   }, []);
 
   /**
+   * Live-read the saved agent wallet (Arbitrum, public RPC, read-only).
+   * Silent when no address is saved; a failed read keeps the last good
+   * view and records a plain-language error for the strip. Never throws.
+   */
+  const [walletView, setWalletView] = useState<WalletView | null>(null);
+  const [walletStatus, setWalletStatus] = useState<"none" | "loading" | "ready" | "error">("none");
+  const [walletError, setWalletError] = useState<string | null>(null);
+  const walletBusyRef = useRef(false);
+  const refreshWallet = useCallback(async () => {
+    const address = settingsRef.current.agentWalletAddress.trim();
+    if (!address) {
+      setWalletView(null);
+      setWalletStatus("none");
+      setWalletError(null);
+      return;
+    }
+    if (walletBusyRef.current) return;
+    walletBusyRef.current = true;
+    setWalletStatus((current) => (current === "ready" ? current : "loading"));
+    try {
+      const view = await readWallet({ address, rpcUrl: settingsRef.current.arbitrumRpc });
+      setWalletView(view);
+      setWalletStatus("ready");
+      setWalletError(null);
+    } catch (err) {
+      setWalletStatus("error");
+      setWalletError(err instanceof Error ? err.message : "Couldn't read the wallet right now.");
+    } finally {
+      walletBusyRef.current = false;
+    }
+  }, []);
+  const refreshWalletRef = useRef(refreshWallet);
+  refreshWalletRef.current = refreshWallet;
+
+  /**
    * Hosted voice/image applies when chat itself is hosted: the xAI
    * provider with no stored key and a Polyagent session. A stored key
    * always wins (BYO voice/image, unmetered). The session token is
@@ -447,6 +494,9 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
         signal?.removeEventListener("abort", onAbort);
         setPending(null);
         resolveResult(allowed);
+        // A decided approval may have moved money: re-read the wallet
+        // so the strip and the next approval show fresh numbers.
+        void refreshWalletRef.current();
       };
       const onAbort = () => finish(false);
       signal?.addEventListener("abort", onAbort, { once: true });
@@ -1204,10 +1254,21 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const onFocus = () => {
       void refreshCreditBalance();
+      void refreshWallet();
     };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [refreshCreditBalance]);
+  }, [refreshCreditBalance, refreshWallet]);
+
+  // Keep the chat wallet strip fresh: re-read the saved wallet every
+  // 30 seconds and whenever its address changes. No-ops without one.
+  useEffect(() => {
+    void refreshWallet();
+    const timer = window.setInterval(() => {
+      void refreshWallet();
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [refreshWallet, settings.agentWalletAddress]);
 
   const selectedProjectId = useCallback((): string | null => {
     const filter = projectFilterRef.current;
@@ -1747,6 +1808,10 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       creditBalanceCents,
       refreshCreditBalance,
       openTopUp,
+      walletView,
+      walletStatus,
+      walletError,
+      refreshWallet,
       blockedDraft,
       clearBlockedDraft,
       accountEmail,
@@ -1858,6 +1923,10 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     blockedDraft,
     refreshCreditBalance,
     openTopUp,
+    walletView,
+    walletStatus,
+    walletError,
+    refreshWallet,
     clearBlockedDraft,
     accountEmail,
     syncNote,
@@ -1924,6 +1993,7 @@ function readSettings(store: MemoryStore): Settings {
     model: store.getSetting("model") || "",
     customBaseUrl: store.getSetting("customBaseUrl") || "",
     walletWrites: store.getSetting("walletWrites") === "true",
+    agentWalletAddress: store.getSetting("agentWalletAddress") || "",
     usdPerMillionInput: num("usdPerMillionInput"),
     usdPerMillionOutput: num("usdPerMillionOutput"),
     arbitrumRpc: store.getSetting("arbitrumRpc") || "",
@@ -1945,6 +2015,7 @@ function writeSettings(store: MemoryStore | null, settings: Settings) {
   store.setSetting("model", settings.model);
   store.setSetting("customBaseUrl", settings.customBaseUrl);
   store.setSetting("walletWrites", settings.walletWrites ? "true" : "false");
+  store.setSetting("agentWalletAddress", settings.agentWalletAddress);
   store.setSetting("usdPerMillionInput", String(settings.usdPerMillionInput));
   store.setSetting("usdPerMillionOutput", String(settings.usdPerMillionOutput));
   store.setSetting("arbitrumRpc", settings.arbitrumRpc);

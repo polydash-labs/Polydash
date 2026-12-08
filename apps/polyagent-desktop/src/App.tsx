@@ -16,9 +16,11 @@ import { MORNING_CHECKIN_DESCRIPTION, MORNING_CHECKIN_RUNS_WHILE_NOTE, isMorning
 import { describeTaskSchedule } from "./lib/tasks";
 import { APP_VERSION } from "./lib/version";
 import { AGENT_WALLET, predictWalletAddress, readWallet, type WalletView } from "./lib/wallet";
+import { truncateAddress } from "./lib/wallet-display";
 import { POLYPAD_MCP_VERSION, type McpServerConfig } from "./lib/mcp";
 import { POLYPAD_QUICK_ACTIONS } from "./lib/polypad-actions";
 import { VoicePanel } from "./components/VoicePanel";
+import { WalletStrip } from "./components/WalletStrip";
 import { audioConstraints } from "./lib/voice";
 import { useAgent, usageOf, type ViewId } from "./state";
 
@@ -203,6 +205,11 @@ export function App() {
           decision={agent.pending.decision}
           name={agent.pending.name}
           args={agent.pending.args}
+          wallet={
+            agent.walletView?.policy
+              ? { dailyCap: agent.walletView.policy.dailyCap, dailySpent: agent.walletView.policy.dailySpent }
+              : undefined
+          }
           onApprove={agent.pending.approve}
           onDeny={agent.pending.deny}
         />
@@ -465,6 +472,7 @@ function Chat() {
         </div>
         <button className="ghost" type="button" aria-expanded={showUsage} onClick={() => setShowUsage((value) => !value)}>Usage</button>
       </header>
+      <WalletStrip />
       {showUsage && (
         <div className="usage-panel">
           <span className="pill">This reply: <b>{agent.taskUsage.promptTokens + agent.taskUsage.completionTokens}</b> tokens</span>
@@ -1163,7 +1171,7 @@ function Routines() {
 
 function Wallet() {
   const agent = useAgent();
-  const [address, setAddress] = useState("");
+  const [address, setAddress] = useState(agent.settings.agentWalletAddress);
   const [owner, setOwner] = useState("");
   const [salt, setSalt] = useState("0");
   const [view, setView] = useState<WalletView | null>(null);
@@ -1173,11 +1181,12 @@ function Wallet() {
     <div className="stage">
       <div className="panel">
         <h3>Agent wallet</h3>
-        <p>An agent wallet on Arbitrum One. Reads use a public connection. Sending is off for now.</p>
+        <p>An agent wallet on Arbitrum One. Reads use a public connection. Sending is off for now. Saving the address here also shows its balance and daily limit in the chat view.</p>
         <label className="field">Wallet address<input value={address} onChange={(event) => setAddress(event.target.value)} placeholder="0x…" /></label>
         <button className="primary" type="button" disabled={busy} onClick={() => {
           setBusy(true);
           setNote(null);
+          agent.updateSettings({ agentWalletAddress: address.trim() });
           void readWallet({ address, rpcUrl: agent.settings.arbitrumRpc }).then(setView).catch((error: Error) => setNote(error.message)).finally(() => setBusy(false));
         }}>Read wallet</button>
         {note && <p>{note}</p>}
@@ -1200,15 +1209,16 @@ function Wallet() {
           <h3>{view.isPolypadWallet ? "Polypad wallet" : "Not a Polypad wallet"}</h3>
           <p>
             Balance: {view.ethBalance} ETH
+            {view.capTokenBalance != null ? ` · $${Number(view.capTokenBalance).toFixed(2)} USDG` : ""}
             {view.policy ? ` · Daily limit: $${view.policy.dailyCap} · Spent today: $${view.policy.dailySpent}` : ""}
           </p>
           {!view.policy && <p>No daily limit set for this wallet.</p>}
           {view.frozen && <p>This wallet is frozen.</p>}
           <details className="details">
             <summary>Advanced</summary>
-            <p className="mono">Wallet {view.address}</p>
-            <p className="mono">Owners {view.owners.join(", ") || "none (not a Safe, or the call failed)"}</p>
-            <p className="mono">Agent key {view.agentKey ?? "none"}</p>
+            <p className="mono">Wallet {truncateAddress(view.address)}</p>
+            <p className="mono">Owners {view.owners.map((owner) => truncateAddress(owner)).join(", ") || "none (not a Safe, or the call failed)"}</p>
+            <p className="mono">Agent key {view.agentKey ? truncateAddress(view.agentKey) : "none"}</p>
             <p className="mono">Threshold {view.threshold}</p>
             <p className="mono">Cap token {view.factory.capToken}</p>
             {view.identityUri && <p><a href={view.identityUri}>{view.identityUri}</a></p>}

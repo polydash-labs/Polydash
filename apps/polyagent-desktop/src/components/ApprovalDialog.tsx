@@ -1,13 +1,15 @@
-import { approvalSummary, redactArgs, type ApprovalDecision } from "../lib/approvals";
+import { approvalSummary, redactArgs, type ApprovalDecision, type ApprovalWalletContext } from "../lib/approvals";
 
 export function ApprovalDialog(props: {
   decision: ApprovalDecision;
   name: string;
   args: unknown;
+  /** Live wallet read, when one exists — drives the cap lines in the summary. */
+  wallet?: ApprovalWalletContext;
   onApprove: () => void;
   onDeny: () => void;
 }) {
-  const summary = approvalSummary(props.name, props.args, props.decision);
+  const summary = approvalSummary(props.name, props.args, props.decision, props.wallet);
   const pretty = JSON.stringify(redactArgs(props.args), null, 2);
   return (
     <div className="dialog-back" role="presentation">

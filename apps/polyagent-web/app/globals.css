@@ -185,6 +185,9 @@ header.site nav .btn { padding: 6px 14px; border-radius: 999px; font-size: 14px;
 /* --- Hosted chat (/chat) --- */
 .chat-top { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 0 0 16px; }
 .chat-top .balance-line { margin-right: auto; }
+.wallet-card { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 0 0 16px; font-size: 14px; color: var(--muted); }
+.wallet-card strong { color: var(--ink); font-weight: 600; }
+.wallet-pill { border: 1px solid var(--line); border-radius: 999px; padding: 4px 8px; }
 .chat-model { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 14px; }
 .chat-model select { background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 8px; font: inherit; }
 .chat-layout { display: grid; grid-template-columns: 220px 1fr; gap: 16px; align-items: start; }

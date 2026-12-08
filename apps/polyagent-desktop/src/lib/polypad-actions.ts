@@ -156,7 +156,7 @@ export const POLYPAD_ACTIONS: PolypadAction[] = [
     tool: "polypad_portfolio",
     class: "read-only",
     description:
-      "Show what is in a wallet: its ETH, its tokens with what each is worth, its fund shares, and its NFTs. Give a wallet address (0x…). Use polypad_stake_positions for what that wallet has staked. Daily spending caps for the user's own agent wallet are shown on the Wallet page, not here.",
+      "Show what is in a wallet: its ETH, its tokens with what each is worth, its fund shares, and its NFTs. Give a wallet address (0x…). Use polypad_stake_positions for what that wallet has staked. Daily spending caps for the user's own agent wallet are shown in the wallet strip above the chat, and on the Wallet page.",
     feeNote: "Free read — looking costs nothing. Only the chat reply itself costs Poly credits.",
   },
   {

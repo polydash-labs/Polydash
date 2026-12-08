@@ -5,6 +5,8 @@ import { Markdown } from "@/components/markdown";
 import { POLYPAD_QUICK_ACTIONS, POLYPAD_READONLY_TOOL_DEFS, polypadActionPrompt } from "@/lib/polypad-actions";
 import { privyEnabled } from "@/lib/privy-config";
 import { PrivySignInPanel } from "@/components/privy/privy-auth";
+import type { AgentWalletRead } from "@/lib/credits/agent-wallet";
+import { capSummary, formatEthBalance, formatUsd, topUpHref, truncateAddress } from "@/lib/wallet-display";
 
 const SESSION_KEY = "polyagent:session";
 const CONVERSATIONS_KEY = "polyagent:chat:conversations:v1";
@@ -135,6 +137,12 @@ export default function ChatClient() {
   const [lastFailed, setLastFailed] = useState("");
   const [recording, setRecording] = useState(false);
   const [speakingIndex, setSpeakingIndex] = useState<number | null>(null);
+  // The agent wallet, shown in chat itself — read-only, from the
+  // wallets linked to this account plus the public on-chain read.
+  const [agentWallets, setAgentWallets] = useState<string[]>([]);
+  const [agentWallet, setAgentWallet] = useState<AgentWalletRead | null>(null);
+  const [agentWalletStatus, setAgentWalletStatus] = useState<"idle" | "loading" | "ready" | "error" | "none">("idle");
+  const [agentWalletError, setAgentWalletError] = useState("");
   const abortRef = useRef<AbortController | null>(null);
   const micRef = useRef<{ recorder: MediaRecorder; startedAt: number } | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -170,6 +178,55 @@ export default function ChatClient() {
     setBalance({ balanceCents: body.balanceCents, email: body.email });
   }, []);
 
+  /**
+   * Read the agent wallet for chat: the wallets linked to this account
+   * (one signature each, on the top-up page), then the public on-chain
+   * read for the first one. No wallet linked yet is an honest empty
+   * state, not an error — and no balance is ever invented.
+   */
+  const loadAgentWallet = useCallback(async (sessionToken: string) => {
+    setAgentWalletStatus("loading");
+    setAgentWalletError("");
+    let wallets: string[] = [];
+    try {
+      const res = await fetch("/api/credits/wallets", {
+        headers: { authorization: `Bearer ${sessionToken}` },
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        wallets?: Array<{ address?: string }>;
+      };
+      wallets = Array.isArray(body.wallets)
+        ? body.wallets.flatMap((w) => (typeof w.address === "string" && w.address ? [w.address] : []))
+        : [];
+    } catch {
+      setAgentWalletStatus("error");
+      setAgentWalletError("Couldn't reach the server.");
+      return;
+    }
+    setAgentWallets(wallets);
+    if (wallets.length === 0) {
+      setAgentWallet(null);
+      setAgentWalletStatus("none");
+      return;
+    }
+    try {
+      const res = await fetch(`/api/credits/agent-wallet?address=${encodeURIComponent(wallets[0])}`);
+      const body = (await res.json().catch(() => ({}))) as AgentWalletRead & { error?: string };
+      if (!res.ok) {
+        setAgentWallet(null);
+        setAgentWalletStatus("error");
+        setAgentWalletError(body.error ?? "Couldn't read the wallet right now.");
+        return;
+      }
+      setAgentWallet(body);
+      setAgentWalletStatus("ready");
+    } catch {
+      setAgentWallet(null);
+      setAgentWalletStatus("error");
+      setAgentWalletError("Couldn't reach the server.");
+    }
+  }, []);
+
   const loadModels = useCallback(async () => {
     try {
       const res = await fetch("/api/credits/models");
@@ -189,10 +246,21 @@ export default function ChatClient() {
     if (saved) {
       setToken(saved);
       void loadBalance(saved);
+      void loadAgentWallet(saved);
     }
     void loadModels();
     setSessionChecked(true);
-  }, [loadBalance, loadModels]);
+  }, [loadBalance, loadAgentWallet, loadModels]);
+
+  // Keep the wallet card fresh while chatting — same 30-second cadence
+  // as the desktop strip. Silent when signed out or wallet-less.
+  useEffect(() => {
+    if (!token) return;
+    const timer = window.setInterval(() => {
+      void loadAgentWallet(token);
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [token, loadAgentWallet]);
 
   // Conversations live in this browser only — there is no server history
   // yet, and the page says so above.
@@ -213,6 +281,7 @@ export default function ChatClient() {
     setToken(sessionToken);
     setSessionChecked(true);
     await loadBalance(sessionToken);
+    await loadAgentWallet(sessionToken);
   }
 
   function updateConversation(id: string, updater: (conv: Conversation) => Conversation) {
@@ -697,7 +766,7 @@ export default function ChatClient() {
           Balance: <strong>{dollars(balance.balanceCents)}</strong>
           {balance.email ? ` · ${balance.email}` : ""}
         </span>
-        <a className="btn" href="/credits/pay">Top up</a>
+        <a className="btn" href={topUpHref(token)}>Top up</a>
         <label className="chat-model">
           Model
           <select value={model} onChange={(event) => setModel(event.target.value)} disabled={streaming}>
@@ -720,6 +789,77 @@ export default function ChatClient() {
         </button>
       </div>
       {loadError && <p className="notice">{loadError}</p>}
+
+      {/* The agent wallet, in chat — not buried in settings. Read-only:
+          balances and the daily limit come from the public on-chain read
+          of the wallet linked to this account. Sending stays off. */}
+      <div className="wallet-card" aria-label="Agent wallet">
+        {agentWalletStatus === "none" && (
+          <>
+            <span>
+              <strong>Agent wallet</strong> — No agent wallet linked here yet. Link one and its balance
+              and daily limit will show here.
+            </span>
+            <a className="btn" href={topUpHref(token)}>Link a wallet to top up</a>
+          </>
+        )}
+        {agentWalletStatus === "loading" && !agentWallet && (
+          <span><strong>Agent wallet</strong> — Reading your wallet…</span>
+        )}
+        {agentWalletStatus === "error" && (
+          <>
+            <span>
+              <strong>Agent wallet</strong> — Couldn&apos;t read the wallet right now — try again.
+              {agentWalletError ? ` ${agentWalletError}` : ""}
+            </span>
+            <button type="button" className="btn" onClick={() => void loadAgentWallet(token)}>
+              Try again
+            </button>
+          </>
+        )}
+        {agentWalletStatus === "ready" && agentWallet && (
+          <>
+            <span>
+              <strong>Agent wallet</strong> {truncateAddress(agentWallet.address)}
+            </span>
+            <span className="wallet-pill">
+              Balance: <strong>{formatEthBalance(agentWallet.ethBalance)}</strong>
+              {agentWallet.capTokenBalance != null
+                ? ` · $${Number(agentWallet.capTokenBalance).toFixed(2)} USDG`
+                : ""}
+            </span>
+            {(() => {
+              const cap = capSummary(agentWallet.dailyCap, agentWallet.dailySpent);
+              return (
+                <>
+                  {cap.cap != null && (
+                    <span className="wallet-pill">Daily limit: <strong>{formatUsd(cap.cap)}</strong></span>
+                  )}
+                  {cap.spent != null && (
+                    <span className="wallet-pill">Spent today: <strong>{formatUsd(cap.spent)}</strong></span>
+                  )}
+                  {cap.left != null && (
+                    <span className="wallet-pill">Left today: <strong>{formatUsd(cap.left)}</strong></span>
+                  )}
+                </>
+              );
+            })()}
+            {agentWallet.frozen === true && <span className="wallet-pill">Frozen — this wallet can&apos;t spend right now.</span>}
+            {!agentWallet.isPolypadWallet && (
+              <span>This is not a Polypad agent wallet, so it has no daily limit here.</span>
+            )}
+            {agentWallet.isPolypadWallet && agentWallet.dailyCap == null && (
+              <span>No daily limit is set for this wallet yet.</span>
+            )}
+            {agentWallets.length > 1 && <span>+ {agentWallets.length - 1} more linked</span>}
+            <span>Sending is off for now.</span>
+            <button type="button" className="btn" onClick={() => void loadAgentWallet(token)}>
+              Refresh
+            </button>
+            <a className="btn" href={topUpHref(token)}>Top up</a>
+          </>
+        )}
+      </div>
 
       <div className="chat-layout">
         <aside className="chat-list" aria-label="Conversations">
@@ -814,7 +954,7 @@ export default function ChatClient() {
             <p className="notice">
               Not enough Poly credits for this reply — nothing was charged and
               your message is still here.{" "}
-              <a href="/credits/pay">Top up your balance</a> and then{" "}
+              <a href={topUpHref(token)}>Top up your balance</a> and then{" "}
               <button type="button" onClick={() => void send(lastFailed)} disabled={!lastFailed || streaming}>
                 try again
               </button>
