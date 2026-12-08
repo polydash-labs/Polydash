@@ -130,11 +130,16 @@ export async function walletSignIn(
     }
   }
 
+  // The trial is once per account and grantTrial is idempotent, so attempt
+  // it on EVERY wallet sign-in, not only for brand-new accounts. A wallet
+  // that signed in before the trial was enabled, or was linked before its
+  // first sign-in, would otherwise never receive the $5 — and the chat
+  // claim button 403s for a wallet-only account, so the tap could never
+  // succeed (Jon, Dec 8). A second grant is impossible: grantTrial
+  // returns false once trialGrantedAt is set.
   let trialGrantedCents = 0;
-  if (isNewAccount) {
-    const cents = trialCents(env);
-    if (cents > 0 && (await store.grantTrial(user.id, cents, now))) trialGrantedCents = cents;
-  }
+  const cents = trialCents(env);
+  if (cents > 0 && (await store.grantTrial(user.id, cents, now))) trialGrantedCents = cents;
   const session = await createSession(store, user, now);
   return json({ ok: true, ...session, address, isNewAccount, trialGrantedCents });
 }

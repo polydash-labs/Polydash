@@ -177,7 +177,13 @@ describe("wallet sign-in", () => {
     assert.equal(body.userId, userId);
     assert.equal(body.email, "holder@example.com");
     assert.equal(body.isNewAccount, false);
-    assert.equal(body.trialGrantedCents, 0);
+    // Dec 8, 2026: the trial is attempted on every wallet sign-in, not
+    // only for brand-new accounts — this account never got one, so the
+    // first wallet sign-in grants it. A repeat sign-in grants nothing.
+    assert.equal(body.trialGrantedCents, 500);
+    const again = await signInFlow(store, TRIAL_ENV, account);
+    assert.equal(again.res.status, 200);
+    assert.equal(again.body.trialGrantedCents, 0);
     // No second user row was created for the wallet.
     assert.equal((await store.getUserByEmail("holder@example.com"))?.id, userId);
   });

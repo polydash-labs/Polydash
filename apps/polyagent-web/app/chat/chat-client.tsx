@@ -47,6 +47,7 @@ interface Conversation {
 interface Balance {
   balanceCents: number;
   email: string | null;
+  trialGrantedAt: number | null;
 }
 
 function dollars(cents: number): string {
@@ -142,6 +143,7 @@ export default function ChatClient() {
   const [claimingTrial, setClaimingTrial] = useState(false);
   const [trialHidden, setTrialHidden] = useState(false);
   const [trialError, setTrialError] = useState("");
+  const [trialNotice, setTrialNotice] = useState("");
   const [lastFailed, setLastFailed] = useState("");
   const [recording, setRecording] = useState(false);
   const [speakingIndex, setSpeakingIndex] = useState<number | null>(null);
@@ -183,7 +185,7 @@ export default function ChatClient() {
       return;
     }
     setLoadError("");
-    setBalance({ balanceCents: body.balanceCents, email: body.email });
+    setBalance({ balanceCents: body.balanceCents, email: body.email, trialGrantedAt: body.trialGrantedAt ?? null });
   }, []);
 
   /**
@@ -236,25 +238,40 @@ export default function ChatClient() {
   }, []);
 
   // The $5 trial grant is one claim per account (POST /api/credits/trial).
-  // Shown next to the balance while the balance is zero; a 409 means it
-  // was already claimed, so the button hides instead of erroring.
+  // Shown next to the balance while the balance is zero AND the trial was
+  // never granted (the balance endpoint returns trialGrantedAt). Every
+  // outcome shows a message: a silent tap is a bug (Jon, Dec 8 — he
+  // tapped, the button vanished, no credit, no error). A 409 means it was
+  // already claimed (e.g. granted at sign-in and spent), so say so
+  // instead of hiding the button with no feedback; other errors show
+  // the server's message, not the generic retry line.
   const claimTrial = async () => {
     setTrialError("");
+    setTrialNotice("");
     setClaimingTrial(true);
     try {
       const res = await fetch("/api/credits/trial", {
         method: "POST",
         headers: { authorization: `Bearer ${token}` },
       });
+      const body = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        grantedCents?: number;
+        balanceCents?: number;
+      };
       if (res.status === 409) {
+        setTrialError(body.error ?? "This account already claimed the free $5.");
         setTrialHidden(true);
         return;
       }
       if (!res.ok) {
-        setTrialError("The free $5 could not be claimed right now — try again in a moment.");
+        setTrialError(body.error ?? "The free $5 could not be claimed right now — try again in a moment.");
         return;
       }
       setTrialHidden(true);
+      setTrialNotice(
+        `Your free $${((body.grantedCents ?? 500) / 100).toFixed(2)} is in — balance $${((body.balanceCents ?? 500) / 100).toFixed(2)}.`,
+      );
       await loadBalance(token);
     } catch {
       setTrialError("The free $5 could not be claimed right now — try again in a moment.");
@@ -804,12 +821,13 @@ export default function ChatClient() {
           Balance: <strong>{dollars(balance.balanceCents)}</strong>
           {balance.email ? ` · ${balance.email}` : ""}
         </span>
-        {balance.balanceCents === 0 && !trialHidden && (
+        {balance.balanceCents === 0 && balance.trialGrantedAt == null && !trialHidden && (
           <button type="button" className="btn" onClick={claimTrial} disabled={claimingTrial}>
             {claimingTrial ? "Claiming…" : "Get your free $5"}
           </button>
         )}
         {trialError && <span className="notice">{trialError}</span>}
+        {trialNotice && <span className="notice">{trialNotice}</span>}
         <a className="btn" href={topUpHref(token)}>Top up</a>
         <label className="chat-model">
           Model
