@@ -41,7 +41,7 @@ export default function PricingPage() {
 
       <h2>Search, voice, and images (hosted)</h2>
       <ul>
-        <li><strong>Web search</strong> — $0.01 per search, plus the search content tokens at the model&apos;s input rate. X search isn&apos;t available on hosted chat: OpenAI has no X search tool.</li>
+        <li><strong>Web search</strong> — $0.01 per search, plus the search content tokens at the model&apos;s input rate.</li>
         <li><strong>Voice in (transcription, gpt-4o-transcribe)</strong> — $0.006 per minute, billed per started minute.</li>
         <li><strong>Read aloud (tts-1)</strong> — $15.00 per 1M characters.</li>
         <li><strong>Image (gpt-image-1, 1024×1024)</strong> — $0.042 per image.</li>

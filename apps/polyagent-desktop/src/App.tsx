@@ -541,7 +541,6 @@ function Chat() {
             instructions="You are Polyagent, a personal agent on the user's computer. Be brief. Tools that change data, spend, send, or sign wait until the user approves them. If they deny one, do not retry it."
             tools={agent.tools.map((tool) => ({ name: tool.publicName, description: tool.description, parameters: tool.inputSchema }))}
             webSearch={agent.settings.webSearch}
-            xSearch={agent.settings.xSearch}
             mint={agent.mintVoiceSecret}
             answerTool={agent.answerVoiceTool}
             onLine={agent.appendVoiceLine}
@@ -1395,14 +1394,10 @@ function Settings() {
             {PROVIDERS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
           </select>
         </label>
-        <p>Web search and X search run on xAI. Other providers stay on chat completions. Drawing costs about 4¢ per image. Web and X search are billed per search. The model picker in the chat header sets the model for that chat only — switching provider never clears it.</p>
+        <p>Web search runs on xAI. Other providers stay on chat completions. Drawing costs about 4¢ per image. Web search is billed per search. The model picker in the chat header sets the model for that chat only — switching provider never clears it.</p>
         <label className="row">
           <input type="checkbox" checked={agent.settings.webSearch} onChange={(event) => agent.updateSettings({ webSearch: event.target.checked })} />
           Web search
-        </label>
-        <label className="row">
-          <input type="checkbox" checked={agent.settings.xSearch} onChange={(event) => agent.updateSettings({ xSearch: event.target.checked })} />
-          X search
         </label>
         <p>{agent.keyStatus[provider.keyAccount] ? <span className="ok">API key saved in the keychain.</span> : "No API key saved."}</p>
         <label className="field">{provider.label} API key

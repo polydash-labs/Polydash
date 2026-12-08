@@ -73,7 +73,6 @@ describe("voice requests", () => {
       voice: "eve",
       instructions: "Be brief.",
       webSearch: true,
-      xSearch: false,
       tools: [{ name: "memory_search", description: "Search notes", parameters: { type: "object", properties: {} } }],
     });
     expect(update.type).toBe("session.update");

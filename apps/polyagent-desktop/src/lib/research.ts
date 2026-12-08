@@ -1,5 +1,5 @@
 /**
- * Research mode. One plan, then several xAI web and X searches, then a
+ * Research mode. One plan, then several xAI web searches, then a
  * cited report. Search runs on the server. This module does not call
  * client tools.
  */
@@ -9,7 +9,7 @@ import { addUsage, EMPTY_USAGE, mergeCitations } from "./router";
 
 export const MAX_RESEARCH_STEPS = 4;
 
-export type ResearchSource = "web" | "x" | "both" | "plan" | "report";
+export type ResearchSource = "web" | "plan" | "report";
 
 export interface ResearchStep {
   title: string;
@@ -22,7 +22,6 @@ export interface ResearchStep {
 export interface ResearchCall {
   phase: "plan" | "search" | "report";
   webSearch: boolean;
-  xSearch: boolean;
   messages: ChatMessage[];
 }
 
@@ -57,15 +56,12 @@ export function fallbackPlan(question: string): ResearchStep[] {
   const query = question.trim().slice(0, 300) || "the user's question";
   return [
     { title: "Web", query, source: "web", status: "pending", summary: "" },
-    { title: "X", query, source: "x", status: "pending", summary: "" },
   ];
 }
 
-export function searchFlags(source: ResearchSource): { webSearch: boolean; xSearch: boolean } {
-  if (source === "web") return { webSearch: true, xSearch: false };
-  if (source === "x") return { webSearch: false, xSearch: true };
-  if (source === "both") return { webSearch: true, xSearch: true };
-  return { webSearch: false, xSearch: false };
+export function searchFlags(source: ResearchSource): { webSearch: boolean } {
+  if (source === "web") return { webSearch: true };
+  return { webSearch: false };
 }
 
 export function citationsInMarkdown(text: string): Citation[] {
@@ -83,7 +79,7 @@ function normalizeStep(entry: unknown): ResearchStep | null {
   const record = entry as { title?: unknown; query?: unknown; source?: unknown };
   const query = typeof record.query === "string" ? record.query.trim() : "";
   if (!query) return null;
-  const source: ResearchSource = record.source === "web" || record.source === "x" || record.source === "both" ? record.source : "both";
+  const source: ResearchSource = record.source === "web" ? record.source : "web";
   const title = typeof record.title === "string" && record.title.trim() ? record.title.trim().slice(0, 80) : query.slice(0, 80);
   return { title, query: query.slice(0, 400), source, status: "pending", summary: "" };
 }
@@ -123,11 +119,10 @@ export async function runResearch(input: {
   const planned = await input.ask({
     phase: "plan",
     webSearch: false,
-    xSearch: false,
     messages: [
       {
         role: "system",
-        content: "Plan a short research pass. Reply with JSON only, no prose: {\"steps\":[{\"title\":\"short label\",\"query\":\"search query\",\"source\":\"web\"|\"x\"|\"both\"}]}. Use 3 steps and mix web and X. Do not call tools.",
+        content: "Plan a short research pass. Reply with JSON only, no prose: {\"steps\":[{\"title\":\"short label\",\"query\":\"search query\",\"source\":\"web\"}]}. Use 3 steps, all web search. Do not call tools.",
       },
       { role: "user", content: input.context ? `${question}\n\n${input.context}` : question },
     ],
@@ -170,7 +165,6 @@ export async function runResearch(input: {
   const final = await input.ask({
     phase: "report",
     webSearch: false,
-    xSearch: false,
     messages: [
       {
         role: "system",

@@ -123,11 +123,9 @@ export function buildSessionUpdate(input: {
   instructions: string;
   tools: ToolDefinition[];
   webSearch: boolean;
-  xSearch: boolean;
 }): Record<string, unknown> {
   const tools: Array<Record<string, unknown>> = [];
   if (input.webSearch) tools.push({ type: "web_search" });
-  if (input.xSearch) tools.push({ type: "x_search" });
   for (const tool of input.tools) {
     tools.push({
       type: "function",

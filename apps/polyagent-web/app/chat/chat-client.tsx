@@ -14,13 +14,13 @@ const CONVERSATIONS_KEY = "polyagent:chat:conversations:v1";
 
 interface SearchCounts {
   webCalls: number;
-  xPosts: number;
-  xProfiles: number;
 }
 
 interface ChatMessage {
   role: "user" | "assistant";
   content: string;
+  /** True while the reply is still thinking (no text yet) — renders "Thinking…" instead of a blank bubble. */
+  thinking?: boolean;
   costCents?: number;
   usage?: { inputTokens: number; outputTokens: number; cachedTokens?: number };
   /** True when cached input was billed at the full input rate (cached rate not configured). */
@@ -69,23 +69,13 @@ function isDrawRequest(text: string): boolean {
   return /^\s*(generate|create|make)\b.*\b(image|picture|photo|drawing|painting|portrait|illustration|artwork|poster|logo)\b/i.test(trimmed);
 }
 
-/** "2 web searches ($0.01)" / "20 X posts + 2 profiles ($0.12)" for the cost line. */
+/** "2 web searches ($0.02)" for the cost line. */
 function searchLabel(search: SearchCounts, searchCents: number): string {
-  const parts: string[] = [];
-  if (search.webCalls > 0) parts.push(`${search.webCalls} web search${search.webCalls === 1 ? "" : "es"}`);
-  if (search.xPosts > 0 || search.xProfiles > 0) {
-    const xParts: string[] = [];
-    if (search.xPosts > 0) xParts.push(`${search.xPosts} X post${search.xPosts === 1 ? "" : "s"}`);
-    if (search.xProfiles > 0) xParts.push(`${search.xProfiles} X profile${search.xProfiles === 1 ? "" : "s"}`);
-    parts.push(xParts.join(" + "));
-  }
-  if (parts.length === 0) return "";
-  return `${parts.join(", ")} (${dollars(searchCents)})`;
+  if (search.webCalls === 0) return "";
+  return `${search.webCalls} web search${search.webCalls === 1 ? "" : "es"} (${dollars(searchCents)})`;
 }
 
 type SearchChoice = "off" | "web";
-// X search is not offered on hosted chat: OpenAI has no X search tool,
-// so an X turn would 503. (Desktop BYO keys keep their own search.)
 
 /** The metered search on a done / tool_calls event, if the server sent one. */
 function parseSearchEvent(event: Record<string, unknown>): { searchCents: number; search: SearchCounts } | null {
@@ -94,7 +84,7 @@ function parseSearchEvent(event: Record<string, unknown>): { searchCents: number
   const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.trunc(v) : 0);
   return {
     searchCents: typeof event.searchCents === "number" ? Math.trunc(event.searchCents) : 0,
-    search: { webCalls: num(search.webCalls), xPosts: num(search.xPosts), xProfiles: num(search.xProfiles) },
+    search: { webCalls: num(search.webCalls) },
   };
 }
 
@@ -573,7 +563,11 @@ export default function ChatClient() {
     }
     const history: ChatMessage[] = [...(active?.messages ?? []), userMessage];
     // The assistant's reply streams in as one message that grows.
-    const assistantMessage: ChatMessage = { role: "assistant", content: "" };
+    // It starts thinking: the model can reason silently for tens of
+    // seconds before the first token, and a blank bubble reads as a
+    // dead chat. The server's thinking heartbeat keeps this state
+    // alive; the first delta clears it.
+    const assistantMessage: ChatMessage = { role: "assistant", content: "", thinking: true };
     updateConversation(convId, (conv) => ({ ...conv, messages: [...conv.messages, assistantMessage] }));
     setStreaming(true);
     const controller = new AbortController();
@@ -663,7 +657,14 @@ export default function ChatClient() {
                 const snapshot = replyText;
                 updateConversation(convId, (conv) => ({
                   ...conv,
-                  messages: conv.messages.map((m, i) => (i === conv.messages.length - 1 ? { ...m, content: snapshot } : m)),
+                  messages: conv.messages.map((m, i) => (i === conv.messages.length - 1 ? { ...m, content: snapshot, thinking: false } : m)),
+                }));
+              } else if (event.type === "thinking") {
+                // The server's heartbeat: the model is still reasoning.
+                // Keep the "Thinking…" state on the empty reply.
+                updateConversation(convId, (conv) => ({
+                  ...conv,
+                  messages: conv.messages.map((m, i) => (i === conv.messages.length - 1 ? { ...m, thinking: true } : m)),
                 }));
               } else if (event.type === "citations" && Array.isArray(event.citations)) {
                 // Sources OpenAI cited, with their links — rendered under the
@@ -699,6 +700,15 @@ export default function ChatClient() {
                     ),
                   }));
                 }
+                // The round ends with tool calls, not text: the reply
+                // is still thinking while the tools run and the
+                // follow-up streams.
+                if (replyText === "") {
+                  updateConversation(convId, (conv) => ({
+                    ...conv,
+                    messages: conv.messages.map((m, i) => (i === conv.messages.length - 1 ? { ...m, thinking: true } : m)),
+                  }));
+                }
               } else if (event.type === "done") {
                 settled = true;
                 const usage = event.usage as { inputTokens?: number; outputTokens?: number; cachedTokens?: number } | undefined;
@@ -714,12 +724,16 @@ export default function ChatClient() {
                   updatedAt: Date.now(),
                   messages: conv.messages.map((m, i) =>
                     i === conv.messages.length - 1
-                      ? { ...m, content: snapshot, costCents, usage: usage ? { inputTokens: usage.inputTokens ?? 0, outputTokens: usage.outputTokens ?? 0, cachedTokens: usage.cachedTokens } : undefined, cachedInputBilledAtFullRate, ...(search ?? {}) }
+                      ? { ...m, content: snapshot, thinking: false, costCents, usage: usage ? { inputTokens: usage.inputTokens ?? 0, outputTokens: usage.outputTokens ?? 0, cachedTokens: usage.cachedTokens } : undefined, cachedInputBilledAtFullRate, ...(search ?? {}) }
                       : m,
                   ),
                 }));
               } else if (event.type === "error") {
                 setStreamError(typeof event.message === "string" ? event.message : "The reply failed. Nothing was charged.");
+                updateConversation(convId, (conv) => ({
+                  ...conv,
+                  messages: conv.messages.map((m, i) => (i === conv.messages.length - 1 ? { ...m, thinking: false } : m)),
+                }));
               }
             }
             boundary = buffer.indexOf("\n\n");
@@ -825,7 +839,6 @@ export default function ChatClient() {
             <option value="off">Off</option>
             <option value="web">Web</option>
           </select>
-          <span className="chat-note">X search isn&rsquo;t available on hosted chat — OpenAI has no X search tool. Use web search instead.</span>
         </label>
         <button type="button" className="btn" onClick={startNewChat} disabled={streaming}>
           New chat
@@ -938,6 +951,9 @@ export default function ChatClient() {
                     <>
                       {message.image && (
                         <img src={message.image.dataUrl} alt="Generated image" className="msg-image" />
+                      )}
+                      {message.thinking && !message.content.trim() && (
+                        <p className="msg-thinking">Thinking…</p>
                       )}
                       <Markdown text={message.content} />
                       {message.content.trim() && (
@@ -1071,7 +1087,7 @@ export default function ChatClient() {
           </form>
           <p className="note">
             Hosted chat is billed per reply from your Poly credit balance.
-            Web or X search, when on, is billed per search on top of the
+            Web search, when on, is billed per search on top of the
             reply — the cost line under each reply shows it. Voice input
             is billed per minute of audio, read-aloud per character, and
             each generated image (“draw me…”) at one flat price per

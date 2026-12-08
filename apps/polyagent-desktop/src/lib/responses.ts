@@ -1,7 +1,7 @@
 /**
  * xAI Responses API (POST /v1/responses).
  *
- * Web and X search are server-side tools and run inside the request.
+ * Web search is a server-side tool and runs inside the request.
  * Client function tools pause the response. The next request continues
  * with function_call_output and previous_response_id (stored on xAI for
  * 30 days). Event shapes follow xAI's streaming guide: response.output_text.delta
@@ -311,7 +311,6 @@ export function buildResponsesRequest(input: {
   tools?: ToolDefinition[];
   customBaseUrl?: string;
   webSearch?: boolean;
-  xSearch?: boolean;
   previousResponseId?: string | null;
 }): { url: string; body: Record<string, unknown> } {
   const base = providerBaseUrl(input.provider, input.customBaseUrl);
@@ -321,7 +320,6 @@ export function buildResponsesRequest(input: {
   const source = continuing ? pendingToolOutputs(input.messages) : input.messages;
   const tools: Array<Record<string, unknown>> = [];
   if (input.webSearch) tools.push({ type: "web_search" });
-  if (input.xSearch) tools.push({ type: "x_search" });
   for (const tool of input.tools ?? []) {
     tools.push({
       type: "function",
@@ -446,7 +444,6 @@ export function responsesCompleter(input: {
   customBaseUrl?: string;
   getApiKey: () => Promise<string | null>;
   webSearch: boolean;
-  xSearch: boolean;
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
   onDelta?: (text: string) => void;
@@ -471,7 +468,6 @@ export function responsesCompleter(input: {
       messages,
       tools,
       webSearch: input.webSearch,
-      xSearch: input.xSearch,
       previousResponseId,
     });
     const collected = await streamResponses({

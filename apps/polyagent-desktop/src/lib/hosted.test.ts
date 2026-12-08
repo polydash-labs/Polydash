@@ -325,7 +325,7 @@ describe("hostedResponsesCompleter", () => {
     await expect(complete([{ role: "user", content: "hi" }], [])).rejects.toThrow("Web search isn't set up yet");
   });
 
-  it("sends the search flags the user toggled, and nothing when both are off", async () => {
+  it("sends the web search flag when on, and nothing when off", async () => {
     const seen: Array<Record<string, unknown>> = [];
     const fetchImpl = (async (_url: string | URL, init?: RequestInit) => {
       seen.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
@@ -340,16 +340,6 @@ describe("hostedResponsesCompleter", () => {
     });
     await webOnly([{ role: "user", content: "hi" }], []);
     expect(seen[0]?.search).toBe("web");
-    const both = hostedResponsesCompleter({
-      baseUrl: "https://polyagent.cloud",
-      provider: getProvider("xai"),
-      webSearch: true,
-      xSearch: true,
-      getSessionToken: async () => "session-token",
-      fetchImpl,
-    });
-    await both([{ role: "user", content: "hi" }], []);
-    expect(seen[1]?.search).toBe("both");
     const neither = hostedResponsesCompleter({
       baseUrl: "https://polyagent.cloud",
       provider: getProvider("xai"),
@@ -357,7 +347,7 @@ describe("hostedResponsesCompleter", () => {
       fetchImpl,
     });
     await neither([{ role: "user", content: "hi" }], []);
-    expect(seen[2]?.search).toBeUndefined();
+    expect(seen[1]?.search).toBeUndefined();
   });
 
   it("returns citations and the metered search cost from a search turn", async () => {
