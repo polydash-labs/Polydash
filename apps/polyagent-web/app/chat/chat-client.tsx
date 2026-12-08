@@ -8,11 +8,22 @@ import { PrivySignInPanel } from "@/components/privy/privy-auth";
 const SESSION_KEY = "polyagent:session";
 const CONVERSATIONS_KEY = "polyagent:chat:conversations:v1";
 
+interface SearchCounts {
+  webCalls: number;
+  xPosts: number;
+  xProfiles: number;
+}
+
 interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   costCents?: number;
   usage?: { inputTokens: number; outputTokens: number };
+  /** Sources xAI cited for this reply (xAI live search). */
+  citations?: { url: string; title: string }[];
+  /** What the reply's searches cost, in cents, when search was on. */
+  searchCents?: number;
+  search?: SearchCounts;
 }
 
 interface Conversation {
@@ -30,6 +41,33 @@ interface Balance {
 
 function dollars(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`;
+}
+
+/** "2 web searches ($0.01)" / "20 X posts + 2 profiles ($0.12)" for the cost line. */
+function searchLabel(search: SearchCounts, searchCents: number): string {
+  const parts: string[] = [];
+  if (search.webCalls > 0) parts.push(`${search.webCalls} web search${search.webCalls === 1 ? "" : "es"}`);
+  if (search.xPosts > 0 || search.xProfiles > 0) {
+    const xParts: string[] = [];
+    if (search.xPosts > 0) xParts.push(`${search.xPosts} X post${search.xPosts === 1 ? "" : "s"}`);
+    if (search.xProfiles > 0) xParts.push(`${search.xProfiles} X profile${search.xProfiles === 1 ? "" : "s"}`);
+    parts.push(xParts.join(" + "));
+  }
+  if (parts.length === 0) return "";
+  return `${parts.join(", ")} (${dollars(searchCents)})`;
+}
+
+type SearchChoice = "off" | "web" | "x" | "both";
+
+/** The metered search on a done / tool_calls event, if the server sent one. */
+function parseSearchEvent(event: Record<string, unknown>): { searchCents: number; search: SearchCounts } | null {
+  const search = event.search as Record<string, unknown> | undefined;
+  if (!search || typeof search !== "object") return null;
+  const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.trunc(v) : 0);
+  return {
+    searchCents: typeof event.searchCents === "number" ? Math.trunc(event.searchCents) : 0,
+    search: { webCalls: num(search.webCalls), xPosts: num(search.xPosts), xProfiles: num(search.xProfiles) },
+  };
 }
 
 function newConversation(): Conversation {
@@ -60,6 +98,11 @@ export default function ChatClient() {
   const [loadError, setLoadError] = useState("");
   const [models, setModels] = useState<string[]>(["grok-4.7"]);
   const [model, setModel] = useState("grok-4.7");
+  // Live search rides on the hosted xAI key and is billed per search
+  // on top of the reply (see lib/credits/hosted.ts). Web is on by
+  // default, matching the desktop's default; turn it off to keep a
+  // reply to token cost only.
+  const [search, setSearch] = useState<SearchChoice>("web");
   const [conversations, setConversations] = useState<Conversation[]>(() =>
     typeof window === "undefined" ? [] : loadConversations(),
   );
@@ -189,6 +232,7 @@ export default function ChatClient() {
         body: JSON.stringify({
           messages: history.map((m) => ({ role: m.role, content: m.content })),
           model,
+          ...(search !== "off" ? { search } : {}),
         }),
         signal: controller.signal,
       });
@@ -241,14 +285,32 @@ export default function ChatClient() {
                 ...conv,
                 messages: conv.messages.map((m, i) => (i === conv.messages.length - 1 ? { ...m, content: snapshot } : m)),
               }));
+            } else if (event.type === "citations" && Array.isArray(event.citations)) {
+              // Sources xAI cited, with their links — rendered under the
+              // reply so every searched fact can be checked.
+              const citations = (event.citations as Array<Record<string, unknown>>)
+                .filter((c) => typeof c.url === "string" && /^https?:\/\//.test(c.url))
+                .map((c) => ({ url: c.url as string, title: typeof c.title === "string" ? c.title : "" }));
+              if (citations.length > 0) {
+                const snapshot = citations;
+                updateConversation(convId, (conv) => ({
+                  ...conv,
+                  messages: conv.messages.map((m, i) => (i === conv.messages.length - 1 ? { ...m, citations: snapshot } : m)),
+                }));
+              }
             } else if (event.type === "tool_calls") {
               const calls = Array.isArray(event.calls) ? event.calls : [];
               const names = calls.map((c) => (c as { name?: string }).name ?? "a tool").join(", ");
               replyText += `\n\nThe model asked to use ${names}, which hosted chat on the web can't run yet — it has no tool servers connected. Ask it something it can answer directly.`;
               const snapshot = replyText;
+              const search = parseSearchEvent(event);
               updateConversation(convId, (conv) => ({
                 ...conv,
-                messages: conv.messages.map((m, i) => (i === conv.messages.length - 1 ? { ...m, content: snapshot } : m)),
+                messages: conv.messages.map((m, i) =>
+                  i === conv.messages.length - 1
+                    ? { ...m, content: snapshot, ...(search ?? {}) }
+                    : m,
+                ),
               }));
             } else if (event.type === "done") {
               settled = true;
@@ -258,12 +320,13 @@ export default function ChatClient() {
                 setBalance((prev) => (prev ? { ...prev, balanceCents: event.balanceCents as number } : prev));
               }
               const snapshot = replyText;
+              const search = parseSearchEvent(event);
               updateConversation(convId, (conv) => ({
                 ...conv,
                 updatedAt: Date.now(),
                 messages: conv.messages.map((m, i) =>
                   i === conv.messages.length - 1
-                    ? { ...m, content: snapshot, costCents, usage: usage ? { inputTokens: usage.inputTokens ?? 0, outputTokens: usage.outputTokens ?? 0 } : undefined }
+                    ? { ...m, content: snapshot, costCents, usage: usage ? { inputTokens: usage.inputTokens ?? 0, outputTokens: usage.outputTokens ?? 0 } : undefined, ...(search ?? {}) }
                     : m,
                 ),
               }));
@@ -345,6 +408,15 @@ export default function ChatClient() {
             ))}
           </select>
         </label>
+        <label className="chat-model">
+          Search
+          <select value={search} onChange={(event) => setSearch(event.target.value as SearchChoice)} disabled={streaming}>
+            <option value="off">Off</option>
+            <option value="web">Web</option>
+            <option value="x">X</option>
+            <option value="both">Web + X</option>
+          </select>
+        </label>
         <button type="button" className="btn" onClick={startNewChat} disabled={streaming}>
           New chat
         </button>
@@ -384,9 +456,28 @@ export default function ChatClient() {
                   ) : (
                     <Markdown text={message.content} />
                   )}
+                  {message.role === "assistant" && message.citations && message.citations.length > 0 && (
+                    <details className="msg-sources">
+                      <summary>
+                        {message.citations.length === 1 ? "1 source" : `${message.citations.length} sources`} (xAI live search)
+                      </summary>
+                      <ul>
+                        {message.citations.map((citation) => (
+                          <li key={citation.url}>
+                            <a href={citation.url} target="_blank" rel="noreferrer">
+                              {citation.title || citation.url.replace(/^https?:\/\//, "").split("/")[0]}
+                            </a>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
                   {message.role === "assistant" && message.costCents !== undefined && (
                     <p className="msg-cost">
                       Cost {dollars(message.costCents)}
+                      {message.search && message.searchCents !== undefined && searchLabel(message.search, message.searchCents)
+                        ? ` · ${searchLabel(message.search, message.searchCents)}`
+                        : ""}
                       {message.usage ? ` · ${message.usage.inputTokens + message.usage.outputTokens} tokens` : ""}
                     </p>
                   )}
@@ -443,8 +534,10 @@ export default function ChatClient() {
             )}
           </form>
           <p className="note">
-            Hosted chat is billed per reply from your Poly credit balance. Your
-            chats are stored in this browser only — clearing browser data loses
+            Hosted chat is billed per reply from your Poly credit balance.
+            Web or X search, when on, is billed per search on top of the
+            reply — the cost line under each reply shows it. Your chats
+            are stored in this browser only — clearing browser data loses
             them.
           </p>
         </section>

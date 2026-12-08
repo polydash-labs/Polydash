@@ -17,19 +17,31 @@
  *       tools: [{ name, description, input_schema }] (OpenAI
  *       function-style, supplied by the client).
  *       toolResults: [{ id, output }] for continuation turns.
+ *       search: "web" | "x" | "both" — live search. The proxy adds
+ *       xAI's server-side web_search / x_search tools and meters them
+ *       from the reported usage details; the client never sends a
+ *       server-side tool itself. Unpriced search 503s with a
+ *       plain-language "not set up yet" message and never calls xAI.
  *     SSE, one `data: <json>` event per chunk:
  *       {"type":"delta","text":"..."} — text chunks, in order.
  *       {"type":"tool_calls","calls":[{"id","name","arguments":{...}}]}
  *         — final event when the model wants tools; the client
  *         executes them and POSTs a follow-up /stream with toolResults.
+ *       {"type":"citations","provider":"xAI live search",
+ *         "citations":[{"url","title"}...]} — sources xAI cited,
+ *         before the final event; rendered as "Sources" with links.
  *       {"type":"done","usage":{"inputTokens":N,"outputTokens":N},
  *         "costCents":N,"balanceCents":N} — final event on a plain
- *         completion.
+ *         completion. On a search turn it also carries searchCents and
+ *         search {webCalls, xPosts, xProfiles}; a tool_calls final
+ *         event carries the same cost fields.
  *       {"type":"error","message":"plain-language sentence"} — mid-stream
  *         failure; nothing further is charged for that reply.
  *     HTTP errors before the first event keep the JSON route's
  *     semantics: 401 session expired, 402 balance too low to reserve
- *     (nothing charged), 503 xAI unavailable (nothing debited).
+ *     (nothing charged), 503 xAI unavailable (nothing debited) — or
+ *     the proxy's own plain-language config error, which is surfaced
+ *     as-is instead of being mislabelled as an xAI outage.
  *
  *   GET {origin}/api/credits/balance
  *     Authorization: Bearer <Polyagent session token>
@@ -51,6 +63,7 @@
 
 import {
   formatUsd,
+  mergeCitations,
   takeSseEvents,
   type ChatMessage,
   type Citation,
@@ -153,7 +166,18 @@ export function hostedErrorMessage(status: number, body: string): string {
   const trimmed = body.replace(/\s+/g, " ").trim().slice(0, 280);
   if (status === 401) return "The Polyagent session expired. Sign in again.";
   if (status === 402) return "Your Poly credits balance is too low to reserve this reply.";
-  if (status === 503) return "xAI is unavailable right now. Your credits were not charged. Try again in a moment.";
+  if (status === 503) {
+    // The proxy's 503s are plain-language config errors ("Web search
+    // isn't set up yet…") — surface them as-is instead of mislabelling
+    // a config outage as an xAI outage.
+    try {
+      const parsed = JSON.parse(body) as { error?: unknown };
+      if (typeof parsed.error === "string" && parsed.error.trim()) return parsed.error.trim().slice(0, 280);
+    } catch {
+      // Not JSON — fall through to the generic outage line.
+    }
+    return "xAI is unavailable right now. Your credits were not charged. Try again in a moment.";
+  }
   if (status === 429) return "The hosted chat rate limit was hit. Wait a moment and try again.";
   if (trimmed) return `The hosted chat proxy returned ${status}: ${trimmed}`;
   return `The hosted chat proxy returned ${status}.`;
@@ -169,12 +193,23 @@ export interface HostedCompleterResult {
   balanceCents?: number;
   aborted?: boolean;
   citations?: Citation[];
+  /** What the reply's searches cost, in cents, when search was on. */
+  searchCents?: number;
+  /** Metered search counts for the reply, when search was on. */
+  search?: HostedSearchUsage;
+}
+
+export interface HostedSearchUsage {
+  webCalls: number;
+  xPosts: number;
+  xProfiles: number;
 }
 
 export type HostedStreamEvent =
   | { type: "delta"; text: string }
-  | { type: "tool_calls"; calls: Array<{ id: string; name: string; arguments: Record<string, unknown> }> }
-  | { type: "done"; usage?: Usage; costCents?: number; balanceCents?: number }
+  | { type: "tool_calls"; calls: Array<{ id: string; name: string; arguments: Record<string, unknown> }>; costCents?: number; searchCents?: number; balanceCents?: number; search?: HostedSearchUsage }
+  | { type: "citations"; provider: string; citations: Citation[] }
+  | { type: "done"; usage?: Usage; costCents?: number; balanceCents?: number; searchCents?: number; search?: HostedSearchUsage }
   | { type: "error"; message: string };
 
 function usageFromStream(value: unknown): Usage | undefined {
@@ -211,6 +246,41 @@ function argumentsObject(value: unknown): Record<string, unknown> {
   return {};
 }
 
+function searchUsageFromStream(value: unknown): HostedSearchUsage | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const search = value as Record<string, unknown>;
+  const num = (input: unknown): number | null =>
+    typeof input === "number" && Number.isFinite(input) && input >= 0 ? Math.trunc(input) : null;
+  const webCalls = num(search.webCalls);
+  const xPosts = num(search.xPosts);
+  const xProfiles = num(search.xProfiles);
+  if (webCalls == null || xPosts == null || xProfiles == null) return undefined;
+  return { webCalls, xPosts, xProfiles };
+}
+
+/** Citations from a `citations` event: http(s) URLs only, deduped — a
+ *  server can never hand the app a fake or javascript: source. */
+function citationsFromStream(value: unknown): Citation[] {
+  if (!Array.isArray(value)) return [];
+  const citations: Citation[] = [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object") continue;
+    const citation = entry as Record<string, unknown>;
+    if (typeof citation.url !== "string") continue;
+    let url: string;
+    try {
+      const parsed = new URL(citation.url);
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") continue;
+      url = parsed.toString();
+    } catch {
+      continue;
+    }
+    if (citations.some((c) => c.url === url)) continue;
+    citations.push({ url, title: typeof citation.title === "string" ? citation.title : "" });
+  }
+  return citations;
+}
+
 /** Parse one SSE event from the hosted stream. Returns null for anything unrecognised. */
 export function parseHostedStreamEvent(raw: string): HostedStreamEvent | null {
   const data = raw
@@ -229,6 +299,13 @@ export function parseHostedStreamEvent(raw: string): HostedStreamEvent | null {
   if (type === "delta") {
     return { type: "delta", text: typeof json.text === "string" ? json.text : "" };
   }
+  if (type === "citations") {
+    return {
+      type: "citations",
+      provider: typeof json.provider === "string" && json.provider ? json.provider : "xAI live search",
+      citations: citationsFromStream(json.citations),
+    };
+  }
   if (type === "tool_calls") {
     const calls = Array.isArray(json.calls)
       ? json.calls.flatMap((entry) => {
@@ -243,7 +320,14 @@ export function parseHostedStreamEvent(raw: string): HostedStreamEvent | null {
           }];
         })
       : [];
-    return { type: "tool_calls", calls };
+    return {
+      type: "tool_calls",
+      calls,
+      costCents: centsFrom(json.costCents),
+      searchCents: centsFrom(json.searchCents),
+      balanceCents: centsFrom(json.balanceCents),
+      search: searchUsageFromStream(json.search),
+    };
   }
   if (type === "done") {
     return {
@@ -251,6 +335,8 @@ export function parseHostedStreamEvent(raw: string): HostedStreamEvent | null {
       usage: usageFromStream(json.usage),
       costCents: centsFrom(json.costCents),
       balanceCents: centsFrom(json.balanceCents),
+      searchCents: centsFrom(json.searchCents),
+      search: searchUsageFromStream(json.search),
     };
   }
   if (type === "error") {
@@ -271,6 +357,9 @@ export interface HostedStreamResult {
   costCents?: number;
   balanceCents?: number;
   aborted: boolean;
+  citations: Citation[];
+  searchCents?: number;
+  search?: HostedSearchUsage;
 }
 
 /** Read the hosted SSE body. `onDelta` fires per text chunk, in order. */
@@ -287,6 +376,9 @@ export async function readHostedStream(
   let usage: Usage | undefined;
   let costCents: number | undefined;
   let balanceCents: number | undefined;
+  let citations: Citation[] = [];
+  let searchCents: number | undefined;
+  let search: HostedSearchUsage | undefined;
   let done = false;
   let aborted = false;
 
@@ -295,17 +387,25 @@ export async function readHostedStream(
       if (!event.text) return;
       content += event.text;
       options?.onDelta?.(event.text);
+    } else if (event.type === "citations") {
+      citations = mergeCitations(citations, event.citations);
     } else if (event.type === "tool_calls") {
       toolCalls = event.calls.map((call, index) => ({
         id: call.id || `call_${index}`,
         name: call.name,
         arguments: JSON.stringify(call.arguments),
       }));
+      if (event.costCents != null) costCents = event.costCents;
+      if (event.searchCents != null) searchCents = event.searchCents;
+      if (event.balanceCents != null) balanceCents = event.balanceCents;
+      if (event.search) search = event.search;
       done = true;
     } else if (event.type === "done") {
       if (event.usage) usage = event.usage;
       if (event.costCents != null) costCents = event.costCents;
       if (event.balanceCents != null) balanceCents = event.balanceCents;
+      if (event.searchCents != null) searchCents = event.searchCents;
+      if (event.search) search = event.search;
       done = true;
     } else if (event.type === "error") {
       throw new Error(event.message);
@@ -346,10 +446,10 @@ export async function readHostedStream(
         if (done) break;
       }
     }
-    return { content, toolCalls: aborted ? [] : toolCalls, usage, costCents, balanceCents, aborted };
+    return { content, toolCalls: aborted ? [] : toolCalls, usage, costCents, balanceCents, aborted, citations, searchCents, search };
   } catch (error) {
     if ((error instanceof Error && error.name === "AbortError") || signal?.aborted) {
-      return { content, toolCalls: [], usage, costCents, balanceCents, aborted: true };
+      return { content, toolCalls: [], usage, costCents, balanceCents, aborted: true, citations, searchCents, search };
     }
     throw error;
   } finally {
@@ -410,12 +510,16 @@ export function hostedChatMessages(messages: ChatMessage[]): HostedWireMessage[]
  * token, and text streams in chunk by chunk like the BYO path.
  * Function tools are only the ones the caller passes in — hosted
  * turns send read-only Polypad and Google tools; anything
- * non-read-only is never offered to the model here.
+ * non-read-only is never offered to the model here. Live search is
+ * requested with the same webSearch / xSearch flags as the BYO path;
+ * the proxy adds xAI's server-side search tools and meters them.
  */
 export function hostedResponsesCompleter(input: {
   baseUrl: string;
   provider: Provider;
   model?: string;
+  webSearch?: boolean;
+  xSearch?: boolean;
   getSessionToken: () => Promise<string | null>;
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
@@ -434,6 +538,9 @@ export function hostedResponsesCompleter(input: {
       model,
     };
     if (toolResults.length > 0) body.toolResults = toolResults;
+    if (input.webSearch && input.xSearch) body.search = "both";
+    else if (input.webSearch) body.search = "web";
+    else if (input.xSearch) body.search = "x";
     if (tools.length > 0) {
       body.tools = tools.map((tool) => ({
         name: tool.name,
@@ -475,7 +582,9 @@ export function hostedResponsesCompleter(input: {
       costCents: collected.costCents,
       balanceCents: collected.balanceCents,
       aborted: collected.aborted,
-      citations: [],
+      citations: collected.citations,
+      searchCents: collected.searchCents,
+      search: collected.search,
     };
   };
 }

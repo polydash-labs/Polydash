@@ -19,9 +19,18 @@ export function OPTIONS() {
  *   {"type":"tool_calls","calls":[...]}      final event when the model wants tools;
  *                                             the client runs them, then POSTs a
  *                                             follow-up with {toolResults}
+ *   {"type":"citations","provider":"xAI live search","citations":[{url,title}...]}
+ *                                             sources xAI cited, before the final event
  *   {"type":"done","usage":{...},"costCents":N,"balanceCents":N}
  *                                             final event on a plain completion
  *   {"type":"error","message":"..."}         mid-stream failure; nothing charged
+ *
+ * A search turn carries `search: "web" | "x" | "both"` in the request
+ * body; the proxy adds xAI's server-side web_search / x_search tools
+ * and meters them from the reported usage details (see
+ * lib/credits/hosted.ts). Search is off until the per-unit search
+ * prices are configured — an unpriced search request 503s with a
+ * plain-language "not set up yet" message and never calls xAI.
  *
  * HTTP errors before the first event keep the JSON route's semantics:
  * 401 unauthenticated, 402 insufficient balance, 503 not configured.
@@ -41,6 +50,7 @@ export async function POST(request: Request) {
       messages: body.messages,
       input: body.input,
       model: typeof body.model === "string" ? body.model : undefined,
+      search: body.search,
       tools: body.tools,
       toolResults: body.toolResults,
       maxOutputTokens: typeof body.maxOutputTokens === "number" ? body.maxOutputTokens : undefined,

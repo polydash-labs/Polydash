@@ -9,9 +9,20 @@
  * https://api.x.ai/v1/responses, meter from response.completed usage
  * (never from a client-sent number), debit the actual marked-up cost and
  * release the rest. Request id unique: a retry does not double-reserve.
- * On failure before usage is known, release the reserve. No X search,
- * image generation, voice, or web search on the hosted path — bills the
- * server cannot meter are bills Jonathan pays without a debit.
+ * On failure before usage is known, release the reserve.
+ *
+ * Live search (below): a client may ask for `search: "web" | "x" |
+ * "both"`. The proxy — never the client — adds xAI's server-side
+ * `web_search` / `x_search` tools to the request. Search is billed from
+ * xAI's reported `server_side_tool_usage_details` (web calls, X posts
+ * fetched, X profiles fetched) at the configured per-unit prices, with
+ * the same markup as tokens, and the reserve covers the per-reply call
+ * cap so the server never debits more than it reserved. Search is OFF
+ * until the prices are set (they default to 0): a search request with
+ * no prices configured 503s with a plain-language "not set up yet"
+ * message and never calls xAI. No image generation or voice on the
+ * hosted path — bills the server cannot meter are bills Jonathan pays
+ * without a debit.
  *
  * Limits: one hosted request per user at a time, a max output-token cap,
  * and a per-minute request cap. (The in-process caps below are per
@@ -71,6 +82,226 @@ export function costCents(
   return Math.ceil(markedUp * 100);
 }
 
+// --- Hosted live search (xAI server-side web_search / x_search) ---
+//
+// The provider is xAI itself: live search runs on the same
+// POLYAGENT_XAI_API_KEY as hosted chat, so no second key exists to
+// configure. What gates search is the per-unit price — the server must
+// know what to debit per search before it may run one. All four vars
+// default to 0 (search off); set them to xAI's published rates to turn
+// search on (web $5 per 1,000 calls = $0.005/call; X $5 per 1,000 posts
+// fetched and $10 per 1,000 profiles fetched, since Sep 21 2026), plus
+// whatever markup Jonathan wants on top — the token markup applies to
+// search too. Jon's call: the exact prices, and the per-reply cap.
+
+export type SearchKind = "web" | "x" | "both";
+
+/** The client's `search` field: "web", "x", or "both". Anything else
+ *  (including "off") means no search — a client can never smuggle in a
+ *  different server-side tool by spelling it here. */
+export function parseSearch(value: unknown): SearchKind | null {
+  if (value === "web" || value === "x" || value === "both") return value;
+  return null;
+}
+
+export interface SearchPricing {
+  webUsdPerCall: number;
+  xUsdPerPost: number;
+  xUsdPerProfile: number;
+  /** Max server-side search calls per reply; the stream aborts past it. */
+  maxCalls: number;
+}
+
+export function hostedSearchPricing(env: Env): SearchPricing {
+  return {
+    webUsdPerCall: envNum(env, "POLYAGENT_CREDITS_SEARCH_USD_PER_CALL", 0),
+    xUsdPerPost: envNum(env, "POLYAGENT_CREDITS_X_SEARCH_USD_PER_POST", 0),
+    xUsdPerProfile: envNum(env, "POLYAGENT_CREDITS_X_SEARCH_USD_PER_PROFILE", 0),
+    maxCalls: Math.max(0, envInt(env, "POLYAGENT_CREDITS_SEARCH_MAX_CALLS", 10)),
+  };
+}
+
+export interface SearchUsage {
+  webCalls: number;
+  xPosts: number;
+  xProfiles: number;
+}
+
+export const EMPTY_SEARCH_USAGE: SearchUsage = { webCalls: 0, xPosts: 0, xProfiles: 0 };
+
+/** Plain-language config error for a search request the server cannot
+ *  bill yet, or null when the requested kind is priced and allowed. */
+export function searchConfigError(kind: SearchKind, pricing: SearchPricing): string | null {
+  if (pricing.maxCalls <= 0) {
+    return "Web search isn't set up yet — it needs a search key. Set POLYAGENT_CREDITS_SEARCH_MAX_CALLS above 0.";
+  }
+  if (kind === "web" || kind === "both") {
+    if (pricing.webUsdPerCall <= 0) {
+      return "Web search isn't set up yet — it needs a search key. Set POLYAGENT_CREDITS_SEARCH_USD_PER_CALL.";
+    }
+  }
+  if (kind === "x" || kind === "both") {
+    if (pricing.xUsdPerPost <= 0 || pricing.xUsdPerProfile <= 0) {
+      return "X search isn't set up yet — it needs a search key. Set POLYAGENT_CREDITS_X_SEARCH_USD_PER_POST and POLYAGENT_CREDITS_X_SEARCH_USD_PER_PROFILE.";
+    }
+  }
+  return null;
+}
+
+/** The server-side tools the proxy adds for a search request. The
+ *  client never supplies these — only the two xAI tool types exist. */
+export function searchServerTools(kind: SearchKind): Array<{ type: "web_search" | "x_search" }> {
+  const tools: Array<{ type: "web_search" | "x_search" }> = [];
+  if (kind === "web" || kind === "both") tools.push({ type: "web_search" });
+  if (kind === "x" || kind === "both") tools.push({ type: "x_search" });
+  return tools;
+}
+
+/** Marked-up search cost in whole cents (ceiled, like token cost). */
+export function searchCostCents(usage: SearchUsage, pricing: SearchPricing, markupBps: number): number {
+  const raw =
+    usage.webCalls * pricing.webUsdPerCall +
+    usage.xPosts * pricing.xUsdPerPost +
+    usage.xProfiles * pricing.xUsdPerProfile;
+  return Math.ceil(raw * (1 + markupBps / 10_000) * 100);
+}
+
+/**
+ * Reserve allowance for search: the per-reply call cap times the worst
+ * case pre-authorised — a web call at the per-call price, an X call at
+ * up to 20 posts + 2 profiles fetched (a typical page; the exact
+ * counts come back in the usage details and the settle is capped at
+ * the reserve, so the server never debits more than this).
+ */
+export function searchReserveCents(kind: SearchKind, pricing: SearchPricing, markupBps: number): number {
+  const web = kind === "web" || kind === "both" ? pricing.maxCalls * pricing.webUsdPerCall : 0;
+  const x = kind === "x" || kind === "both"
+    ? pricing.maxCalls * (20 * pricing.xUsdPerPost + 2 * pricing.xUsdPerProfile)
+    : 0;
+  return Math.ceil((web + x) * (1 + markupBps / 10_000) * 100);
+}
+
+/**
+ * xAI's reported search counts, from
+ * `usage.server_side_tool_usage_details` (web_search_calls,
+ * x_posts_fetched, x_users_fetched). Null when the details object is
+ * absent — the caller falls back to counting streamed output items
+ * (web only) or fails closed (X, where the per-post count has no
+ * fallback).
+ */
+export function parseSearchUsageDetails(usage: unknown): SearchUsage | null {
+  if (!usage || typeof usage !== "object") return null;
+  const details = (usage as Record<string, unknown>).server_side_tool_usage_details;
+  if (!details || typeof details !== "object") return null;
+  const record = details as Record<string, unknown>;
+  const num = (value: unknown): number =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.trunc(value) : 0;
+  return {
+    webCalls: num(record.web_search_calls),
+    xPosts: num(record.x_posts_fetched),
+    xProfiles: num(record.x_users_fetched),
+  };
+}
+
+/** How many web_search_call / x_search_call output items a Responses
+ *  payload (or stream) contains. The web fallback when usage details
+ *  are absent; also the live per-reply cap count while streaming. */
+export function countSearchCallsFromOutput(output: unknown): { webCalls: number; xCalls: number } {
+  if (!Array.isArray(output)) return { webCalls: 0, xCalls: 0 };
+  let webCalls = 0;
+  let xCalls = 0;
+  for (const item of output) {
+    if (!item || typeof item !== "object") continue;
+    const type = (item as { type?: unknown }).type;
+    if (type === "web_search_call") webCalls += 1;
+    else if (type === "x_search_call") xCalls += 1;
+  }
+  return { webCalls, xCalls };
+}
+
+/**
+ * Search counts for a completed non-streaming response. Usage details
+ * win when present. Without them, web calls fall back to the
+ * web_search_call output items; X has no per-post fallback, so a reply
+ * that fetched X posts without reporting them fails closed instead of
+ * undercharging.
+ */
+export function searchUsageFromPayload(
+  payload: Record<string, unknown>,
+  kind: SearchKind,
+): { usage: SearchUsage } | { error: string } {
+  const details = parseSearchUsageDetails((payload as { usage?: unknown }).usage);
+  if (details) return { usage: details };
+  const items = countSearchCallsFromOutput(payload.output);
+  if ((kind === "x" || kind === "both") && items.xCalls > 0) {
+    return { error: "xAI did not report X search usage for this reply, so nothing was charged. Try again." };
+  }
+  return { usage: { webCalls: items.webCalls, xPosts: 0, xProfiles: 0 } };
+}
+
+export interface SearchCitation {
+  url: string;
+  title: string;
+}
+
+function safeSearchUrl(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+/** Add one citation (a url_citation annotation, or a plain URL string)
+ *  to the list, deduped by URL. Non-URLs and non-citations are ignored,
+ *  so a model can never inject a fake source. */
+export function addSearchCitation(citations: SearchCitation[], value: unknown): void {
+  if (typeof value === "string") {
+    const url = safeSearchUrl(value);
+    if (url && !citations.some((c) => c.url === url)) citations.push({ url, title: "" });
+    return;
+  }
+  if (!value || typeof value !== "object") return;
+  const record = value as Record<string, unknown>;
+  if (record.type != null && record.type !== "url_citation") return;
+  const url = safeSearchUrl(record.url);
+  if (!url) return;
+  if (citations.some((c) => c.url === url)) return;
+  citations.push({ url, title: typeof record.title === "string" ? record.title : "" });
+}
+
+/**
+ * Every source xAI cites for a completed response: the top-level
+ * `citations` array plus the url_citation annotations on output text.
+ * The list is what the client renders as "Sources" — the user can
+ * verify every searched fact against its link.
+ */
+export function citationsFromResponsesPayload(payload: Record<string, unknown>): SearchCitation[] {
+  const citations: SearchCitation[] = [];
+  const top = payload.citations;
+  if (Array.isArray(top)) {
+    for (const entry of top) addSearchCitation(citations, entry);
+  }
+  const output = payload.output;
+  if (Array.isArray(output)) {
+    for (const item of output) {
+      if (!item || typeof item !== "object") continue;
+      const content = (item as { content?: unknown }).content;
+      if (!Array.isArray(content)) continue;
+      for (const part of content) {
+        if (!part || typeof part !== "object") continue;
+        const annotations = (part as { annotations?: unknown }).annotations;
+        if (!Array.isArray(annotations)) continue;
+        for (const annotation of annotations) addSearchCitation(citations, annotation);
+      }
+    }
+  }
+  return citations;
+}
+
 /** Rough input-token estimate for the reserve (chars/4, min 1). */
 export function estimateInputTokens(inputText: string): number {
   return Math.max(1, Math.ceil(inputText.length / 4));
@@ -120,7 +351,7 @@ export async function runHostedChat(
   store: AccountStore,
   env: Env,
   userId: string,
-  body: { input?: unknown; model?: string; maxOutputTokens?: number; requestId?: string },
+  body: { input?: unknown; model?: string; search?: unknown; maxOutputTokens?: number; requestId?: string },
   fetchImpl: typeof fetch = fetch,
   now = Date.now(),
 ): Promise<HostedResult> {
@@ -131,6 +362,12 @@ export async function runHostedChat(
   const pricing = hostedPricing(env);
   if (pricing.inputUsdPerMillion <= 0 || pricing.outputUsdPerMillion <= 0) {
     return { ok: false, status: 503, body: { error: "Hosted chat pricing is not configured. Set POLYAGENT_CREDITS_INPUT_USD_PER_MILLION and POLYAGENT_CREDITS_OUTPUT_USD_PER_MILLION." } };
+  }
+  const searchKind = parseSearch(body.search);
+  const searchPricing = hostedSearchPricing(env);
+  const searchError = searchKind ? searchConfigError(searchKind, searchPricing) : null;
+  if (searchError) {
+    return { ok: false, status: 503, body: { error: searchError } };
   }
   const inputText = typeof body.input === "string" ? body.input : JSON.stringify(body.input ?? "");
   if (!inputText || inputText.length > 200_000) {
@@ -146,7 +383,8 @@ export async function runHostedChat(
   const started = tryStartHosted(userId, requestId, now, pricing.perMinuteCap);
   if (!started.ok) return { ok: false, status: 429, body: { error: started.reason } };
 
-  const reserveCents = reserveCentsFor(inputText, maxOutputTokens, pricing);
+  const reserveCents = reserveCentsFor(inputText, maxOutputTokens, pricing)
+    + (searchKind ? searchReserveCents(searchKind, searchPricing, pricing.markupBps) : 0);
   try {
     const reserved = await store.reserveCredits(userId, requestId, reserveCents, now);
     if (!reserved.ok) {
@@ -166,6 +404,9 @@ export async function runHostedChat(
           // item array). inputText above is only the reserve/cap estimate.
           input: body.input ?? inputText,
           max_output_tokens: maxOutputTokens,
+          // Server-side search tools are added by the proxy, never by
+          // the client — only web_search / x_search exist here.
+          ...(searchKind ? { tools: searchServerTools(searchKind) } : {}),
         }),
       });
     } catch {
@@ -187,18 +428,33 @@ export async function runHostedChat(
       await store.releaseReserve(userId, requestId, reserveCents, now);
       return { ok: false, status: 502, body: { error: "xAI did not report usage for this reply, so nothing was charged. Try again." } };
     }
+    let searchUsage: SearchUsage = { ...EMPTY_SEARCH_USAGE };
+    let searchCents = 0;
+    if (searchKind) {
+      const parsed = searchUsageFromPayload(payload, searchKind);
+      if ("error" in parsed) {
+        await store.releaseReserve(userId, requestId, reserveCents, now);
+        return { ok: false, status: 502, body: { error: parsed.error } };
+      }
+      searchUsage = parsed.usage;
+      searchCents = searchCostCents(searchUsage, searchPricing, pricing.markupBps);
+    }
     const actualCents = Math.min(
-      costCents(counted.input_tokens, counted.output_tokens, pricing.inputUsdPerMillion, pricing.outputUsdPerMillion, pricing.markupBps),
+      costCents(counted.input_tokens, counted.output_tokens, pricing.inputUsdPerMillion, pricing.outputUsdPerMillion, pricing.markupBps)
+        + searchCents,
       reserveCents,
     );
     const settled = await store.settleCredits(userId, requestId, actualCents, reserveCents, now);
     const text = extractOutputText(payload);
+    const citations = citationsFromResponsesPayload(payload);
     return {
       ok: true, status: 200,
       body: {
         ok: true, text, model: payload.model ?? body.model ?? DEFAULT_MODEL,
         usage: { inputTokens: counted.input_tokens, outputTokens: counted.output_tokens },
         costCents: actualCents, balanceCents: settled.balanceAfterCents, requestId,
+        ...(searchKind ? { search: { ...searchUsage, searchCents } } : {}),
+        ...(citations.length > 0 ? { citations } : {}),
       },
     };
   } finally {
@@ -214,9 +470,18 @@ export async function runHostedChat(
 //
 //   {"type":"delta","text":"..."}            text chunks, in order
 //   {"type":"tool_calls","calls":[...]}      final event when the model wants tools
+//   {"type":"citations","provider":"xAI live search","citations":[{url,title}...]}
+//                                             sources xAI cited, before the final event
 //   {"type":"done","usage":{...},"costCents":N,"balanceCents":N}
 //                                             final event on a plain completion
 //   {"type":"error","message":"..."}         mid-stream failure; nothing charged
+//
+// A search turn (body.search "web" | "x" | "both") adds the matching
+// xAI server-side search tools and reports the metered search in the
+// final event as searchCents + search {webCalls, xPosts, xProfiles};
+// the tool_calls final event carries the same cost fields. Search is
+// 503'd with a plain-language "not set up yet" message when the
+// per-unit search prices are not configured (see hostedSearchPricing).
 //
 // Errors before the first event keep the JSON route's semantics (400 bad
 // model / 402 reserve failed / 503 not configured) as plain HTTP errors.
@@ -329,7 +594,7 @@ export async function runHostedChatStream(
   store: AccountStore,
   env: Env,
   userId: string,
-  body: { messages?: unknown; input?: unknown; model?: string; tools?: unknown; toolResults?: unknown; maxOutputTokens?: number; requestId?: string },
+  body: { messages?: unknown; input?: unknown; model?: string; search?: unknown; tools?: unknown; toolResults?: unknown; maxOutputTokens?: number; requestId?: string },
   fetchImpl: typeof fetch = fetch,
   now = Date.now(),
   signal?: AbortSignal,
@@ -365,6 +630,12 @@ export async function runHostedChatStream(
   if (!models.includes(model)) {
     return { ok: false, status: 400, body: { error: `Model ${model} is not available for hosted chat. Pick one of: ${models.join(", ")}.` } };
   }
+  const searchKind = parseSearch(body.search);
+  const searchPricing = hostedSearchPricing(env);
+  const searchError = searchKind ? searchConfigError(searchKind, searchPricing) : null;
+  if (searchError) {
+    return { ok: false, status: 503, body: { error: searchError } };
+  }
   const maxOutputTokens = Math.min(
     Math.max(1, Number(body.maxOutputTokens) || pricing.maxOutputTokens),
     pricing.maxOutputTokens,
@@ -384,7 +655,8 @@ export async function runHostedChatStream(
     });
   }
   const tools = parseTools(body.tools);
-  const reserveCents = reserveCentsFor(JSON.stringify(input), maxOutputTokens, pricing);
+  const reserveCents = reserveCentsFor(JSON.stringify(input), maxOutputTokens, pricing)
+    + (searchKind ? searchReserveCents(searchKind, searchPricing, pricing.markupBps) : 0);
   const reserved = await store.reserveCredits(userId, requestId, reserveCents, now);
   if (!reserved.ok) {
     finishHosted(userId);
@@ -404,7 +676,11 @@ export async function runHostedChatStream(
         input,
         max_output_tokens: maxOutputTokens,
         stream: true,
-        ...(tools.length > 0 ? { tools } : {}),
+        // Server-side search tools first (added by the proxy, never by
+        // the client), then the client's function tools.
+        ...((searchKind || tools.length > 0)
+          ? { tools: [...(searchKind ? searchServerTools(searchKind) : []), ...tools] }
+          : {}),
       }),
       signal,
     });
@@ -439,6 +715,12 @@ export async function runHostedChatStream(
       let buffer = "";
       let finished = false;
       const calls = new Map<string, { callId: string; name: string; arguments: string }>();
+      // Live-search accounting for this turn: streamed search-call
+      // output items (the cap count + the web fallback) and the
+      // url_citation annotations the model cites.
+      const citations: SearchCitation[] = [];
+      let webCallItems = 0;
+      let xCallItems = 0;
       const releaseOnce = async () => {
         if (closed) return;
         closed = true;
@@ -457,6 +739,20 @@ export async function runHostedChatStream(
         await releaseOnce();
         try { reader.cancel(); } catch { /* already closed */ }
         try { controller.close(); } catch { /* already closed */ }
+      };
+      // Count one finished server-side search call. True when the
+      // per-reply cap was exceeded and the turn was failed: the caller
+      // must stop reading after that.
+      const countSearchItem = async (item: Record<string, unknown> | undefined): Promise<boolean> => {
+        if (!searchKind || !item) return false;
+        if (item.type === "web_search_call") webCallItems += 1;
+        else if (item.type === "x_search_call") xCallItems += 1;
+        else return false;
+        if (webCallItems + xCallItems > searchPricing.maxCalls) {
+          await fail(`The reply ran more than ${searchPricing.maxCalls} searches, so it was stopped. Your credits were not spent.`);
+          return true;
+        }
+        return false;
       };
       signal?.addEventListener("abort", () => void abort(), { once: true });
       try {
@@ -485,6 +781,8 @@ export async function runHostedChatStream(
               const type = event.type;
               if (type === "response.output_text.delta" && typeof event.delta === "string") {
                 controller.enqueue(sseEncode({ type: "delta", text: event.delta }));
+              } else if (type === "response.output_text.annotation.added") {
+                addSearchCitation(citations, (event as Record<string, unknown>).annotation);
               } else if (type === "response.output_item.added") {
                 const item = event.item as Record<string, unknown> | undefined;
                 if (item?.type === "function_call" && typeof item.id === "string") {
@@ -502,6 +800,7 @@ export async function runHostedChatStream(
                 if (call && typeof event.arguments === "string") call.arguments = event.arguments;
               } else if (type === "response.output_item.done") {
                 const item = event.item as Record<string, unknown> | undefined;
+                if (await countSearchItem(item)) return;
                 if (item?.type === "function_call" && typeof item.id === "string") {
                   const call = calls.get(item.id) ?? { callId: typeof item.call_id === "string" ? item.call_id : item.id, name: "", arguments: "" };
                   if (typeof item.name === "string") call.name = item.name;
@@ -521,13 +820,37 @@ export async function runHostedChatStream(
                   await fail("xAI did not report usage for this reply, so nothing was charged. Try again.");
                   return;
                 }
+                let searchUsage: SearchUsage = { ...EMPTY_SEARCH_USAGE };
+                let searchCents = 0;
+                if (searchKind) {
+                  const details = parseSearchUsageDetails(usage);
+                  if (details) {
+                    searchUsage = details;
+                  } else if (xCallItems > 0) {
+                    await fail("xAI did not report X search usage for this reply, so nothing was charged. Try again.");
+                    return;
+                  } else {
+                    searchUsage = { webCalls: webCallItems, xPosts: 0, xProfiles: 0 };
+                  }
+                  searchCents = searchCostCents(searchUsage, searchPricing, pricing.markupBps);
+                }
                 const actualCents = Math.min(
-                  costCents(usage.input_tokens, usage.output_tokens, pricing.inputUsdPerMillion, pricing.outputUsdPerMillion, pricing.markupBps),
+                  costCents(usage.input_tokens, usage.output_tokens, pricing.inputUsdPerMillion, pricing.outputUsdPerMillion, pricing.markupBps)
+                    + searchCents,
                   reserveCents,
                 );
                 const settled = await store.settleCredits(userId, requestId, actualCents, reserveCents, now);
                 closed = true; // settled — do not release afterwards
                 finished = true;
+                if (resp) {
+                  for (const entry of citationsFromResponsesPayload(resp)) addSearchCitation(citations, entry);
+                }
+                if (citations.length > 0) {
+                  controller.enqueue(sseEncode({ type: "citations", provider: "xAI live search", citations }));
+                }
+                const searchFields = searchKind
+                  ? { searchCents, search: { webCalls: searchUsage.webCalls, xPosts: searchUsage.xPosts, xProfiles: searchUsage.xProfiles } }
+                  : {};
                 if (calls.size > 0) {
                   controller.enqueue(sseEncode({
                     type: "tool_calls",
@@ -536,6 +859,7 @@ export async function runHostedChatStream(
                       try { args = JSON.parse(call.arguments || "{}") as Record<string, unknown>; } catch { args = {}; }
                       return { id: call.callId, name: call.name, arguments: args };
                     }),
+                    ...(searchKind ? { costCents: actualCents, balanceCents: settled.balanceAfterCents, ...searchFields } : {}),
                   }));
                 } else {
                   controller.enqueue(sseEncode({
@@ -543,6 +867,7 @@ export async function runHostedChatStream(
                     usage: { inputTokens: usage.input_tokens, outputTokens: usage.output_tokens },
                     costCents: actualCents,
                     balanceCents: settled.balanceAfterCents,
+                    ...searchFields,
                   }));
                 }
                 try { controller.close(); } catch { /* already closed */ }

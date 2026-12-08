@@ -345,3 +345,81 @@ describe("hosted proxy reserve-then-settle", () => {
     assert.equal(result.status, 503);
   });
 });
+
+describe("hosted proxy live search (JSON route)", () => {
+  const searchEnv = {
+    POLYAGENT_XAI_API_KEY: "xai-test-key",
+    POLYAGENT_CREDITS_INPUT_USD_PER_MILLION: "2",
+    POLYAGENT_CREDITS_OUTPUT_USD_PER_MILLION: "10",
+    POLYAGENT_CREDITS_MARKUP_BPS: "0",
+    POLYAGENT_CREDITS_SEARCH_USD_PER_CALL: "0.005",
+    POLYAGENT_CREDITS_X_SEARCH_USD_PER_POST: "0.005",
+    POLYAGENT_CREDITS_X_SEARCH_USD_PER_PROFILE: "0.01",
+  };
+
+  it("503s a search turn with a plain-language message when search prices are missing — never calls xAI", async () => {
+    const store = await linkedStore();
+    const env = {
+      POLYAGENT_XAI_API_KEY: "xai-test-key",
+      POLYAGENT_CREDITS_INPUT_USD_PER_MILLION: "2",
+      POLYAGENT_CREDITS_OUTPUT_USD_PER_MILLION: "10",
+      POLYAGENT_CREDITS_MARKUP_BPS: "0",
+    };
+    let calls = 0;
+    const result = await runHostedChat(store, env, "user-1", { input: "hello", search: "web", requestId: "req-jsearch-503" }, (async () => {
+      calls += 1;
+      return new Response("{}", { status: 200 });
+    }) as typeof fetch, NOW);
+    assert.equal(result.status, 503);
+    assert.match(String(result.body.error), /Web search isn't set up yet/);
+    assert.equal(calls, 0);
+  });
+
+  it("adds web_search, meters it from the usage details, and returns the cited sources", async () => {
+    const store = await linkedStore();
+    await store.grantTrial("user-1", 10_000, NOW);
+    let sent: Record<string, unknown> = {};
+    const fetchImpl = (async (_url: string | URL, init?: RequestInit) => {
+      sent = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      return new Response(JSON.stringify({
+        model: "grok-4.7",
+        output: [{
+          type: "message",
+          content: [{
+            type: "output_text",
+            text: "hi",
+            annotations: [{ type: "url_citation", url: "https://example.com/news", title: "News" }],
+          }],
+        }],
+        usage: {
+          input_tokens: 100,
+          output_tokens: 50,
+          server_side_tool_usage_details: { web_search_calls: 2, x_posts_fetched: 0, x_users_fetched: 0 },
+        },
+      }), { status: 200 });
+    }) as typeof fetch;
+    const result = await runHostedChat(store, searchEnv, "user-1", { input: "hello", search: "web", requestId: "req-jsearch-1" }, fetchImpl, NOW);
+    assert.equal(result.status, 200);
+    assert.deepEqual(sent.tools, [{ type: "web_search" }]);
+    // Tokens $0.0007 -> 1 cent; 2 web searches x $0.005 = $0.01 -> 1 cent.
+    assert.equal(result.body.costCents, 2);
+    assert.equal(result.body.balanceCents, 10_000 - 2);
+    assert.deepEqual(result.body.search, { webCalls: 2, xPosts: 0, xProfiles: 0, searchCents: 1 });
+    assert.deepEqual(result.body.citations, [{ url: "https://example.com/news", title: "News" }]);
+  });
+
+  it("fails closed when X posts were fetched but xAI did not report the counts", async () => {
+    const store = await linkedStore();
+    await store.grantTrial("user-1", 10_000, NOW);
+    const fetchImpl = (async () => new Response(JSON.stringify({
+      model: "grok-4.7",
+      output: [{ type: "x_search_call", id: "xs_1" }, { type: "message", content: [{ type: "output_text", text: "hi" }] }],
+      usage: { input_tokens: 100, output_tokens: 50 },
+    }), { status: 200 })) as typeof fetch;
+    const result = await runHostedChat(store, searchEnv, "user-1", { input: "hello", search: "x", requestId: "req-jsearch-2" }, fetchImpl, NOW);
+    assert.equal(result.ok, false);
+    assert.equal(result.status, 502);
+    assert.match(String(result.body.error), /did not report X search usage/);
+    assert.equal((await store.getCreditAccount("user-1"))?.balanceCents, 10_000);
+  });
+});

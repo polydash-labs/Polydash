@@ -661,6 +661,10 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
               baseUrl: settingsNow.accountBaseUrl || DEFAULT_SETTINGS.accountBaseUrl,
               provider,
               model: modelToUse,
+              // Same live-search toggles as the BYO path: the proxy
+              // adds xAI's server-side search tools and meters them.
+              webSearch: settingsNow.webSearch,
+              xSearch: settingsNow.xSearch,
               signal: controller.signal,
               getSessionToken: () => keychainGet(SESSION_ACCOUNT),
               onDelta,

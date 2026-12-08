@@ -355,3 +355,305 @@ describe("hosted chat stream input fallback (Responses-style input)", () => {
     if (!result.ok) assert.equal(result.status, 400);
   });
 });
+
+describe("hosted live search (POST /api/credits/chat/stream, search field)", () => {
+  const SEARCH_ENV = {
+    ...ENV,
+    POLYAGENT_CREDITS_SEARCH_USD_PER_CALL: "0.005",
+    POLYAGENT_CREDITS_X_SEARCH_USD_PER_POST: "0.005",
+    POLYAGENT_CREDITS_X_SEARCH_USD_PER_PROFILE: "0.01",
+  };
+
+  it("503s with a plain-language 'not set up yet' message when search prices are missing — and never calls xAI", async () => {
+    const { store, userId } = await fundedStore();
+    let calls = 0;
+    const result = await runHostedChatStream(
+      store, ENV, userId,
+      { messages: [{ role: "user", content: "what is new today?" }], search: "web", requestId: "req-search-503" },
+      (async () => { calls += 1; return new Response("{}", { status: 200 }); }) as typeof fetch,
+      NOW,
+    );
+    assert.equal(result.ok, false);
+    if (!result.ok) {
+      assert.equal(result.status, 503);
+      assert.match(String(result.body.error), /Web search isn't set up yet/);
+      assert.match(String(result.body.error), /POLYAGENT_CREDITS_SEARCH_USD_PER_CALL/);
+    }
+    assert.equal(calls, 0);
+    assert.equal((await store.getCreditAccount(userId))?.balanceCents, 10_000);
+  });
+
+  it("503s X search with its own message when only the web price is set", async () => {
+    const { store, userId } = await fundedStore();
+    const result = await runHostedChatStream(
+      store, { ...ENV, POLYAGENT_CREDITS_SEARCH_USD_PER_CALL: "0.005" }, userId,
+      { messages: [{ role: "user", content: "what is new on X?" }], search: "x", requestId: "req-search-503x" },
+      fetch,
+      NOW,
+    );
+    assert.equal(result.ok, false);
+    if (!result.ok) {
+      assert.equal(result.status, 503);
+      assert.match(String(result.body.error), /X search isn't set up yet/);
+    }
+    assert.equal((await store.getCreditAccount(userId))?.balanceCents, 10_000);
+  });
+
+  it("sends web_search as a server-side tool, forwards citations, and settles tokens + search from the usage details", async () => {
+    const { store, userId } = await fundedStore();
+    let sent: Record<string, unknown> = {};
+    const result = await runHostedChatStream(
+      store, SEARCH_ENV, userId,
+      { messages: [{ role: "user", content: "what is new today?" }], search: "web", requestId: "req-search-web" },
+      sseFetch([
+        JSON.stringify({ type: "response.output_text.delta", delta: "News: " }),
+        JSON.stringify({
+          type: "response.output_text.annotation.added",
+          annotation: { type: "url_citation", url: "https://example.com/news", title: "Today's news" },
+        }),
+        JSON.stringify({ type: "response.output_text.delta", delta: "something happened." }),
+        JSON.stringify({
+          type: "response.completed",
+          response: {
+            usage: {
+              input_tokens: 100,
+              output_tokens: 50,
+              server_side_tool_usage_details: { web_search_calls: 2, x_posts_fetched: 0, x_users_fetched: 0 },
+            },
+            citations: ["https://example.com/other"],
+          },
+        }),
+      ], (body) => { sent = body; }),
+      NOW,
+    );
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    const events = await collectEvents(result.stream);
+    assert.deepEqual(events, [
+      { type: "delta", text: "News: " },
+      { type: "delta", text: "something happened." },
+      {
+        type: "citations",
+        provider: "xAI live search",
+        citations: [
+          { url: "https://example.com/news", title: "Today's news" },
+          { url: "https://example.com/other", title: "" },
+        ],
+      },
+      {
+        type: "done",
+        usage: { inputTokens: 100, outputTokens: 50 },
+        // Tokens $0.0007 -> 1 cent; 2 web searches x $0.005 = $0.01 -> 1 cent.
+        costCents: 2,
+        balanceCents: 9_998,
+        searchCents: 1,
+        search: { webCalls: 2, xPosts: 0, xProfiles: 0 },
+      },
+    ]);
+    assert.equal((await store.getCreditAccount(userId))?.balanceCents, 9_998);
+    assert.deepEqual(sent.tools, [{ type: "web_search" }]);
+  });
+
+  it("bills X search per post and per profile fetched", async () => {
+    const { store, userId } = await fundedStore();
+    let sent: Record<string, unknown> = {};
+    const result = await runHostedChatStream(
+      store, SEARCH_ENV, userId,
+      { messages: [{ role: "user", content: "what is new on X?" }], search: "x", requestId: "req-search-x" },
+      sseFetch([
+        JSON.stringify({ type: "response.output_text.delta", delta: "On X: " }),
+        JSON.stringify({
+          type: "response.completed",
+          response: {
+            usage: {
+              input_tokens: 100,
+              output_tokens: 50,
+              server_side_tool_usage_details: { web_search_calls: 0, x_posts_fetched: 20, x_users_fetched: 2 },
+            },
+          },
+        }),
+      ], (body) => { sent = body; }),
+      NOW,
+    );
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    const events = await collectEvents(result.stream);
+    const done = events.at(-1) as Record<string, unknown>;
+    assert.equal(done.type, "done");
+    // Tokens 1 cent; 20 posts x $0.005 + 2 profiles x $0.01 = $0.12 ->
+    // 13 cents after the ceil (binary float makes $0.12 a hair over).
+    assert.equal(done.costCents, 14);
+    assert.equal(done.searchCents, 13);
+    assert.deepEqual(done.search, { webCalls: 0, xPosts: 20, xProfiles: 2 });
+    assert.equal((await store.getCreditAccount(userId))?.balanceCents, 10_000 - 14);
+    assert.deepEqual(sent.tools, [{ type: "x_search" }]);
+  });
+
+  it("402s when the balance covers the tokens but not the search reserve, and never calls xAI", async () => {
+    const store = new MemoryAccountStore();
+    await store.putUser({ id: "user-tight", email: "tight@example.com", syncSalt: "salt", createdAt: NOW });
+    // Token reserve is 5 cents; the web search reserve adds 5 cents.
+    await store.grantTrial("user-tight", 7, NOW);
+    let calls = 0;
+    const result = await runHostedChatStream(
+      store, SEARCH_ENV, "user-tight",
+      { messages: [{ role: "user", content: "hello" }], search: "web", requestId: "req-search-402" },
+      (async () => { calls += 1; return new Response("{}", { status: 200 }); }) as typeof fetch,
+      NOW,
+    );
+    assert.equal(result.ok, false);
+    if (!result.ok) {
+      assert.equal(result.status, 402);
+      assert.equal(result.body.reserveCents, 10);
+    }
+    assert.equal(calls, 0);
+    assert.equal((await store.getCreditAccount("user-tight"))?.balanceCents, 7);
+  });
+
+  it("falls back to counting web_search_call items when xAI omits the usage details", async () => {
+    const { store, userId } = await fundedStore();
+    const result = await runHostedChatStream(
+      store, SEARCH_ENV, userId,
+      { messages: [{ role: "user", content: "what is new?" }], search: "web", requestId: "req-search-fb" },
+      sseFetch([
+        JSON.stringify({ type: "response.output_item.done", item: { type: "web_search_call", id: "ws_1" } }),
+        JSON.stringify({ type: "response.output_text.delta", delta: "Found it." }),
+        JSON.stringify({
+          type: "response.completed",
+          response: { usage: { input_tokens: 100, output_tokens: 50 } },
+        }),
+      ]),
+      NOW,
+    );
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    const events = await collectEvents(result.stream);
+    const done = events.at(-1) as Record<string, unknown>;
+    assert.equal(done.type, "done");
+    assert.equal(done.searchCents, 1);
+    assert.deepEqual(done.search, { webCalls: 1, xPosts: 0, xProfiles: 0 });
+  });
+
+  it("fails closed — nothing charged — when X posts were fetched but xAI did not report the counts", async () => {
+    const { store, userId } = await fundedStore();
+    const result = await runHostedChatStream(
+      store, SEARCH_ENV, userId,
+      { messages: [{ role: "user", content: "what is new on X?" }], search: "x", requestId: "req-search-nod" },
+      sseFetch([
+        JSON.stringify({ type: "response.output_item.done", item: { type: "x_search_call", id: "xs_1" } }),
+        JSON.stringify({
+          type: "response.completed",
+          response: { usage: { input_tokens: 100, output_tokens: 50 } },
+        }),
+      ]),
+      NOW,
+    );
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    const events = await collectEvents(result.stream);
+    assert.equal(events.at(-1)?.type, "error");
+    assert.match(String(events.at(-1)?.message), /did not report X search usage/);
+    assert.equal((await store.getCreditAccount(userId))?.balanceCents, 10_000);
+  });
+
+  it("aborts the turn with an honest error when searches exceed the per-reply cap, and releases the reserve", async () => {
+    const { store, userId } = await fundedStore();
+    const result = await runHostedChatStream(
+      store, { ...SEARCH_ENV, POLYAGENT_CREDITS_SEARCH_MAX_CALLS: "1" }, userId,
+      { messages: [{ role: "user", content: "research everything" }], search: "web", requestId: "req-search-cap" },
+      sseFetch([
+        JSON.stringify({ type: "response.output_item.done", item: { type: "web_search_call", id: "ws_1" } }),
+        JSON.stringify({ type: "response.output_item.done", item: { type: "web_search_call", id: "ws_2" } }),
+        JSON.stringify({
+          type: "response.completed",
+          response: { usage: { input_tokens: 100, output_tokens: 50 } },
+        }),
+      ]),
+      NOW,
+    );
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    const events = await collectEvents(result.stream);
+    assert.equal(events.at(-1)?.type, "error");
+    assert.match(String(events.at(-1)?.message), /more than 1 searches/);
+    assert.equal((await store.getCreditAccount(userId))?.balanceCents, 10_000);
+  });
+
+  it("settles a search turn at zero search cost when the model never searches", async () => {
+    const { store, userId } = await fundedStore();
+    const result = await runHostedChatStream(
+      store, SEARCH_ENV, userId,
+      { messages: [{ role: "user", content: "hello" }], search: "both", requestId: "req-search-zero" },
+      sseFetch([
+        JSON.stringify({ type: "response.output_text.delta", delta: "hi" }),
+        COMPLETED,
+      ]),
+      NOW,
+    );
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    const events = await collectEvents(result.stream);
+    const done = events.at(-1) as Record<string, unknown>;
+    assert.equal(done.type, "done");
+    assert.equal(done.costCents, 1);
+    assert.equal(done.searchCents, 0);
+    assert.deepEqual(done.search, { webCalls: 0, xPosts: 0, xProfiles: 0 });
+  });
+
+  it("treats an unknown search value as no search — no gate, no tools", async () => {
+    const { store, userId } = await fundedStore();
+    let sent: Record<string, unknown> = {};
+    const result = await runHostedChatStream(
+      store, ENV, userId,
+      { messages: [{ role: "user", content: "hello" }], search: "everything", requestId: "req-search-unk" },
+      sseFetch([COMPLETED], (body) => { sent = body; }),
+      NOW,
+    );
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.equal(sent.tools, undefined);
+    const events = await collectEvents(result.stream);
+    assert.equal(events.at(-1)?.type, "done");
+  });
+
+  it("includes the search cost in the tool_calls final event when the model also wants a function tool", async () => {
+    const { store, userId } = await fundedStore();
+    const result = await runHostedChatStream(
+      store, SEARCH_ENV, userId,
+      {
+        messages: [{ role: "user", content: "search then check the time" }],
+        search: "web",
+        tools: [{ name: "get_time", description: "Current time.", input_schema: { type: "object", properties: {} } }],
+        requestId: "req-search-tc",
+      },
+      sseFetch([
+        JSON.stringify({ type: "response.output_item.added", item: { type: "function_call", id: "fc_1", call_id: "call_1", name: "get_time", arguments: "" } }),
+        JSON.stringify({
+          type: "response.completed",
+          response: {
+            usage: {
+              input_tokens: 100,
+              output_tokens: 50,
+              server_side_tool_usage_details: { web_search_calls: 1, x_posts_fetched: 0, x_users_fetched: 0 },
+            },
+          },
+        }),
+      ]),
+      NOW,
+    );
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    const events = await collectEvents(result.stream);
+    assert.deepEqual(events, [
+      {
+        type: "tool_calls",
+        calls: [{ id: "call_1", name: "get_time", arguments: {} }],
+        costCents: 2,
+        balanceCents: 9_998,
+        searchCents: 1,
+        search: { webCalls: 1, xPosts: 0, xProfiles: 0 },
+      },
+    ]);
+    assert.equal((await store.getCreditAccount(userId))?.balanceCents, 9_998);
+  });
+});

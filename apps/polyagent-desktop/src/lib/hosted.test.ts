@@ -98,6 +98,8 @@ describe("parseHostedStreamEvent", () => {
       usage: { promptTokens: 12, completionTokens: 4 },
       costCents: 1,
       balanceCents: 999,
+      searchCents: undefined,
+      search: undefined,
     });
     expect(parseHostedStreamEvent(sseFrame({
       type: "tool_calls",
@@ -105,10 +107,46 @@ describe("parseHostedStreamEvent", () => {
     }))).toEqual({
       type: "tool_calls",
       calls: [{ id: "call_1", name: "polypad_get_token", arguments: { address: "0xabc" } }],
+      costCents: undefined,
+      searchCents: undefined,
+      balanceCents: undefined,
+      search: undefined,
     });
     expect(parseHostedStreamEvent(sseFrame({ type: "error", message: "xAI is down." }))).toEqual({
       type: "error",
       message: "xAI is down.",
+    });
+  });
+
+  it("parses citations events and search cost fields on done and tool_calls", () => {
+    expect(parseHostedStreamEvent(sseFrame({
+      type: "citations",
+      provider: "xAI live search",
+      citations: [
+        { url: "https://example.com/a", title: "A" },
+        { url: "javascript:alert(1)", title: "evil" },
+        { url: "https://example.com/a", title: "A again" },
+        { url: "not a url", title: "N" },
+      ],
+    }))).toEqual({
+      type: "citations",
+      provider: "xAI live search",
+      citations: [{ url: "https://example.com/a", title: "A" }],
+    });
+    expect(parseHostedStreamEvent(sseFrame({
+      type: "done",
+      usage: { inputTokens: 100, outputTokens: 50 },
+      costCents: 2,
+      balanceCents: 9998,
+      searchCents: 1,
+      search: { webCalls: 2, xPosts: 0, xProfiles: 0 },
+    }))).toEqual({
+      type: "done",
+      usage: { promptTokens: 100, completionTokens: 50 },
+      costCents: 2,
+      balanceCents: 9998,
+      searchCents: 1,
+      search: { webCalls: 2, xPosts: 0, xProfiles: 0 },
     });
   });
 
@@ -271,6 +309,88 @@ describe("hostedResponsesCompleter", () => {
       fetchImpl: (async () => new Response("upstream down", { status: 503 })) as typeof fetch,
     });
     await expect(complete([{ role: "user", content: "hi" }], [])).rejects.toThrow("xAI is unavailable");
+  });
+
+  it("surfaces the proxy's plain-language 503 when search is not set up yet", async () => {
+    const complete = hostedResponsesCompleter({
+      baseUrl: "https://polyagent.cloud",
+      provider: getProvider("xai"),
+      getSessionToken: async () => "session-token",
+      fetchImpl: (async () => new Response(
+        JSON.stringify({ error: "Web search isn't set up yet — it needs a search key. Set POLYAGENT_CREDITS_SEARCH_USD_PER_CALL." }),
+        { status: 503 },
+      )) as typeof fetch,
+    });
+    await expect(complete([{ role: "user", content: "hi" }], [])).rejects.toThrow("Web search isn't set up yet");
+  });
+
+  it("sends the search flags the user toggled, and nothing when both are off", async () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const fetchImpl = (async (_url: string | URL, init?: RequestInit) => {
+      seen.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      return sseResponse(sseFrame({ type: "done", usage: { inputTokens: 1, outputTokens: 1 }, costCents: 0, balanceCents: 5 }));
+    }) as typeof fetch;
+    const webOnly = hostedResponsesCompleter({
+      baseUrl: "https://polyagent.cloud",
+      provider: getProvider("xai"),
+      webSearch: true,
+      getSessionToken: async () => "session-token",
+      fetchImpl,
+    });
+    await webOnly([{ role: "user", content: "hi" }], []);
+    expect(seen[0]?.search).toBe("web");
+    const both = hostedResponsesCompleter({
+      baseUrl: "https://polyagent.cloud",
+      provider: getProvider("xai"),
+      webSearch: true,
+      xSearch: true,
+      getSessionToken: async () => "session-token",
+      fetchImpl,
+    });
+    await both([{ role: "user", content: "hi" }], []);
+    expect(seen[1]?.search).toBe("both");
+    const neither = hostedResponsesCompleter({
+      baseUrl: "https://polyagent.cloud",
+      provider: getProvider("xai"),
+      getSessionToken: async () => "session-token",
+      fetchImpl,
+    });
+    await neither([{ role: "user", content: "hi" }], []);
+    expect(seen[2]?.search).toBeUndefined();
+  });
+
+  it("returns citations and the metered search cost from a search turn", async () => {
+    const complete = hostedResponsesCompleter({
+      baseUrl: "https://polyagent.cloud",
+      provider: getProvider("xai"),
+      webSearch: true,
+      getSessionToken: async () => "session-token",
+      fetchImpl: (async () =>
+        sseResponse(
+          sseFrame({ type: "delta", text: "News: " })
+          + sseFrame({
+              type: "citations",
+              provider: "xAI live search",
+              citations: [{ url: "https://example.com/news", title: "Today's news" }],
+            })
+          + sseFrame({ type: "delta", text: "something happened." })
+          + sseFrame({
+              type: "done",
+              usage: { inputTokens: 100, outputTokens: 50 },
+              costCents: 2,
+              balanceCents: 9998,
+              searchCents: 1,
+              search: { webCalls: 2, xPosts: 0, xProfiles: 0 },
+            }),
+        )) as typeof fetch,
+    });
+    const result = await complete([{ role: "user", content: "what is new?" }], []);
+    expect(result.content).toBe("News: something happened.");
+    expect(result.citations).toEqual([{ url: "https://example.com/news", title: "Today's news" }]);
+    expect(result.costCents).toBe(2);
+    expect(result.searchCents).toBe(1);
+    expect(result.search).toEqual({ webCalls: 2, xPosts: 0, xProfiles: 0 });
+    expect(result.balanceCents).toBe(9998);
   });
 
   it("requires a session instead of asking for an xAI key", async () => {

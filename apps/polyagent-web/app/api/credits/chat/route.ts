@@ -12,8 +12,11 @@ export function OPTIONS() {
 /**
  * Hosted model proxy: POST /api/credits/chat.
  * Reserve-then-settle against the Poly credit balance; meters from the
- * xAI response's usage object. No X search, image, voice, or web search.
- * BYO mode is untouched — apps with their own xAI key never call this.
+ * xAI response's usage object. Search turns (`search: "web" | "x" |
+ * "both"`) add xAI's server-side search tools, metered from the
+ * reported usage details; unpriced search 503s with a plain-language
+ * "not set up yet" message. No image or voice. BYO mode is untouched —
+ * apps with their own xAI key never call this.
  */
 export async function POST(request: Request) {
   try {
@@ -24,6 +27,7 @@ export async function POST(request: Request) {
     const result = await runHostedChat(store, process.env, session.userId, {
       input: body.input,
       model: typeof body.model === "string" ? body.model : undefined,
+      search: body.search,
       maxOutputTokens: typeof body.maxOutputTokens === "number" ? body.maxOutputTokens : undefined,
       requestId: typeof body.requestId === "string" ? body.requestId : undefined,
     });
