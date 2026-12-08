@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { CONNECTORS } from "./connectors.ts";
+import { CONNECTORS, connectCta } from "./connectors.ts";
 import { BROKER_PROVIDERS } from "./oauth-broker.ts";
 
 describe("connectors page catalog", () => {
@@ -72,5 +72,30 @@ describe("connectors page catalog", () => {
       ),
       ["gmail", "gdrive", "gcal"],
     );
+  });
+
+  it("gives every panel a working action from the phone", () => {
+    // On a phone there is no desktop app, so a panel that only names
+    // the desktop step is a dead end. Every panel must offer one tap
+    // that does something real: the built-in card links to hosted chat,
+    // everything else links to the desktop download (connecting happens
+    // in the desktop app).
+    for (const item of CONNECTORS) {
+      const cta = connectCta(item);
+      assert.ok(cta.label.length > 0, `${item.id} has no action label`);
+      assert.ok(cta.href.startsWith("/"), `${item.id} action href is not a site link: ${cta.href}`);
+    }
+    assert.deepEqual(connectCta(CONNECTORS.find((item) => item.id === "polypad")!), {
+      label: "Use Polypad tools in hosted chat",
+      href: "/chat",
+    });
+    assert.deepEqual(connectCta(CONNECTORS.find((item) => item.id === "github")!), {
+      label: "Get the desktop app",
+      href: "/#download",
+    });
+    assert.deepEqual(connectCta(CONNECTORS.find((item) => item.id === "telegram")!), {
+      label: "Get the desktop app",
+      href: "/#download",
+    });
   });
 });

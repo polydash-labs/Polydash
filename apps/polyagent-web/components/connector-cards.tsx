@@ -12,7 +12,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CONNECTORS, type Connector } from "@/lib/connectors";
+import { CONNECTORS, connectCta, type Connector } from "@/lib/connectors";
 
 type Status = "checking" | "configured" | "not-set-up" | "unknown";
 
@@ -34,13 +34,14 @@ function statusPill(item: Connector, status: Status): { text: string; className:
 }
 
 function ConnectPanel({ item, status }: { item: Connector; status: Status }) {
+  const cta = connectCta(item);
   if (item.connect.kind === "builtin") {
     return (
       <div className="conn-body">
         <p>{item.detail}</p>
         <p>Built in — no sign-in needed.</p>
         <p>
-          <a href={item.connect.href}>{item.connect.label} →</a>
+          <a href={cta.href}>{cta.label} →</a>
         </p>
       </div>
     );
@@ -52,6 +53,11 @@ function ConnectPanel({ item, status }: { item: Connector; status: Status }) {
         <p>
           In the desktop app: Connectors → {item.name} → paste the token. It goes straight to the
           operating system keychain — it is never sent to polyagent.cloud.
+        </p>
+        <p>
+          <a className="btn" href={cta.href}>
+            {cta.label} →
+          </a>
         </p>
       </div>
     );
@@ -70,6 +76,11 @@ function ConnectPanel({ item, status }: { item: Connector; status: Status }) {
           stays in the operating system keychain.
         </p>
       )}
+      <p>
+        <a className="btn" href={cta.href}>
+          {cta.label} →
+        </a>
+      </p>
     </div>
   );
 }
