@@ -4,7 +4,7 @@ import { buildResponsesRequest } from "./responses";
 import { fallbackPlan, parseResearchPlan, runResearch, searchFlags } from "./research";
 
 describe("research mode", () => {
-  it("parses a plan and falls back to web plus X", () => {
+  it("parses a plan and falls back to web", () => {
     const planned = parseResearchPlan(`Here:\n\`\`\`json\n{"steps":[
       {"title":"News","query":"solana news","source":"web"},
       {"title":"Posts","query":"solana posts","source":"x"},
@@ -13,40 +13,39 @@ describe("research mode", () => {
       {"title":"Extra 2","query":"two","source":"web"},
       {"title":"Extra 3","query":"three","source":"web"}
     ]}\n\`\`\``, "ignored");
-    expect(planned.map((step) => step.source)).toEqual(["web", "x", "both", "web"]);
+    expect(planned.map((step) => step.source)).toEqual(["web", "web", "web", "web"]);
     expect(planned).toHaveLength(4);
-    expect(fallbackPlan("what happened").map((step) => step.source)).toEqual(["web", "x"]);
-    expect(parseResearchPlan("not json", "topic").map((step) => step.query)).toEqual(["topic", "topic"]);
+    expect(fallbackPlan("what happened").map((step) => step.source)).toEqual(["web"]);
+    expect(parseResearchPlan("not json", "topic").map((step) => step.query)).toEqual(["topic"]);
   });
 
-  it("builds an X-only search request for an X step", () => {
-    const flags = searchFlags("x");
+  it("builds a web-only search request for a web step", () => {
+    const flags = searchFlags("web");
     const { url, body } = buildResponsesRequest({
       provider: getProvider("xai"),
-      messages: [{ role: "user", content: "solana posts" }],
+      messages: [{ role: "user", content: "solana news" }],
       webSearch: flags.webSearch,
-      xSearch: flags.xSearch,
     });
     expect(url).toBe("https://api.x.ai/v1/responses");
-    expect(body.tools).toEqual([{ type: "x_search" }]);
-    expect(searchFlags("web")).toEqual({ webSearch: true, xSearch: false });
-    expect(searchFlags("both")).toEqual({ webSearch: true, xSearch: true });
+    expect(body.tools).toEqual([{ type: "web_search" }]);
+    expect(searchFlags("web")).toEqual({ webSearch: true });
+    expect(searchFlags("plan")).toEqual({ webSearch: false });
   });
 
   it("runs a plan, several searches, and a cited report", async () => {
-    const calls: Array<{ phase: string; webSearch: boolean; xSearch: boolean }> = [];
+    const calls: Array<{ phase: string; webSearch: boolean }> = [];
     const seen: string[] = [];
     const plan = JSON.stringify({
       steps: [
         { title: "News", query: "solana news", source: "web" },
-        { title: "Posts", query: "solana posts", source: "x" },
+        { title: "Price", query: "solana price", source: "web" },
       ],
     });
     const result = await runResearch({
       question: "What happened with solana?",
       onProgress: (steps) => seen.push(steps.map((step) => `${step.title}:${step.status}`).join("|")),
       ask: async (call) => {
-        calls.push({ phase: call.phase, webSearch: call.webSearch, xSearch: call.xSearch });
+        calls.push({ phase: call.phase, webSearch: call.webSearch });
         if (call.phase === "plan") return { content: plan, usage: { promptTokens: 3, completionTokens: 2 } };
         if (call.phase === "search") {
           return {
@@ -59,9 +58,9 @@ describe("research mode", () => {
       },
     });
     expect(calls.map((call) => call.phase)).toEqual(["plan", "search", "search", "report"]);
-    expect(calls[1]).toMatchObject({ webSearch: true, xSearch: false });
-    expect(calls[2]).toMatchObject({ webSearch: false, xSearch: true });
-    expect(calls[0]).toMatchObject({ webSearch: false, xSearch: false });
+    expect(calls[1]).toMatchObject({ webSearch: true });
+    expect(calls[2]).toMatchObject({ webSearch: true });
+    expect(calls[0]).toMatchObject({ webSearch: false });
     expect(result.report).toContain("Report");
     expect(result.stopped).toBe(false);
     expect(result.steps.map((step) => step.status)).toEqual(["done", "done", "done", "done"]);

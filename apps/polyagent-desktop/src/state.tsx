@@ -91,7 +91,6 @@ export interface Settings {
   usdPerMillionOutput: number;
   arbitrumRpc: string;
   webSearch: boolean;
-  xSearch: boolean;
   voiceId: string;
   voiceSpeed: number;
   micDeviceId: string;
@@ -125,7 +124,6 @@ const DEFAULT_SETTINGS: Settings = {
   usdPerMillionOutput: 0,
   arbitrumRpc: "",
   webSearch: true,
-  xSearch: true,
   voiceId: "eve",
   voiceSpeed: 1,
   micDeviceId: "",
@@ -794,10 +792,9 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
               baseUrl: settingsNow.accountBaseUrl || DEFAULT_SETTINGS.accountBaseUrl,
               provider,
               model: modelToUse,
-              // Same live-search toggles as the BYO path: the proxy
+              // Same live-search toggle as the BYO path: the proxy
               // adds OpenAI's server-side search tools and meters them.
               webSearch: settingsNow.webSearch,
-              xSearch: settingsNow.xSearch,
               signal: controller.signal,
               getSessionToken: () => keychainGet(SESSION_ACCOUNT),
               onDelta,
@@ -807,7 +804,6 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
               model: modelToUse,
               customBaseUrl: settingsNow.customBaseUrl,
               webSearch: settingsNow.webSearch,
-              xSearch: settingsNow.xSearch,
               signal: controller.signal,
               getApiKey: () => keychainGet(provider.keyAccount),
               onDelta,
@@ -1106,7 +1102,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     const settingsNow = settingsRef.current;
     const provider = getProvider(settingsNow.providerId);
     try {
-      if (provider.id !== "xai") throw new Error("Research mode uses xAI web and X search. Switch the provider to xAI Grok.");
+      if (provider.id !== "xai") throw new Error("Research mode uses xAI web search. Switch the provider to xAI Grok.");
       const prior = store.listMessages(conversationId);
       const lastUser = [...prior].reverse().find((message) => message.role === "user");
       const question = lastUser?.content.trim() || "Research the attached files.";
@@ -1127,7 +1123,6 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
             messages: call.messages,
             tools: [],
             webSearch: call.webSearch,
-            xSearch: call.xSearch,
           });
           let streamed = "";
           const collected = await streamResponses({
@@ -2013,7 +2008,6 @@ function readSettings(store: MemoryStore): Settings {
     usdPerMillionOutput: num("usdPerMillionOutput"),
     arbitrumRpc: store.getSetting("arbitrumRpc") || "",
     webSearch: store.getSetting("webSearch") !== "false",
-    xSearch: store.getSetting("xSearch") !== "false",
     voiceId: store.getSetting("voiceId") || "eve",
     voiceSpeed: clampStoredSpeed(store.getSetting("voiceSpeed")),
     micDeviceId: store.getSetting("micDeviceId") || "",
@@ -2035,7 +2029,6 @@ function writeSettings(store: MemoryStore | null, settings: Settings) {
   store.setSetting("usdPerMillionOutput", String(settings.usdPerMillionOutput));
   store.setSetting("arbitrumRpc", settings.arbitrumRpc);
   store.setSetting("webSearch", settings.webSearch ? "true" : "false");
-  store.setSetting("xSearch", settings.xSearch ? "true" : "false");
   store.setSetting("voiceId", settings.voiceId);
   store.setSetting("voiceSpeed", String(settings.voiceSpeed));
   store.setSetting("micDeviceId", settings.micDeviceId);

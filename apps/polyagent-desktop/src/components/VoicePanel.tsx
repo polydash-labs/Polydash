@@ -22,7 +22,6 @@ export function VoicePanel(props: {
   instructions: string;
   tools: ToolDefinition[];
   webSearch: boolean;
-  xSearch: boolean;
   mint: () => Promise<string>;
   answerTool: (call: VoiceFunctionCall) => Promise<string>;
   onLine: (role: "user" | "assistant", text: string) => void;
@@ -65,7 +64,6 @@ export function VoicePanel(props: {
             instructions: propsRef.current.instructions,
             tools: [...BUILTIN_TOOLS, ...propsRef.current.tools],
             webSearch: propsRef.current.webSearch,
-            xSearch: propsRef.current.xSearch,
           })));
           const source = audio.createMediaStreamSource(stream as MediaStream);
           processor = audio.createScriptProcessor(4096, 1, 1);

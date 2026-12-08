@@ -44,7 +44,6 @@ describe("responses request", () => {
         },
       ],
       webSearch: true,
-      xSearch: true,
     });
     expect(url).toBe("https://api.x.ai/v1/responses");
     expect(body.model).toBe("grok-4.7");
@@ -52,7 +51,6 @@ describe("responses request", () => {
     expect(body.store).toBe(true);
     expect(body.tools).toEqual([
       { type: "web_search" },
-      { type: "x_search" },
       {
         type: "function",
         name: "memory_search",
@@ -70,7 +68,6 @@ describe("responses request", () => {
       provider: getProvider("xai"),
       messages: [{ role: "user", content: "hi" }],
       webSearch: false,
-      xSearch: false,
     });
     expect(body.tools).toBeUndefined();
     expect(body.model).toBe("grok-4.7");
@@ -82,7 +79,6 @@ describe("responses request", () => {
       model: "grok-4.6",
       previousResponseId: "resp_1",
       webSearch: true,
-      xSearch: true,
       tools: [{ name: "memory_write", description: "Save a note", parameters: { type: "object" } }],
       messages: [
         { role: "user", content: "Remember my name" },
@@ -308,7 +304,6 @@ describe("responses tool loop", () => {
       complete: responsesCompleter({
         provider: getProvider("xai"),
         webSearch: true,
-        xSearch: true,
         getApiKey: async () => "test-key",
         fetchImpl,
       }),
@@ -324,7 +319,7 @@ describe("responses tool loop", () => {
     expect(result.usage).toEqual({ promptTokens: 25, completionTokens: 14 });
     expect(urls).toEqual(["https://api.x.ai/v1/responses", "https://api.x.ai/v1/responses"]);
     const firstTools = bodies[0].tools as Array<{ type: string; name?: string }>;
-    expect(firstTools.map((tool) => tool.type)).toEqual(["web_search", "x_search", "function"]);
+    expect(firstTools.map((tool) => tool.type)).toEqual(["web_search", "function"]);
     expect(firstTools.some((tool) => tool.name === "x_keyword_search")).toBe(false);
     expect(JSON.stringify(bodies[0])).not.toContain("search_parameters");
     expect(bodies[1].previous_response_id).toBe("resp_1");
@@ -435,7 +430,6 @@ describe("image messages", () => {
       provider: getProvider("xai"),
       messages: [{ role: "user", content: "What is this?", images: [image] }],
       webSearch: false,
-      xSearch: false,
     });
     expect(responses.body.input).toEqual([
       {
@@ -467,7 +461,6 @@ describe("image messages", () => {
       model: "grok-imagine-image",
       messages: [{ role: "user", content: "What is this?", images: [image] }],
       webSearch: false,
-      xSearch: false,
     });
     expect(blind.body.input).toEqual([{ role: "user", content: "What is this?" }]);
   });

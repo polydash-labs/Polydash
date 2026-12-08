@@ -513,7 +513,7 @@ export function hostedChatMessages(messages: ChatMessage[]): HostedWireMessage[]
  * Function tools are only the ones the caller passes in — hosted
  * turns send read-only Polypad and Google tools; anything
  * non-read-only is never offered to the model here. Live search is
- * requested with the same webSearch / xSearch flags as the BYO path;
+ * requested with the same webSearch flag as the BYO path;
  * the proxy adds OpenAI's server-side search tools and meters them.
  */
 export function hostedResponsesCompleter(input: {
@@ -521,7 +521,6 @@ export function hostedResponsesCompleter(input: {
   provider: Provider;
   model?: string;
   webSearch?: boolean;
-  xSearch?: boolean;
   getSessionToken: () => Promise<string | null>;
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
@@ -540,9 +539,7 @@ export function hostedResponsesCompleter(input: {
       model,
     };
     if (toolResults.length > 0) body.toolResults = toolResults;
-    if (input.webSearch && input.xSearch) body.search = "both";
-    else if (input.webSearch) body.search = "web";
-    else if (input.xSearch) body.search = "x";
+    if (input.webSearch) body.search = "web";
     if (tools.length > 0) {
       body.tools = tools.map((tool) => ({
         name: tool.name,
