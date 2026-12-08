@@ -157,6 +157,48 @@ export interface AdminStats {
   outstandingCents: number;
   spentCents: number;
   creditedByKind: Record<string, number>;
+  /** Settled hosted API calls, from polyagent_hosted_requests. */
+  usage: HostedUsageTotals;
+}
+
+/** What kind of hosted API call a usage row is. "chat" covers the JSON
+ *  and streaming chat turns (search rides inside the chat row);
+ *  "tool" is one read-only Polypad tool call from a hosted turn. */
+export type HostedCallKind = "chat" | "transcribe" | "speak" | "image" | "tool";
+
+/** Per-call usage detail, recorded at settle time. Token counts are
+ *  null where the call is not token-metered (voice and image bill a
+ *  flat or duration price, not tokens). */
+export interface HostedCallUsage {
+  kind: HostedCallKind;
+  model: string;
+  inputTokens?: number | null;
+  outputTokens?: number | null;
+  cachedTokens?: number | null;
+  /** Web search calls inside a chat turn (0 when no search ran). */
+  searchCalls?: number | null;
+}
+
+/** One settled hosted API call, as the usage view shows it. */
+export interface HostedCallRow extends HostedCallUsage {
+  requestId: string;
+  userId: string;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  cachedTokens: number | null;
+  searchCalls: number | null;
+  costCents: number;
+  status: "settled";
+  createdAt: number;
+}
+
+export interface HostedUsageTotals {
+  calls: number;
+  costCents: number;
+  inputTokens: number;
+  outputTokens: number;
+  byModel: Array<{ model: string; calls: number; costCents: number }>;
+  byKind: Array<{ kind: HostedCallKind; calls: number; costCents: number }>;
 }
 
 export interface AccountStore {
@@ -248,9 +290,21 @@ export interface AccountStore {
   /** Conditional reserve: decrements only when balance >= reserveCents.
    *  Returns ok=false (and does NOT call OpenAI) when no row updates. */
   reserveCredits(userId: string, requestId: string, reserveCents: number, now: number): Promise<{ ok: boolean; balanceAfterCents: number }>;
-  /** Settle: debit actual cost, release the rest of the reserve. */
-  settleCredits(userId: string, requestId: string, actualCents: number, reserveCents: number, now: number): Promise<{ ok: boolean; balanceAfterCents: number }>;
+  /** Settle: debit actual cost, release the rest of the reserve.
+   *  When `usage` is given, the settled call is recorded on the
+   *  hosted_requests row (kind, model, tokens, search calls, cost) so
+   *  it shows up in the usage view — the recording rides in the same
+   *  transaction as the debit, never as a separate write. */
+  settleCredits(userId: string, requestId: string, actualCents: number, reserveCents: number, now: number, usage?: HostedCallUsage): Promise<{ ok: boolean; balanceAfterCents: number }>;
   releaseReserve(userId: string, requestId: string, reserveCents: number, now: number): Promise<void>;
+  /** Log one successful read-only Polypad tool call from a hosted turn.
+   *  Tool calls are free, so the row costs 0 — it is a record of the
+   *  call, not a charge. A failed or refused tool is not recorded. */
+  recordHostedToolCall(userId: string, toolName: string, now: number): Promise<void>;
+  /** Settled hosted API calls for one user, newest first. */
+  listHostedCalls(userId: string, limit?: number): Promise<HostedCallRow[]>;
+  /** All-time usage totals for one user. */
+  hostedUsageTotals(userId: string): Promise<Omit<HostedUsageTotals, "byModel" | "byKind">>;
   /** Trial grant, once per user. Returns false when already granted. */
   grantTrial(userId: string, cents: number, now: number): Promise<boolean>;
   totalBonusCents(userId: string): Promise<number>;
@@ -272,7 +326,7 @@ export class MemoryAccountStore implements AccountStore {
   wallets = new Map<string, WalletRow>();
   walletNonces = new Map<string, { nonce: string; expiresAt: number }>();
   priceReadings: PriceReading[] = [];
-  hostedRequests = new Map<string, { userId: string; reserveCents: number; settled: boolean }>();
+  hostedRequests = new Map<string, { userId: string; reserveCents: number; settled: boolean; usage?: HostedCallUsage; costCents?: number; createdAt: number }>();
   routines = new Map<string, RoutineRecord>();
   routineRuns: RoutineRunRecord[] = [];
 
@@ -659,7 +713,7 @@ export class MemoryAccountStore implements AccountStore {
     const account = await this.ensureCreditAccount(userId);
     if (account.balanceCents < reserveCents) return { ok: false, balanceAfterCents: account.balanceCents };
     account.balanceCents -= reserveCents;
-    this.hostedRequests.set(requestId, { userId, reserveCents, settled: false });
+    this.hostedRequests.set(requestId, { userId, reserveCents, settled: false, createdAt: now });
     this.ledger.push({
       id: `led_res_${requestId}`, userId, kind: "reserve",
       amountCents: -reserveCents, balanceAfterCents: account.balanceCents,
@@ -668,10 +722,17 @@ export class MemoryAccountStore implements AccountStore {
     return { ok: true, balanceAfterCents: account.balanceCents };
   }
 
-  async settleCredits(userId: string, requestId: string, actualCents: number, reserveCents: number, now: number): Promise<{ ok: boolean; balanceAfterCents: number }> {
+  async settleCredits(userId: string, requestId: string, actualCents: number, reserveCents: number, now: number, usage?: HostedCallUsage): Promise<{ ok: boolean; balanceAfterCents: number }> {
     const req = this.hostedRequests.get(requestId);
     if (!req || req.settled || req.userId !== userId) return { ok: false, balanceAfterCents: (await this.ensureCreditAccount(userId)).balanceCents };
     req.settled = true;
+    // The usage detail rides on the same row as the debit, so a settled
+    // call is never charged without being logged, and never logged
+    // without being charged.
+    if (usage) {
+      req.usage = usage;
+      req.costCents = actualCents;
+    }
     const account = await this.ensureCreditAccount(userId);
     const release = Math.max(0, reserveCents - actualCents);
     if (release > 0) {
@@ -701,6 +762,43 @@ export class MemoryAccountStore implements AccountStore {
       amountCents: reserveCents, balanceAfterCents: account.balanceCents,
       paymentId: null, requestId, createdAt: now,
     });
+  }
+
+  async recordHostedToolCall(userId: string, toolName: string, now: number): Promise<void> {
+    const requestId = `tool_${userId}_${now}_${Math.random().toString(36).slice(2, 10)}`;
+    this.hostedRequests.set(requestId, {
+      userId, reserveCents: 0, settled: true, createdAt: now,
+      usage: { kind: "tool", model: toolName },
+      costCents: 0,
+    });
+  }
+
+  async listHostedCalls(userId: string, limit = 50): Promise<HostedCallRow[]> {
+    return [...this.hostedRequests.entries()]
+      .filter(([, req]) => req.userId === userId && req.settled && req.usage)
+      .sort((a, b) => b[1].createdAt - a[1].createdAt)
+      .slice(0, Math.max(1, Math.min(100, limit)))
+      .map(([requestId, req]) => ({
+        requestId, userId,
+        kind: req.usage!.kind, model: req.usage!.model,
+        inputTokens: req.usage!.inputTokens ?? null,
+        outputTokens: req.usage!.outputTokens ?? null,
+        cachedTokens: req.usage!.cachedTokens ?? null,
+        searchCalls: req.usage!.searchCalls ?? null,
+        costCents: req.costCents ?? 0,
+        status: "settled" as const,
+        createdAt: req.createdAt,
+      }));
+  }
+
+  async hostedUsageTotals(userId: string): Promise<Omit<HostedUsageTotals, "byModel" | "byKind">> {
+    const calls = [...this.hostedRequests.values()].filter((req) => req.userId === userId && req.settled && req.usage);
+    return {
+      calls: calls.length,
+      costCents: calls.reduce((sum, req) => sum + (req.costCents ?? 0), 0),
+      inputTokens: calls.reduce((sum, req) => sum + (req.usage!.inputTokens ?? 0), 0),
+      outputTokens: calls.reduce((sum, req) => sum + (req.usage!.outputTokens ?? 0), 0),
+    };
   }
 
   async grantTrial(userId: string, cents: number, now: number): Promise<boolean> {
@@ -733,7 +831,30 @@ export class MemoryAccountStore implements AccountStore {
         creditedByKind[row.kind] = (creditedByKind[row.kind] ?? 0) + row.amountCents;
       }
     }
-    return { outstandingCents, spentCents, creditedByKind };
+    const settled = [...this.hostedRequests.values()].filter((req) => req.settled && req.usage);
+    const byModelMap = new Map<string, { calls: number; costCents: number }>();
+    const byKindMap = new Map<HostedCallKind, { calls: number; costCents: number }>();
+    for (const req of settled) {
+      const model = byModelMap.get(req.usage!.model) ?? { calls: 0, costCents: 0 };
+      model.calls += 1;
+      model.costCents += req.costCents ?? 0;
+      byModelMap.set(req.usage!.model, model);
+      const kind = byKindMap.get(req.usage!.kind) ?? { calls: 0, costCents: 0 };
+      kind.calls += 1;
+      kind.costCents += req.costCents ?? 0;
+      byKindMap.set(req.usage!.kind, kind);
+    }
+    return {
+      outstandingCents, spentCents, creditedByKind,
+      usage: {
+        calls: settled.length,
+        costCents: settled.reduce((sum, req) => sum + (req.costCents ?? 0), 0),
+        inputTokens: settled.reduce((sum, req) => sum + (req.usage!.inputTokens ?? 0), 0),
+        outputTokens: settled.reduce((sum, req) => sum + (req.usage!.outputTokens ?? 0), 0),
+        byModel: [...byModelMap.entries()].map(([model, v]) => ({ model, ...v })).sort((a, b) => b.costCents - a.costCents),
+        byKind: [...byKindMap.entries()].map(([kind, v]) => ({ kind, ...v })).sort((a, b) => b.costCents - a.costCents),
+      },
+    };
   }
 }
 
@@ -840,6 +961,18 @@ CREATE TABLE IF NOT EXISTS polyagent_hosted_requests (
   settled BOOLEAN NOT NULL DEFAULT FALSE,
   created_at BIGINT NOT NULL
 );
+-- Per-call API usage, recorded at settle time (Dec 8, 2026): what the
+-- call was, which model ran it, how many tokens it used, and what it
+-- cost. Rows settled before these columns existed keep NULLs.
+ALTER TABLE polyagent_hosted_requests ADD COLUMN IF NOT EXISTS kind TEXT;
+ALTER TABLE polyagent_hosted_requests ADD COLUMN IF NOT EXISTS model TEXT;
+ALTER TABLE polyagent_hosted_requests ADD COLUMN IF NOT EXISTS input_tokens BIGINT;
+ALTER TABLE polyagent_hosted_requests ADD COLUMN IF NOT EXISTS output_tokens BIGINT;
+ALTER TABLE polyagent_hosted_requests ADD COLUMN IF NOT EXISTS cached_tokens BIGINT;
+ALTER TABLE polyagent_hosted_requests ADD COLUMN IF NOT EXISTS search_calls INTEGER;
+ALTER TABLE polyagent_hosted_requests ADD COLUMN IF NOT EXISTS cost_cents BIGINT;
+ALTER TABLE polyagent_hosted_requests ADD COLUMN IF NOT EXISTS status TEXT;
+CREATE INDEX IF NOT EXISTS polyagent_hosted_requests_user_idx ON polyagent_hosted_requests (user_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS polyagent_routines (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
@@ -1297,7 +1430,7 @@ export async function createPostgresStore(
         return { ok: true, balanceAfterCents: after };
       });
     },
-    async settleCredits(userId, requestId, actualCents, reserveCents, now) {
+    async settleCredits(userId, requestId, actualCents, reserveCents, now, usage) {
       return sql.begin(async (tx) => {
         const rows = await tx<Array<{ userId: string; settled: boolean }>>`
           SELECT user_id AS "userId", settled FROM polyagent_hosted_requests WHERE request_id = ${requestId} FOR UPDATE
@@ -1306,7 +1439,18 @@ export async function createPostgresStore(
           const account = await store.getCreditAccount(userId);
           return { ok: false, balanceAfterCents: account?.balanceCents ?? 0 };
         }
-        await tx`UPDATE polyagent_hosted_requests SET settled = TRUE WHERE request_id = ${requestId}`;
+        // The usage detail rides on the same row as the debit, in the
+        // same transaction — a settled call is never charged without
+        // being logged. Without usage the columns stay NULL (old
+        // callers, e.g. a settle that never saw usage).
+        await tx`
+          UPDATE polyagent_hosted_requests
+          SET settled = TRUE, kind = ${usage?.kind ?? null}, model = ${usage?.model ?? null},
+            input_tokens = ${usage?.inputTokens ?? null}, output_tokens = ${usage?.outputTokens ?? null},
+            cached_tokens = ${usage?.cachedTokens ?? null}, search_calls = ${usage?.searchCalls ?? null},
+            cost_cents = ${actualCents}, status = 'settled'
+          WHERE request_id = ${requestId}
+        `;
         const release = Math.max(0, reserveCents - actualCents);
         let after = 0;
         if (release > 0) {
@@ -1346,6 +1490,43 @@ export async function createPostgresStore(
           VALUES (${`led_rel_${requestId}`}, ${userId}, 'release', ${reserveCents}, ${Number(updated[0].balanceCents)}, NULL, ${requestId}, ${now})
         `;
       });
+    },
+    async recordHostedToolCall(userId, toolName, now) {
+      const requestId = `tool_${userId}_${now}_${Math.random().toString(36).slice(2, 10)}`;
+      await sql`
+        INSERT INTO polyagent_hosted_requests (request_id, user_id, reserve_cents, settled, created_at, kind, model, cost_cents, status)
+        VALUES (${requestId}, ${userId}, 0, TRUE, ${now}, 'tool', ${toolName}, 0, 'settled')
+      `;
+    },
+    async listHostedCalls(userId, limit = 50) {
+      const rows = await sql<Array<Record<string, unknown>>>`
+        SELECT request_id AS "requestId", user_id AS "userId", kind, model,
+          input_tokens AS "inputTokens", output_tokens AS "outputTokens", cached_tokens AS "cachedTokens",
+          search_calls AS "searchCalls", cost_cents AS "costCents", status, created_at AS "createdAt"
+        FROM polyagent_hosted_requests
+        WHERE user_id = ${userId} AND settled = TRUE AND kind IS NOT NULL
+        ORDER BY created_at DESC LIMIT ${Math.max(1, Math.min(100, limit))}
+      `;
+      return rows.map((r) => ({
+        requestId: String(r.requestId), userId: String(r.userId),
+        kind: r.kind as HostedCallKind, model: String(r.model),
+        inputTokens: r.inputTokens == null ? null : Number(r.inputTokens),
+        outputTokens: r.outputTokens == null ? null : Number(r.outputTokens),
+        cachedTokens: r.cachedTokens == null ? null : Number(r.cachedTokens),
+        searchCalls: r.searchCalls == null ? null : Number(r.searchCalls),
+        costCents: Number(r.costCents ?? 0),
+        status: "settled" as const,
+        createdAt: Number(r.createdAt),
+      }));
+    },
+    async hostedUsageTotals(userId) {
+      const rows = await sql<Array<{ calls: number; costCents: number; inputTokens: number; outputTokens: number }>>`
+        SELECT COUNT(*)::bigint AS calls, COALESCE(SUM(cost_cents), 0)::bigint AS "costCents",
+          COALESCE(SUM(input_tokens), 0)::bigint AS "inputTokens", COALESCE(SUM(output_tokens), 0)::bigint AS "outputTokens"
+        FROM polyagent_hosted_requests WHERE user_id = ${userId} AND settled = TRUE AND kind IS NOT NULL
+      `;
+      const row = rows[0] ?? { calls: 0, costCents: 0, inputTokens: 0, outputTokens: 0 };
+      return { calls: Number(row.calls), costCents: Number(row.costCents), inputTokens: Number(row.inputTokens), outputTokens: Number(row.outputTokens) };
     },
     async grantTrial(userId, cents, now) {
       return sql.begin(async (tx) => {
@@ -1395,7 +1576,31 @@ export async function createPostgresStore(
       `;
       const creditedByKind: Record<string, number> = {};
       for (const row of credited) creditedByKind[row.kind] = Number(row.total);
-      return { outstandingCents: Number(outstanding[0]?.total ?? 0), spentCents: Number(spent[0]?.total ?? 0), creditedByKind };
+      const usageTotals = await sql<Array<{ calls: number; costCents: number; inputTokens: number; outputTokens: number }>>`
+        SELECT COUNT(*)::bigint AS calls, COALESCE(SUM(cost_cents), 0)::bigint AS "costCents",
+          COALESCE(SUM(input_tokens), 0)::bigint AS "inputTokens", COALESCE(SUM(output_tokens), 0)::bigint AS "outputTokens"
+        FROM polyagent_hosted_requests WHERE settled = TRUE AND kind IS NOT NULL
+      `;
+      const usageByModel = await sql<Array<{ model: string; calls: number; costCents: number }>>`
+        SELECT model, COUNT(*)::bigint AS calls, COALESCE(SUM(cost_cents), 0)::bigint AS "costCents"
+        FROM polyagent_hosted_requests WHERE settled = TRUE AND kind IS NOT NULL GROUP BY model ORDER BY "costCents" DESC
+      `;
+      const usageByKind = await sql<Array<{ kind: string; calls: number; costCents: number }>>`
+        SELECT kind, COUNT(*)::bigint AS calls, COALESCE(SUM(cost_cents), 0)::bigint AS "costCents"
+        FROM polyagent_hosted_requests WHERE settled = TRUE AND kind IS NOT NULL GROUP BY kind ORDER BY "costCents" DESC
+      `;
+      const totals = usageTotals[0] ?? { calls: 0, costCents: 0, inputTokens: 0, outputTokens: 0 };
+      return {
+        outstandingCents: Number(outstanding[0]?.total ?? 0), spentCents: Number(spent[0]?.total ?? 0), creditedByKind,
+        usage: {
+          calls: Number(totals.calls),
+          costCents: Number(totals.costCents),
+          inputTokens: Number(totals.inputTokens),
+          outputTokens: Number(totals.outputTokens),
+          byModel: usageByModel.map((r) => ({ model: r.model, calls: Number(r.calls), costCents: Number(r.costCents) })),
+          byKind: usageByKind.map((r) => ({ kind: r.kind as HostedCallKind, calls: Number(r.calls), costCents: Number(r.costCents) })),
+        },
+      };
     },
 
     // --- Hosted routines (Postgres) ---

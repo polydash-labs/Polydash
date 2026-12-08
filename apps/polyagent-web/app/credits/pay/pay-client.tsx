@@ -383,6 +383,8 @@ export default function PayClient() {
       <p className="balance-line">
         Your balance: <strong>{dollars(balance.balanceCents)}</strong>
         {balance.email ? ` · ${balance.email}` : " · wallet-only account"}
+        {" · "}
+        <a href="/credits/usage">See your API usage →</a>
       </p>
       {loadError && <p className="notice">{loadError}</p>}
 

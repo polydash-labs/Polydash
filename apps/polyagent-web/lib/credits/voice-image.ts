@@ -361,7 +361,9 @@ export async function runHostedTranscribe(
   }
   // The provider did the work even when nothing was heard, so the
   // reserve settles — the client says "No speech was heard" for "".
-  const settled = await store.settleCredits(userId, requestId, reserveCents, reserveCents, now);
+  const settled = await store.settleCredits(userId, requestId, reserveCents, reserveCents, now, {
+    kind: "transcribe", model: STT_MODEL,
+  });
   return {
     ok: true,
     status: 200,
@@ -419,7 +421,9 @@ export async function runHostedSpeak(
     await store.releaseReserve(userId, requestId, reserveCents, now);
     return { ok: false, status: 502, body: { error: "OpenAI returned no audio. Your credits were not spent." } };
   }
-  const settled = await store.settleCredits(userId, requestId, reserveCents, reserveCents, now);
+  const settled = await store.settleCredits(userId, requestId, reserveCents, reserveCents, now, {
+    kind: "speak", model: TTS_MODEL,
+  });
   let audioBase64 = "";
   const chunk = 0x8000;
   for (let index = 0; index < bytes.length; index += chunk) {
@@ -484,7 +488,9 @@ export async function runHostedImage(
     await store.releaseReserve(userId, requestId, reserveCents, now);
     return { ok: false, status: 502, body: { error: "OpenAI returned an image response with no image data. Your credits were not spent." } };
   }
-  const settled = await store.settleCredits(userId, requestId, reserveCents, reserveCents, now);
+  const settled = await store.settleCredits(userId, requestId, reserveCents, reserveCents, now, {
+    kind: "image", model: IMAGE_MODEL,
+  });
   return {
     ok: true,
     status: 200,
