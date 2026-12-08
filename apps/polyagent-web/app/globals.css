@@ -218,6 +218,13 @@ header.site nav .btn { padding: 6px 14px; border-radius: 999px; font-size: 14px;
 .header-privy button:hover { color: var(--ink); }
 .header-privy-off { color: var(--faint); font-size: 13px; }
 
+/* Header wallet sign-in (Reown AppKit). */
+.header-wallet { position: relative; display: inline-flex; gap: 8px; align-items: center; }
+.wallet-note { position: absolute; top: calc(100% + 8px); right: 0; width: 280px; z-index: 50; border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: #141414; color: var(--ink); font-size: 14px; line-height: 1.5; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }
+.wallet-note button { background: none; border: none; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; padding: 0; margin-left: 8px; }
+.wallet-note button:hover { color: var(--ink); }
+.muted { color: var(--muted); }
+
 /* Top-up flow */
 .prose h1, .prose h2, .prose h3 { color: var(--ink); }
 .pay-panel { border: 1px solid var(--line); border-radius: 16px; padding: 24px; background: rgba(18, 20, 16, 0.72); }

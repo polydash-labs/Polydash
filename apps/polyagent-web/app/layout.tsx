@@ -6,6 +6,7 @@ import "@fontsource/jetbrains-mono/400.css";
 import "./globals.css";
 import { PrivyProviders } from "@/components/privy/privy-auth";
 import { SiteHeader } from "@/components/site-header";
+import { WalletProviders } from "@/components/wallet/wallet-auth";
 
 const site = "https://polyagent.cloud";
 
@@ -33,14 +34,18 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
       <body>
-        <div className="wrap">
-          <SiteHeader />
-          <PrivyProviders>{children}</PrivyProviders>
-          <footer className="site">
-            <span>Polyagent is part of Polydash. Live on Arbitrum and Robinhood Chain. Contracts are unaudited.</span>
-            <a href="https://polyagent.cloud">polyagent.cloud</a>
-          </footer>
-        </div>
+        <WalletProviders>
+          <PrivyProviders>
+            <div className="wrap">
+              <SiteHeader />
+              {children}
+              <footer className="site">
+                <span>Polyagent is part of Polydash. Live on Arbitrum and Robinhood Chain. Contracts are unaudited.</span>
+                <a href="https://polyagent.cloud">polyagent.cloud</a>
+              </footer>
+            </div>
+          </PrivyProviders>
+        </WalletProviders>
       </body>
     </html>
   );

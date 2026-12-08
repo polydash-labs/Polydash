@@ -12,6 +12,7 @@ import {
 import { getEthUsd, polydashUsdFromSqrtPrice, STATE_VIEW_ABI } from "@/lib/credits/pricing";
 import { privyEnabled } from "@/lib/privy-config";
 import { PrivySignInPanel, PrivyWalletLink } from "@/components/privy/privy-auth";
+import { WalletSignInPanel } from "@/components/wallet/wallet-auth";
 import { qrModules } from "@/lib/qr";
 
 /**
@@ -359,6 +360,7 @@ export default function PayClient() {
             </p>
           </>
         )}
+        <WalletSignInPanel onSession={(sessionToken) => void handlePrivySession(sessionToken)} />
         {loadError && <p className="notice">{loadError}</p>}
         <p>
           <a className="btn" href="/">Back to the homepage</a>

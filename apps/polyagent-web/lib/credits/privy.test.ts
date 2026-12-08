@@ -243,8 +243,11 @@ describe("privySignIn", () => {
   it("returns 401 for a token that does not verify", async () => {
     const store = new MemoryAccountStore();
     const parts = es256Token().split(".");
-    // Flip a bit in the signature: well-formed JWT, bad signature.
-    const badSig = parts[2].slice(0, -1) + (parts[2].endsWith("A") ? "B" : "A");
+    // Flip the FIRST base64url char (six real bits of R), not the last:
+    // the last char of a 64-byte raw ES256 signature carries only two real
+    // bits, so flipping it can leave the decoded bytes unchanged and the
+    // signature still verifies — that made this test flaky (~1 in 4 runs).
+    const badSig = (parts[2].startsWith("A") ? "B" : "A") + parts[2].slice(1);
     const res = await privySignIn(store, ENV, sessionRequest(`${parts[0]}.${parts[1]}.${badSig}`), mockFetch({ keys: [ecJwk] }), NOW);
     assert.equal(res.status, 401);
     const body = (await res.json()) as { error?: string };

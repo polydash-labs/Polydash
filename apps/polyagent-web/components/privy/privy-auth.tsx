@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PrivyProvider, usePrivy, useWallets, type ConnectedWallet } from "@privy-io/react-auth";
 import { PRIVY_APP_ID, privyClientConfig, privyEnabled } from "@/lib/privy-config";
+import { getWalletAddress, subscribeWalletSession } from "@/components/wallet/wallet-session";
 
 function shortAddress(address: string): string {
   return address.length > 12 ? `${address.slice(0, 6)}…${address.slice(-4)}` : address;
@@ -66,7 +67,8 @@ function HeaderPrivyButtonInner() {
 /**
  * Header sign-in: "Sign in" when signed out, address + "Sign out" once
  * signed in. When Privy is not configured, honest copy instead of a
- * button that goes nowhere.
+ * button that goes nowhere. Hidden while signed in with a wallet, so
+ * the two sign-ins never silently switch accounts.
  */
 export function HeaderPrivyButton() {
   if (!privyEnabled) {
@@ -76,6 +78,16 @@ export function HeaderPrivyButton() {
       </span>
     );
   }
+  return <HeaderPrivyButtonWithWalletCheck />;
+}
+
+function HeaderPrivyButtonWithWalletCheck() {
+  const [walletSignedIn, setWalletSignedIn] = useState(false);
+  useEffect(() => {
+    setWalletSignedIn(getWalletAddress() !== null);
+    return subscribeWalletSession(() => setWalletSignedIn(getWalletAddress() !== null));
+  }, []);
+  if (walletSignedIn) return null;
   return <HeaderPrivyButtonInner />;
 }
 
