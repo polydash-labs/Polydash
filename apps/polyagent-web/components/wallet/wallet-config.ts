@@ -14,6 +14,7 @@
 import { createAppKit } from "@reown/appkit/react";
 import { WagmiAdapter } from "@reown/appkit-adapter-wagmi";
 import { hoodChain } from "@/lib/privy-config";
+import { FEATURED_WALLET_IDS } from "./featured-wallets";
 
 export const WALLETCONNECT_PROJECT_ID = process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID ?? "";
 export const walletConnectConfigured = WALLETCONNECT_PROJECT_ID.length > 0;
@@ -47,7 +48,11 @@ if (wagmiAdapter) {
     themeVariables: { "--w3m-accent": "#00E676" },
     // Wallets only: no email/social sign-in, no swaps, no on-ramp.
     // The modal lists MetaMask, Coinbase Wallet, Rainbow, Trust Wallet,
-    // Ledger, and the rest via WalletConnect.
+    // Ledger, and the rest via WalletConnect. The five named wallets
+    // are featured explicitly (see featured-wallets.ts): the explorer's
+    // chain filter drops Rainbow and Ledger for Robinhood Chain and
+    // buries Coinbase Wallet, so the default list does not show them.
+    featuredWalletIds: FEATURED_WALLET_IDS,
     features: {
       analytics: false,
       email: false,
