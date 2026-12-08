@@ -20,6 +20,7 @@ interface Payment {
 }
 
 interface AdminData {
+  adminUserId: string;
   outstandingCents: number;
   spentCents: number;
   creditedByKind: Record<string, number>;
@@ -112,6 +113,10 @@ export default function AdminClient() {
       {notice && <p>{notice}</p>}
       {data && (
         <>
+          <p>
+            Your user id: <span className="mono">{data.adminUserId}</span> — to credit an
+            unmatched payment to your own account, attach it to this id.
+          </p>
           <div className="grid">
             <article className="card"><h3>Outstanding</h3><p>{dollars(data.outstandingCents)}</p></article>
             <article className="card"><h3>Spent</h3><p>{dollars(data.spentCents)}</p></article>
@@ -143,7 +148,7 @@ export default function AdminClient() {
                 >
                   <input
                     placeholder="User id to attach to"
-                    value={attach[payment.id]?.userId ?? ""}
+                    value={attach[payment.id]?.userId ?? data.adminUserId}
                     onChange={(event) => setAttach((prev) => ({ ...prev, [payment.id]: { userId: event.target.value, amountCents: prev[payment.id]?.amountCents ?? "" } }))}
                   />{" "}
                   <input

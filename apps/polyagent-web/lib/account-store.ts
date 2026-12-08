@@ -224,6 +224,13 @@ export interface AccountStore {
     now: number;
   }): Promise<{ payment: PaymentRow; credited: boolean }>;
   getPayment(chainId: number, txHash: string, logIndex: number): Promise<PaymentRow | null>;
+  /** Re-credit a payment row recorded non-credited (pending, or unmatched
+   *  for a recoverable reason) once its conditions now hold: UPDATE the
+   *  row to credited + ledger rows + balance update in ONE transaction.
+   *  Guarded by status != 'credited', so a second call is a no-op
+   *  returning the credited payment with credited=false. No audit row:
+   *  no admin acted — the topup ledger row is the record. */
+  recreditPayment(paymentId: string, userId: string, amountCents: number, priceUsd: string | null, bonusCents: number, now: number): Promise<{ payment: PaymentRow; credited: boolean }>;
   getPaymentById(id: string): Promise<PaymentRow | null>;
   listPayments(limit?: number): Promise<PaymentRow[]>;
   /** Admin attach: credit an unmatched payment to a user. Same unique key, so
@@ -570,6 +577,33 @@ export class MemoryAccountStore implements AccountStore {
       amountCents: 0, balanceAfterCents: account.balanceCents,
       paymentId: payment.id, requestId: `admin:${adminId}`, createdAt: now,
     });
+    return { payment, credited: true };
+  }
+
+  async recreditPayment(paymentId: string, userId: string, amountCents: number, priceUsd: string | null, bonusCents: number, now: number): Promise<{ payment: PaymentRow; credited: boolean }> {
+    const payment = await this.getPaymentById(paymentId);
+    if (!payment) throw new Error("Payment not found.");
+    if (payment.status === "credited") return { payment, credited: false };
+    payment.userId = userId;
+    payment.status = "credited";
+    payment.amountCents = amountCents;
+    payment.priceUsd = priceUsd;
+    payment.reason = null;
+    const account = await this.ensureCreditAccount(userId);
+    account.balanceCents += amountCents;
+    this.ledger.push({
+      id: `led_${payment.id}_topup`, userId, kind: "topup",
+      amountCents, balanceAfterCents: account.balanceCents,
+      paymentId: payment.id, requestId: null, createdAt: now,
+    });
+    if (bonusCents > 0) {
+      account.balanceCents += bonusCents;
+      this.ledger.push({
+        id: `led_${payment.id}_bonus`, userId, kind: "bonus",
+        amountCents: bonusCents, balanceAfterCents: account.balanceCents,
+        paymentId: payment.id, requestId: null, createdAt: now,
+      });
+    }
     return { payment, credited: true };
   }
 
@@ -1088,6 +1122,43 @@ export async function createPostgresStore(
               VALUES (${`led_${id}_bonus`}, ${input.userId}, 'bonus', ${bonus}, ${Number(afterBonus[0].balanceCents)}, ${id}, NULL, ${input.now})
             `;
           }
+        }
+        return { payment, credited: true };
+      });
+    },
+    async recreditPayment(paymentId, userId, amountCents, priceUsd, bonusCents, now) {
+      return sql.begin(async (tx) => {
+        const updated = await tx<Array<Record<string, unknown>>>`
+          UPDATE polyagent_payments SET user_id = ${userId}, amount_cents = ${amountCents}, price_usd = ${priceUsd}, status = 'credited', reason = NULL
+          WHERE id = ${paymentId} AND status != 'credited'
+          RETURNING id, chain_id AS "chainId", tx_hash AS "txHash", log_index AS "logIndex", user_id AS "userId", asset, amount_raw AS "amountRaw", amount_cents AS "amountCents", price_usd AS "priceUsd", block_number AS "blockNumber", status, reason, created_at AS "createdAt"
+        `;
+        if (updated.length === 0) {
+          const existing = await tx<Array<Record<string, unknown>>>`
+            SELECT id, chain_id AS "chainId", tx_hash AS "txHash", log_index AS "logIndex", user_id AS "userId", asset, amount_raw AS "amountRaw", amount_cents AS "amountCents", price_usd AS "priceUsd", block_number AS "blockNumber", status, reason, created_at AS "createdAt"
+            FROM polyagent_payments WHERE id = ${paymentId}
+          `;
+          return { payment: rowToPayment(existing[0]), credited: false };
+        }
+        const payment = rowToPayment(updated[0]);
+        await tx`INSERT INTO polyagent_credit_accounts (user_id, balance_cents) VALUES (${userId}, 0) ON CONFLICT (user_id) DO NOTHING`;
+        const after = await tx<Array<{ balanceCents: number }>>`
+          UPDATE polyagent_credit_accounts SET balance_cents = balance_cents + ${amountCents}
+          WHERE user_id = ${userId} RETURNING balance_cents AS "balanceCents"
+        `;
+        await tx`
+          INSERT INTO polyagent_credit_ledger (id, user_id, kind, amount_cents, balance_after_cents, payment_id, request_id, created_at)
+          VALUES (${`led_${paymentId}_topup`}, ${userId}, 'topup', ${amountCents}, ${Number(after[0].balanceCents)}, ${paymentId}, NULL, ${now})
+        `;
+        if (bonusCents > 0) {
+          const afterBonus = await tx<Array<{ balanceCents: number }>>`
+            UPDATE polyagent_credit_accounts SET balance_cents = balance_cents + ${bonusCents}
+            WHERE user_id = ${userId} RETURNING balance_cents AS "balanceCents"
+          `;
+          await tx`
+            INSERT INTO polyagent_credit_ledger (id, user_id, kind, amount_cents, balance_after_cents, payment_id, request_id, created_at)
+            VALUES (${`led_${paymentId}_bonus`}, ${userId}, 'bonus', ${bonusCents}, ${Number(afterBonus[0].balanceCents)}, ${paymentId}, NULL, ${now})
+          `;
         }
         return { payment, credited: true };
       });

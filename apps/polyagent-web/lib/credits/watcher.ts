@@ -111,6 +111,23 @@ function topicToAddress(topic: string): string {
   return `0x${topic.slice(-40)}`.toLowerCase();
 }
 
+/**
+ * Reasons a recorded non-credited payment may still recover on a later
+ * sighting — the wallet was linked since, confirmations have passed, the
+ * price is available now, or the receipt reads now. below_minimum /
+ * over_cap are amount-determined and never recover; flagged is an admin
+ * decision. Without this, a payment recorded once as unmatched or
+ * pending could never credit: the next sighting short-circuited on the
+ * old row and the resubmit form told the user it was "still confirming"
+ * when it would never credit on its own (Dec 8, 2026).
+ */
+const RECOVERABLE_REASONS = new Set(["awaiting_confirmations", "unlinked_wallet", "price_unavailable", "failed_receipt"]);
+
+function isRecoverable(payment: PaymentRow): boolean {
+  if (payment.status === "pending") return true;
+  return payment.status === "unmatched" && RECOVERABLE_REASONS.has(payment.reason ?? "");
+}
+
 /** The payment fields known before pricing: user, amount, and status come later. */
 type BasePayment = Omit<
   Parameters<AccountStore["creditPayment"]>[0],
@@ -124,15 +141,26 @@ async function sharedChecks(
   deps: CreditDeps,
   now: number,
 ): Promise<
-  | { ok: true; userId: string; basePayment: BasePayment }
+  | { ok: true; userId: string; basePayment: BasePayment; existingPayment?: PaymentRow }
   | { ok: false; outcome: CreditOutcome }
 > {
   if (input.to.toLowerCase() !== treasuryAddress(env)) {
     return { ok: false, outcome: { outcome: "ignored", payment: null, reason: "not_to_treasury" } };
   }
   const existing = await store.getPayment(input.chainId, input.txHash, input.logIndex);
+  let existingPayment: PaymentRow | undefined;
   if (existing) {
-    return { ok: false, outcome: { outcome: existing.status === "credited" ? "replay" : "pending", payment: existing, reason: existing.reason ?? undefined, amountCents: existing.amountCents ?? undefined } };
+    if (existing.status === "credited") {
+      return { ok: false, outcome: { outcome: "replay", payment: existing, reason: existing.reason ?? undefined, amountCents: existing.amountCents ?? undefined } };
+    }
+    if (!isRecoverable(existing)) {
+      // Terminal: report the row's true state. A resubmit must not claim
+      // a below-minimum / over-cap payment is "still confirming".
+      return { ok: false, outcome: { outcome: "unmatched", payment: existing, reason: existing.reason ?? undefined, amountCents: existing.amountCents ?? undefined } };
+    }
+    // Recoverable: fall through to the fresh checks below, carrying the
+    // row so finishCredit upgrades it instead of inserting a duplicate.
+    existingPayment = existing;
   }
   const basePayment = {
     chainId: input.chainId,
@@ -157,7 +185,7 @@ async function sharedChecks(
     const { payment } = await store.creditPayment({ ...basePayment, userId, amountCents: null, priceUsd: null, status: "pending", reason: "awaiting_confirmations" });
     return { ok: false, outcome: { outcome: "pending", payment, reason: "awaiting_confirmations" } };
   }
-  return { ok: true, userId, basePayment };
+  return { ok: true, userId, basePayment, existingPayment };
 }
 
 async function finishCredit(
@@ -168,6 +196,7 @@ async function finishCredit(
   amountCents: number,
   priceUsd: string | null,
   bonusCents: number,
+  existingPayment?: PaymentRow | null,
 ): Promise<CreditOutcome> {
   if (amountCents < 1) {
     const { payment } = await store.creditPayment({ ...basePayment, userId, amountCents, priceUsd, status: "unmatched", reason: "below_minimum" });
@@ -177,9 +206,14 @@ async function finishCredit(
     const { payment } = await store.creditPayment({ ...basePayment, userId, amountCents, priceUsd, status: "unmatched", reason: "over_cap" });
     return { outcome: "unmatched", payment, reason: "over_cap" };
   }
-  const { payment, credited } = await store.creditPayment({
-    ...basePayment, userId, amountCents, priceUsd, status: "credited", bonusCents,
-  });
+  // A payment first recorded non-credited (pending / unmatched) upgrades
+  // its existing row; a first sighting inserts a fresh one. Either way
+  // the balance moves exactly once.
+  const { payment, credited } = existingPayment
+    ? await store.recreditPayment(existingPayment.id, userId, amountCents, priceUsd, bonusCents, basePayment.now)
+    : await store.creditPayment({
+      ...basePayment, userId, amountCents, priceUsd, status: "credited", bonusCents,
+    });
   return { outcome: credited ? "credited" : "replay", payment, amountCents };
 }
 
@@ -243,7 +277,7 @@ export async function processTransferLog(
     }
   }
 
-  return finishCredit(store, env, basePayment, userId, amountCents, priceUsd, bonusCents);
+  return finishCredit(store, env, basePayment, userId, amountCents, priceUsd, bonusCents, checked.existingPayment);
 }
 
 /**
@@ -282,7 +316,7 @@ export async function processNativeTransfer(
     return { outcome: "unmatched", payment, reason: "price_unavailable" };
   }
   const amountCents = centsFromEth(tx.amountRaw, ethUsd);
-  return finishCredit(store, env, basePayment, userId, amountCents, ethUsd.toString(), 0);
+  return finishCredit(store, env, basePayment, userId, amountCents, ethUsd.toString(), 0, checked.existingPayment);
 }
 
 /** Live price read: current slot0 + ETH/USD, and persist the reading. */

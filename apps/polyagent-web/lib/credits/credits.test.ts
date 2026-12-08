@@ -273,6 +273,51 @@ describe("credits watcher", () => {
     assert.equal(outcome.reason, "unlinked_wallet");
   });
 
+  it("credits an ETH payment recorded as unlinked once the wallet is linked (Dec 8, 2026)", async () => {
+    const store = new MemoryAccountStore();
+    const deps = { headBlock: 200n, receiptOk: true, ethUsd: 3000, now: NOW };
+    const first = await processNativeTransfer(store, {}, ethTx(), deps);
+    assert.equal(first.outcome, "unmatched");
+    assert.equal(first.reason, "unlinked_wallet");
+    // The wallet is linked after the first sighting; a resubmit (or the
+    // next watch tick) must credit it — not claim it is "still confirming".
+    await store.putUser({ id: "user-1", email: "ada@example.com", syncSalt: "salt", createdAt: NOW });
+    await store.linkWallet("user-1", WALLET, NOW);
+    const second = await processNativeTransfer(store, {}, ethTx(), deps);
+    assert.equal(second.outcome, "credited");
+    assert.equal(second.amountCents, 3000);
+    assert.equal(second.payment?.id, first.payment?.id);
+    assert.equal((await store.getCreditAccount("user-1"))?.balanceCents, 3000);
+    assert.equal((await store.listLedger("user-1")).filter((r) => r.kind === "topup").length, 1);
+    const third = await processNativeTransfer(store, {}, ethTx(), deps);
+    assert.equal(third.outcome, "replay");
+    assert.equal((await store.getCreditAccount("user-1"))?.balanceCents, 3000);
+  });
+
+  it("credits a payment recorded as pending once confirmations pass (Dec 8, 2026)", async () => {
+    const store = await linkedStore();
+    const first = await processTransferLog(store, {}, usdgLog(), { headBlock: 102n, receiptOk: true });
+    assert.equal(first.outcome, "pending");
+    const second = await processTransferLog(store, {}, usdgLog(), { headBlock: 200n, receiptOk: true });
+    assert.equal(second.outcome, "credited");
+    assert.equal(second.amountCents, 100);
+    assert.equal(second.payment?.id, first.payment?.id);
+    assert.equal((await store.getCreditAccount("user-1"))?.balanceCents, 100);
+    assert.equal((await store.listLedger("user-1")).filter((r) => r.kind === "topup").length, 1);
+  });
+
+  it("a resubmit of a below-minimum payment reports the true reason, not pending (Dec 8, 2026)", async () => {
+    const store = await linkedStore();
+    const tiny = ethTx({ amountRaw: 1n });
+    const first = await processNativeTransfer(store, {}, tiny, { headBlock: 200n, receiptOk: true, ethUsd: 3000 });
+    assert.equal(first.outcome, "unmatched");
+    assert.equal(first.reason, "below_minimum");
+    const second = await processNativeTransfer(store, {}, tiny, { headBlock: 200n, receiptOk: true, ethUsd: 3000 });
+    assert.equal(second.outcome, "unmatched");
+    assert.equal(second.reason, "below_minimum");
+    assert.equal((await store.getCreditAccount("user-1"))?.balanceCents ?? 0, 0);
+  });
+
   it("ignores a transfer of a non-allowlisted token", async () => {
     const store = await linkedStore();
     const outcome = await processTransferLog(store, {}, usdgLog({ tokenAddress: "0x80e0e24718dbFcad49ECAA6F1e6C89A190586cA8" }), { headBlock: 200n, receiptOk: true });
