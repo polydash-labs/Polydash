@@ -4,7 +4,8 @@
  * Privy is off until configured, same pattern as Polypad: if
  * NEXT_PUBLIC_PRIVY_APP_ID or PRIVY_APP_SECRET is unset, Privy endpoints
  * return 503. When configured, the server verifies the Privy access token
- * (RS256 via Privy's JWKS, issuer + audience + expiry) and, when Privy's
+ * (ES256 via Privy's JWKS — Privy signs access tokens with EC P-256 keys;
+ * RS256 is accepted too — issuer + audience + expiry) and, when Privy's
  * API confirms linked accounts, attaches privy_user_id to the matching
  * polyagent_users row. A verified Privy email matching an existing email
  * attaches to that row — it never creates a second user. A wallet with no
@@ -28,6 +29,29 @@ interface Jwk {
   kid?: string;
   n?: string;
   e?: string;
+  crv?: string;
+  x?: string;
+  y?: string;
+}
+
+/**
+ * JWT ES256 signatures are raw R||S (64 bytes for P-256); Node's
+ * crypto.verify expects a DER-encoded ECDSA signature. Convert, following
+ * DER INTEGER rules (strip leading zeroes, prepend one when the high bit
+ * is set so the value stays positive).
+ */
+function rawEcdsaSigToDer(raw: Buffer): Buffer {
+  if (raw.length !== 64) throw new Error("That Privy token did not verify.");
+  const encodeInt = (value: Buffer): Buffer => {
+    let start = 0;
+    while (start < value.length - 1 && value[start] === 0) start++;
+    let body = value.subarray(start);
+    if (body[0] & 0x80) body = Buffer.concat([Buffer.from([0]), body]);
+    return Buffer.concat([Buffer.from([0x02, body.length]), body]);
+  };
+  const r = encodeInt(raw.subarray(0, 32));
+  const s = encodeInt(raw.subarray(32));
+  return Buffer.concat([Buffer.from([0x30, r.length + s.length]), r, s]);
 }
 
 export interface PrivyIdentity {
@@ -47,21 +71,43 @@ export async function verifyPrivyToken(
   if (!appId || !secret) throw new Error("Privy sign-in is not configured. Set NEXT_PUBLIC_PRIVY_APP_ID and PRIVY_APP_SECRET.");
   const parts = accessToken.split(".");
   if (parts.length !== 3) throw new Error("That Privy token is not a signed token.");
-  const header = JSON.parse(b64urlDecode(parts[0]).toString("utf8")) as { kid?: string; alg?: string };
-  if (header.alg !== "RS256") throw new Error("That Privy token uses an unexpected signature.");
+  let header: { kid?: string; alg?: string };
+  try {
+    header = JSON.parse(b64urlDecode(parts[0]).toString("utf8")) as { kid?: string; alg?: string };
+  } catch {
+    throw new Error("That Privy token is not a signed token.");
+  }
+  // Privy signs access tokens with ES256 (EC P-256). RS256 is accepted too
+  // for forward compatibility; anything else is not a Privy token.
+  if (header.alg !== "ES256" && header.alg !== "RS256") throw new Error("That Privy token uses an unexpected signature.");
   const jwksRes = await fetchImpl(`https://auth.privy.io/api/v1/apps/${appId}/jwks.json`);
   if (!jwksRes.ok) throw new Error("Could not check the Privy token. Try again.");
   const jwks = (await jwksRes.json()) as { keys?: Jwk[] };
   const jwk = jwks.keys?.find((k) => k.kid === header.kid) ?? jwks.keys?.[0];
-  if (!jwk || jwk.kty !== "RSA" || !jwk.n || !jwk.e) throw new Error("Could not check the Privy token. Try again.");
-  const key = createPublicKey({ key: jwk as never, format: "jwk" });
+  if (!jwk) throw new Error("Could not check the Privy token. Try again.");
   const signed = Buffer.from(`${parts[0]}.${parts[1]}`);
-  const ok = cryptoVerify("RSA-SHA256", signed, key, b64urlDecode(parts[2]));
+  const signature = b64urlDecode(parts[2]);
+  let ok: boolean;
+  if (header.alg === "ES256") {
+    if (jwk.kty !== "EC" || jwk.crv !== "P-256" || !jwk.x || !jwk.y) throw new Error("Could not check the Privy token. Try again.");
+    const key = createPublicKey({ key: jwk as never, format: "jwk" });
+    ok = cryptoVerify("SHA256", signed, key, rawEcdsaSigToDer(signature));
+  } else {
+    if (jwk.kty !== "RSA" || !jwk.n || !jwk.e) throw new Error("Could not check the Privy token. Try again.");
+    const key = createPublicKey({ key: jwk as never, format: "jwk" });
+    ok = cryptoVerify("RSA-SHA256", signed, key, signature);
+  }
   if (!ok) throw new Error("That Privy token did not verify.");
-  const claims = JSON.parse(b64urlDecode(parts[1]).toString("utf8")) as {
-    iss?: string; aud?: string; sub?: string; exp?: number; email?: string;
-  };
-  if (claims.iss !== "https://auth.privy.io") throw new Error("That Privy token is from the wrong issuer.");
+  let claims: { iss?: string; aud?: string; sub?: string; exp?: number; email?: string };
+  try {
+    claims = JSON.parse(b64urlDecode(parts[1]).toString("utf8")) as {
+      iss?: string; aud?: string; sub?: string; exp?: number; email?: string;
+    };
+  } catch {
+    throw new Error("That Privy token is not a signed token.");
+  }
+  // Privy issues tokens with iss exactly "privy.io" (bare, not a URL).
+  if (claims.iss !== "privy.io") throw new Error("That Privy token is from the wrong issuer.");
   if (claims.aud !== appId) throw new Error("That Privy token is for a different app.");
   if (!claims.sub) throw new Error("That Privy token names no user.");
   if (typeof claims.exp === "number" && claims.exp * 1000 <= Date.now()) throw new Error("That Privy token expired. Sign in again.");

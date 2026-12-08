@@ -78,6 +78,25 @@ export function ConnectorCards() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [statusByProvider, setStatusByProvider] = useState<Record<string, Status>>({});
 
+  // Deep links from the homepage (/connectors#connector-<id>) open that
+  // connector's panel on arrival, so the user does not have to tap the
+  // card a second time to see how to connect it.
+  useEffect(() => {
+    const openFromHash = () => {
+      const id = window.location.hash.replace(/^#connector-/, "");
+      if (id && CONNECTORS.some((item) => item.id === id)) {
+        setOpenId(id);
+        // The panel expands after state updates; scroll once it is open.
+        requestAnimationFrame(() => {
+          document.getElementById(`connector-${id}`)?.scrollIntoView({ block: "start" });
+        });
+      }
+    };
+    openFromHash();
+    window.addEventListener("hashchange", openFromHash);
+    return () => window.removeEventListener("hashchange", openFromHash);
+  }, []);
+
   useEffect(() => {
     const providers = brokerProviders();
     let cancelled = false;
