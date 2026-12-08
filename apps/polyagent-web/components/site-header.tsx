@@ -12,6 +12,7 @@ import { useEffect, useState } from "react";
 import { HeaderPrivyButton } from "@/components/privy/privy-auth";
 
 const LINKS = [
+  { href: "/chat", label: "Chat" },
   { href: "/#features", label: "Features" },
   { href: "/connectors", label: "Connectors" },
   { href: "/approvals", label: "Approvals" },

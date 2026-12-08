@@ -20,6 +20,15 @@ async function loadRelease(): Promise<{ release: GithubRelease | null; error: st
   }
 }
 
+const FEATURES = [
+  { href: "/chat", title: "Chat", body: "Ask questions and get answers, with your conversation history kept on your machine." },
+  { href: "/connectors", title: "Polypad tools", body: "It can use Polypad tools, and you can add other tool servers too." },
+  { href: "/approvals", title: "A computer of its own", body: "It can run commands and browse the web on its own computer — but only after you approve it." },
+  { href: "/routines", title: "Memory and routines", body: "Notes stay in a file on your computer, and routines can run on a schedule while the app is open — or on the server, even when the app is closed." },
+  { href: "/approvals", title: "Approvals and a cost meter", body: "Anything that spends, sends, or posts waits for your OK, and you can see what each reply costs." },
+  { href: "/credits/pay", title: "Agent wallet, read first", body: "It can read your agent wallet. Sending money from it is turned off for now." },
+];
+
 export default async function HomePage() {
   const { release, error } = await loadRelease();
   const downloads = release ? pickDownloads(release.assets) : null;
@@ -106,30 +115,12 @@ export default async function HomePage() {
       <section id="features">
         <h2>What it does</h2>
         <div className="grid">
-          <article className="card">
-            <h3>Chat</h3>
-            <p>Ask questions and get answers, with your conversation history kept on your machine.</p>
-          </article>
-          <article className="card">
-            <h3>Polypad tools</h3>
-            <p>It can use Polypad tools, and you can add other tool servers too.</p>
-          </article>
-          <article className="card">
-            <h3>A computer of its own</h3>
-            <p>It can run commands and browse the web on its own computer — but only after you approve it.</p>
-          </article>
-          <article className="card">
-            <h3>Memory and routines</h3>
-            <p>Notes stay in a file on your computer, and routines can run on a schedule while the app is open — or on the server, from <a href="/routines">Routines</a>, even when the app is closed.</p>
-          </article>
-          <article className="card">
-            <h3>Approvals and a cost meter</h3>
-            <p>Anything that spends, sends, or posts waits for your OK, and you can see what each reply costs.</p>
-          </article>
-          <article className="card">
-            <h3>Agent wallet, read first</h3>
-            <p>It can read your agent wallet. Sending money from it is turned off for now.</p>
-          </article>
+          {FEATURES.map((item) => (
+            <a className="card card-link" key={item.title} href={item.href}>
+              <h3>{item.title}</h3>
+              <p>{item.body}</p>
+            </a>
+          ))}
         </div>
       </section>
 
@@ -138,10 +129,10 @@ export default async function HomePage() {
         <p className="lede">Connect opens the browser. You approve, and the desktop app comes back signed in. Tokens stay in the OS keychain.</p>
         <div className="grid">
           {CONNECTORS.map((item) => (
-            <article className="card" key={item.name}>
+            <a className="card card-link" key={item.id} href={`/connectors#connector-${item.id}`}>
               <h3>{item.name}</h3>
               <p>{item.detail}</p>
-            </article>
+            </a>
           ))}
         </div>
         <p><a href="/connectors">How connecting works</a></p>

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { CONNECTORS } from "./connectors.ts";
+import { BROKER_PROVIDERS } from "./oauth-broker.ts";
 
 describe("connectors page catalog", () => {
   it("lists the same presets the desktop app can add", () => {
@@ -38,5 +39,38 @@ describe("connectors page catalog", () => {
     assert.match(linear?.detail ?? "", /Read scope only/);
     const spotify = CONNECTORS.find((item) => item.id === "spotify");
     assert.match(spotify?.detail ?? "", /always ask you first/);
+  });
+
+  it("gives every card a real tap action", () => {
+    // Every connector card must do something on tap: the card shows the
+    // live status and the exact connect step. A broker provider must exist
+    // in the broker (otherwise the status check 404s); exactly one card is
+    // built in; the token cards are the two bot-token ones.
+    for (const item of CONNECTORS) {
+      assert.ok(item.connect, `${item.id} has no connect action`);
+      if (item.connect.kind === "broker") {
+        assert.ok(
+          (BROKER_PROVIDERS as readonly string[]).includes(item.connect.provider),
+          `${item.id} names unknown broker provider ${item.connect.provider}`,
+        );
+      }
+    }
+    assert.deepEqual(
+      CONNECTORS.filter((item) => item.connect.kind === "builtin").map((item) => item.id),
+      ["polypad"],
+    );
+    assert.deepEqual(
+      CONNECTORS.filter((item) => item.connect.kind === "token")
+        .map((item) => item.id)
+        .sort(),
+      ["discord", "telegram"],
+    );
+    // gmail, drive, and calendar share one Google broker sign-in.
+    assert.deepEqual(
+      CONNECTORS.filter((item) => item.connect.kind === "broker" && item.connect.provider === "google").map(
+        (item) => item.id,
+      ),
+      ["gmail", "gdrive", "gcal"],
+    );
   });
 });
