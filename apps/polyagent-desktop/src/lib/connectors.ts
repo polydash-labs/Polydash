@@ -85,7 +85,7 @@ export const CONNECTOR_PRESETS: readonly ConnectorPreset[] = [
   {
     id: "x",
     name: "X",
-    blurb: "X's remote MCP. Connect opens X. Read scopes only.",
+    blurb: "X's remote MCP. Connect opens X. Read scopes only, plus offline access so it stays signed in.",
     transport: "http",
     url: "https://api.x.com/mcp",
     auth: "broker",

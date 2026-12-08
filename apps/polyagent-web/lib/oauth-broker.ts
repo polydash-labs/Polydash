@@ -461,14 +461,26 @@ export async function handleRevoke(request: Request, providerName: string, env: 
         body: new URLSearchParams({ token }),
       });
     } else if (providerName === "x") {
-      await fetchImpl("https://api.x.com/2/oauth2/revoke", {
-        method: "POST",
-        headers: {
-          Authorization: `Basic ${Buffer.from(`${creds.id}:${creds.secret}`).toString("base64")}`,
-          "Content-Type": "application/x-www-form-urlencoded",
-        },
-        body: new URLSearchParams({ token, token_type_hint: "access_token" }),
-      });
+      // X revokes one token per call, and revoking the access token leaves
+      // the refresh token alive (RFC 7009 asymmetry: killing the refresh
+      // token kills its access tokens, not the other way round). Revoke
+      // both, so a disconnect really disconnects.
+      const refreshToken = typeof body.refresh_token === "string" ? body.refresh_token : "";
+      const toRevoke: Array<[string, string]> = [[token, "access_token"]];
+      if (refreshToken) toRevoke.push([refreshToken, "refresh_token"]);
+      const results = await Promise.all(
+        toRevoke.map(([value, hint]) =>
+          fetchImpl("https://api.x.com/2/oauth2/revoke", {
+            method: "POST",
+            headers: {
+              Authorization: `Basic ${Buffer.from(`${creds.id}:${creds.secret}`).toString("base64")}`,
+              "Content-Type": "application/x-www-form-urlencoded",
+            },
+            body: new URLSearchParams({ token: value, token_type_hint: hint }),
+          }),
+        ),
+      );
+      return json({ revoked: results.every((response) => response.ok) });
     } else if (providerName === "vercel") {
       await fetchImpl("https://api.vercel.com/login/oauth/token/revoke", {
         method: "POST",
