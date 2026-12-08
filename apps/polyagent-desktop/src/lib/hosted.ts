@@ -409,7 +409,7 @@ export function hostedChatMessages(messages: ChatMessage[]): HostedWireMessage[]
  * request goes to the Polyagent proxy's SSE route with the session
  * token, and text streams in chunk by chunk like the BYO path.
  * Function tools are only the ones the caller passes in — hosted
- * turns send read-only Polypad tools in this wave; anything
+ * turns send read-only Polypad and Google tools; anything
  * non-read-only is never offered to the model here.
  */
 export function hostedResponsesCompleter(input: {

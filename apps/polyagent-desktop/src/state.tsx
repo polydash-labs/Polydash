@@ -7,11 +7,24 @@ import { capHistory } from "./lib/context";
 import { userPromptText, type FileAttachment } from "./lib/files";
 import { generateImage } from "./lib/imagine";
 import type { ImageAttachment } from "./lib/images";
+import { TauriLocalFilesBackend } from "./lib/local-backend";
+import {
+  addGrantedFolder,
+  grantableFolder,
+  LOCAL_FOLDERS_SETTING,
+  LocalFiles,
+  normalizePath,
+  parseGrantedFolders,
+  removeGrantedFolder,
+  serializeGrantedFolders,
+  type GrantedFolder,
+} from "./lib/local-files";
 import { deleteSyncedApiKeys, requestMagicCode, verifyMagicCode, fetchSession, githubSignInUrl } from "./lib/account-client";
 import { fetchHostedBalance, hostedPayUrl, hostedResponsesCompleter, isInsufficientBalanceError } from "./lib/hosted";
 import { MemoryStore, relevantMemories, scopedMemories, type ConversationRecord, type MemoryRecord, type MessageSearchHit, type ProjectFileRecord, type ProjectRecord, type RoutineRecord, type StoredMessage, type TaskKind, type TaskRecord } from "./lib/memory";
 import { fetchProviderModels, fallbackModelFor, rateForModel, HOSTED_MODELS } from "./lib/models";
 import { connectorKeyAccount, enabledTools, persistableConfig } from "./lib/connectors";
+import { executeGoogleTool, googleToolsFor, isGoogleServerId } from "./lib/google";
 import { parseConnectorSecret, secretNeedsAuth, tokenNeedsRefresh } from "./lib/oauth";
 import { refreshConnectorSecret } from "./lib/oauth-flow";
 import {
@@ -205,6 +218,12 @@ interface AgentApi {
   startComputer: () => Promise<void>;
   stopComputer: () => Promise<void>;
   computerShell: (command: string) => Promise<string>;
+  /** Folders on this computer the user shared with Polyagent. */
+  localFolders: GrantedFolder[];
+  /** Share a folder. Returns a plain-language error, or null when it worked. */
+  grantLocalFolder: (path: string) => Promise<string | null>;
+  /** Stop sharing a folder. One click, immediate. */
+  revokeLocalFolder: (path: string) => void;
   settings: Settings;
   updateSettings: (patch: Partial<Settings>) => void;
   saveKey: (account: string, secret: string) => Promise<void>;
@@ -285,6 +304,13 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
   });
   const [screenshot, setScreenshot] = useState<string | null>(null);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
+  const [localFolders, setLocalFolders] = useState<GrantedFolder[]>([]);
+  const localFoldersRef = useRef<GrantedFolder[]>([]);
+  /** Fresh grants on every call, so a revoke in Settings takes effect at once. */
+  const localFiles = useMemo(
+    () => new LocalFiles(new TauriLocalFilesBackend(), () => localFoldersRef.current),
+    [],
+  );
   const [keyStatus, setKeyStatus] = useState<Record<string, boolean>>({});
   const [hasSession, setHasSession] = useState(false);
   const [creditBalanceCents, setCreditBalanceCents] = useState<number | null>(null);
@@ -529,6 +555,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
         const builtin = await executeBuiltin(toolCall.name, args, {
           memory: store,
           computer,
+          localFiles,
           projectId: voiceProject,
           onScreenshot: (image) => setScreenshot(image),
         });
@@ -610,11 +637,13 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       // switches the next turn back to direct xAI with no restart.
       const useHosted = provider.id === "xai" && !(await keychainHas(provider.keyAccount));
       usedHosted = useHosted;
-      // Hosted turns only offer read-only Polypad tools to the model.
-      // Anything non-read-only is never sent, so it can never be
+      // Hosted turns only offer read-only Polypad and Google tools to the
+      // model. Anything non-read-only is never sent, so it can never be
       // auto-run; the approval dialog still guards the execute path.
+      // Google tools run locally on the desktop either way — the token
+      // never leaves this machine — so hosted turns can offer them too.
       const hostedToolDefs: ToolDefinition[] = toolsRef.current
-        .filter((tool) => tool.serverId === "polypad" && tool.readOnlyHint === true)
+        .filter((tool) => (tool.serverId === "polypad" || isGoogleServerId(tool.serverId)) && tool.readOnlyHint === true)
         .map((tool) => ({ name: tool.publicName, description: tool.description, parameters: tool.inputSchema }));
       const fallbackModel = fallbackModelFor(provider.id);
       const onDelta = (text: string) => {
@@ -657,6 +686,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
               memories: relevantMemories(scopedMemories(store.listMemories(), conversation?.projectId ?? null), lastUser?.content ?? ""),
               walletWrites: writes,
               project: project ? { name: project.name, instructions: project.instructions, files: pinned } : null,
+              localFolders: localFoldersRef.current.map((folder) => folder.path),
             }),
           },
           ...(plan.summary ? [{ role: "system", content: plan.summary } as ChatMessage] : []),
@@ -726,6 +756,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
           const builtin = await executeBuiltin(call.name, args, {
             memory: store,
             computer,
+            localFiles,
             projectId: conversation?.projectId ?? null,
             onScreenshot: (image) => setScreenshot(image),
           });
@@ -1018,6 +1049,9 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
         const loaded = readSettings(store);
         settingsRef.current = loaded;
         setSettings(loaded);
+        const folders = parseGrantedFolders(store.getSetting(LOCAL_FOLDERS_SETTING));
+        localFoldersRef.current = folders;
+        setLocalFolders(folders);
         reloadLists();
         const existing = store.listConversations()[0];
         if (existing) {
@@ -1213,6 +1247,38 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     persist();
     void refreshKeyStatus();
   }, [persist, refreshKeyStatus]);
+
+  /** Share one folder with Polyagent. The typed path is resolved to its real path first, so `~` and symlinks cannot smuggle in a wider folder. */
+  const grantLocalFolder = useCallback(async (path: string): Promise<string | null> => {
+    const store = storeRef.current;
+    if (!store) return "Polyagent is still starting. Try again in a moment.";
+    const typed = path.trim();
+    if (!typed) return "Type the folder path first — for example /Users/you/Documents/projects.";
+    try {
+      const resolved = await localFiles.canonicalize(typed);
+      const grantable = grantableFolder(resolved.path, resolved.home);
+      if (!grantable.ok) return grantable.message;
+      const next = addGrantedFolder(localFoldersRef.current, resolved.path);
+      localFoldersRef.current = next;
+      setLocalFolders(next);
+      store.setSetting(LOCAL_FOLDERS_SETTING, serializeGrantedFolders(next));
+      persist();
+      return null;
+    } catch (error) {
+      return error instanceof Error ? error.message : "That folder could not be opened. Check the path and try again.";
+    }
+  }, [localFiles, persist]);
+
+  const revokeLocalFolder = useCallback((path: string) => {
+    const store = storeRef.current;
+    const next = removeGrantedFolder(localFoldersRef.current, normalizePath(path));
+    localFoldersRef.current = next;
+    setLocalFolders(next);
+    if (store) {
+      store.setSetting(LOCAL_FOLDERS_SETTING, serializeGrantedFolders(next));
+      persist();
+    }
+  }, [persist]);
 
   const api = useMemo<AgentApi>(() => {
     const provider = getProvider(settings.providerId);
@@ -1531,6 +1597,9 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       computerStatus,
       screenshot,
       refreshComputer,
+      localFolders,
+      grantLocalFolder,
+      revokeLocalFolder,
       startComputer: async () => {
         const current = await computer.status();
         if (current.status === "needs_key") {
@@ -1724,6 +1793,10 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     tools,
     view,
     activeId,
+    localFiles,
+    localFolders,
+    grantLocalFolder,
+    revokeLocalFolder,
   ]);
 
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>;
@@ -1937,6 +2010,12 @@ async function stdioEnv(server: McpServerConfig): Promise<Record<string, string>
 }
 
 async function listServerTools(server: McpServerConfig): Promise<McpTool[]> {
+  if (isGoogleServerId(server.id)) {
+    // Gmail and Drive have no remote MCP server: their tools are local
+    // REST calls against Google, listed here so the chat can offer them.
+    // The server is only listed while enabled, which needs a sign-in.
+    return googleToolsFor(server.id);
+  }
   if (server.id === "polypad" || server.url === POLYPAD_MCP_URL) {
     const client = createPolypadClient({
       apiKey: await keychainGet("polypad"),
@@ -1962,6 +2041,14 @@ async function listServerTools(server: McpServerConfig): Promise<McpTool[]> {
 }
 
 async function callServerTool(server: McpServerConfig, name: string, args: Record<string, unknown>): Promise<string> {
+  if (isGoogleServerId(server.id)) {
+    // Read-only Google REST call. accessToken refreshes the broker token
+    // when it is expiring; the token stays in the keychain and is never
+    // sent anywhere except Google's own APIs.
+    const token = await accessToken(server);
+    if (!token) return `Sign in to ${server.name} in Connectors first.`;
+    return executeGoogleTool(name, args, token);
+  }
   if (server.id === "polypad" || server.url === POLYPAD_MCP_URL) {
     const client = createPolypadClient({
       apiKey: await keychainGet("polypad"),

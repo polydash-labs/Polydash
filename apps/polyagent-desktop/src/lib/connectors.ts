@@ -22,8 +22,8 @@ export interface ConnectorPreset {
   /**
    * Set when the connector cannot work yet. The reason is shown in the
    * UI instead of a Sign in button: never present a dead connector as
-   * working. Gmail and Drive have no remote MCP server to call, so
-   * signing in would store a token the app could never use.
+   * working. (Gmail and Drive used to carry this flag — they have local
+   * read-only tools now, so they no longer do.)
    */
   unavailable?: string;
 }
@@ -49,22 +49,20 @@ export const CONNECTOR_PRESETS: readonly ConnectorPreset[] = [
   {
     id: "gmail",
     name: "Gmail",
-    blurb: "Gmail has no remote MCP server yet, so there are no Gmail tools to connect.",
+    blurb: "Gmail, read-only. Connect opens Google. The model can search and read your mail; it cannot send or delete anything.",
     transport: "http",
     url: "",
     auth: "broker",
     brokerProvider: "google",
-    unavailable: "Not ready yet — Gmail tools are not built. Signing in would store a token the app cannot use.",
   },
   {
     id: "gdrive",
     name: "Google Drive",
-    blurb: "Google Drive has no remote MCP server yet, so there are no Drive tools to connect.",
+    blurb: "Google Drive, read-only. Connect opens Google. The model can list and read text files; it cannot modify, share, or upload anything.",
     transport: "http",
     url: "",
     auth: "broker",
     brokerProvider: "google",
-    unavailable: "Not ready yet — Drive tools are not built. Signing in would store a token the app cannot use.",
   },
   {
     id: "slack",

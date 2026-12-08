@@ -8,7 +8,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "node --experimental-strip-types --test lib/releases.test.ts lib/connectors.test.ts lib/oauth-broker.test.ts lib/account.test.ts lib/credits/credits.test.ts lib/credits/stream.test.ts lib/qr.test.ts"
+    "test": "node --experimental-strip-types --test lib/releases.test.ts lib/connectors.test.ts lib/oauth-broker.test.ts lib/account.test.ts lib/credits/credits.test.ts lib/credits/stream.test.ts lib/qr.test.ts lib/google-tools.test.ts"
   },
   "dependencies": {
     "@fontsource/inter": "^5.3.1",

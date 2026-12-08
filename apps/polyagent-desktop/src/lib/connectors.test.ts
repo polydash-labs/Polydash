@@ -38,16 +38,20 @@ describe("connectors", () => {
     expect(connectablePresets().map((preset) => preset.id)).toEqual([
       "polypad",
       "github",
+      "gmail",
+      "gdrive",
       "slack",
       "notion",
       "x",
       "vercel",
     ]);
-    // Gmail and Drive have no remote MCP server: signing in would store a
-    // token the app could never use, so they are not offered as Sign in cards.
-    expect(presetById("gmail")?.unavailable).toMatch(/not built/);
-    expect(presetById("gdrive")?.unavailable).toMatch(/not built/);
-    expect(serverFromPreset(presetById("gmail")!)).toMatchObject({ url: "" });
+    // Gmail and Drive have local read-only tools (no remote MCP server),
+    // so they are offered as Sign in cards behind the Google broker.
+    expect(presetById("gmail")?.unavailable).toBeUndefined();
+    expect(presetById("gdrive")?.unavailable).toBeUndefined();
+    expect(presetById("gmail")?.brokerProvider).toBe("google");
+    expect(presetById("gdrive")?.brokerProvider).toBe("google");
+    expect(serverFromPreset(presetById("gmail")!)).toMatchObject({ url: "", auth: "broker" });
   });
 
   it("adds a preset without putting the token in the saved config", () => {
