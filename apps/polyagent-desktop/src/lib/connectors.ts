@@ -14,9 +14,18 @@ export interface ConnectorPreset {
   url: string;
   auth: ConnectorAuth;
   brokerProvider?: string;
+  /** Header that carries the keychain token for auth "apikey". */
+  apiKeyHeader?: string;
   secretEnv?: string;
   stdioCommand?: string;
   stdioArgs?: string[];
+  /**
+   * Set when the connector cannot work yet. The reason is shown in the
+   * UI instead of a Sign in button: never present a dead connector as
+   * working. (Gmail and Drive used to carry this flag — they have local
+   * read-only tools now, so they no longer do.)
+   */
+  unavailable?: string;
 }
 
 export const CONNECTOR_PRESETS: readonly ConnectorPreset[] = [
@@ -31,7 +40,7 @@ export const CONNECTOR_PRESETS: readonly ConnectorPreset[] = [
   {
     id: "github",
     name: "GitHub",
-    blurb: "GitHub's remote MCP. Connect opens the browser. No token to paste.",
+    blurb: "GitHub's remote MCP. Connect opens the browser. It asks for full repository access (the repo scope, including private repos) — you approve that on GitHub. No token to paste.",
     transport: "http",
     url: "https://api.githubcopilot.com/mcp/",
     auth: "broker",
@@ -40,7 +49,7 @@ export const CONNECTOR_PRESETS: readonly ConnectorPreset[] = [
   {
     id: "gmail",
     name: "Gmail",
-    blurb: "Opens Google and requests read-only Gmail. The token stays in the keychain.",
+    blurb: "Gmail, read-only. Connect opens Google. The model can search and read your mail; it cannot send or delete anything.",
     transport: "http",
     url: "",
     auth: "broker",
@@ -49,7 +58,7 @@ export const CONNECTOR_PRESETS: readonly ConnectorPreset[] = [
   {
     id: "gdrive",
     name: "Google Drive",
-    blurb: "Opens Google and requests read-only Drive. The token stays in the keychain.",
+    blurb: "Google Drive, read-only. Connect opens Google. The model can list and read text files; it cannot modify, share, or upload anything.",
     transport: "http",
     url: "",
     auth: "broker",
@@ -76,7 +85,7 @@ export const CONNECTOR_PRESETS: readonly ConnectorPreset[] = [
   {
     id: "x",
     name: "X",
-    blurb: "X's remote MCP. Connect opens X. Read scopes only.",
+    blurb: "X's remote MCP. Connect opens X. Read scopes only, plus offline access so it stays signed in.",
     transport: "http",
     url: "https://api.x.com/mcp",
     auth: "broker",
@@ -103,6 +112,11 @@ export function presetById(id: string): ConnectorPreset | undefined {
   return CONNECTOR_PRESETS.find((preset) => preset.id === id);
 }
 
+/** Presets the UI may offer. Unavailable ones are listed separately, never as Sign in cards. */
+export function connectablePresets(): ConnectorPreset[] {
+  return CONNECTOR_PRESETS.filter((preset) => !preset.unavailable);
+}
+
 export function serverFromPreset(preset: ConnectorPreset): McpServerConfig {
   return {
     id: preset.id,
@@ -114,6 +128,7 @@ export function serverFromPreset(preset: ConnectorPreset): McpServerConfig {
     enabled: preset.auth === "none",
     builtin: preset.id === "polypad",
     auth: preset.auth,
+    apiKeyHeader: preset.apiKeyHeader,
     preset: preset.id,
     brokerProvider: preset.brokerProvider,
     disabledTools: [],
@@ -128,12 +143,19 @@ export function customServer(input: {
   command?: string;
   args?: string[];
   auth?: ConnectorAuth;
+  /** Header that carries the key for auth "apikey". The key itself lives in the keychain. */
+  apiKeyHeader?: string;
 }): McpServerConfig {
   const name = input.name.trim();
   if (!name) throw new Error("Name is required.");
   const id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "server";
   if (input.transport === "http" && !(input.url ?? "").trim()) throw new Error("A remote MCP URL is required.");
   if (input.transport === "stdio" && !(input.command ?? "").trim()) throw new Error("A local command is required.");
+  const apiKeyHeader = (input.apiKeyHeader ?? "").trim();
+  if (input.auth === "apikey") {
+    if (!apiKeyHeader) throw new Error("An API key header name is required.");
+    if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(apiKeyHeader)) throw new Error("That is not a valid header name.");
+  }
   return {
     id,
     name,
@@ -143,6 +165,7 @@ export function customServer(input: {
     args: input.args ?? [],
     enabled: (input.auth ?? "none") === "none",
     auth: input.auth ?? "none",
+    apiKeyHeader: apiKeyHeader || undefined,
     disabledTools: [],
   };
 }
@@ -172,6 +195,7 @@ export function persistableConfig(server: McpServerConfig): string {
     command: server.command ?? "",
     args: server.args ?? [],
     auth: server.auth ?? "none",
+    apiKeyHeader: server.apiKeyHeader ?? "",
     preset: server.preset ?? "",
     disabledTools: server.disabledTools ?? [],
     secretEnv: server.secretEnv ?? "",

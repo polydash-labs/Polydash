@@ -2,15 +2,18 @@ import { describe, expect, it } from "vitest";
 import {
   CONNECTOR_PRESETS,
   configContainsSecret,
+  connectablePresets,
   connectorKeyAccount,
   connectorStatus,
   customServer,
   enabledTools,
   persistableConfig,
+  presetById,
   serverFromPreset,
   toggleTool,
 } from "./connectors";
 import type { McpTool } from "./mcp";
+import { secretNeedsAuth } from "./oauth";
 
 const tools: McpTool[] = [
   { name: "list", description: "List", inputSchema: {} },
@@ -29,6 +32,26 @@ describe("connectors", () => {
       "x",
       "vercel",
     ]);
+  });
+
+  it("only offers connectors that can actually work", () => {
+    expect(connectablePresets().map((preset) => preset.id)).toEqual([
+      "polypad",
+      "github",
+      "gmail",
+      "gdrive",
+      "slack",
+      "notion",
+      "x",
+      "vercel",
+    ]);
+    // Gmail and Drive have local read-only tools (no remote MCP server),
+    // so they are offered as Sign in cards behind the Google broker.
+    expect(presetById("gmail")?.unavailable).toBeUndefined();
+    expect(presetById("gdrive")?.unavailable).toBeUndefined();
+    expect(presetById("gmail")?.brokerProvider).toBe("google");
+    expect(presetById("gdrive")?.brokerProvider).toBe("google");
+    expect(serverFromPreset(presetById("gmail")!)).toMatchObject({ url: "", auth: "broker" });
   });
 
   it("adds a preset without putting the token in the saved config", () => {
@@ -64,5 +87,33 @@ describe("connectors", () => {
     expect(custom.id).toBe("local-notes");
     expect(custom.enabled).toBe(true);
     expect(() => customServer({ name: "Web", transport: "http", url: "" })).toThrow(/URL/);
+  });
+
+  it("says plainly that GitHub asks for full repository access", () => {
+    expect(presetById("github")?.blurb).toMatch(/repo scope/);
+    expect(presetById("github")?.blurb).toMatch(/private repos/);
+  });
+
+  it("supports API-key-header auth without storing the key in the config", () => {
+    expect(secretNeedsAuth("apikey")).toBe(true);
+    const server = customServer({
+      name: "Keyed",
+      transport: "http",
+      url: "https://mcp.example/mcp",
+      auth: "apikey",
+      apiKeyHeader: "x-api-key",
+    });
+    expect(server.apiKeyHeader).toBe("x-api-key");
+    expect(server.enabled).toBe(false);
+    const enabled = { ...server, enabled: true };
+    expect(connectorStatus(enabled, false)).toBe("needs_secret");
+    expect(connectorStatus(enabled, true)).toBe("connected");
+    const saved = persistableConfig(server);
+    expect(saved).toContain("x-api-key");
+    expect(configContainsSecret(saved, "sk-secret-value")).toBe(false);
+    expect(() => customServer({ name: "Keyed", transport: "http", url: "https://mcp.example/mcp", auth: "apikey" })).toThrow(/header name/);
+    expect(() =>
+      customServer({ name: "Keyed", transport: "http", url: "https://mcp.example/mcp", auth: "apikey", apiKeyHeader: "bad header" }),
+    ).toThrow(/valid header/);
   });
 });

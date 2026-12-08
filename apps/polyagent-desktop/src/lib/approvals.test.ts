@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  approvalSummary,
   classifyShell,
   classifyToolCall,
   classifyWalletAction,
@@ -70,6 +71,90 @@ describe("approvals", () => {
     expect(containsKeyMaterial({ data: hex })).toBe(true);
     expect(containsKeyMaterial({ note: "hello" })).toBe(false);
     expect(containsKeyMaterial("legal winner thank year wave sausage worth useful legal winner thank yellow")).toBe(true);
+  });
+
+  it("summarizes an approval in plain words and redacts secrets in the summary", () => {
+    const summary = approvalSummary(
+      "polypad_prepare_buy",
+      { to: "0x0000000000000000000000000000000000000001", amount: "10", token: "USDG", apiKey: "sk-live" },
+      { kind: "spend", requiresApproval: true, reason: "This prepares a buy." },
+    );
+    expect(summary.title).toBe("Approve this spend?");
+    expect(summary.tool).toBe("prepare buy");
+    expect(summary.lines).toContainEqual({ label: "What", value: "This prepares a buy." });
+    // Full addresses never appear in the summary — shortened form only.
+    expect(summary.lines).toContainEqual({ label: "To", value: "0x0000…0001" });
+    expect(summary.lines).not.toContainEqual({ label: "To", value: "0x0000000000000000000000000000000000000001" });
+    expect(summary.lines).toContainEqual({ label: "Amount", value: "10 USDG" });
+    expect(JSON.stringify(summary)).not.toContain("sk-live");
+
+    // Every spend says in the summary itself that nothing moves until
+    // the user taps Approve — not just in the fine print below.
+    expect(summary.lines).toContainEqual({
+      label: "Before you approve",
+      value: "Nothing moves until you tap Approve.",
+    });
+
+    // With the wallet read alongside, the summary shows the fee, what
+    // is left under the daily limit today, and what is left after this.
+    const withWallet = approvalSummary(
+      "polypad_prepare_buy",
+      { to: "0x655E6F7B3392e20F77FFFA40Db2D755F0294065F", amount: "10", token: "USDG", fee: "0.25 USDG" },
+      { kind: "spend", requiresApproval: true, reason: "This prepares a buy." },
+      { dailyCap: "100", dailySpent: "9.75" },
+    );
+    expect(withWallet.lines).toContainEqual({ label: "To", value: "0x655E…065F" });
+    expect(withWallet.lines).toContainEqual({ label: "Fee", value: "0.25 USDG" });
+    expect(withWallet.lines).toContainEqual({ label: "Daily limit", value: "$100.00" });
+    expect(withWallet.lines).toContainEqual({ label: "Spent today", value: "$9.75" });
+    expect(withWallet.lines).toContainEqual({ label: "Left today", value: "$90.25" });
+    expect(withWallet.lines).toContainEqual({ label: "Left after this", value: "$80.25" });
+
+    // A non-USDG amount never gets a "left after this" line — the cap
+    // is in dollars and no conversion is guessed.
+    const otherToken = approvalSummary(
+      "polypad_prepare_buy",
+      { to: "0x655E6F7B3392e20F77FFFA40Db2D755F0294065F", amount: "10", token: "POLYDASH" },
+      { kind: "spend", requiresApproval: true, reason: "This prepares a buy." },
+      { dailyCap: "100", dailySpent: "9.75" },
+    );
+    expect(otherToken.lines).toContainEqual({ label: "Left today", value: "$90.25" });
+    expect(otherToken.lines).not.toContainEqual(expect.objectContaining({ label: "Left after this" }));
+
+    // No wallet context, no cap lines — and a read never gets the
+    // "nothing moves" line.
+    expect(summary.lines).not.toContainEqual(expect.objectContaining({ label: "Daily limit" }));
+
+    // A Polypad prepare says plainly in the dialog that nothing moves
+    // yet — approving it is not approving a completed payment.
+    expect(summary.lines).toContainEqual({
+      label: "Sending",
+      value: "Nothing moves yet — this only prepares it. You sign it in your own wallet afterwards.",
+    });
+    const pay = approvalSummary(
+      "polypad_pay_agent",
+      { recipient: "Pilot Agent", amountUsd: "10" },
+      { kind: "spend", requiresApproval: true, reason: "Pay an agent." },
+    );
+    expect(pay.lines).toContainEqual({ label: "To", value: "Pilot Agent" });
+    expect(pay.lines).toContainEqual({
+      label: "Sending",
+      value: "Nothing moves yet — this only prepares it. You sign it in your own wallet afterwards.",
+    });
+    const read = approvalSummary(
+      "polypad_get_fund",
+      { fund: "Polyfund" },
+      { kind: "read", requiresApproval: false, reason: "This tool is marked read-only." },
+    );
+    expect(read.lines).not.toContainEqual(expect.objectContaining({ label: "Sending" }));
+
+    const shell = approvalSummary(
+      "computer_shell",
+      { command: "ls" },
+      { kind: "read", requiresApproval: false, reason: "This is a read-only shell command." },
+    );
+    expect(shell.title).toBe("Approve this read?");
+    expect(shell.lines).toContainEqual({ label: "Command", value: "ls" });
   });
 
   it("does not execute a spend the user denies, and does execute an allowed read", async () => {

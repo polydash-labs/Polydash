@@ -1,6 +1,23 @@
 import type { ApprovalDecision } from "./approvals";
 import type { TaskRecord } from "./memory";
-import { routineDue } from "./routines";
+import { describeCron, routineDue } from "./routines";
+
+/** Plain words for a saved task's schedule, matching the picker that created it. */
+export function describeTaskSchedule(task: Pick<TaskRecord, "kind" | "cron" | "runAt">): string {
+  if (task.kind === "background") return "Runs now, in the background";
+  if (task.kind === "once") {
+    if (task.runAt == null) return "Once, at a set time";
+    return `Once, on ${new Date(task.runAt).toLocaleString(undefined, {
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    })}`;
+  }
+  if (task.kind === "cron") return task.cron ? describeCron(task.cron) : "On a schedule";
+  return "On a schedule";
+}
 
 /**
  * The desktop scheduler only starts rows whose runner is "local", and only

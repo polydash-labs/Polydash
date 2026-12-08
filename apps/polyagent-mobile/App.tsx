@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { AppState, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import * as SecureStore from "expo-secure-store";
 import * as ImagePicker from "expo-image-picker";
 import { File, Paths } from "expo-file-system";
 import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder } from "expo-audio";
+import Markdown from "react-native-markdown-display";
 import {
   SYNC_COLLECTIONS,
   base64ToBytes,
@@ -14,14 +15,16 @@ import {
   encryptJson,
   randomBytes,
   type SyncRecord,
+  type XaiCitation,
 } from "polyagent-sync";
-import { streamXaiReply } from "./src/chat";
+import { fetchHostedBalanceResult, formatCreditBalance, hostedPayUrl, isInsufficientBalanceError, revokeHostedSession, streamHostedReply, streamXaiReply } from "./src/chat";
 import { emptyLibrary, live, mergeLibrary, type Library } from "./src/library";
 
 const SESSION = "polyagent.session";
 const SYNC_KEY = "polyagent.syncKey";
 const XAI_ACCOUNT = "polyagent.apiKey";
 const SALT = "polyagent.syncSalt";
+const DRAFT = "polyagent.draft";
 
 interface ConversationBody {
   id: string;
@@ -38,6 +41,14 @@ interface MessageBody {
   content: string;
   createdAt: number;
   citations?: Array<{ url: string; title: string }>;
+}
+
+/** A send that failed after the user message was saved — retry re-sends it. */
+interface FailedSend {
+  text: string;
+  images: string[];
+  conversationId: string;
+  userRecordId: string;
 }
 
 function newId(): string {
@@ -60,6 +71,19 @@ async function writeLibrary(library: Library): Promise<void> {
   await file.write(JSON.stringify(library));
 }
 
+const markdownStyles = StyleSheet.create({
+  body: { color: "#f3f7ee", fontSize: 15, lineHeight: 21 },
+  heading1: { color: "#f3f7ee" },
+  heading2: { color: "#f3f7ee" },
+  heading3: { color: "#f3f7ee" },
+  paragraph: { color: "#f3f7ee" },
+  link: { color: "#9dffb8" },
+  blockquote: { color: "#b7c3ae", borderLeftColor: "#2c3828" },
+  code_inline: { color: "#9dffb8", backgroundColor: "#1a2416" },
+  code_block: { color: "#e8f5e0", backgroundColor: "#16210f" },
+  fence: { color: "#e8f5e0", backgroundColor: "#16210f" },
+});
+
 export default function App() {
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const [baseUrl, setBaseUrl] = useState("https://polyagent.cloud");
@@ -72,25 +96,79 @@ export default function App() {
   const [library, setLibrary] = useState<Library>(emptyLibrary());
   const [activeId, setActiveId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  const [draftLoaded, setDraftLoaded] = useState(false);
   const [images, setImages] = useState<string[]>([]);
   const [note, setNote] = useState("Local until you sign in.");
   const [busy, setBusy] = useState(false);
+  const [creditBalanceCents, setCreditBalanceCents] = useState<number | null>(null);
+  const [balanceError, setBalanceError] = useState<string | null>(null);
+  // The assistant reply streaming in right now; null when no send is running.
+  const [streamingText, setStreamingText] = useState<string | null>(null);
+  // A send that failed after its user message was saved — retry it.
+  const [failedSend, setFailedSend] = useState<FailedSend | null>(null);
+
+  // Hosted chat: no BYO key in the secure store, signed in. Chat is
+  // paid with Poly credits; web/X search and voice stay off the hosted
+  // path because the server does not meter them. Image attachments are
+  // chat tokens and stay allowed.
+  const hostedMode = !apiKey.trim() && session != null;
+
+  // Poll the hosted balance when the person comes back to the app —
+  // e.g. after topping up in the browser. A failure shows an error
+  // with a retry instead of a silent "…" forever.
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state !== "active" || !session) return;
+      void refreshBalance();
+    });
+    return () => subscription.remove();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session, baseUrl]);
+
+  async function refreshBalance() {
+    if (!session) return;
+    const result = await fetchHostedBalanceResult(baseUrl, session);
+    if (result.ok) {
+      setCreditBalanceCents(result.balanceCents);
+      setBalanceError(null);
+    } else {
+      setBalanceError(result.error);
+    }
+  }
+
+  async function openTopUp() {
+    await Linking.openURL(hostedPayUrl(baseUrl, session ?? undefined));
+  }
 
   useEffect(() => {
     void (async () => {
-      const [savedSession, savedKey, savedApi, savedSalt] = await Promise.all([
+      const [savedSession, savedKey, savedApi, savedSalt, savedDraft] = await Promise.all([
         SecureStore.getItemAsync(SESSION),
         SecureStore.getItemAsync(SYNC_KEY),
         SecureStore.getItemAsync(XAI_ACCOUNT),
         SecureStore.getItemAsync(SALT),
+        SecureStore.getItemAsync(DRAFT),
       ]);
       setSession(savedSession);
       setSyncKey(savedKey);
       if (savedApi) setApiKey(savedApi);
+      if (savedDraft) setDraft(savedDraft);
+      setDraftLoaded(true);
       if (savedSalt) setNote(savedSession ? "Signed in. Sync when you are ready." : "Local until you sign in.");
       setLibrary(await readLibrary());
     })();
   }, []);
+
+  // Persist the composer draft so killing the app does not lose it.
+  // Debounced, and only after the saved draft has loaded, so the
+  // initial empty draft never overwrites a restored one.
+  useEffect(() => {
+    if (!draftLoaded) return;
+    const id = setTimeout(() => {
+      void SecureStore.setItemAsync(DRAFT, draft).catch(() => undefined);
+    }, 400);
+    return () => clearTimeout(id);
+  }, [draft, draftLoaded]);
 
   async function remember(next: Library) {
     setLibrary(next);
@@ -129,9 +207,37 @@ export default function App() {
       await SecureStore.setItemAsync(SALT, body.syncSalt);
       setSession(body.sessionToken);
       setNote("Signed in. Set the same sync passphrase you use on the desktop.");
+      const result = await fetchHostedBalanceResult(baseUrl, body.sessionToken);
+      if (result.ok) {
+        setCreditBalanceCents(result.balanceCents);
+        setBalanceError(null);
+      } else {
+        setBalanceError(result.error);
+      }
     } catch (err) {
       setNote(err instanceof Error ? err.message : "Could not sign in.");
     } finally {
+      setBusy(false);
+    }
+  }
+
+  async function signOut() {
+    const token = session;
+    setBusy(true);
+    try {
+      // Revoke server-side first (DELETE /api/account/session), then
+      // clear the local token and sync key whatever the server said.
+      // The sync salt stays — it is overwritten on the next sign-in
+      // and cannot derive the key without the passphrase.
+      if (token) await revokeHostedSession(baseUrl, token);
+    } finally {
+      await SecureStore.deleteItemAsync(SESSION).catch(() => undefined);
+      await SecureStore.deleteItemAsync(SYNC_KEY).catch(() => undefined);
+      setSession(null);
+      setSyncKey(null);
+      setCreditBalanceCents(null);
+      setBalanceError(null);
+      setNote("Signed out. Your chats stay on this phone; sign in again to sync.");
       setBusy(false);
     }
   }
@@ -205,43 +311,80 @@ export default function App() {
   async function send() {
     const text = draft.trim();
     if ((!text && images.length === 0) || busy) return;
-    if (!apiKey.trim()) {
-      setNote("Add an xAI API key. It stays in this phone’s secure store.");
+    const conversationId = activeId ?? newId();
+    const attached = images;
+    setDraft("");
+    setImages([]);
+    await attemptSend({ text, images: attached, conversationId });
+  }
+
+  async function retrySend() {
+    if (!failedSend || busy) return;
+    const retry = failedSend;
+    setFailedSend(null);
+    await attemptSend(retry);
+  }
+
+  async function attemptSend(input: { text: string; images: string[]; conversationId: string; userRecordId?: string }): Promise<void> {
+    // BYO key wins: direct xAI, no balance checks, no proxy. Without a
+    // key, a signed-in session chats hosted on Poly credits.
+    const byoKey = apiKey.trim();
+    if (!byoKey && !session) {
+      setNote("Sign in to chat with Poly credits, or add an xAI API key. The key stays in this phone's secure store.");
       return;
     }
     setBusy(true);
+    setFailedSend(null);
     const now = Date.now();
-    const conversationId = activeId ?? newId();
-    const userId = newId();
-    const history = live<MessageBody>(library.messages.filter((record) => {
+    const conversationId = input.conversationId;
+    const userId = input.userRecordId ?? newId();
+    let next = library;
+    if (!input.userRecordId) {
+      // First attempt: save the user message, then send. A retry
+      // reuses the saved message instead of duplicating it.
+      const userRecord: SyncRecord = {
+        id: userId,
+        updatedAt: now,
+        body: { id: userId, conversationId, role: "user", content: input.text, createdAt: now } satisfies MessageBody,
+      };
+      const title = input.text.slice(0, 48) || "Image";
+      const conversationRecord: SyncRecord = library.conversations.find((record) => record.id === conversationId) ?? {
+        id: conversationId,
+        updatedAt: now,
+        body: { id: conversationId, title, projectId: null, createdAt: now, updatedAt: now } satisfies ConversationBody,
+      };
+      next = mergeLibrary(library, { conversations: [{ ...conversationRecord, updatedAt: now }], messages: [userRecord] });
+      await remember(next);
+      setActiveId(conversationId);
+    }
+    const history = live<MessageBody>(next.messages.filter((record) => {
       const body = record.body as MessageBody | undefined;
-      return body?.conversationId === conversationId;
+      return body?.conversationId === conversationId && body?.id !== userId;
     })).map((message) => ({ role: message.role, content: message.content }));
-    const userRecord: SyncRecord = {
-      id: userId,
-      updatedAt: now,
-      body: { id: userId, conversationId, role: "user", content: text, createdAt: now } satisfies MessageBody,
-    };
-    const title = text.slice(0, 48) || "Image";
-    const conversationRecord: SyncRecord = library.conversations.find((record) => record.id === conversationId) ?? {
-      id: conversationId,
-      updatedAt: now,
-      body: { id: conversationId, title, projectId: null, createdAt: now, updatedAt: now } satisfies ConversationBody,
-    };
-    let next = mergeLibrary(library, { conversations: [{ ...conversationRecord, updatedAt: now }], messages: [userRecord] });
-    await remember(next);
-    setActiveId(conversationId);
-    setDraft("");
-    const attached = images;
-    setImages([]);
+    setStreamingText("");
     try {
-      const reply = await streamXaiReply({
-        apiKey: apiKey.trim(),
-        text,
-        history,
-        images: attached,
-        onDelta: (partial) => setNote(partial.slice(0, 180)),
-      });
+      // Deltas stream into the assistant bubble as they arrive; the
+      // status line keeps a 180-char slice as a progress indicator only.
+      const onDelta = (partial: string) => {
+        setStreamingText(partial);
+        setNote(partial.slice(0, 180));
+      };
+      const reply: { text: string; citations: XaiCitation[]; balanceCents?: number } = byoKey
+        ? await streamXaiReply({
+            apiKey: byoKey,
+            text: input.text,
+            history,
+            images: input.images,
+            onDelta,
+          })
+        : await streamHostedReply({
+            sessionToken: session!,
+            baseUrl,
+            text: input.text,
+            history,
+            images: input.images,
+            onDelta,
+          });
       const assistantId = newId();
       const doneAt = Date.now();
       const assistant: SyncRecord = {
@@ -258,9 +401,36 @@ export default function App() {
       };
       next = mergeLibrary(next, { messages: [assistant] });
       await remember(next);
+      setStreamingText(null);
       setNote(reply.citations[0]?.title || "Reply saved on this phone.");
+      if (!byoKey) {
+        // The stream's done event carries the new balance; fall back
+        // to a poll when the server did not send one.
+        if (reply.balanceCents != null) {
+          setCreditBalanceCents(reply.balanceCents);
+          setBalanceError(null);
+        } else {
+          void refreshBalance();
+        }
+      }
     } catch (err) {
-      setNote(err instanceof Error ? err.message : "The reply failed.");
+      setStreamingText(null);
+      if (isInsufficientBalanceError(err)) {
+        // Keep the draft, stay signed in, do not call xAI. The pay
+        // page opens with the session, so no second sign-in; the
+        // person sends the same draft again after topping up. The
+        // message stays in the conversation as well.
+        setDraft(input.text);
+        setImages(input.images);
+        setNote("Your Poly credits balance is too low to reserve this reply. The pay page opened — top up, then send the same message again.");
+        if (session) void Linking.openURL(hostedPayUrl(baseUrl, session)).catch(() => undefined);
+        void refreshBalance();
+      } else {
+        // The user message is already saved in the conversation; keep
+        // it and offer a retry instead of leaving it orphaned.
+        setFailedSend({ text: input.text, images: input.images, conversationId, userRecordId: userId });
+        setNote(err instanceof Error ? err.message : "The reply failed.");
+      }
     } finally {
       setBusy(false);
     }
@@ -332,6 +502,7 @@ export default function App() {
           <View style={styles.row}>
             <Pressable style={styles.button} onPress={() => void savePassphrase()}><Text style={styles.buttonText}>Save phrase</Text></Pressable>
             <Pressable style={styles.button} disabled={busy || !syncKey} onPress={() => void sync()}><Text style={styles.buttonText}>Sync</Text></Pressable>
+            <Pressable style={styles.button} disabled={busy} onPress={() => void signOut()}><Text style={styles.buttonText}>Sign out</Text></Pressable>
           </View>
         </View>
       )}
@@ -343,10 +514,36 @@ export default function App() {
           </Pressable>
         ))}
         {messages.map((message) => (
-          <Text key={message.id} style={styles.message}>{message.role === "user" ? "You" : "Polyagent"}: {message.content}{message.citations?.[0] ? `\n${message.citations[0].url}` : ""}</Text>
+          <View key={message.id} style={styles.message}>
+            <Text style={styles.role}>{message.role === "user" ? "You" : "Polyagent"}</Text>
+            <Markdown style={markdownStyles}>{message.content}</Markdown>
+            {message.citations?.[0] ? <Text style={styles.citation}>{message.citations[0].url}</Text> : null}
+          </View>
         ))}
+        {streamingText != null && (
+          <View style={styles.message}>
+            <Text style={styles.role}>Polyagent</Text>
+            <Markdown style={markdownStyles}>{streamingText}</Markdown>
+          </View>
+        )}
       </ScrollView>
       {images.length > 0 && <Text style={styles.note}>{images.length} image attached</Text>}
+      {hostedMode && (
+        <View style={styles.row}>
+          <Text style={styles.note}>Poly credits: {creditBalanceCents == null ? "…" : formatCreditBalance(creditBalanceCents)}</Text>
+          <Pressable style={styles.button} onPress={() => void openTopUp()}><Text style={styles.buttonText}>Top up</Text></Pressable>
+          {balanceError ? (
+            <Pressable style={styles.button} onPress={() => void refreshBalance()}><Text style={styles.buttonText}>Retry balance</Text></Pressable>
+          ) : null}
+        </View>
+      )}
+      {balanceError ? <Text style={styles.error}>{balanceError}</Text> : null}
+      {failedSend ? (
+        <View style={styles.row}>
+          <Text style={styles.error}>That send failed — your message is saved above.</Text>
+          <Pressable style={styles.button} disabled={busy} onPress={() => void retrySend()}><Text style={styles.buttonText}>Retry send</Text></Pressable>
+        </View>
+      ) : null}
       <TextInput style={styles.draft} value={draft} multiline placeholder="Message" placeholderTextColor="#8b9384" onChangeText={setDraft} />
       <View style={styles.row}>
         <Pressable style={styles.button} onPress={() => void pickImage()}><Text style={styles.buttonText}>Image</Text></Pressable>
@@ -362,6 +559,7 @@ const styles = StyleSheet.create({
   app: { flex: 1, backgroundColor: "#10140f", padding: 16, paddingTop: 54, gap: 8 },
   title: { color: "#f3f7ee", fontSize: 22, fontWeight: "600" },
   note: { color: "#b7c3ae", fontSize: 13 },
+  error: { color: "#ffb4a2", fontSize: 13 },
   card: { gap: 8 },
   input: { color: "#f3f7ee", borderColor: "#2c3828", borderWidth: 1, borderRadius: 10, padding: 10 },
   draft: { color: "#f3f7ee", borderColor: "#2c3828", borderWidth: 1, borderRadius: 10, padding: 10, minHeight: 64 },
@@ -371,5 +569,7 @@ const styles = StyleSheet.create({
   list: { flex: 1 },
   item: { color: "#d5decc", paddingVertical: 6 },
   active: { color: "#9dffb8", paddingVertical: 6 },
-  message: { color: "#f3f7ee", paddingVertical: 8 },
+  message: { paddingVertical: 8 },
+  role: { color: "#9dffb8", fontSize: 13, fontWeight: "600", paddingBottom: 2 },
+  citation: { color: "#8b9384", fontSize: 12, paddingTop: 4 },
 });

@@ -4,6 +4,8 @@
  * starting a paid sandbox do too: they change state or can incur a charge.
  */
 import { isPrepareTool } from "polypad-agent";
+import { isApprovalClassPolypadTool } from "./polypad-actions";
+import { capSummary, formatUsd, isAddressLike, leftAfterAction, truncateAddress } from "./wallet-display";
 
 export type ApprovalKind = "read" | "send" | "post" | "spend" | "sign" | "mutate";
 
@@ -42,6 +44,15 @@ export function classifyToolCall(input: ToolApprovalInput): ApprovalDecision {
   }
   if (name === "computer_run_code") {
     return decision("mutate", "This runs a program on the cloud computer.");
+  }
+  if (name === "local_list_files" || name === "local_read_file" || name === "local_search_files") {
+    return decision("read", "This only reads files inside folders the user shared.");
+  }
+  if (name === "local_write_file") {
+    return decision("mutate", "This changes a file on this computer.");
+  }
+  if (name === "local_run_code") {
+    return decision("mutate", "This runs a program on this computer.");
   }
   if (name === "computer_write_file" || name === "memory_write") {
     return decision("mutate", "This writes data the agent will keep.");
@@ -92,7 +103,10 @@ function isObviouslyRead(name: string): boolean {
     name === "memory_search" ||
     name === "computer_read_file" ||
     name === "computer_screenshot" ||
-    name === "computer_status"
+    name === "computer_status" ||
+    name === "local_list_files" ||
+    name === "local_read_file" ||
+    name === "local_search_files"
   );
 }
 
@@ -126,6 +140,113 @@ export function classifyWalletAction(action: "read" | "prepare" | "sign" | "broa
 
 const SECRET_KEY = /key|secret|token|password|mnemonic|seed|private/i;
 const HEX_KEY = /^(0x)?[0-9a-fA-F]{64}$/;
+
+/** Plain-language approval summary: what it will do, who it goes to, and how much — before any raw JSON. */
+
+export interface ApprovalSummaryLine {
+  label: string;
+  value: string;
+}
+
+export interface ApprovalSummary {
+  /** e.g. "Approve this spend?" */
+  title: string;
+  /** Tool name in plain words, e.g. "prepare buy". */
+  tool: string;
+  lines: ApprovalSummaryLine[];
+}
+
+const KIND_LABEL: Record<ApprovalKind, string> = {
+  read: "read",
+  send: "send",
+  post: "post",
+  spend: "spend",
+  sign: "sign",
+  mutate: "change",
+};
+
+function firstArgString(args: Record<string, unknown>, keys: string[]): string | null {
+  for (const key of keys) {
+    const value = args[key];
+    if (typeof value === "string" && value.trim()) return String(redactArgs(value));
+    if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  }
+  return null;
+}
+
+/**
+ * Wallet context for an approval summary, when the agent wallet has
+ * been read. The daily limit and spent-today come from the live wallet
+ * read — never from the tool call — so the summary can say what is left
+ * under the limit after this action. All three are optional: when the
+ * wallet has not been read, the cap lines are simply left out.
+ */
+export interface ApprovalWalletContext {
+  dailyCap?: string | null;
+  dailySpent?: string | null;
+}
+
+/**
+ * Pull the plain facts out of a tool call's arguments. Only fields that
+ * are actually present are shown — a cost is never invented. Values are
+ * redacted the same way as the raw JSON, so no secret can leak into the
+ * summary. Addresses are shortened (0x655E…4065F), never shown in full.
+ */
+export function approvalSummary(
+  name: string,
+  args: unknown,
+  decision: ApprovalDecision,
+  wallet?: ApprovalWalletContext,
+): ApprovalSummary {
+  const lines: ApprovalSummaryLine[] = [{ label: "What", value: decision.reason }];
+  const obj =
+    args && typeof args === "object" && !Array.isArray(args) ? (args as Record<string, unknown>) : null;
+  let amount: string | null = null;
+  let token: string | null = null;
+  if (obj) {
+    const to = firstArgString(obj, ["to", "recipient", "address", "destination", "account"]);
+    if (to) lines.push({ label: "To", value: isAddressLike(to) ? truncateAddress(to) : to });
+    amount = firstArgString(obj, ["amount", "value", "quantity"]);
+    token = firstArgString(obj, ["token", "symbol", "currency"]);
+    if (amount) lines.push({ label: "Amount", value: token ? `${amount} ${token}` : amount });
+    const fee = firstArgString(obj, ["fee", "feeAmount", "feeUsd", "escrowFee"]);
+    if (fee) lines.push({ label: "Fee", value: fee });
+    const where = firstArgString(obj, ["url", "link"]);
+    if (where) lines.push({ label: "Where", value: where });
+    const file = firstArgString(obj, ["path", "folder", "file"]);
+    if (file) lines.push({ label: "File", value: file });
+    const language = firstArgString(obj, ["language"]);
+    if (language) lines.push({ label: "Language", value: language });
+    const command = firstArgString(obj, ["command"]);
+    if (command) lines.push({ label: "Command", value: command });
+  }
+  if (wallet) {
+    const summary = capSummary(wallet.dailyCap ?? null, wallet.dailySpent ?? null);
+    if (summary.cap != null) lines.push({ label: "Daily limit", value: formatUsd(summary.cap) });
+    if (summary.spent != null) lines.push({ label: "Spent today", value: formatUsd(summary.spent) });
+    if (summary.left != null) lines.push({ label: "Left today", value: formatUsd(summary.left) });
+    const after = leftAfterAction(summary, amount, token);
+    if (after != null) lines.push({ label: "Left after this", value: formatUsd(after) });
+  }
+  // A Polypad prepare is not a send: the dialog says so plainly, so
+  // nobody approves one thinking the money already moved. The user
+  // signs the prepared transaction in their own wallet afterwards;
+  // one-click sending from the desktop's own agent wallet stays off
+  // while wallet writes are off (PR #66).
+  if (isApprovalClassPolypadTool(name)) {
+    lines.push({ label: "Sending", value: "Nothing moves yet — this only prepares it. You sign it in your own wallet afterwards." });
+  }
+  // Every spend / sign / send says it in the summary itself, not just
+  // in the fine print below: nothing moves until the user taps Approve.
+  if (decision.kind === "spend" || decision.kind === "sign" || decision.kind === "send") {
+    lines.push({ label: "Before you approve", value: "Nothing moves until you tap Approve." });
+  }
+  return {
+    title: `Approve this ${KIND_LABEL[decision.kind]}?`,
+    tool: name.replace(/^polypad_/, "").replace(/_/g, " ").trim() || name,
+    lines,
+  };
+}
 
 export function redactArgs(value: unknown): unknown {
   if (Array.isArray(value)) return value.map((item) => redactArgs(item));

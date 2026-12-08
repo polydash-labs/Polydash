@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { MemoryAccountStore } from "./account-store.ts";
+import { MemoryAccountStore, getAccountStore, resetAccountStoreForTests, resolveBlobWrite } from "./account-store.ts";
 import { deleteSyncedSecrets, pullBlobs, pushBlobs, requestMagicLink, verifyCode } from "./account.ts";
 
-const env = { POLYAGENT_AUTH_DEV: "1", NODE_ENV: "production" };
+// Dev delivery needs BOTH the flag AND a non-production NODE_ENV.
+const env = { POLYAGENT_AUTH_DEV: "1", NODE_ENV: "development" };
 
 function post(body: unknown, token?: string): Request {
   return new Request("https://polyagent.cloud/api/account/verify", {
@@ -11,6 +12,48 @@ function post(body: unknown, token?: string): Request {
     headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify(body),
   });
+}
+
+async function signIn(store: MemoryAccountStore, email: string, now: number): Promise<string> {
+  const requested = await requestMagicLink(store, env, post({ email }), now);
+  const { devCode } = await requested.json() as { devCode: string };
+  const verified = await verifyCode(store, post({ email, code: devCode }), now + 1_000);
+  const { sessionToken } = await verified.json() as { sessionToken: string };
+  return sessionToken;
+}
+
+interface BlobBody {
+  collection: string;
+  id: string;
+  nonce: string;
+  ciphertext: string;
+  updatedAt: number;
+}
+
+interface PushBody {
+  ok: boolean;
+  stored: number;
+  conflicts: Array<{ collection: string; id: string; updatedAt: number; supersededByUpdatedAt: number }>;
+}
+
+interface PullBody {
+  ok: boolean;
+  blobs: BlobBody[];
+  conflicts: BlobBody[] & Array<{ supersededByUpdatedAt: number; recordedAt: number }>;
+}
+
+async function push(store: MemoryAccountStore, token: string, blobs: BlobBody[], now: number): Promise<PushBody> {
+  const response = await pushBlobs(store, post({ blobs }, token), now);
+  assert.equal(response.status, 200);
+  return response.json() as Promise<PushBody>;
+}
+
+async function pull(store: MemoryAccountStore, token: string, since = 0, now = 8_000): Promise<PullBody> {
+  const response = await pullBlobs(store, new Request(`https://polyagent.cloud/api/sync/pull?since=${since}`, {
+    headers: { authorization: `Bearer ${token}` },
+  }), now);
+  assert.equal(response.status, 200);
+  return response.json() as Promise<PullBody>;
 }
 
 describe("accounts", () => {
@@ -34,6 +77,46 @@ describe("accounts", () => {
     const store = new MemoryAccountStore();
     const response = await requestMagicLink(store, { NODE_ENV: "production" }, post({ email: "a@b.co" }), 1_000);
     assert.equal(response.status, 503);
+  });
+
+  it("never returns a dev code in production, even with the flag set", async () => {
+    const store = new MemoryAccountStore();
+    const response = await requestMagicLink(store, { POLYAGENT_AUTH_DEV: "1", NODE_ENV: "production" }, post({ email: "a@b.co" }), 1_000);
+    assert.equal(response.status, 503);
+    const body = await response.json() as Record<string, unknown>;
+    assert.equal("devCode" in body, false);
+  });
+
+  it("rate-limits magic-link codes at 5 per hour per email, in the store", async () => {
+    const store = new MemoryAccountStore();
+    let last: Response | null = null;
+    for (let i = 0; i < 6; i++) {
+      last = await requestMagicLink(store, env, post({ email: "spam@b.co" }), 1_000 + i * 1000);
+    }
+    assert.equal(last?.status, 429);
+    assert.equal(await store.recordCodeRequest("spam@b.co", 2_000), false);
+    // A different email is unaffected, and the window resets after an hour.
+    assert.equal(await store.recordCodeRequest("other@b.co", 2_000), true);
+    assert.equal(await store.recordCodeRequest("spam@b.co", 3_700_000), true);
+  });
+
+  it("fails closed in production when no database URL is set", async () => {
+    const env = process.env as Record<string, string | undefined>;
+    const savedNodeEnv = env.NODE_ENV;
+    const savedPoly = env.POLYAGENT_DATABASE_URL;
+    const savedDb = env.DATABASE_URL;
+    try {
+      env.NODE_ENV = "production";
+      delete env.POLYAGENT_DATABASE_URL;
+      delete env.DATABASE_URL;
+      resetAccountStoreForTests();
+      await assert.rejects(getAccountStore(), /not configured/);
+    } finally {
+      if (savedNodeEnv === undefined) delete env.NODE_ENV; else env.NODE_ENV = savedNodeEnv;
+      if (savedPoly === undefined) delete env.POLYAGENT_DATABASE_URL; else env.POLYAGENT_DATABASE_URL = savedPoly;
+      if (savedDb === undefined) delete env.DATABASE_URL; else env.DATABASE_URL = savedDb;
+      resetAccountStoreForTests();
+    }
   });
 
   it("stores ciphertext only and keeps a newer blob", async () => {
@@ -75,5 +158,111 @@ describe("accounts", () => {
       blobs: [{ collection: "wallet_keys", id: "k", nonce: "bm9uY2UtMTIzNDU2", ciphertext: "Y2lwaGVy", updatedAt: 1 }],
     }, sessionToken), 3_000);
     assert.equal(response.status, 400);
+  });
+
+  it("round-trips a record from one session to another, ciphertext only", async () => {
+    const store = new MemoryAccountStore();
+    // Two sessions for the same account: device A pushes, device B pulls.
+    const tokenA = await signIn(store, "a@b.co", 1_000);
+    const tokenB = await signIn(store, "a@b.co", 5_000);
+    const pushed = await push(store, tokenA, [
+      { collection: "memories", id: "note-1", nonce: "bm9uY2UtMTIzNDU2", ciphertext: "Y2lwaGVyLW5vdC10aGUgbm90ZQ", updatedAt: 10 },
+      { collection: "conversations", id: "conv-1", nonce: "bm9uY2UtMTIzNDU3", ciphertext: "Y29udmVyc2F0aW9uLWNpcGhlcg", updatedAt: 11 },
+    ], 6_000);
+    assert.equal(pushed.stored, 2);
+    assert.deepEqual(pushed.conflicts, []);
+    const pulled = await pull(store, tokenB, 0);
+    assert.equal(pulled.blobs.length, 2);
+    assert.deepEqual(pulled.conflicts, []);
+    assert.equal(pulled.blobs.find((blob) => blob.id === "note-1")?.ciphertext, "Y2lwaGVyLW5vdC10aGUgbm90ZQ");
+    // Only records newer than `since` come back.
+    assert.equal((await pull(store, tokenB, 10)).blobs.length, 1);
+    // Another user's session sees nothing.
+    const tokenOther = await signIn(store, "other@b.co", 7_000);
+    assert.deepEqual((await pull(store, tokenOther, 0)).blobs, []);
+  });
+
+  it("keeps the losing version as a conflict instead of silently dropping it", async () => {
+    const store = new MemoryAccountStore();
+    const token = await signIn(store, "a@b.co", 1_000);
+    const note = (ciphertext: string, updatedAt: number): BlobBody => (
+      { collection: "memories", id: "note-1", nonce: "bm9uY2UtMTIzNDU2", ciphertext, updatedAt }
+    );
+    // Device A writes v10; device B's older v5 arrives after.
+    assert.deepEqual((await push(store, token, [note("Y2lwaGVyLXYxMA", 10)], 2_000)).conflicts, []);
+    const losing = await push(store, token, [note("Y2lwaGVyLXY1", 5)], 3_000);
+    assert.equal(losing.conflicts.length, 1);
+    assert.deepEqual(losing.conflicts[0], { collection: "memories", id: "note-1", updatedAt: 5, supersededByUpdatedAt: 10 });
+    // The live row is still v10, and the loser is kept, encrypted.
+    const pulled = await pull(store, token, 0);
+    assert.equal(pulled.blobs.length, 1);
+    assert.equal(pulled.blobs[0].ciphertext, "Y2lwaGVyLXYxMA");
+    assert.equal(pulled.conflicts.length, 1);
+    assert.equal(pulled.conflicts[0].ciphertext, "Y2lwaGVyLXY1");
+    // A newer v20 displaces v10 — v10 is now kept as a conflict too.
+    const displacing = await push(store, token, [note("Y2lwaGVyLXYyMA", 20)], 4_000);
+    assert.deepEqual(displacing.conflicts[0], { collection: "memories", id: "note-1", updatedAt: 10, supersededByUpdatedAt: 20 });
+    const after = await pull(store, token, 0);
+    assert.equal(after.blobs[0].ciphertext, "Y2lwaGVyLXYyMA");
+    assert.equal(after.conflicts.length, 2);
+    assert.deepEqual(after.conflicts.map((row) => row.ciphertext).sort(), ["Y2lwaGVyLXY1", "Y2lwaGVyLXYxMA"]);
+  });
+
+  it("does not call a same-timestamp re-push or an identical re-push a conflict", async () => {
+    const store = new MemoryAccountStore();
+    const token = await signIn(store, "a@b.co", 1_000);
+    const note = (ciphertext: string, updatedAt: number): BlobBody => (
+      { collection: "memories", id: "note-1", nonce: "bm9uY2UtMTIzNDU2", ciphertext, updatedAt }
+    );
+    await push(store, token, [note("Y2lwaGVyLXYxMA", 10)], 2_000);
+    // Same updatedAt, freshly re-encrypted: a re-push, not a new edit.
+    // (Mobile re-pushes everything on every sync; recording one conflict
+    // per record per sync would flood the log.)
+    const retried = await push(store, token, [note("cmUtZW5jcnlwdGVk", 10)], 3_000);
+    assert.deepEqual(retried.conflicts, []);
+    assert.equal((await pull(store, token, 0)).blobs[0].ciphertext, "cmUtZW5jcnlwdGVk");
+    // The identical blob again, at a later timestamp: same content, no loss.
+    const identical = await push(store, token, [note("cmUtZW5jcnlwdGVk", 99)], 4_000);
+    assert.deepEqual(identical.conflicts, []);
+    assert.equal((await pull(store, token, 0)).conflicts.length, 0);
+  });
+
+  it("stores exactly the ciphertext the client sent, in blobs and conflicts", async () => {
+    const store = new MemoryAccountStore();
+    const token = await signIn(store, "a@b.co", 1_000);
+    await push(store, token, [
+      { collection: "memories", id: "note-1", nonce: "bm9uY2UtMTIzNDU2", ciphertext: "ZW5jcnlwdGVkLW9uZQ", updatedAt: 10 },
+    ], 2_000);
+    await push(store, token, [
+      { collection: "memories", id: "note-1", nonce: "bm9uY2UtMTIzNDU3", ciphertext: "ZW5jcnlwdGVkLXR3bw", updatedAt: 5 },
+    ], 3_000);
+    // The server stores opaque blobs only: no plaintext field exists on
+    // a stored row, and the conflict keeps the loser's exact ciphertext.
+    assert.deepEqual([...store.blobs.values()].map((row) => ({ ...row, userId: undefined })), [
+      { collection: "memories", id: "note-1", nonce: "bm9uY2UtMTIzNDU2", ciphertext: "ZW5jcnlwdGVkLW9uZQ", updatedAt: 10, userId: undefined },
+    ]);
+    assert.equal(store.conflicts.length, 1);
+    assert.equal(store.conflicts[0].ciphertext, "ZW5jcnlwdGVkLXR3bw");
+    assert.equal(store.conflicts[0].nonce, "bm9uY2UtMTIzNDU3");
+    assert.equal("body" in store.conflicts[0], false);
+    assert.equal("title" in store.conflicts[0], false);
+  });
+
+  it("resolves writes by updatedAt: newer wins, older is kept, ties go to the incoming write", () => {
+    const existing = { collection: "memories", id: "n", nonce: "bm9uY2Ux", ciphertext: "Y2lwaGVyMQ", updatedAt: 10 };
+    assert.equal(resolveBlobWrite(null, existing).outcome, "stored");
+    const newer = resolveBlobWrite(existing, { ...existing, nonce: "bm9uY2Uy", ciphertext: "Y2lwaGVyMg", updatedAt: 20 }, 100);
+    assert.equal(newer.outcome, "stored");
+    assert.equal(newer.conflict?.updatedAt, 10);
+    assert.equal(newer.conflict?.supersededByUpdatedAt, 20);
+    const older = resolveBlobWrite(existing, { ...existing, nonce: "bm9uY2Uz", ciphertext: "Y2lwaGVyMw", updatedAt: 5 }, 100);
+    assert.equal(older.outcome, "kept-newer");
+    assert.equal(older.conflict?.updatedAt, 5);
+    assert.equal(older.conflict?.supersededByUpdatedAt, 10);
+    const tie = resolveBlobWrite(existing, { ...existing, nonce: "bm9uY2U0", ciphertext: "Y2lwaGVyNA", updatedAt: 10 }, 100);
+    assert.equal(tie.outcome, "stored");
+    assert.equal(tie.conflict, undefined);
+    const identical = resolveBlobWrite(existing, { ...existing, updatedAt: 99 }, 100);
+    assert.equal(identical.conflict, undefined);
   });
 });

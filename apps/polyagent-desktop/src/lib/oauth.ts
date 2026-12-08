@@ -222,7 +222,7 @@ export function parseConnectorSecret(raw: string | null): ConnectorSecret | null
 }
 
 export function secretNeedsAuth(auth: ConnectorAuth | undefined): boolean {
-  return auth === "bearer" || auth === "oauth" || auth === "mcp" || auth === "broker";
+  return auth === "bearer" || auth === "apikey" || auth === "oauth" || auth === "mcp" || auth === "broker";
 }
 
 export function brokerRedirectUri(provider: BrokerProvider): string {

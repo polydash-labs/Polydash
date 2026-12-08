@@ -1,4 +1,4 @@
-import { cors, deleteSession, emptyCors, readSession } from "@/lib/account";
+import { cors, deleteSession, emptyCors, readSession, storeUnavailable} from "@/lib/account";
 import { getAccountStore } from "@/lib/account-store";
 
 export const runtime = "nodejs";
@@ -8,9 +8,17 @@ export function OPTIONS() {
 }
 
 export async function GET(request: Request) {
-  return cors(await readSession(await getAccountStore(), request));
+  try {
+    return cors(await readSession(await getAccountStore(), request));
+  } catch (error) {
+    return storeUnavailable(error);
+  }
 }
 
 export async function DELETE(request: Request) {
-  return cors(await deleteSession(await getAccountStore(), request));
+  try {
+    return cors(await deleteSession(await getAccountStore(), request));
+  } catch (error) {
+    return storeUnavailable(error);
+  }
 }

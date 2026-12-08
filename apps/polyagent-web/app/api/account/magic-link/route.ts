@@ -1,4 +1,4 @@
-import { emptyCors, requestMagicLink, cors } from "@/lib/account";
+import { emptyCors, requestMagicLink, cors, storeUnavailable} from "@/lib/account";
 import { getAccountStore } from "@/lib/account-store";
 
 export const runtime = "nodejs";
@@ -8,5 +8,9 @@ export function OPTIONS() {
 }
 
 export async function POST(request: Request) {
-  return cors(await requestMagicLink(await getAccountStore(), process.env, request));
+  try {
+    return cors(await requestMagicLink(await getAccountStore(), process.env, request));
+  } catch (error) {
+    return storeUnavailable(error);
+  }
 }

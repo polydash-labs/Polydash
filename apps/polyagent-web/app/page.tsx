@@ -1,9 +1,7 @@
 import { CONNECTORS } from "@/lib/connectors";
-import { chooseRelease, formatBytes, pickDownloads, RELEASES_PAGE, type GithubRelease } from "@/lib/releases";
+import { chooseRelease, formatBytes, pickDownloads, releaseVersion, RELEASES_PAGE, type GithubRelease } from "@/lib/releases";
 
 export const revalidate = 300;
-
-const REPO = "https://github.com/polydash-labs/Polydash";
 
 async function loadRelease(): Promise<{ release: GithubRelease | null; error: string | null }> {
   try {
@@ -34,6 +32,37 @@ export default async function HomePage() {
         <p className="lede">
           Polyagent is a desktop app for one person. It chats with a model, calls tools, keeps notes on your machine, runs routines while it is open, and can read an on-chain agent wallet.
         </p>
+        <p className="hero-cta">
+          <a className="btn btn-primary" href="/chat">Sign in / try hosted chat</a>
+          <a className="btn" href="#download">Download the app</a>
+        </p>
+      </section>
+      <section id="screenshots" aria-label="App screenshots">
+        <h2>See it in action</h2>
+        <div className="shots">
+          <figure className="shot">
+            <div className="shot-frame">
+              <span className="shot-label">Chat view</span>
+              <span className="shot-soon">Real app screenshot — not captured yet</span>
+            </div>
+            <figcaption>Ask a question, get an answer, keep the thread.</figcaption>
+          </figure>
+          <figure className="shot">
+            <div className="shot-frame">
+              <span className="shot-label">Approval dialog</span>
+              <span className="shot-soon">Real app screenshot — not captured yet</span>
+            </div>
+            <figcaption>Spending, sending, or posting waits for your OK.</figcaption>
+          </figure>
+          <figure className="shot">
+            <div className="shot-frame">
+              <span className="shot-label">Cost meter</span>
+              <span className="shot-soon">Real app screenshot — not captured yet</span>
+            </div>
+            <figcaption>See what each reply costs before it adds up.</figcaption>
+          </figure>
+        </div>
+        <p className="note">Screenshots are captured from the real desktop app. These slots are waiting on the first captures.</p>
       </section>
       <div className="downloads" id="download">
         <Download os="macOS" asset={downloads?.mac ?? null} />
@@ -43,7 +72,8 @@ export default async function HomePage() {
       <p className="note">
         {release ? (
           <>
-            Installers from <a href={release.html_url}>{release.tag_name}</a>. Buttons follow the newest GitHub release whose tag starts with <span className="mono">polyagent-v</span>.
+            Latest version {releaseVersion(release.tag_name) ?? release.tag_name} · Installers from{" "}
+            <a href={release.html_url}>{release.tag_name}</a>.
           </>
         ) : (
           <>
@@ -61,31 +91,27 @@ export default async function HomePage() {
         <div className="grid">
           <article className="card">
             <h3>Chat</h3>
-            <p>Streaming replies, conversation history, and markdown with code blocks. The default model is xAI Grok over an OpenAI-compatible API. OpenAI, OpenRouter, and any other compatible base URL plug in the same way.</p>
+            <p>Ask questions and get answers, with your conversation history kept on your machine.</p>
           </article>
           <article className="card">
             <h3>Polypad tools</h3>
-            <p>
-              Connects to the Polypad MCP server at <span className="mono">https://polypad.family/api/mcp</span> through the polypad-agent SDK. The tool list is whatever that server returns. You can add other MCP servers over HTTP or stdio.
-            </p>
+            <p>It can use Polypad tools, and you can add other tool servers too.</p>
           </article>
           <article className="card">
             <h3>A computer of its own</h3>
-            <p>An E2B desktop sandbox behind one interface: shell, files, browser actions, and a live view. Without an E2B key the panel explains how to set one up. Nothing is started until you approve it.</p>
+            <p>It can run commands and browse the web on its own computer — but only after you approve it.</p>
           </article>
           <article className="card">
             <h3>Memory and routines</h3>
-            <p>Notes sit in a local SQLite file you can read and edit. Cron prompts run while the app is open or in the tray, and they raise a notification when they finish.</p>
+            <p>Notes stay in a file on your computer, and routines can run on a schedule while the app is open — or on the server, from <a href="/routines">Routines</a>, even when the app is closed.</p>
           </article>
           <article className="card">
             <h3>Approvals and a cost meter</h3>
-            <p>Sending, posting, spending, and signing stop for a dialog. The header shows tokens for the turn and, if you type provider rates in Settings, an estimate. The app does not invent a price.</p>
+            <p>Anything that spends, sends, or posts waits for your OK, and you can see what each reply costs.</p>
           </article>
           <article className="card">
             <h3>Agent wallet, read first</h3>
-            <p>
-              Reads an ERC-4337 wallet from the Polypad factory on Arbitrum One. Launches and staking stay on Robinhood Chain. Writes are off because <a href={`${REPO}/pull/66`}>PR #66</a> (a session-key cap fix) is not deployed.
-            </p>
+            <p>It can read your agent wallet. Sending money from it is turned off for now.</p>
           </article>
         </div>
       </section>

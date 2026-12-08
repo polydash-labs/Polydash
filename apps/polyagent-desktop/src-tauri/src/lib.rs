@@ -90,6 +90,388 @@ fn app_file_write(app: tauri::AppHandle, name: String, bytes: Vec<u8>) -> Result
     std::fs::write(path, bytes).map_err(|err| err.to_string())
 }
 
+// --- Local files on this computer -------------------------------------------
+// The TypeScript gate in src/lib/local-files.ts refuses paths outside the
+// folders the user shared. These commands run the second gate in Rust:
+// every path is canonicalised (resolving symlinks) and checked against the
+// canonicalised grants before the disk is touched. A path must pass both.
+// No new crates: std only. No plugin-fs / plugin-shell / plugin-dialog.
+//
+// NOTE: this module has not been compiled on the dev VM (no Rust toolchain
+// there). Run `cargo check` / the desktop CI build before cutting a release.
+
+const MAX_LOCAL_READ_BYTES: u64 = 1_048_576;
+const MAX_LOCAL_SEARCH_HITS: usize = 50;
+
+/// Strip the Windows `\\?\` extended-length prefix for display and storage.
+fn display_path(path: &Path) -> String {
+    let text = path.to_string_lossy().into_owned();
+    text.strip_prefix(r"\\?\").map(|rest| rest.to_string()).unwrap_or(text)
+}
+
+/// Canonicalise the granted folders. A grant that no longer exists, or that
+/// is the disk root / the home folder / a parent of home, is refused — the
+/// user must re-share a narrower folder in Settings.
+fn localfs_grants(grants: &[String]) -> Result<Vec<PathBuf>, String> {
+    let home = dirs::home_dir().map(|path| std::fs::canonicalize(&path).unwrap_or(path));
+    let mut out = Vec::new();
+    for grant in grants {
+        let canonical = std::fs::canonicalize(grant)
+            .map_err(|_| format!("A folder you shared is missing: {grant}. Remove it in Settings and share it again."))?;
+        if canonical.parent().is_none() {
+            return Err("Sharing the whole disk is not allowed. Share one folder instead.".into());
+        }
+        if let Some(home) = &home {
+            if &canonical == home || home.starts_with(&canonical) {
+                return Err("Sharing your whole home folder is not allowed. Share one folder inside it instead.".into());
+            }
+        }
+        out.push(canonical);
+    }
+    Ok(out)
+}
+
+fn localfs_contains(grants: &[PathBuf], path: &Path) -> bool {
+    grants.iter().any(|grant| path.starts_with(grant))
+}
+
+fn localfs_resolve(grants: &[String], path: &str) -> Result<(Vec<PathBuf>, PathBuf), String> {
+    let grants = localfs_grants(grants)?;
+    let canonical = std::fs::canonicalize(path).map_err(|_| format!("Could not open that file or folder: {path}"))?;
+    if !localfs_contains(&grants, &canonical) {
+        return Err("That file is outside the folders you shared. Add its folder in Settings first.".into());
+    }
+    Ok((grants, canonical))
+}
+
+#[tauri::command]
+fn localfs_canonicalize(path: String) -> Result<serde_json::Value, String> {
+    let resolved = std::fs::canonicalize(&path).map_err(|_| format!("Could not open that folder: {path}"))?;
+    if !resolved.is_dir() {
+        return Err("That is a file, not a folder. Share the folder it lives in.".into());
+    }
+    let home = dirs::home_dir().as_deref().map(display_path).unwrap_or_default();
+    Ok(serde_json::json!({ "path": display_path(&resolved), "home": home }))
+}
+
+#[tauri::command]
+fn localfs_list(path: String, grants: Vec<String>) -> Result<Vec<serde_json::Value>, String> {
+    let (grants, dir) = localfs_resolve(&grants, &path)?;
+    if !dir.is_dir() {
+        return Err("That is a file, not a folder.".into());
+    }
+    let mut entries: Vec<serde_json::Value> = Vec::new();
+    let read = std::fs::read_dir(&dir).map_err(|err| err.to_string())?;
+    for entry in read.flatten() {
+        let child = entry.path();
+        // A symlink that points outside the shared folders is skipped.
+        if let Ok(canonical) = std::fs::canonicalize(&child) {
+            if !localfs_contains(&grants, &canonical) {
+                continue;
+            }
+        }
+        let kind = entry.file_type().map_err(|err| err.to_string())?;
+        let size = if kind.is_file() { entry.metadata().ok().map(|meta| meta.len()) } else { None };
+        entries.push(serde_json::json!({
+            "name": entry.file_name().to_string_lossy(),
+            "path": display_path(&child),
+            "kind": if kind.is_dir() { "folder" } else { "file" },
+            "size": size,
+        }));
+        if entries.len() >= 200 {
+            break;
+        }
+    }
+    entries.sort_by(|a, b| {
+        let a_dir = a.get("kind").and_then(|v| v.as_str()) == Some("folder");
+        let b_dir = b.get("kind").and_then(|v| v.as_str()) == Some("folder");
+        b_dir.cmp(&a_dir).then(
+            a.get("name").and_then(|v| v.as_str()).unwrap_or("")
+                .to_lowercase()
+                .cmp(&b.get("name").and_then(|v| v.as_str()).unwrap_or("").to_lowercase()),
+        )
+    });
+    Ok(entries)
+}
+
+#[tauri::command]
+fn localfs_read(path: String, grants: Vec<String>) -> Result<serde_json::Value, String> {
+    let (_grants, file) = localfs_resolve(&grants, &path)?;
+    let meta = std::fs::metadata(&file).map_err(|err| err.to_string())?;
+    if !meta.is_file() {
+        return Err("That is a folder, not a file.".into());
+    }
+    if meta.len() > MAX_LOCAL_READ_BYTES {
+        return Err("That file is larger than 1 MB. Polyagent only reads files up to 1 MB.".into());
+    }
+    let bytes = std::fs::read(&file).map_err(|err| err.to_string())?;
+    if bytes.iter().take(8192).any(|byte| *byte == 0) {
+        return Err("That file is not plain text — it looks like a photo, archive, or app file. Polyagent can only read text files.".into());
+    }
+    let content = String::from_utf8_lossy(&bytes).into_owned();
+    let truncated = content.chars().count() > 20_000;
+    Ok(serde_json::json!({ "content": content, "bytes": bytes.len(), "truncated": truncated }))
+}
+
+#[tauri::command]
+fn localfs_write(path: String, content: String, grants: Vec<String>) -> Result<(), String> {
+    let grants = localfs_grants(&grants)?;
+    let raw = Path::new(&path);
+    let name = raw.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+    if name.is_empty() || name == "." || name == ".." || name.contains('/') || name.contains('\\') {
+        return Err("That file name is not allowed.".into());
+    }
+    let parent = raw.parent().ok_or("That file has no folder.")?;
+    let dir = std::fs::canonicalize(parent).map_err(|_| "That folder does not exist yet. Create it first, then save the file.".to_string())?;
+    if !localfs_contains(&grants, &dir) {
+        return Err("That file is outside the folders you shared. Add its folder in Settings first.".into());
+    }
+    let target = dir.join(&name);
+    if target.is_dir() {
+        return Err("That is a folder, not a file.".into());
+    }
+    std::fs::write(&target, content).map_err(|err| err.to_string())
+}
+
+struct SearchBudget {
+    visited: usize,
+    hits: Vec<serde_json::Value>,
+}
+
+fn localfs_search_walk(dir: &Path, grants: &[PathBuf], query: &str, depth: u8, budget: &mut SearchBudget) {
+    if budget.hits.len() >= MAX_LOCAL_SEARCH_HITS || budget.visited >= 500 || depth > 8 {
+        return;
+    }
+    let read = match std::fs::read_dir(dir) {
+        Ok(read) => read,
+        Err(_) => return,
+    };
+    for entry in read.flatten() {
+        if budget.hits.len() >= MAX_LOCAL_SEARCH_HITS || budget.visited >= 500 {
+            return;
+        }
+        let child = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || name == "node_modules" || name == "target" {
+            continue;
+        }
+        let kind = match entry.file_type() {
+            Ok(kind) => kind,
+            Err(_) => continue,
+        };
+        if kind.is_symlink() {
+            // Follow only links that stay inside the shared folders.
+            match std::fs::canonicalize(&child) {
+                Ok(canonical) if localfs_contains(grants, &canonical) => {
+                    if canonical.is_dir() {
+                        localfs_search_walk(&canonical, grants, query, depth + 1, budget);
+                    }
+                }
+                _ => continue,
+            }
+            continue;
+        }
+        if kind.is_dir() {
+            localfs_search_walk(&child, grants, query, depth + 1, budget);
+            continue;
+        }
+        if !kind.is_file() {
+            continue;
+        }
+        budget.visited += 1;
+        if name.to_lowercase().contains(query) {
+            budget.hits.push(serde_json::json!({ "path": display_path(&child), "snippet": name }));
+            continue;
+        }
+        let meta = match entry.metadata() {
+            Ok(meta) => meta,
+            Err(_) => continue,
+        };
+        if meta.len() > 262_144 {
+            continue;
+        }
+        let bytes = match std::fs::read(&child) {
+            Ok(bytes) => bytes,
+            Err(_) => continue,
+        };
+        if bytes.iter().take(8192).any(|byte| *byte == 0) {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        for (index, line) in text.lines().enumerate() {
+            if line.to_lowercase().contains(query) {
+                budget.hits.push(serde_json::json!({
+                    "path": display_path(&child),
+                    "line": index + 1,
+                    "snippet": line.trim().chars().take(200).collect::<String>(),
+                }));
+                break;
+            }
+        }
+    }
+}
+
+#[tauri::command]
+fn localfs_search(query: String, grants: Vec<String>) -> Result<Vec<serde_json::Value>, String> {
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return Err("Tell me what to search for.".into());
+    }
+    let roots = localfs_grants(&grants)?;
+    let mut budget = SearchBudget { visited: 0, hits: Vec::new() };
+    for root in &roots {
+        localfs_search_walk(root, &roots, &needle, 0, &mut budget);
+        if budget.hits.len() >= MAX_LOCAL_SEARCH_HITS {
+            break;
+        }
+    }
+    Ok(budget.hits)
+}
+
+/// Find `name` on the parent process PATH so the child can be started by
+/// absolute path even though its environment is cleared below.
+fn find_on_path(name: &str) -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+        #[cfg(windows)]
+        {
+            let exe = dir.join(format!("{name}.exe"));
+            if exe.is_file() {
+                return Some(exe);
+            }
+        }
+    }
+    None
+}
+
+#[tauri::command]
+fn localfs_run(
+    runtime: String,
+    id: String,
+    script_name: String,
+    code: String,
+    cwd: String,
+    timeout_ms: u64,
+    grants: Vec<String>,
+) -> Result<serde_json::Value, String> {
+    if runtime != "node" && runtime != "python3" {
+        return Err("Polyagent can run Python or JavaScript on this computer.".into());
+    }
+    if !id.chars().all(|ch| ch.is_ascii_hexdigit()) || id.len() != 16 {
+        return Err("Bad code run id.".into());
+    }
+    if script_name != "main.py" && script_name != "main.mjs" {
+        return Err("Bad script name.".into());
+    }
+    if code.chars().count() > 20_000 {
+        return Err("That program is longer than 20,000 characters.".into());
+    }
+    let timeout = timeout_ms.clamp(1_000, 30_000);
+    let (_grants, dir) = localfs_resolve(&grants, &cwd)?;
+    if !dir.is_dir() {
+        return Err("That folder does not exist.".into());
+    }
+    let run_dir = dir.join(".polyagent-run").join(&id);
+    std::fs::create_dir_all(&run_dir).map_err(|err| err.to_string())?;
+    let script = run_dir.join(&script_name);
+    std::fs::write(&script, &code).map_err(|err| err.to_string())?;
+    let binary = find_on_path(&runtime)
+        .ok_or(format!("Could not find {runtime} on this computer. Install it, then try again."))?;
+    // argv only: the interpreter plus the script path. No shell, no pipes,
+    // no redirects — the program source is never part of a command line.
+    // Clean environment: no proxy variables, no inherited secrets. The
+    // program still runs as the user's own account, so this is not a
+    // network firewall — which is why every run asks the user first.
+    let mut cmd = Command::new(&binary);
+    cmd.arg(&script).current_dir(&dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.env_clear();
+    if let Some(path) = std::env::var_os("PATH") {
+        cmd.env("PATH", path);
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        cmd.env("HOME", home);
+    }
+    #[cfg(windows)]
+    {
+        if let Some(root) = std::env::var_os("SystemRoot") {
+            cmd.env("SystemRoot", root);
+        }
+        if let Some(temp) = std::env::var_os("TEMP") {
+            cmd.env("TEMP", temp);
+        }
+    }
+    let mut child = cmd.spawn().map_err(|err| format!("Could not start {runtime}: {err}"))?;
+    let stdout_pipe = child.stdout.take().ok_or("The program gave no output.")?;
+    let stderr_pipe = child.stderr.take().ok_or("The program gave no error output.")?;
+    let (tx, rx) = mpsc::channel::<(bool, String)>();
+    // ChildStdout and ChildStderr are different types, so the pipes go
+    // behind one trait object before the loop.
+    let pipes: Vec<(bool, Box<dyn Read + Send>)> = vec![
+        (true, Box::new(stdout_pipe)),
+        (false, Box::new(stderr_pipe)),
+    ];
+    for (is_stdout, mut pipe) in pipes {
+        let tx = tx.clone();
+        thread::spawn(move || {
+            let mut text = String::new();
+            let _ = pipe.read_to_string(&mut text);
+            let _ = tx.send((is_stdout, text));
+        });
+    }
+    drop(tx);
+    // Poll for exit; kill at the timeout. The reader threads finish once
+    // the pipes close, so partial output survives a timeout.
+    let deadline = std::time::Instant::now() + Duration::from_millis(timeout);
+    let mut status = None;
+    let mut timed_out = false;
+    loop {
+        match child.try_wait() {
+            Ok(Some(exit)) => {
+                status = Some(exit);
+                break;
+            }
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    timed_out = true;
+                    break;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+            Err(err) => return Err(format!("The program could not run: {err}")),
+        }
+    }
+    // Bounded wait for the reader threads: a grandchild holding the pipe
+    // open must not hang the app after the program itself has finished.
+    let mut stdout = String::new();
+    let mut stderr = String::new();
+    let mut got = 0;
+    while got < 2 {
+        match rx.recv_timeout(Duration::from_millis(2_000)) {
+            Ok((is_stdout, text)) => {
+                if is_stdout {
+                    stdout = text;
+                } else {
+                    stderr = text;
+                }
+                got += 1;
+            }
+            Err(_) => break,
+        }
+    }
+    Ok(serde_json::json!({
+        "exitCode": if timed_out { 124 } else { status.and_then(|exit| exit.code()).unwrap_or(1) },
+        "stdout": stdout,
+        "stderr": stderr,
+        "timedOut": timed_out,
+    }))
+}
+
 #[tauri::command]
 fn mcp_stdio_start(
     state: tauri::State<AppState>,
@@ -446,6 +828,12 @@ pub fn run() {
             keychain_delete,
             app_file_read,
             app_file_write,
+            localfs_canonicalize,
+            localfs_list,
+            localfs_read,
+            localfs_write,
+            localfs_search,
+            localfs_run,
             mcp_stdio_start,
             mcp_stdio_request,
             mcp_stdio_stop,

@@ -1,4 +1,4 @@
-import { cors, emptyCors, pullBlobs } from "@/lib/account";
+import { cors, emptyCors, pullBlobs, storeUnavailable} from "@/lib/account";
 import { getAccountStore } from "@/lib/account-store";
 
 export const runtime = "nodejs";
@@ -8,5 +8,9 @@ export function OPTIONS() {
 }
 
 export async function GET(request: Request) {
-  return cors(await pullBlobs(await getAccountStore(), request));
+  try {
+    return cors(await pullBlobs(await getAccountStore(), request));
+  } catch (error) {
+    return storeUnavailable(error);
+  }
 }

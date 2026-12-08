@@ -3,6 +3,7 @@
  * keychain bundle. Tokens are not logged.
  */
 import type { McpServerConfig } from "./mcp";
+import { APP_VERSION } from "./version";
 import {
   authorizationServerMetadataUrls,
   authorizationUrl,
@@ -56,7 +57,7 @@ export async function prepareMcpOauth(mcpUrl: string, redirectUri: string, fetch
       jsonrpc: "2.0",
       id: 1,
       method: "initialize",
-      params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "polyagent", version: "0.1.0" } },
+      params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "polyagent", version: APP_VERSION } },
     }),
   });
   const header = probe.headers.get("WWW-Authenticate") ?? probe.headers.get("www-authenticate");
@@ -270,10 +271,13 @@ export async function refreshConnectorSecret(secret: ConnectorSecret, fetchImpl:
 
 export async function revokeConnectorSecret(secret: ConnectorSecret, fetchImpl: typeof fetch = fetch): Promise<void> {
   if (secret.tier === "broker" && secret.provider) {
+    // Send the refresh token too when there is one: for X the broker
+    // revokes both, so a disconnect does not leave a live refresh token
+    // behind. Other providers ignore the extra field.
     await fetchImpl(`${BROKER_ORIGIN}/api/oauth/${secret.provider}/revoke`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token: secret.accessToken }),
+      body: JSON.stringify({ token: secret.accessToken, refresh_token: secret.refreshToken }),
     }).catch(() => undefined);
     return;
   }

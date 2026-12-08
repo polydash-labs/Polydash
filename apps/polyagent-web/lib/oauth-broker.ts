@@ -12,7 +12,7 @@ export const TICKET_TTL_SECONDS = 600;
 
 /** Scopes requested at authorize time. Google is split by connector. Notion has none. */
 export const CONNECTOR_SCOPES: Record<string, readonly string[]> = {
-  github: ["read:user", "user:email", "read:org"],
+  github: ["read:user", "user:email", "read:org", "repo"],
   gmail: ["openid", "email", "https://www.googleapis.com/auth/gmail.readonly"],
   gdrive: ["openid", "email", "https://www.googleapis.com/auth/drive.readonly"],
   slack: [
@@ -390,7 +390,11 @@ export async function refreshWithProvider(input: {
     const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
     return normalizeToken("notion", payload, response.ok);
   }
-  const response = await input.fetchImpl(TOKEN[input.provider], { method: "POST", headers, body: form.toString() });
+  // Slack refreshes against oauth.v2.access, not the initial-exchange
+  // oauth.v2.user.access endpoint (the refresh response still carries
+  // authed_user, which normalizeToken reads).
+  const refreshUrl = input.provider === "slack" ? "https://slack.com/api/oauth.v2.access" : TOKEN[input.provider];
+  const response = await input.fetchImpl(refreshUrl, { method: "POST", headers, body: form.toString() });
   const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
   return normalizeToken(input.provider, payload, response.ok);
 }
@@ -416,8 +420,23 @@ export async function handleRevoke(request: Request, providerName: string, env: 
   const creds = credentials(providerName, env);
   const body = await readJson(request);
   const token = typeof body.token === "string" ? body.token : "";
-  if (!creds || !token || providerName === "notion") return json({ revoked: false });
+  if (!creds || !token) return json({ revoked: false });
   try {
+    if (providerName === "notion") {
+      // Notion exposes POST /v1/oauth/revoke (JSON body, client credentials,
+      // Notion-Version header). It answers 200 even for an unknown token, so
+      // a 200 here means the request was accepted, not that the token lived.
+      const response = await fetchImpl("https://api.notion.com/v1/oauth/revoke", {
+        method: "POST",
+        headers: {
+          Authorization: `Basic ${Buffer.from(`${creds.id}:${creds.secret}`).toString("base64")}`,
+          "Content-Type": "application/json",
+          "Notion-Version": "2022-06-28",
+        },
+        body: JSON.stringify({ client_id: creds.id, client_secret: creds.secret, token }),
+      });
+      return json({ revoked: response.ok });
+    }
     if (providerName === "github") {
       await fetchImpl(`https://api.github.com/applications/${creds.id}/token`, {
         method: "DELETE",
@@ -442,14 +461,26 @@ export async function handleRevoke(request: Request, providerName: string, env: 
         body: new URLSearchParams({ token }),
       });
     } else if (providerName === "x") {
-      await fetchImpl("https://api.x.com/2/oauth2/revoke", {
-        method: "POST",
-        headers: {
-          Authorization: `Basic ${Buffer.from(`${creds.id}:${creds.secret}`).toString("base64")}`,
-          "Content-Type": "application/x-www-form-urlencoded",
-        },
-        body: new URLSearchParams({ token, token_type_hint: "access_token" }),
-      });
+      // X revokes one token per call, and revoking the access token leaves
+      // the refresh token alive (RFC 7009 asymmetry: killing the refresh
+      // token kills its access tokens, not the other way round). Revoke
+      // both, so a disconnect really disconnects.
+      const refreshToken = typeof body.refresh_token === "string" ? body.refresh_token : "";
+      const toRevoke: Array<[string, string]> = [[token, "access_token"]];
+      if (refreshToken) toRevoke.push([refreshToken, "refresh_token"]);
+      const results = await Promise.all(
+        toRevoke.map(([value, hint]) =>
+          fetchImpl("https://api.x.com/2/oauth2/revoke", {
+            method: "POST",
+            headers: {
+              Authorization: `Basic ${Buffer.from(`${creds.id}:${creds.secret}`).toString("base64")}`,
+              "Content-Type": "application/x-www-form-urlencoded",
+            },
+            body: new URLSearchParams({ token: value, token_type_hint: hint }),
+          }),
+        ),
+      );
+      return json({ revoked: results.every((response) => response.ok) });
     } else if (providerName === "vercel") {
       await fetchImpl("https://api.vercel.com/login/oauth/token/revoke", {
         method: "POST",

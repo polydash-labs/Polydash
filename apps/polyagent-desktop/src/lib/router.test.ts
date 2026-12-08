@@ -8,6 +8,8 @@ import {
   finalizeToolCalls,
   formatUsd,
   getProvider,
+  isRetryableError,
+  isServerError,
   mergeToolDeltas,
   PROVIDERS,
   readSseStream,
@@ -23,6 +25,8 @@ describe("router", () => {
     expect(provider.defaultModel).toBe("grok-4.7");
     expect(provider.keyAccount).toBe("provider:xai");
     expect(PROVIDERS.map((item) => item.id)).toEqual(["xai", "openai", "openrouter", "custom"]);
+    // OpenRouter's default is the same Grok 4.7 the hosted path uses.
+    expect(getProvider("openrouter").defaultModel).toBe("x-ai/grok-4.7");
   });
 
   it("builds a streaming chat request with tools", () => {
@@ -41,7 +45,7 @@ describe("router", () => {
       ],
     });
     expect(url).toBe("https://api.openai.com/v1/chat/completions");
-    expect(body.model).toBe("gpt-4o");
+    expect(body.model).toBe("gpt-5.2");
     expect(body.stream).toBe(true);
     const tools = body.tools as Array<{ function: { name: string } }>;
     expect(tools[0].function.name).toBe("polypad_list_tokens");
@@ -159,5 +163,26 @@ describe("router", () => {
     expect(collected.aborted).toBe(true);
     expect(collected.content).toBe("Hi");
     expect(collected.toolCalls).toEqual([]);
+  });
+});
+
+describe("retry classification", () => {
+  it("retries network failures and 5xx, never 401/402/403", () => {
+    expect(isRetryableError(new TypeError("fetch failed"))).toBe(true);
+    expect(isRetryableError(new Error("The provider returned 503: down"))).toBe(true);
+    expect(isRetryableError(new Error("The hosted chat proxy returned 502."))).toBe(true);
+    expect(isRetryableError(new Error("OpenAI is unavailable right now."))).toBe(true);
+    expect(isRetryableError(new Error("The Polyagent session expired. Sign in again."))).toBe(false);
+    expect(isRetryableError(new Error("The hosted chat proxy returned 402."))).toBe(false);
+    expect(isRetryableError(new Error("The provider returned 401."))).toBe(false);
+    expect(isRetryableError(new Error("The hosted chat rate limit was hit."))).toBe(false);
+    expect(isRetryableError(new Error("something else broke"))).toBe(false);
+  });
+
+  it("flags 503/5xx for the fallback model", () => {
+    expect(isServerError(new Error("The provider returned 503: down"))).toBe(true);
+    expect(isServerError(new Error("OpenAI is unavailable right now."))).toBe(true);
+    expect(isServerError(new Error("The hosted chat proxy returned 402."))).toBe(false);
+    expect(isServerError(new TypeError("fetch failed"))).toBe(false);
   });
 });

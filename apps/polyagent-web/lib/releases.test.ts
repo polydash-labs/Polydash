@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { chooseRelease, pickDownloads, type GithubRelease } from "./releases.ts";
+import { chooseRelease, pickDownloads, releaseVersion, type GithubRelease } from "./releases.ts";
 
 const sample: GithubRelease[] = [
   {
@@ -39,6 +39,13 @@ describe("releases", () => {
       ]),
       null,
     );
+  });
+
+  it("reads the version from the release tag", () => {
+    assert.equal(releaseVersion("polyagent-v0.1.1"), "0.1.1");
+    assert.equal(releaseVersion("polyagent-v0.1.0"), "0.1.0");
+    assert.equal(releaseVersion("v1.4.0"), null);
+    assert.equal(releaseVersion("polyagent-v"), null);
   });
 
   it("picks one installer per operating system", () => {

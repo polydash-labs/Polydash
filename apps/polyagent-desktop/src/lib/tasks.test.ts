@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TaskRecord } from "./memory";
-import { taskDue, taskToolPolicy } from "./tasks";
+import { describeTaskSchedule, taskDue, taskToolPolicy } from "./tasks";
 
 function task(patch: Partial<TaskRecord>): TaskRecord {
   return {
@@ -61,5 +61,15 @@ describe("tasks", () => {
   it("queues approval for anything the chat gate would ask about", () => {
     expect(taskToolPolicy({ requiresApproval: false })).toBe("allow");
     expect(taskToolPolicy({ requiresApproval: true })).toBe("wait");
+  });
+
+  it("describes a saved task's schedule in plain words", () => {
+    expect(describeTaskSchedule(task({ kind: "background", cron: null }))).toBe("Runs now, in the background");
+    expect(describeTaskSchedule(task({ kind: "cron", cron: "0 8 * * *" }))).toBe("Every day at 8:00 AM");
+    expect(describeTaskSchedule(task({ kind: "cron", cron: "0 9 * * 1-5" }))).toBe("Weekdays at 9:00 AM");
+    expect(describeTaskSchedule(task({ kind: "once", cron: null, runAt: new Date(2026, 5, 2, 8, 0, 0).getTime() }))).toMatch(
+      /^Once, on /,
+    );
+    expect(describeTaskSchedule(task({ kind: "once", cron: null, runAt: null }))).toBe("Once, at a set time");
   });
 });

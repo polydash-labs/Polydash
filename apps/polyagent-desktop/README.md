@@ -101,6 +101,16 @@ On xAI, web search and X search sit beside these tools. The model can search and
 
 `computer_run_code` runs one Python or JavaScript program on the E2B computer. It always asks for approval. The computer has to be running already; the tool does not start a sandbox. The source is written to a file under `/tmp/polyagent-run`, and the shell command is only `python3` or `node` plus that path. Stdout, stderr, and small files the program writes next to itself show under the tool result. Starting the computer can still incur an E2B charge, which is the existing Computer panel approval.
 
+## Local files on this computer
+
+Polyagent can also read files and run code on the user's own machine — no cloud sandbox, no key, no charge. Nothing is shared by default. In Settings → **Your files on this computer** the user adds one folder at a time; the home folder, the whole disk, and system folders can never be shared, and removing a folder is one click.
+
+- `local_list_files`, `local_read_file`, `local_search_files` read inside shared folders only. Reads run free, like other reads. Files are capped at 1 MB and 20,000 characters; binary files are refused with a plain sentence.
+- `local_write_file` changes a file inside a shared folder, and only after the approval dialog.
+- `local_run_code` runs one Python or JavaScript program on this computer, in the first shared folder (or the folder given), and only after the approval dialog. The runner is always an argv pair — `python3` or `node` plus a script file the app wrote — never a shell string. It stops after 30 seconds, stdout is capped at 8,000 characters, stderr at 4,000, and it starts with a clean environment (no proxy variables, no inherited secrets). That is not a network firewall, which is why every run asks first.
+
+The guard runs twice: `src/lib/local-files.ts` refuses paths outside the shared folders (including `..` escapes), and the `localfs_*` Rust commands in `src-tauri/src/lib.rs` canonicalise the path — resolving symlinks — and check again before touching the disk. No Tauri fs/shell/dialog plugin is used; the commands are hand-written like the existing `app_file_*` ones, so no new Rust crates were added. The Rust side has not been compiled on the dev VM (no toolchain there) — run `cargo check` or the desktop CI build before cutting a release.
+
 ## Connectors
 
 Connect opens the system browser. The approval comes back to a loopback page on `127.0.0.1`, and the token is saved in the OS keychain under `connector:<id>`. Nothing is pasted, and the token is not written to SQLite.
@@ -109,7 +119,7 @@ Notion (`https://mcp.notion.com/mcp`) and Vercel (`https://mcp.vercel.com`) use 
 
 GitHub, Google, Slack, and X do not offer that registration. The desktop calls `https://polyagent.cloud/api/oauth/<provider>/start`, the broker exchanges the code, and it redirects the code to the loopback. The broker does not store the token. Refresh and revoke go back through the broker. If the Vercel project has no client for that provider, the card says **Setup needed**.
 
-Gmail and Google Drive both use the `google` provider, so they share one Google client and one redirect URI. Scopes are listed in the download site README.
+Gmail and Google Drive both use the `google` provider, so they share one Google client and one redirect URI. Scopes are listed in the download site README. They have no remote MCP server: their tools are local read-only calls to the Gmail and Drive REST APIs (`src/lib/google.ts`), using the broker token from the keychain. Gmail can search and read mail; Drive can list and read text files. Neither can send, delete, modify, share, or upload.
 
 ## Cloud computer
 
@@ -200,8 +210,8 @@ It is not `releases/latest`, because this repository also publishes contract rel
 Push a tag when `src-tauri/tauri.conf.json` `version` matches it:
 
 ```bash
-git tag polyagent-v0.1.1
-git push origin polyagent-v0.1.1
+git tag polyagent-v0.1.2
+git push origin polyagent-v0.1.2
 ```
 
 Or run the **Polyagent release** workflow with `workflow_dispatch`. It builds, on `tauri-apps/tauri-action`:

@@ -7,6 +7,7 @@ import {
   handleCallback,
   handleRedeem,
   handleRefresh,
+  handleRevoke,
   handleStart,
   handleStatus,
   isAllowedDesktopRedirect,
@@ -87,6 +88,48 @@ describe("oauth broker", () => {
     assert.equal(new URL(slack).searchParams.get("user_scope"), CONNECTOR_SCOPES.slack.join(","));
   });
 
+  it("revokes a Notion token server-side instead of dropping it locally only", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const fetchImpl = (async (url: string, init?: RequestInit) => {
+      calls.push({ url, init: init ?? {} });
+      return Response.json({});
+    }) as typeof fetch;
+    const envWithNotion = {
+      ...env,
+      POLYAGENT_OAUTH_NOTION_CLIENT_ID: "notion-client",
+      POLYAGENT_OAUTH_NOTION_CLIENT_SECRET: "notion-secret-value",
+    };
+    const revoked = await handleRevoke(
+      new Request("https://polyagent.cloud/api/oauth/notion/revoke", { method: "POST", body: JSON.stringify({ token: "ntn-token" }) }),
+      "notion",
+      envWithNotion,
+      fetchImpl,
+    );
+    const revokedBody = (await revoked.json()) as { revoked?: boolean };
+    assert.equal(revokedBody.revoked, true);
+    assert.equal(JSON.stringify(revokedBody).includes("notion-secret-value"), false);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, "https://api.notion.com/v1/oauth/revoke");
+    assert.equal(calls[0].init.method, "POST");
+    const headers = new Headers(calls[0].init.headers);
+    assert.ok(headers.get("Authorization")?.startsWith("Basic "));
+    assert.equal(headers.get("Notion-Version"), "2022-06-28");
+    const body = JSON.parse(String(calls[0].init.body));
+    assert.equal(body.token, "ntn-token");
+    assert.equal(body.client_id, "notion-client");
+    assert.equal(body.client_secret, "notion-secret-value");
+
+    // No broker credentials: honest failure, no provider call.
+    const unconfigured = await handleRevoke(
+      new Request("https://polyagent.cloud/api/oauth/notion/revoke", { method: "POST", body: JSON.stringify({ token: "ntn-token" }) }),
+      "notion",
+      {},
+      fetchImpl,
+    );
+    assert.equal((await unconfigured.json()).revoked, false);
+    assert.equal(calls.length, 1);
+  });
+
   it("returns the provider token to the desktop and does not echo the client secret", async () => {
     const ticket = signTicket({ p: "google", s: "state-value-1", c: challenge, n: "gmail", e: 5_000, r: "http://127.0.0.1:43123/callback" }, "google-secret-value");
     const callback = await handleCallback(
@@ -132,5 +175,188 @@ describe("oauth broker", () => {
       (async () => Response.json({ access_token: "next-access", expires_in: 1800 })) as typeof fetch,
     );
     assert.equal((await refreshed.json()).accessToken, "next-access");
+  });
+});
+
+describe("x broker", () => {
+  const envWithX = {
+    ...env,
+    POLYAGENT_OAUTH_X_CLIENT_ID: "x-client",
+    POLYAGENT_OAUTH_X_CLIENT_SECRET: "x-secret-value",
+  };
+
+  it("reports X as unconfigured and never pretends to work", async () => {
+    const status = await handleStatus("x", {});
+    assert.equal((await status.json()).configured, false);
+    const start = await handleStart(
+      new Request("https://polyagent.cloud/api/oauth/x/start", { headers: { Accept: "application/json" } }),
+      "x",
+      {},
+    );
+    assert.equal((await start.json()).status, "setup_needed");
+    const redeem = await handleRedeem(
+      new Request("https://polyagent.cloud/api/oauth/x/redeem", { method: "POST", body: JSON.stringify({ code: "c", code_verifier: verifier, ticket: "t" }) }),
+      "x",
+      {},
+    );
+    assert.equal((await redeem.json()).status, "setup_needed");
+    const refresh = await handleRefresh(
+      new Request("https://polyagent.cloud/api/oauth/x/refresh", { method: "POST", body: JSON.stringify({ refresh_token: "r" }) }),
+      "x",
+      {},
+    );
+    assert.equal((await refresh.json()).status, "setup_needed");
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls += 1;
+      return Response.json({});
+    }) as typeof fetch;
+    const revoked = await handleRevoke(
+      new Request("https://polyagent.cloud/api/oauth/x/revoke", { method: "POST", body: JSON.stringify({ token: "t" }) }),
+      "x",
+      {},
+      fetchImpl,
+    );
+    assert.equal((await revoked.json()).revoked, false);
+    assert.equal(calls, 0);
+  });
+
+  it("sends X through the PKCE authorize URL with read-only scopes", async () => {
+    const start = await handleStart(
+      new Request(`https://polyagent.cloud/api/oauth/x/start?state=state-value-1&code_challenge=${challenge}&connector=x&desktop_redirect=http://127.0.0.1:43123/callback`),
+      "x",
+      envWithX,
+      1_000,
+    );
+    assert.equal(start.status, 302);
+    const location = new URL(start.headers.get("location") ?? "");
+    assert.equal(location.origin + location.pathname, "https://x.com/i/oauth2/authorize");
+    assert.equal(location.searchParams.get("scope"), "tweet.read users.read offline.access");
+    assert.equal(location.searchParams.get("scope")?.includes("tweet.write"), false);
+    assert.equal(location.searchParams.get("code_challenge"), challenge);
+    assert.equal(location.searchParams.get("code_challenge_method"), "S256");
+    assert.equal(location.searchParams.get("redirect_uri"), "https://polyagent.cloud/api/oauth/x/callback");
+    assert.equal(location.searchParams.get("client_id"), "x-client");
+    assert.ok((location.searchParams.get("state") ?? "").length > 20);
+    const direct = authorizeRedirect({ provider: "x", clientId: "x-client", connector: "x", state: "ticket", challenge });
+    assert.equal(new URL(direct).searchParams.get("scope"), CONNECTOR_SCOPES.x.join(" "));
+  });
+
+  it("exchanges an X code with Basic auth + PKCE and proves the account with users/me", async () => {
+    const ticket = signTicket({ p: "x", s: "state-value-1", c: challenge, n: "x", e: 5_000, r: "http://127.0.0.1:43123/callback" }, "x-secret-value");
+    const callback = await handleCallback(
+      new Request(`https://polyagent.cloud/api/oauth/x/callback?code=auth-code&state=${encodeURIComponent(ticket)}`),
+      "x",
+      envWithX,
+      1_000,
+    );
+    assert.equal(callback.status, 302);
+    const back = new URL(callback.headers.get("location") ?? "");
+    assert.equal(back.searchParams.get("code"), "auth-code");
+    assert.equal(back.searchParams.get("state"), "state-value-1");
+    assert.equal(back.searchParams.get("ticket"), ticket);
+
+    const seen: Array<{ url: string; init: RequestInit }> = [];
+    const fetchImpl = (async (url: string, init?: RequestInit) => {
+      seen.push({ url, init: init ?? {} });
+      if (String(url).includes("2/oauth2/token")) {
+        const headers = new Headers(init?.headers);
+        assert.equal(headers.get("Authorization"), `Basic ${Buffer.from("x-client:x-secret-value").toString("base64")}`);
+        assert.equal(headers.get("Content-Type"), "application/x-www-form-urlencoded");
+        const body = new URLSearchParams(String(init?.body ?? ""));
+        assert.equal(body.get("grant_type"), "authorization_code");
+        assert.equal(body.get("code"), "auth-code");
+        assert.equal(body.get("code_verifier"), verifier);
+        assert.equal(body.get("redirect_uri"), "https://polyagent.cloud/api/oauth/x/callback");
+        assert.equal(body.get("client_id"), "x-client");
+        return Response.json({ access_token: "x-access", refresh_token: "x-refresh", expires_in: 7200, token_type: "bearer" });
+      }
+      if (String(url).includes("2/users/me")) {
+        assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer x-access");
+        return Response.json({ data: { id: "123", name: "Polydash", username: "polydash" } });
+      }
+      return new Response("no", { status: 404 });
+    }) as typeof fetch;
+    const redeemed = await handleRedeem(
+      new Request("https://polyagent.cloud/api/oauth/x/redeem", { method: "POST", body: JSON.stringify({ code: "auth-code", code_verifier: verifier, ticket }) }),
+      "x",
+      envWithX,
+      fetchImpl,
+      1_000,
+    );
+    const body = await redeemed.json();
+    assert.equal(body.accessToken, "x-access");
+    assert.equal(body.refreshToken, "x-refresh");
+    assert.equal(body.expiresIn, 7200);
+    assert.equal(body.account, "@polydash");
+    assert.equal(JSON.stringify(body).includes("x-secret-value"), false);
+    assert.deepEqual(
+      seen.map((call) => call.url),
+      ["https://api.x.com/2/oauth2/token", "https://api.x.com/2/users/me"],
+    );
+  });
+
+  it("rotates the X refresh token and keeps the old one only as a fallback", async () => {
+    const rotated = await handleRefresh(
+      new Request("https://polyagent.cloud/api/oauth/x/refresh", { method: "POST", body: JSON.stringify({ refresh_token: "old-refresh" }) }),
+      "x",
+      envWithX,
+      (async (url: string, init?: RequestInit) => {
+        const headers = new Headers(init?.headers);
+        assert.equal(headers.get("Authorization"), `Basic ${Buffer.from("x-client:x-secret-value").toString("base64")}`);
+        const form = new URLSearchParams(String(init?.body ?? ""));
+        assert.equal(form.get("grant_type"), "refresh_token");
+        assert.equal(form.get("refresh_token"), "old-refresh");
+        assert.equal(String(url), "https://api.x.com/2/oauth2/token");
+        return Response.json({ access_token: "next-access", refresh_token: "next-refresh", expires_in: 7200 });
+      }) as typeof fetch,
+    );
+    const rotatedBody = await rotated.json();
+    assert.equal(rotatedBody.accessToken, "next-access");
+    // X refresh tokens are single-use: the new one must be what gets stored.
+    assert.equal(rotatedBody.refreshToken, "next-refresh");
+
+    const noRotation = await handleRefresh(
+      new Request("https://polyagent.cloud/api/oauth/x/refresh", { method: "POST", body: JSON.stringify({ refresh_token: "old-refresh" }) }),
+      "x",
+      envWithX,
+      (async () => Response.json({ access_token: "next-access", expires_in: 7200 })) as typeof fetch,
+    );
+    const fallbackBody = await noRotation.json();
+    assert.equal(fallbackBody.accessToken, "next-access");
+    assert.equal(fallbackBody.refreshToken, "old-refresh");
+  });
+
+  it("revokes both X tokens on disconnect", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const fetchImpl = (async (url: string, init?: RequestInit) => {
+      calls.push({ url, init: init ?? {} });
+      return Response.json({});
+    }) as typeof fetch;
+    const revoked = await handleRevoke(
+      new Request("https://polyagent.cloud/api/oauth/x/revoke", { method: "POST", body: JSON.stringify({ token: "x-access", refresh_token: "x-refresh" }) }),
+      "x",
+      envWithX,
+      fetchImpl,
+    );
+    assert.equal((await revoked.json()).revoked, true);
+    assert.equal(calls.length, 2);
+    for (const call of calls) {
+      assert.equal(call.url, "https://api.x.com/2/oauth2/revoke");
+      assert.equal(new Headers(call.init.headers).get("Authorization"), `Basic ${Buffer.from("x-client:x-secret-value").toString("base64")}`);
+    }
+    assert.equal(new URLSearchParams(String(calls[0].init.body)).get("token_type_hint"), "access_token");
+    assert.equal(new URLSearchParams(String(calls[0].init.body)).get("token"), "x-access");
+    assert.equal(new URLSearchParams(String(calls[1].init.body)).get("token_type_hint"), "refresh_token");
+    assert.equal(new URLSearchParams(String(calls[1].init.body)).get("token"), "x-refresh");
+
+    const accessOnly = await handleRevoke(
+      new Request("https://polyagent.cloud/api/oauth/x/revoke", { method: "POST", body: JSON.stringify({ token: "x-access" }) }),
+      "x",
+      envWithX,
+      fetchImpl,
+    );
+    assert.equal((await accessOnly.json()).revoked, true);
+    assert.equal(calls.length, 3);
   });
 });

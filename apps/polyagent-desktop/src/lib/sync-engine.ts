@@ -21,6 +21,24 @@ interface BlobWire {
   updatedAt: number;
 }
 
+/**
+ * A version that lost a sync write, kept by the server instead of
+ * discarded (see `resolveBlobWrite` in apps/polyagent-web/lib/account-store.ts).
+ * The ciphertext is decryptable with this device's sync passphrase — the
+ * server never sees plaintext — so the losing version can be read back.
+ */
+export interface SyncConflict {
+  collection: string;
+  id: string;
+  nonce: string;
+  ciphertext: string;
+  /** updatedAt of the losing version. */
+  updatedAt: number;
+  /** updatedAt of the version that won. */
+  supersededByUpdatedAt: number;
+  recordedAt: number;
+}
+
 export function snapshotRecords(store: MemoryStore): Record<string, SyncRecord[]> {
   const grouped: Record<string, SyncRecord[]> = {
     conversations: store.listConversations().map((record) => ({ id: record.id, updatedAt: record.updatedAt, body: record })),
@@ -71,7 +89,20 @@ export async function syncEncrypted(input: {
   since: number;
   secrets?: Array<{ id: string; secret: string; updatedAt: number }>;
   fetchImpl?: typeof fetch;
-}): Promise<{ since: number; pushed: number; pulled: number; secrets: Array<{ id: string; secret: string; updatedAt: number }> }> {
+}): Promise<{
+  since: number;
+  pushed: number;
+  pulled: number;
+  secrets: Array<{ id: string; secret: string; updatedAt: number }>;
+  /** Versions this sync lost to a newer write, kept server-side. The
+   *  local copy now holds the winner; the loser is recoverable from
+   *  these rows (decrypt with the sync passphrase). Empty is the
+   *  common case — no other device edited the same records. */
+  conflicts: SyncConflict[];
+  /** How many conflicts this client's own push created (its older
+   *  versions lost to a newer server version). */
+  pushedConflicts: number;
+}> {
   const fetchImpl = input.fetchImpl ?? fetch;
   const root = input.baseUrl.replace(/\/$/, "");
   const headers = { authorization: `Bearer ${input.sessionToken}`, "content-type": "application/json" };
@@ -89,6 +120,7 @@ export async function syncEncrypted(input: {
     outgoing.push({ collection: SECRET_COLLECTION, id: secret.id, nonce: sealed.nonce, ciphertext: sealed.ciphertext, updatedAt: secret.updatedAt });
   }
   let pushed = 0;
+  let pushedConflicts = 0;
   for (let index = 0; index < outgoing.length; index += 100) {
     const response = await fetchImpl(`${root}/api/sync/push`, {
       method: "POST",
@@ -96,13 +128,15 @@ export async function syncEncrypted(input: {
       body: JSON.stringify({ blobs: outgoing.slice(index, index + 100) }),
     });
     if (!response.ok) throw new Error(await errorText(response));
+    const pushedBody = await response.json().catch(() => ({})) as { conflicts?: unknown[] };
+    pushedConflicts += Array.isArray(pushedBody.conflicts) ? pushedBody.conflicts.length : 0;
     pushed += outgoing.slice(index, index + 100).length;
   }
   const pulledResponse = await fetchImpl(`${root}/api/sync/pull?since=${encodeURIComponent(String(input.since))}`, {
     headers: { authorization: `Bearer ${input.sessionToken}` },
   });
   if (!pulledResponse.ok) throw new Error(await errorText(pulledResponse));
-  const payload = await pulledResponse.json() as { blobs?: BlobWire[] };
+  const payload = await pulledResponse.json() as { blobs?: BlobWire[]; conflicts?: SyncConflict[] };
   const incoming: Record<string, SyncRecord[]> = {};
   const secrets: Array<{ id: string; secret: string; updatedAt: number }> = [];
   let since = input.since;
@@ -126,7 +160,14 @@ export async function syncEncrypted(input: {
     incoming[blob.collection] = [...(incoming[blob.collection] ?? []), record];
   }
   applySnapshot(input.store, incoming);
-  return { since, pushed, pulled: (payload.blobs ?? []).length, secrets };
+  return {
+    since,
+    pushed,
+    pulled: (payload.blobs ?? []).length,
+    secrets,
+    conflicts: payload.conflicts ?? [],
+    pushedConflicts,
+  };
 }
 
 function writeRecord(store: MemoryStore, collection: string, record: SyncRecord): void {

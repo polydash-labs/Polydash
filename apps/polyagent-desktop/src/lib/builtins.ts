@@ -1,5 +1,6 @@
 import { runUserCode } from "./code-exec";
 import type { CloudComputer } from "./computer";
+import { type LocalFiles } from "./local-files";
 import type { MemoryStore } from "./memory";
 import type { ToolDefinition } from "./router";
 
@@ -76,6 +77,61 @@ export const BUILTIN_TOOLS: ToolDefinition[] = [
     },
   },
   {
+    name: "local_list_files",
+    description: "List the files in a folder on this computer. Only works inside folders the user shared in Settings — anything else is refused. Read-only.",
+    parameters: {
+      type: "object",
+      properties: { path: { type: "string", description: "The full folder path." } },
+      required: ["path"],
+    },
+  },
+  {
+    name: "local_read_file",
+    description: "Read a text file on this computer. Only works inside folders the user shared in Settings. Read-only.",
+    parameters: {
+      type: "object",
+      properties: { path: { type: "string", description: "The full file path." } },
+      required: ["path"],
+    },
+  },
+  {
+    name: "local_search_files",
+    description: "Search file names and file contents inside the folders the user shared on this computer. Read-only.",
+    parameters: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Words to find in file names or file contents." },
+        folder: { type: "string", description: "One shared folder to search inside. Searches all shared folders when left out." },
+      },
+      required: ["query"],
+    },
+  },
+  {
+    name: "local_write_file",
+    description: "Write or replace a text file on this computer. Only works inside folders the user shared in Settings. Requires approval.",
+    parameters: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "The full file path." },
+        content: { type: "string", description: "The full new contents of the file." },
+      },
+      required: ["path", "content"],
+    },
+  },
+  {
+    name: "local_run_code",
+    description: "Run one Python or JavaScript program on this computer, in the first folder the user shared (or the folder given). Runs with no network by default and stops after 30 seconds. Requires approval. Returns stdout and stderr.",
+    parameters: {
+      type: "object",
+      properties: {
+        language: { type: "string", enum: ["python", "javascript"] },
+        code: { type: "string", description: "The full program source." },
+        folder: { type: "string", description: "A shared folder to run inside. Uses the first shared folder when left out." },
+      },
+      required: ["language", "code"],
+    },
+  },
+  {
     name: "computer_browser",
     description: "Open a URL, click, type, press a key, or take a screenshot on the cloud computer. Requires approval except screenshots.",
     parameters: {
@@ -96,9 +152,14 @@ export const BUILTIN_TOOLS: ToolDefinition[] = [
 export interface BuiltinContext {
   memory: MemoryStore;
   computer: CloudComputer;
+  /** Local files on this computer. Absent outside the installed app. */
+  localFiles?: LocalFiles;
   projectId?: string | null;
   onScreenshot?: (imageBase64: string) => void;
 }
+
+const LOCAL_FILES_UNAVAILABLE =
+  "Local file access is not set up here. Open the installed desktop app and add a folder in Settings → Your files on this computer.";
 
 const BUILTIN_NAMES = new Set(BUILTIN_TOOLS.map((tool) => tool.name));
 
@@ -135,6 +196,30 @@ export async function executeBuiltin(name: string, args: Record<string, unknown>
       return JSON.stringify(await ctx.computer.status());
     case "computer_run_code":
       return await runUserCode(ctx.computer, String(args.language ?? ""), String(args.code ?? ""));
+    case "local_list_files": {
+      if (!ctx.localFiles) return LOCAL_FILES_UNAVAILABLE;
+      return ctx.localFiles.listFiles(String(args.path ?? ""));
+    }
+    case "local_read_file": {
+      if (!ctx.localFiles) return LOCAL_FILES_UNAVAILABLE;
+      return ctx.localFiles.readFile(String(args.path ?? ""));
+    }
+    case "local_search_files": {
+      if (!ctx.localFiles) return LOCAL_FILES_UNAVAILABLE;
+      return ctx.localFiles.searchFiles(String(args.query ?? ""), typeof args.folder === "string" ? args.folder : undefined);
+    }
+    case "local_write_file": {
+      if (!ctx.localFiles) return LOCAL_FILES_UNAVAILABLE;
+      return ctx.localFiles.writeFile(String(args.path ?? ""), String(args.content ?? ""));
+    }
+    case "local_run_code": {
+      if (!ctx.localFiles) return LOCAL_FILES_UNAVAILABLE;
+      return ctx.localFiles.runCode({
+        language: String(args.language ?? ""),
+        code: String(args.code ?? ""),
+        folder: typeof args.folder === "string" ? args.folder : undefined,
+      });
+    }
     case "computer_start":
       return JSON.stringify(await ctx.computer.start());
     case "computer_shell": {
