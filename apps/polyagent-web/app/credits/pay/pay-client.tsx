@@ -96,7 +96,7 @@ function outcomeMessage(outcome: string, amountCents: number | undefined, reason
     case "unmatched":
       switch (reason) {
         case "unlinked_wallet":
-          return "The wallet that sent this payment isn't linked to your account yet. Link it in the app, then check again.";
+          return "The wallet that sent this payment isn't linked to your account yet. Link it in step 1 above, then check again.";
         case "price_unavailable":
           return "The price check couldn't run, so this payment is held for review. Nothing was credited yet.";
         case "below_minimum":

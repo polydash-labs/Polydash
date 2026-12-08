@@ -19,7 +19,9 @@ export async function GET(request: Request) {
       store.listPayments(200),
       treasuryBalances(process.env),
     ]);
-    return cors(json({ ok: true, ...stats, payments, treasury }));
+    // The admin needs their own user id to attach an unmatched payment
+    // to themselves — it is not visible anywhere else in the UI.
+    return cors(json({ ok: true, adminUserId: session.userId, ...stats, payments, treasury }));
   } catch (err) {
     return cors(storeUnavailable(err));
   }
