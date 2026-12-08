@@ -103,7 +103,7 @@ export default async function HomePage() {
           </article>
           <article className="card">
             <h3>Memory and routines</h3>
-            <p>Notes stay in a file on your computer, and routines can run on a schedule while the app is open.</p>
+            <p>Notes stay in a file on your computer, and routines can run on a schedule while the app is open — or on the server, from <a href="/routines">Routines</a>, even when the app is closed.</p>
           </article>
           <article className="card">
             <h3>Approvals and a cost meter</h3>

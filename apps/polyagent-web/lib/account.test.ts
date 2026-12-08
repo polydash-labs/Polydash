@@ -101,19 +101,20 @@ describe("accounts", () => {
   });
 
   it("fails closed in production when no database URL is set", async () => {
-    const savedNodeEnv = process.env.NODE_ENV;
-    const savedPoly = process.env.POLYAGENT_DATABASE_URL;
-    const savedDb = process.env.DATABASE_URL;
+    const env = process.env as Record<string, string | undefined>;
+    const savedNodeEnv = env.NODE_ENV;
+    const savedPoly = env.POLYAGENT_DATABASE_URL;
+    const savedDb = env.DATABASE_URL;
     try {
-      process.env.NODE_ENV = "production";
-      delete process.env.POLYAGENT_DATABASE_URL;
-      delete process.env.DATABASE_URL;
+      env.NODE_ENV = "production";
+      delete env.POLYAGENT_DATABASE_URL;
+      delete env.DATABASE_URL;
       resetAccountStoreForTests();
       await assert.rejects(getAccountStore(), /not configured/);
     } finally {
-      if (savedNodeEnv === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = savedNodeEnv;
-      if (savedPoly === undefined) delete process.env.POLYAGENT_DATABASE_URL; else process.env.POLYAGENT_DATABASE_URL = savedPoly;
-      if (savedDb === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = savedDb;
+      if (savedNodeEnv === undefined) delete env.NODE_ENV; else env.NODE_ENV = savedNodeEnv;
+      if (savedPoly === undefined) delete env.POLYAGENT_DATABASE_URL; else env.POLYAGENT_DATABASE_URL = savedPoly;
+      if (savedDb === undefined) delete env.DATABASE_URL; else env.DATABASE_URL = savedDb;
       resetAccountStoreForTests();
     }
   });

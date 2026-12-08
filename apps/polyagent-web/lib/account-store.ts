@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import { nextRunAt, type RoutineRecord, type RoutineRunRecord, type RoutineRunStatus, type RoutineSchedule } from "./routines.ts";
+
 /**
  * Account, ciphertext, and Polyagent credits storage.
  *
@@ -177,6 +180,27 @@ export interface AccountStore {
   listConflicts(userId: string): Promise<ConflictRow[]>;
   deleteCollection(userId: string, collection: string): Promise<void>;
 
+  // --- Hosted routines (lib/routines.ts) ---
+  createRoutine(input: { userId: string; name: string; prompt: string; schedule: RoutineSchedule; now: number }): Promise<RoutineRecord>;
+  listRoutines(userId: string): Promise<RoutineRecord[]>;
+  getRoutine(userId: string, id: string): Promise<RoutineRecord | null>;
+  /** Patch any subset; returns null when the routine does not exist. */
+  updateRoutine(userId: string, id: string, patch: Partial<Pick<RoutineRecord, "name" | "prompt" | "schedule" | "enabled" | "paused" | "consecutiveFailures" | "lastRunAt" | "nextRunAt">> & { updatedAt?: number }): Promise<RoutineRecord | null>;
+  /** Deletes the routine and its run history. */
+  deleteRoutine(userId: string, id: string): Promise<void>;
+  createRoutineRun(input: { routineId: string; userId: string; status: RoutineRunStatus; needsApproval: boolean; resultText: string | null; note: string | null; costCents: number; balanceAfterCents: number | null; startedAt: number; finishedAt: number }): Promise<RoutineRunRecord>;
+  /** Runs for one routine, newest first. */
+  listRoutineRuns(userId: string, routineId: string, limit?: number): Promise<RoutineRunRecord[]>;
+  /** Runs across all of a user's routines, newest first (the inbox feed). */
+  listRecentRoutineRuns(userId: string, limit?: number): Promise<RoutineRunRecord[]>;
+  /**
+   * Claim due routines for one cron tick, across all users. Each claimed
+   * routine has its nextRunAt advanced to the following occurrence, so a
+   * second concurrent tick cannot claim the same routine twice. Returns
+   * the claimed routines, earliest first.
+   */
+  claimDueRoutines(now: number, limit: number): Promise<RoutineRecord[]>;
+
   // --- Credits v1 ---
   getCreditAccount(userId: string): Promise<CreditAccount | null>;
   ensureCreditAccount(userId: string): Promise<CreditAccount>;
@@ -241,6 +265,8 @@ export class MemoryAccountStore implements AccountStore {
   walletNonces = new Map<string, { nonce: string; expiresAt: number }>();
   priceReadings: PriceReading[] = [];
   hostedRequests = new Map<string, { userId: string; reserveCents: number; settled: boolean }>();
+  routines = new Map<string, RoutineRecord>();
+  routineRuns: RoutineRunRecord[] = [];
 
   async putUser(user: AccountUser): Promise<void> {
     this.users.set(user.id, user);
@@ -347,6 +373,104 @@ export class MemoryAccountStore implements AccountStore {
     for (const [key, row] of this.blobs) {
       if (row.userId === userId && row.collection === collection) this.blobs.delete(key);
     }
+  }
+
+  // --- Hosted routines (memory) ---
+
+  async createRoutine(input: { userId: string; name: string; prompt: string; schedule: RoutineSchedule; now: number }): Promise<RoutineRecord> {
+    const record: RoutineRecord = {
+      id: `rtn_${randomUUID().replace(/-/g, "").slice(0, 16)}`,
+      userId: input.userId,
+      name: input.name,
+      prompt: input.prompt,
+      schedule: { ...input.schedule },
+      enabled: true,
+      paused: false,
+      consecutiveFailures: 0,
+      lastRunAt: null,
+      nextRunAt: nextRunAt(input.schedule, input.now),
+      createdAt: input.now,
+      updatedAt: input.now,
+    };
+    this.routines.set(record.id, record);
+    return { ...record, schedule: { ...record.schedule } };
+  }
+
+  async listRoutines(userId: string): Promise<RoutineRecord[]> {
+    return [...this.routines.values()]
+      .filter((r) => r.userId === userId)
+      .sort((a, b) => a.createdAt - b.createdAt)
+      .map((r) => ({ ...r, schedule: { ...r.schedule } }));
+  }
+
+  async getRoutine(userId: string, id: string): Promise<RoutineRecord | null> {
+    const found = this.routines.get(id);
+    if (!found || found.userId !== userId) return null;
+    return { ...found, schedule: { ...found.schedule } };
+  }
+
+  async updateRoutine(userId: string, id: string, patch: Parameters<AccountStore["updateRoutine"]>[2]): Promise<RoutineRecord | null> {
+    const found = this.routines.get(id);
+    if (!found || found.userId !== userId) return null;
+    const next: RoutineRecord = {
+      ...found,
+      ...patch,
+      schedule: patch.schedule ? { ...patch.schedule } : { ...found.schedule },
+      updatedAt: patch.updatedAt ?? Date.now(),
+    };
+    this.routines.set(id, next);
+    return { ...next, schedule: { ...next.schedule } };
+  }
+
+  async deleteRoutine(userId: string, id: string): Promise<void> {
+    const found = this.routines.get(id);
+    if (!found || found.userId !== userId) return;
+    this.routines.delete(id);
+    this.routineRuns = this.routineRuns.filter((r) => r.routineId !== id);
+  }
+
+  async createRoutineRun(input: Parameters<AccountStore["createRoutineRun"]>[0]): Promise<RoutineRunRecord> {
+    const record: RoutineRunRecord = {
+      id: `run_${randomUUID().replace(/-/g, "").slice(0, 16)}`,
+      ...input,
+    };
+    this.routineRuns.push(record);
+    return { ...record };
+  }
+
+  async listRoutineRuns(userId: string, routineId: string, limit = 20): Promise<RoutineRunRecord[]> {
+    return this.routineRuns
+      .filter((r) => r.userId === userId && r.routineId === routineId)
+      .sort((a, b) => b.startedAt - a.startedAt)
+      .slice(0, limit)
+      .map((r) => ({ ...r }));
+  }
+
+  async listRecentRoutineRuns(userId: string, limit = 50): Promise<RoutineRunRecord[]> {
+    return this.routineRuns
+      .filter((r) => r.userId === userId)
+      .sort((a, b) => b.startedAt - a.startedAt)
+      .slice(0, limit)
+      .map((r) => ({ ...r }));
+  }
+
+  async claimDueRoutines(now: number, limit: number): Promise<RoutineRecord[]> {
+    const due = [...this.routines.values()]
+      .filter((r) => r.enabled && !r.paused && r.nextRunAt <= now)
+      .sort((a, b) => a.nextRunAt - b.nextRunAt || a.createdAt - b.createdAt)
+      .slice(0, limit);
+    const claimed: RoutineRecord[] = [];
+    for (const routine of due) {
+      const next: RoutineRecord = {
+        ...routine,
+        lastRunAt: now,
+        nextRunAt: nextRunAt(routine.schedule, now),
+        updatedAt: now,
+      };
+      this.routines.set(routine.id, next);
+      claimed.push({ ...next, schedule: { ...next.schedule } });
+    }
+    return claimed;
   }
 
   // --- Credits v1 (memory) ---
@@ -681,6 +805,36 @@ CREATE TABLE IF NOT EXISTS polyagent_hosted_requests (
   settled BOOLEAN NOT NULL DEFAULT FALSE,
   created_at BIGINT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS polyagent_routines (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  prompt TEXT NOT NULL,
+  schedule JSONB NOT NULL,
+  enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  paused BOOLEAN NOT NULL DEFAULT FALSE,
+  consecutive_failures INTEGER NOT NULL DEFAULT 0,
+  last_run_at BIGINT,
+  next_run_at BIGINT NOT NULL,
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS polyagent_routines_due_idx ON polyagent_routines (next_run_at) WHERE enabled AND NOT paused;
+CREATE TABLE IF NOT EXISTS polyagent_routine_runs (
+  id TEXT PRIMARY KEY,
+  routine_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  status TEXT NOT NULL,
+  needs_approval BOOLEAN NOT NULL DEFAULT FALSE,
+  result_text TEXT,
+  note TEXT,
+  cost_cents INTEGER NOT NULL DEFAULT 0,
+  balance_after_cents BIGINT,
+  started_at BIGINT NOT NULL,
+  finished_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS polyagent_routine_runs_user_idx ON polyagent_routine_runs (user_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS polyagent_routine_runs_routine_idx ON polyagent_routine_runs (routine_id, started_at DESC);
 `;
 
 function rowToUser(row: { id: string; email: string | null; syncSalt: string; createdAt: number; privyUserId?: string | null }): AccountUser {
@@ -1162,8 +1316,158 @@ export async function createPostgresStore(databaseUrl: string): Promise<AccountS
       for (const row of credited) creditedByKind[row.kind] = Number(row.total);
       return { outstandingCents: Number(outstanding[0]?.total ?? 0), spentCents: Number(spent[0]?.total ?? 0), creditedByKind };
     },
+
+    // --- Hosted routines (Postgres) ---
+    async createRoutine(input) {
+      const id = `rtn_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+      const next = nextRunAt(input.schedule, input.now);
+      await sql`
+        INSERT INTO polyagent_routines (id, user_id, name, prompt, schedule, enabled, paused, consecutive_failures, last_run_at, next_run_at, created_at, updated_at)
+        VALUES (${id}, ${input.userId}, ${input.name}, ${input.prompt}, ${JSON.stringify(input.schedule)}, TRUE, FALSE, 0, NULL, ${next}, ${input.now}, ${input.now})
+      `;
+      const created = await store.getRoutine(input.userId, id);
+      if (!created) throw new Error("Could not create the routine.");
+      return created;
+    },
+    async listRoutines(userId) {
+      const rows = await sql<Array<Record<string, unknown>>>`
+        SELECT id, user_id AS "userId", name, prompt, schedule, enabled, paused,
+          consecutive_failures AS "consecutiveFailures", last_run_at AS "lastRunAt",
+          next_run_at AS "nextRunAt", created_at AS "createdAt", updated_at AS "updatedAt"
+        FROM polyagent_routines WHERE user_id = ${userId} ORDER BY created_at ASC
+      `;
+      return rows.map(rowToRoutine);
+    },
+    async getRoutine(userId, id) {
+      const rows = await sql<Array<Record<string, unknown>>>`
+        SELECT id, user_id AS "userId", name, prompt, schedule, enabled, paused,
+          consecutive_failures AS "consecutiveFailures", last_run_at AS "lastRunAt",
+          next_run_at AS "nextRunAt", created_at AS "createdAt", updated_at AS "updatedAt"
+        FROM polyagent_routines WHERE id = ${id} AND user_id = ${userId}
+      `;
+      return rows[0] ? rowToRoutine(rows[0]) : null;
+    },
+    async updateRoutine(userId, id, patch) {
+      const current = await store.getRoutine(userId, id);
+      if (!current) return null;
+      const next: RoutineRecord = {
+        ...current,
+        ...patch,
+        schedule: patch.schedule ? { ...patch.schedule } : { ...current.schedule },
+        updatedAt: patch.updatedAt ?? Date.now(),
+      };
+      await sql`
+        UPDATE polyagent_routines SET name = ${next.name}, prompt = ${next.prompt}, schedule = ${JSON.stringify(next.schedule)},
+          enabled = ${next.enabled}, paused = ${next.paused}, consecutive_failures = ${next.consecutiveFailures},
+          last_run_at = ${next.lastRunAt}, next_run_at = ${next.nextRunAt}, updated_at = ${next.updatedAt}
+        WHERE id = ${id} AND user_id = ${userId}
+      `;
+      return next;
+    },
+    async deleteRoutine(userId, id) {
+      await sql.begin(async (tx) => {
+        await tx`DELETE FROM polyagent_routine_runs WHERE routine_id = ${id} AND user_id = ${userId}`;
+        await tx`DELETE FROM polyagent_routines WHERE id = ${id} AND user_id = ${userId}`;
+      });
+    },
+    async createRoutineRun(input) {
+      const id = `run_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+      await sql`
+        INSERT INTO polyagent_routine_runs (id, routine_id, user_id, status, needs_approval, result_text, note, cost_cents, balance_after_cents, started_at, finished_at)
+        VALUES (${id}, ${input.routineId}, ${input.userId}, ${input.status}, ${input.needsApproval}, ${input.resultText}, ${input.note}, ${input.costCents}, ${input.balanceAfterCents}, ${input.startedAt}, ${input.finishedAt})
+      `;
+      return { id, ...input };
+    },
+    async listRoutineRuns(userId, routineId, limit = 20) {
+      const rows = await sql<Array<Record<string, unknown>>>`
+        SELECT id, routine_id AS "routineId", user_id AS "userId", status, needs_approval AS "needsApproval",
+          result_text AS "resultText", note, cost_cents AS "costCents",
+          balance_after_cents AS "balanceAfterCents", started_at AS "startedAt", finished_at AS "finishedAt"
+        FROM polyagent_routine_runs WHERE user_id = ${userId} AND routine_id = ${routineId}
+        ORDER BY started_at DESC LIMIT ${limit}
+      `;
+      return rows.map(rowToRoutineRun);
+    },
+    async listRecentRoutineRuns(userId, limit = 50) {
+      const rows = await sql<Array<Record<string, unknown>>>`
+        SELECT id, routine_id AS "routineId", user_id AS "userId", status, needs_approval AS "needsApproval",
+          result_text AS "resultText", note, cost_cents AS "costCents",
+          balance_after_cents AS "balanceAfterCents", started_at AS "startedAt", finished_at AS "finishedAt"
+        FROM polyagent_routine_runs WHERE user_id = ${userId}
+        ORDER BY started_at DESC LIMIT ${limit}
+      `;
+      return rows.map(rowToRoutineRun);
+    },
+    async claimDueRoutines(now, limit) {
+      // SKIP LOCKED so two concurrent cron ticks never claim the same
+      // routine; each claim advances nextRunAt past this tick.
+      return sql.begin(async (tx) => {
+        const rows = await tx<Array<Record<string, unknown>>>`
+          SELECT id, user_id AS "userId", name, prompt, schedule, enabled, paused,
+            consecutive_failures AS "consecutiveFailures", last_run_at AS "lastRunAt",
+            next_run_at AS "nextRunAt", created_at AS "createdAt", updated_at AS "updatedAt"
+          FROM polyagent_routines
+          WHERE enabled AND NOT paused AND next_run_at <= ${now}
+          ORDER BY next_run_at ASC LIMIT ${limit}
+          FOR UPDATE SKIP LOCKED
+        `;
+        const claimed: RoutineRecord[] = [];
+        for (const row of rows) {
+          const routine = rowToRoutine(row);
+          const next: RoutineRecord = {
+            ...routine,
+            lastRunAt: now,
+            nextRunAt: nextRunAt(routine.schedule, now),
+            updatedAt: now,
+          };
+          await tx`
+            UPDATE polyagent_routines SET last_run_at = ${now}, next_run_at = ${next.nextRunAt}, updated_at = ${now}
+            WHERE id = ${routine.id}
+          `;
+          claimed.push(next);
+        }
+        return claimed;
+      });
+    },
   };
   return store;
+}
+
+function rowToRoutine(row: Record<string, unknown>): RoutineRecord {
+  const schedule = row.schedule;
+  const parsed: RoutineSchedule = typeof schedule === "string"
+    ? (JSON.parse(schedule) as RoutineSchedule)
+    : (schedule as RoutineSchedule);
+  return {
+    id: String(row.id),
+    userId: String(row.userId),
+    name: String(row.name),
+    prompt: String(row.prompt),
+    schedule: parsed,
+    enabled: Boolean(row.enabled),
+    paused: Boolean(row.paused),
+    consecutiveFailures: Number(row.consecutiveFailures ?? 0),
+    lastRunAt: row.lastRunAt == null ? null : Number(row.lastRunAt),
+    nextRunAt: Number(row.nextRunAt),
+    createdAt: Number(row.createdAt),
+    updatedAt: Number(row.updatedAt),
+  };
+}
+
+function rowToRoutineRun(row: Record<string, unknown>): RoutineRunRecord {
+  return {
+    id: String(row.id),
+    routineId: String(row.routineId),
+    userId: String(row.userId),
+    status: row.status as RoutineRunStatus,
+    needsApproval: Boolean(row.needsApproval),
+    resultText: (row.resultText as string | null) ?? null,
+    note: (row.note as string | null) ?? null,
+    costCents: Number(row.costCents ?? 0),
+    balanceAfterCents: row.balanceAfterCents == null ? null : Number(row.balanceAfterCents),
+    startedAt: Number(row.startedAt),
+    finishedAt: Number(row.finishedAt),
+  };
 }
 
 let singleton: AccountStore | null = null;

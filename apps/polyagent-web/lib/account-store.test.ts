@@ -80,7 +80,7 @@ function createFakePostgres(state: FakeState) {
 describe("Postgres account store (mocked database)", () => {
   it("round-trips blobs and keeps losing versions as conflicts", async () => {
     const state: FakeState = { blobs: new Map(), conflicts: [], schemaSeen: [], calls: [], lastOptions: null };
-    mock.module("postgres", { exports: { default: createFakePostgres(state) } });
+    mock.module("postgres", { exports: { default: createFakePostgres(state) } } as never);
     const store = await createPostgresStore("postgres://user:pass@db.example.com:5432/polyagent");
     assert.equal(state.lastOptions?.ssl, "require");
     assert.match(state.schemaSeen.join("\n"), /CREATE TABLE IF NOT EXISTS polyagent_blob_conflicts/);
@@ -125,7 +125,7 @@ describe("Postgres account store (mocked database)", () => {
 
   it("scopes blobs and conflicts per user", async () => {
     const state: FakeState = { blobs: new Map(), conflicts: [], schemaSeen: [], calls: [], lastOptions: null };
-    mock.module("postgres", { exports: { default: createFakePostgres(state) } });
+    mock.module("postgres", { exports: { default: createFakePostgres(state) } } as never);
     const store = await createPostgresStore("postgres://user:pass@db.example.com:5432/polyagent");
     await store.putBlob("user-a", { collection: "memories", id: "n", nonce: "bm9uY2Ux", ciphertext: "Y2lwaGVyLWE", updatedAt: 10 }, 100);
     await store.putBlob("user-b", { collection: "memories", id: "n", nonce: "bm9uY2Uy", ciphertext: "Y2lwaGVyLWI", updatedAt: 5 }, 200);

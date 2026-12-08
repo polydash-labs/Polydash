@@ -157,19 +157,17 @@ describe("parseAudioInput / parseTtsInput / parseImagePrompt", () => {
       assert.equal(parsed.tts.voiceId, "ara");
       assert.equal(parsed.tts.speed, 1.5);
     }
-    assert.match("error" in parseTtsInput({ text: "   " }) ? parseTtsInput({ text: "   " }).error : "", /nothing to read aloud/);
-    assert.match(
-      "error" in parseTtsInput({ text: "x".repeat(8001) }) ? parseTtsInput({ text: "x".repeat(8001) }).error : "",
-      /8,000/,
-    );
+    const empty = parseTtsInput({ text: "   " });
+    assert.match("error" in empty ? empty.error : "", /nothing to read aloud/);
+    const tooLong = parseTtsInput({ text: "x".repeat(8001) });
+    assert.match("error" in tooLong ? tooLong.error : "", /8,000/);
   });
 
   it("rejects an empty or over-long image prompt", () => {
-    assert.match("error" in parseImagePrompt({ prompt: "  " }) ? parseImagePrompt({ prompt: "  " }).error : "", /Describe/);
-    assert.match(
-      "error" in parseImagePrompt({ prompt: "x".repeat(4001) }) ? parseImagePrompt({ prompt: "x".repeat(4001) }).error : "",
-      /too long/,
-    );
+    const emptyPrompt = parseImagePrompt({ prompt: "  " });
+    assert.match("error" in emptyPrompt ? emptyPrompt.error : "", /Describe/);
+    const tooLongPrompt = parseImagePrompt({ prompt: "x".repeat(4001) });
+    assert.match("error" in tooLongPrompt ? tooLongPrompt.error : "", /too long/);
   });
 });
 

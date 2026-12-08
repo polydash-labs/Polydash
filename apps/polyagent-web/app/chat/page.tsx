@@ -22,7 +22,8 @@ export default function ChatPage() {
         Chat with a hosted model, paid for with Poly credits — no AI key of
         your own needed. Each reply shows what it cost. Your conversations
         are saved in this browser only for now; the server keeps no chat
-        history yet.
+        history yet. <a href="/routines">Routines</a> run on a schedule on
+        the server and report back in their own inbox.
       </p>
       <ChatClient />
     </main>
