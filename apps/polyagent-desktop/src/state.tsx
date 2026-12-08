@@ -44,6 +44,7 @@ import {
 import { checkForUpdate, computerCall, inTauri, keychainDelete, keychainGet, keychainHas, keychainSet, notify, openExternal, readDatabase, stdioRequest, stdioStart, stdioStop, writeDatabase } from "./lib/platform";
 import { systemPrompt } from "./lib/prompt";
 import { parseCron, routineDue } from "./lib/routines";
+import { ensureMorningCheckin } from "./lib/morning-checkin";
 import { taskDue, taskToolPolicy } from "./lib/tasks";
 import { OPTIONAL_SECRET_ACCOUNTS, SESSION_ACCOUNT, SYNC_KEY_ACCOUNT, syncEncrypted } from "./lib/sync-engine";
 import { base64ToBytes, bytesToBase64, deriveSyncKey } from "polyagent-sync";
@@ -1129,6 +1130,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
         const db = bytes ? new SQL.Database(bytes) : new SQL.Database();
         const store = MemoryStore.open(db as never);
         ensurePolypad(store);
+        ensureMorningCheckin(store);
         if (cancelled) return;
         storeRef.current = store;
         const loaded = readSettings(store);

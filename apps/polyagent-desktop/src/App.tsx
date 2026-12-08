@@ -12,6 +12,7 @@ import { attachmentFromBlob, MAX_IMAGES, type ImageAttachment } from "./lib/imag
 import type { ResearchStep } from "./lib/research";
 import { getProvider, PROVIDERS, formatUsd, type Citation } from "./lib/router";
 import { buildCron, describeCron, type SchedulePattern } from "./lib/routines";
+import { MORNING_CHECKIN_DESCRIPTION, MORNING_CHECKIN_RUNS_WHILE_NOTE, isMorningCheckin } from "./lib/morning-checkin";
 import { describeTaskSchedule } from "./lib/tasks";
 import { APP_VERSION } from "./lib/version";
 import { AGENT_WALLET, predictWalletAddress, readWallet, type WalletView } from "./lib/wallet";
@@ -231,6 +232,7 @@ function Setup() {
         <Mascot mood="idle" />
         <h2>Welcome to Polyagent</h2>
         <p>Pick how chats are paid for. You can change this later in Settings.</p>
+        <p>{MORNING_CHECKIN_DESCRIPTION} {MORNING_CHECKIN_RUNS_WHILE_NOTE} You can pause or delete it anytime in Routines.</p>
         <div className="cards">
           <button className={choice === "credits" ? "card on" : "card"} type="button" onClick={() => setChoice("credits")}>
             <strong>Use Poly credits</strong>
@@ -1114,6 +1116,12 @@ function Routines() {
             <div>
               <strong>{routine.name}</strong>
               <div>{describeCron(routine.cron)} · {routine.enabled ? "on" : "off"}</div>
+              {isMorningCheckin(routine) && (
+                <>
+                  <div>{MORNING_CHECKIN_DESCRIPTION}</div>
+                  <div>{MORNING_CHECKIN_RUNS_WHILE_NOTE}</div>
+                </>
+              )}
               <div>{routine.prompt}</div>
             </div>
             <div className="row">
