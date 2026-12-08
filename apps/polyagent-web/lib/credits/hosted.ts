@@ -696,6 +696,37 @@ function parseTools(value: unknown): Array<{ type: "function"; name: string; des
   return tools;
 }
 
+/**
+ * First-event watchdog for the streaming proxy. GPT-5.2 is a reasoning
+ * model: its reasoning tokens never surface as text, so a tool-heavy
+ * turn can sit silent for tens of seconds before the first visible
+ * token — and with no timeout anywhere, a stalled upstream left the
+ * chat showing a blank bubble forever (Jon, Dec 8, 06:18 PST: "Pay
+ * Pilot Agent $10" never answered). The pump therefore:
+ *  - sends a {"type":"thinking"} heartbeat while the first event is
+ *    still pending, so the client can show "Thinking…" instead of a
+ *    blank bubble;
+ *  - fails with a {"type":"error"} event (reserve released, nothing
+ *    charged) when no SSE event arrives within
+ *    HOSTED_FIRST_EVENT_TIMEOUT_MS of the previous one;
+ *  - aborts the upstream request when OpenAI takes longer than
+ *    HOSTED_FETCH_TIMEOUT_MS to answer the initial POST at all.
+ * All three bounds sit inside the stream route's maxDuration (60 s),
+ * so the server — not the platform — ends a stalled turn cleanly.
+ */
+export const HOSTED_FIRST_EVENT_TIMEOUT_MS = 45_000;
+export const HOSTED_HEARTBEAT_MS = 15_000;
+export const HOSTED_FETCH_TIMEOUT_MS = 45_000;
+
+export interface HostedStreamOpts {
+  /** Override the first-event watchdog (tests only). */
+  firstEventTimeoutMs?: number;
+  /** Override the thinking heartbeat interval (tests only). */
+  heartbeatMs?: number;
+  /** Override the initial-fetch timeout (tests only). */
+  fetchTimeoutMs?: number;
+}
+
 export async function runHostedChatStream(
   store: AccountStore,
   env: Env,
@@ -704,6 +735,7 @@ export async function runHostedChatStream(
   fetchImpl: typeof fetch = fetch,
   now = Date.now(),
   signal?: AbortSignal,
+  opts: HostedStreamOpts = {},
 ): Promise<StreamResult> {
   const apiKey = env.POLYAGENT_OPENAI_API_KEY;
   if (!apiKey) {
@@ -772,30 +804,55 @@ export async function runHostedChatStream(
     };
   }
 
+  // The initial POST has its own deadline: without one, a hung
+  // connection left the whole turn pending forever before the first
+  // byte. The race (not just the signal) bounds mocks that ignore
+  // the abort signal too.
+  const fetchTimeoutMs = opts.fetchTimeoutMs ?? HOSTED_FETCH_TIMEOUT_MS;
+  const upstreamController = new AbortController();
+  const onRequestAbort = () => upstreamController.abort();
+  signal?.addEventListener("abort", onRequestAbort, { once: true });
+  let fetchTimedOut = false;
+  let fetchTimer: ReturnType<typeof setTimeout> | undefined;
+  const fetchTimeout = new Promise<never>((_, reject) => {
+    fetchTimer = setTimeout(() => {
+      fetchTimedOut = true;
+      upstreamController.abort();
+      reject(new Error("openai fetch timeout"));
+    }, fetchTimeoutMs);
+  });
+  fetchTimeout.catch(() => { /* fetch won the race; nothing to do */ });
   let response: Response;
   try {
-    response = await fetchImpl(OPENAI_RESPONSES_URL, {
-      method: "POST",
-      headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        model,
-        input,
-        max_output_tokens: maxOutputTokens,
-        stream: true,
-        // Server-side search tools first (added by the proxy, never by
-        // the client), then the client's function tools.
-        ...((searchKind || tools.length > 0)
-          ? { tools: [...(searchKind ? searchServerTools(searchKind) : []), ...tools] }
-          : {}),
+    response = await Promise.race([
+      fetchImpl(OPENAI_RESPONSES_URL, {
+        method: "POST",
+        headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          model,
+          input,
+          max_output_tokens: maxOutputTokens,
+          stream: true,
+          // Server-side search tools first (added by the proxy, never by
+          // the client), then the client's function tools.
+          ...((searchKind || tools.length > 0)
+            ? { tools: [...(searchKind ? searchServerTools(searchKind) : []), ...tools] }
+            : {}),
+        }),
+        signal: upstreamController.signal,
       }),
-      signal,
-    });
+      fetchTimeout,
+    ]);
   } catch (err) {
     await store.releaseReserve(userId, requestId, reserveCents, now);
     finishHosted(userId);
     if (signal?.aborted) return { ok: false, status: 499, body: { error: "The hosted reply was cancelled. Your credits were not spent." } };
+    if (fetchTimedOut) return { ok: false, status: 502, body: { error: "OpenAI took too long to answer. Your credits were not spent." } };
     void err;
     return { ok: false, status: 502, body: { error: "Could not reach OpenAI. Your credits were not spent." } };
+  } finally {
+    if (fetchTimer) clearTimeout(fetchTimer);
+    signal?.removeEventListener("abort", onRequestAbort);
   }
   if (!response.ok) {
     const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
@@ -832,20 +889,47 @@ export async function runHostedChatStream(
         closed = true;
         await store.releaseReserve(userId, requestId, reserveCents, now);
       };
+      // Watchdog + heartbeat (see the constants above): the model can
+      // sit silent for tens of seconds while reasoning, so the pump
+      // proves it is alive with a thinking event and fails cleanly
+      // after a bounded silence instead of hanging the chat forever.
+      const firstEventTimeoutMs = opts.firstEventTimeoutMs ?? HOSTED_FIRST_EVENT_TIMEOUT_MS;
+      const heartbeatMs = opts.heartbeatMs ?? HOSTED_HEARTBEAT_MS;
+      let seenFirstEvent = false;
+      let watchdog: ReturnType<typeof setTimeout> | undefined;
+      let heartbeat: ReturnType<typeof setInterval> | undefined;
+      const clearTimers = () => {
+        if (watchdog) clearTimeout(watchdog);
+        watchdog = undefined;
+        if (heartbeat) clearInterval(heartbeat);
+        heartbeat = undefined;
+      };
       const fail = async (message: string) => {
         if (finished) return;
         finished = true;
+        clearTimers();
         await releaseOnce();
+        try { reader.cancel(); } catch { /* already closed */ }
         try { controller.enqueue(sseEncode({ type: "error", message })); } catch { /* consumer gone */ }
         try { controller.close(); } catch { /* already closed */ }
+      };
+      const armWatchdog = () => {
+        if (watchdog) clearTimeout(watchdog);
+        watchdog = setTimeout(() => void fail("The hosted reply took too long to answer. Nothing was charged. Try again."), firstEventTimeoutMs);
       };
       const abort = async () => {
         if (finished) return;
         finished = true;
+        clearTimers();
         await releaseOnce();
         try { reader.cancel(); } catch { /* already closed */ }
         try { controller.close(); } catch { /* already closed */ }
       };
+      heartbeat = setInterval(() => {
+        if (finished || seenFirstEvent) return;
+        try { controller.enqueue(sseEncode({ type: "thinking" })); } catch { /* consumer gone */ }
+      }, heartbeatMs);
+      armWatchdog();
       // Count one finished server-side search call. True when the
       // per-reply cap was exceeded and the turn was failed: the caller
       // must stop reading after that.
@@ -884,6 +968,10 @@ export async function runHostedChatStream(
               } catch {
                 continue;
               }
+              // The model is alive: stop the thinking heartbeat and
+              // restart the silence watchdog from this event.
+              seenFirstEvent = true;
+              armWatchdog();
               const type = event.type;
               if (type === "response.output_text.delta" && typeof event.delta === "string") {
                 controller.enqueue(sseEncode({ type: "delta", text: event.delta }));
@@ -1007,6 +1095,7 @@ export async function runHostedChatStream(
       } catch {
         await fail("The hosted reply was interrupted. Your credits were not spent.");
       } finally {
+        clearTimers();
         finishHosted(userId);
       }
     },
