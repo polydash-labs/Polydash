@@ -13,7 +13,7 @@ describe("models", () => {
     expect(curatedModelsFor("xai")[0]).toBe("grok-4.7");
     expect(curatedModelsFor("openai")).toContain("gpt-4o");
     expect(curatedModelsFor("openrouter")[0]).toBe("x-ai/grok-4.7");
-    expect(HOSTED_MODELS).toEqual(["grok-4.7"]);
+    expect(HOSTED_MODELS).toEqual(["gpt-5.2", "gpt-4o-mini"]);
   });
 
   it("falls back to an older model on the same provider", () => {
@@ -27,6 +27,7 @@ describe("models", () => {
   it("ships estimated rates from public pricing for the default models", () => {
     expect(rateForModel("xai", "grok-4.7")).toEqual({ usdPerMillionInput: 2, usdPerMillionOutput: 6 });
     expect(rateForModel("openai", "gpt-4o")).toEqual({ usdPerMillionInput: 2.5, usdPerMillionOutput: 10 });
+    expect(rateForModel("openai", "gpt-5.2")).toEqual({ usdPerMillionInput: 1.75, usdPerMillionOutput: 14 });
     expect(rateForModel("openai", "gpt-4o-mini")).toEqual({ usdPerMillionInput: 0.15, usdPerMillionOutput: 0.6 });
     expect(rateForModel("openrouter", "x-ai/grok-4.7")).toEqual({ usdPerMillionInput: 1.6, usdPerMillionOutput: 4.8 });
     expect(rateForModel("xai", "grok-unknown")).toBeNull();

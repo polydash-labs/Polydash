@@ -1,9 +1,10 @@
 /**
  * Hosted Poly credits chat (v1, streaming).
  *
- * When no bring-your-own xAI key is stored, chat goes through the
- * Polyagent hosted proxy instead of api.x.ai. The Polyagent session
- * token is the credential; the server xAI key never leaves the server
+ * When no bring-your-own key is stored, chat goes through the
+ * Polyagent hosted proxy (OpenAI) instead of a provider directly.
+ * The Polyagent session token is the credential; the server OpenAI
+ * key never leaves the server
  * and is never written into the keychain, the secure store, or a sync
  * blob. BYO mode (a stored provider:xai key) never touches this module.
  *
@@ -17,18 +18,19 @@
  *       tools: [{ name, description, input_schema }] (OpenAI
  *       function-style, supplied by the client).
  *       toolResults: [{ id, output }] for continuation turns.
- *       search: "web" | "x" | "both" — live search. The proxy adds
- *       xAI's server-side web_search / x_search tools and meters them
- *       from the reported usage details; the client never sends a
- *       server-side tool itself. Unpriced search 503s with a
- *       plain-language "not set up yet" message and never calls xAI.
+ *       search: "web" — live search. The proxy adds OpenAI's
+ *       server-side web_search tool and meters it from the reported
+ *       usage details; the client never sends a server-side tool
+ *       itself. Unpriced search 503s with a plain-language "not set
+ *       up yet" message and never calls OpenAI. X search is not
+ *       offered: OpenAI has no X search tool, so an X turn 503s.
  *     SSE, one `data: <json>` event per chunk:
  *       {"type":"delta","text":"..."} — text chunks, in order.
  *       {"type":"tool_calls","calls":[{"id","name","arguments":{...}}]}
  *         — final event when the model wants tools; the client
  *         executes them and POSTs a follow-up /stream with toolResults.
- *       {"type":"citations","provider":"xAI live search",
- *         "citations":[{"url","title"}...]} — sources xAI cited,
+ *       {"type":"citations","provider":"OpenAI live search",
+ *         "citations":[{"url","title"}...]} — sources OpenAI cited,
  *         before the final event; rendered as "Sources" with links.
  *       {"type":"done","usage":{"inputTokens":N,"outputTokens":N},
  *         "costCents":N,"balanceCents":N} — final event on a plain
@@ -39,9 +41,9 @@
  *         failure; nothing further is charged for that reply.
  *     HTTP errors before the first event keep the JSON route's
  *     semantics: 401 session expired, 402 balance too low to reserve
- *     (nothing charged), 503 xAI unavailable (nothing debited) — or
+ *     (nothing charged), 503 OpenAI unavailable (nothing debited) — or
  *     the proxy's own plain-language config error, which is surfaced
- *     as-is instead of being mislabelled as an xAI outage.
+ *     as-is instead of being mislabelled as an OpenAI outage.
  *
  *   GET {origin}/api/credits/balance
  *     Authorization: Bearer <Polyagent session token>
@@ -55,9 +57,9 @@
  *     signed in; without it the page asks the user to reopen it
  *     from the app.
  *
- * Trial credits are off by default (amount 0); nothing here enables
- * them. On insufficient balance the caller keeps the draft, does not
- * sign the user out, does not call xAI, and opens the pay page; the
+ * Trial credits: new accounts get $5 once (see /api/credits/trial).
+ * On insufficient balance the caller keeps the draft, does not
+ * sign the user out, does not call OpenAI, and opens the pay page; the
  * person re-sends the same draft by hand after topping up.
  */
 
@@ -169,14 +171,14 @@ export function hostedErrorMessage(status: number, body: string): string {
   if (status === 503) {
     // The proxy's 503s are plain-language config errors ("Web search
     // isn't set up yet…") — surface them as-is instead of mislabelling
-    // a config outage as an xAI outage.
+    // a config outage as an OpenAI outage.
     try {
       const parsed = JSON.parse(body) as { error?: unknown };
       if (typeof parsed.error === "string" && parsed.error.trim()) return parsed.error.trim().slice(0, 280);
     } catch {
       // Not JSON — fall through to the generic outage line.
     }
-    return "xAI is unavailable right now. Your credits were not charged. Try again in a moment.";
+    return "OpenAI is unavailable right now. Your credits were not charged. Try again in a moment.";
   }
   if (status === 429) return "The hosted chat rate limit was hit. Wait a moment and try again.";
   if (trimmed) return `The hosted chat proxy returned ${status}: ${trimmed}`;
@@ -302,7 +304,7 @@ export function parseHostedStreamEvent(raw: string): HostedStreamEvent | null {
   if (type === "citations") {
     return {
       type: "citations",
-      provider: typeof json.provider === "string" && json.provider ? json.provider : "xAI live search",
+      provider: typeof json.provider === "string" && json.provider ? json.provider : "OpenAI live search",
       citations: citationsFromStream(json.citations),
     };
   }
@@ -512,7 +514,7 @@ export function hostedChatMessages(messages: ChatMessage[]): HostedWireMessage[]
  * turns send read-only Polypad and Google tools; anything
  * non-read-only is never offered to the model here. Live search is
  * requested with the same webSearch / xSearch flags as the BYO path;
- * the proxy adds xAI's server-side search tools and meters them.
+ * the proxy adds OpenAI's server-side search tools and meters them.
  */
 export function hostedResponsesCompleter(input: {
   baseUrl: string;

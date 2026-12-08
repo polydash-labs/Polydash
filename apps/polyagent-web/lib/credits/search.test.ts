@@ -59,20 +59,22 @@ describe("searchConfigError (the config gate)", () => {
     const off = hostedSearchPricing({});
     assert.match(searchConfigError("web", off) ?? "", /Web search isn't set up yet/);
     assert.match(searchConfigError("web", off) ?? "", /POLYAGENT_CREDITS_SEARCH_USD_PER_CALL/);
-    assert.match(searchConfigError("x", off) ?? "", /X search isn't set up yet/);
-    assert.match(searchConfigError("x", off) ?? "", /POLYAGENT_CREDITS_X_SEARCH_USD_PER_POST/);
-    assert.match(searchConfigError("both", off) ?? "", /Web search isn't set up yet/);
+    // X search is never priced into existence: OpenAI has no X search
+    // tool, so the gate names that instead of a missing price var.
+    assert.match(searchConfigError("x", off) ?? "", /X search isn't available/);
+    assert.match(searchConfigError("x", off) ?? "", /OpenAI has no X search/);
+    assert.match(searchConfigError("both", off) ?? "", /X search isn't available/);
   });
 
-  it("returns null when the requested kind is priced", () => {
+  it("returns null for web when priced — and still refuses X even when priced", () => {
     assert.equal(searchConfigError("web", PRICING), null);
-    assert.equal(searchConfigError("x", PRICING), null);
-    assert.equal(searchConfigError("both", PRICING), null);
+    assert.match(searchConfigError("x", PRICING) ?? "", /X search isn't available/);
+    assert.match(searchConfigError("both", PRICING) ?? "", /X search isn't available/);
   });
 
   it("still gates the half that is unpriced on 'both'", () => {
     const webOnly = { ...PRICING, xUsdPerPost: 0 };
-    assert.match(searchConfigError("both", webOnly) ?? "", /X search isn't set up yet/);
+    assert.match(searchConfigError("both", webOnly) ?? "", /X search isn't available/);
     assert.equal(searchConfigError("web", webOnly), null);
   });
 
@@ -82,10 +84,10 @@ describe("searchConfigError (the config gate)", () => {
 });
 
 describe("searchServerTools", () => {
-  it("adds only the xAI server-side tools the client asked for", () => {
+  it("adds only OpenAI's web_search — X maps to no tools, never a silent web-only downgrade", () => {
     assert.deepEqual(searchServerTools("web"), [{ type: "web_search" }]);
-    assert.deepEqual(searchServerTools("x"), [{ type: "x_search" }]);
-    assert.deepEqual(searchServerTools("both"), [{ type: "web_search" }, { type: "x_search" }]);
+    assert.deepEqual(searchServerTools("x"), []);
+    assert.deepEqual(searchServerTools("both"), []);
   });
 });
 
@@ -124,7 +126,7 @@ describe("searchReserveCents", () => {
 });
 
 describe("parseSearchUsageDetails", () => {
-  it("reads xAI's server_side_tool_usage_details", () => {
+  it("reads server_side_tool_usage_details (the legacy shape OpenAI does not send)", () => {
     assert.deepEqual(
       parseSearchUsageDetails({
         server_side_tool_usage_details: { web_search_calls: 2, x_posts_fetched: 14, x_users_fetched: 1 },

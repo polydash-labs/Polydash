@@ -238,7 +238,7 @@ export interface AccountStore {
   recordPriceReading(reading: PriceReading): Promise<void>;
   listPriceReadings(sinceMs: number): Promise<PriceReading[]>;
   /** Conditional reserve: decrements only when balance >= reserveCents.
-   *  Returns ok=false (and does NOT call xAI) when no row updates. */
+   *  Returns ok=false (and does NOT call OpenAI) when no row updates. */
   reserveCredits(userId: string, requestId: string, reserveCents: number, now: number): Promise<{ ok: boolean; balanceAfterCents: number }>;
   /** Settle: debit actual cost, release the rest of the reserve. */
   settleCredits(userId: string, requestId: string, actualCents: number, reserveCents: number, now: number): Promise<{ ok: boolean; balanceAfterCents: number }>;

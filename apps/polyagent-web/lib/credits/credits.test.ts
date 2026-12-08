@@ -274,13 +274,13 @@ describe("wallet linking", () => {
 
 describe("hosted proxy reserve-then-settle", () => {
   const env = {
-    POLYAGENT_XAI_API_KEY: "xai-test-key",
+    POLYAGENT_OPENAI_API_KEY: "openai-test-key",
     POLYAGENT_CREDITS_INPUT_USD_PER_MILLION: "2",
     POLYAGENT_CREDITS_OUTPUT_USD_PER_MILLION: "10",
     POLYAGENT_CREDITS_MARKUP_BPS: "0",
   };
 
-  it("blocks the proxy when the balance cannot cover the reserve and never calls xAI", async () => {
+  it("blocks the proxy when the balance cannot cover the reserve and never calls OpenAI", async () => {
     const store = await linkedStore();
     let calls = 0;
     const result = await runHostedChat(store, env, "user-1", { input: "hello", requestId: "req-block-1" }, (async () => {
@@ -295,7 +295,7 @@ describe("hosted proxy reserve-then-settle", () => {
     const store = await linkedStore();
     await store.grantTrial("user-1", 10_000, NOW);
     const fetchImpl = (async () => new Response(JSON.stringify({
-      model: "grok-4.7",
+      model: "gpt-5.2",
       output: [{ type: "message", content: [{ type: "output_text", text: "hi" }] }],
       usage: { input_tokens: 100, output_tokens: 50 },
     }), { status: 200 })) as typeof fetch;
@@ -312,14 +312,14 @@ describe("hosted proxy reserve-then-settle", () => {
     assert.equal(retry.body.balanceCents, 10_000 - 1);
   });
 
-  it("passes a Responses item array through to xAI instead of stringifying it", async () => {
+  it("passes a Responses item array through to OpenAI instead of stringifying it", async () => {
     const store = await linkedStore();
     await store.grantTrial("user-1", 10_000, NOW);
     let sent: unknown;
     const fetchImpl = (async (_url: string | URL, init?: RequestInit) => {
       sent = JSON.parse(String(init?.body ?? "{}"));
       return new Response(JSON.stringify({
-        model: "grok-4.7",
+        model: "gpt-5.2",
         output: [{ type: "message", content: [{ type: "output_text", text: "hi" }] }],
         usage: { input_tokens: 100, output_tokens: 50 },
       }), { status: 200 });
@@ -330,7 +330,7 @@ describe("hosted proxy reserve-then-settle", () => {
     assert.deepEqual((sent as { input: unknown }).input, items);
   });
 
-  it("releases the reserve when xAI fails before usage is known", async () => {
+  it("releases the reserve when OpenAI fails before usage is known", async () => {
     const store = await linkedStore();
     await store.grantTrial("user-1", 10_000, NOW);
     const fetchImpl = (async () => new Response(JSON.stringify({ error: { message: "no usage left" } }), { status: 402 })) as typeof fetch;
@@ -339,7 +339,7 @@ describe("hosted proxy reserve-then-settle", () => {
     assert.equal((await store.getCreditAccount("user-1"))?.balanceCents, 10_000);
   });
 
-  it("503s when the xAI key is not configured", async () => {
+  it("503s when the OpenAI key is not configured", async () => {
     const store = await linkedStore();
     const result = await runHostedChat(store, {}, "user-1", { input: "hello" }, fetch, NOW);
     assert.equal(result.status, 503);
@@ -348,19 +348,19 @@ describe("hosted proxy reserve-then-settle", () => {
 
 describe("hosted proxy live search (JSON route)", () => {
   const searchEnv = {
-    POLYAGENT_XAI_API_KEY: "xai-test-key",
+    POLYAGENT_OPENAI_API_KEY: "openai-test-key",
     POLYAGENT_CREDITS_INPUT_USD_PER_MILLION: "2",
     POLYAGENT_CREDITS_OUTPUT_USD_PER_MILLION: "10",
     POLYAGENT_CREDITS_MARKUP_BPS: "0",
-    POLYAGENT_CREDITS_SEARCH_USD_PER_CALL: "0.005",
+    POLYAGENT_CREDITS_SEARCH_USD_PER_CALL: "0.01",
     POLYAGENT_CREDITS_X_SEARCH_USD_PER_POST: "0.005",
     POLYAGENT_CREDITS_X_SEARCH_USD_PER_PROFILE: "0.01",
   };
 
-  it("503s a search turn with a plain-language message when search prices are missing — never calls xAI", async () => {
+  it("503s a search turn with a plain-language message when search prices are missing — never calls OpenAI", async () => {
     const store = await linkedStore();
     const env = {
-      POLYAGENT_XAI_API_KEY: "xai-test-key",
+      POLYAGENT_OPENAI_API_KEY: "openai-test-key",
       POLYAGENT_CREDITS_INPUT_USD_PER_MILLION: "2",
       POLYAGENT_CREDITS_OUTPUT_USD_PER_MILLION: "10",
       POLYAGENT_CREDITS_MARKUP_BPS: "0",
@@ -382,7 +382,7 @@ describe("hosted proxy live search (JSON route)", () => {
     const fetchImpl = (async (_url: string | URL, init?: RequestInit) => {
       sent = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
       return new Response(JSON.stringify({
-        model: "grok-4.7",
+        model: "gpt-5.2",
         output: [{
           type: "message",
           content: [{
@@ -401,25 +401,71 @@ describe("hosted proxy live search (JSON route)", () => {
     const result = await runHostedChat(store, searchEnv, "user-1", { input: "hello", search: "web", requestId: "req-jsearch-1" }, fetchImpl, NOW);
     assert.equal(result.status, 200);
     assert.deepEqual(sent.tools, [{ type: "web_search" }]);
-    // Tokens $0.0007 -> 1 cent; 2 web searches x $0.005 = $0.01 -> 1 cent.
-    assert.equal(result.body.costCents, 2);
-    assert.equal(result.body.balanceCents, 10_000 - 2);
-    assert.deepEqual(result.body.search, { webCalls: 2, xPosts: 0, xProfiles: 0, searchCents: 1 });
+    // Tokens $0.0007 -> 1 cent; 2 web searches x $0.01 = $0.02 -> 2 cents.
+    assert.equal(result.body.costCents, 3);
+    assert.equal(result.body.balanceCents, 10_000 - 3);
+    assert.deepEqual(result.body.search, { webCalls: 2, xPosts: 0, xProfiles: 0, searchCents: 2 });
     assert.deepEqual(result.body.citations, [{ url: "https://example.com/news", title: "News" }]);
   });
 
-  it("fails closed when X posts were fetched but xAI did not report the counts", async () => {
+  it("503s an X search turn at the gate — the provider is never called, nothing is charged", async () => {
+    const store = await linkedStore();
+    await store.grantTrial("user-1", 10_000, NOW);
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls += 1;
+      return new Response(JSON.stringify({
+        model: "gpt-5.2",
+        output: [{ type: "x_search_call", id: "xs_1" }, { type: "message", content: [{ type: "output_text", text: "hi" }] }],
+        usage: { input_tokens: 100, output_tokens: 50 },
+      }), { status: 200 });
+    }) as typeof fetch;
+    const result = await runHostedChat(store, searchEnv, "user-1", { input: "hello", search: "x", requestId: "req-jsearch-2" }, fetchImpl, NOW);
+    assert.equal(result.ok, false);
+    assert.equal(result.status, 503);
+    assert.match(String(result.body.error), /X search isn't available/);
+    assert.equal(calls, 0);
+    assert.equal((await store.getCreditAccount("user-1"))?.balanceCents, 10_000);
+  });
+
+  it("400s a model that is not on the allowlist and never reserves", async () => {
+    const store = await linkedStore();
+    await store.grantTrial("user-1", 10_000, NOW);
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls += 1;
+      return new Response("{}", { status: 200 });
+    }) as typeof fetch;
+    const result = await runHostedChat(store, searchEnv, "user-1", { input: "hello", model: "gpt-4o", requestId: "req-j400-1" }, fetchImpl, NOW);
+    assert.equal(result.status, 400);
+    assert.match(String(result.body.error), /gpt-4o/);
+    assert.equal(calls, 0);
+    assert.equal((await store.getCreditAccount("user-1"))?.balanceCents, 10_000);
+  });
+
+  it("bills cached input at the cached rate when configured, and flags it when not", async () => {
     const store = await linkedStore();
     await store.grantTrial("user-1", 10_000, NOW);
     const fetchImpl = (async () => new Response(JSON.stringify({
-      model: "grok-4.7",
-      output: [{ type: "x_search_call", id: "xs_1" }, { type: "message", content: [{ type: "output_text", text: "hi" }] }],
-      usage: { input_tokens: 100, output_tokens: 50 },
+      model: "gpt-5.2",
+      output: [{ type: "message", content: [{ type: "output_text", text: "hi" }] }],
+      usage: { input_tokens: 1000, output_tokens: 500, input_tokens_details: { cached_tokens: 800 } },
     }), { status: 200 })) as typeof fetch;
-    const result = await runHostedChat(store, searchEnv, "user-1", { input: "hello", search: "x", requestId: "req-jsearch-2" }, fetchImpl, NOW);
-    assert.equal(result.ok, false);
-    assert.equal(result.status, 502);
-    assert.match(String(result.body.error), /did not report X search usage/);
-    assert.equal((await store.getCreditAccount("user-1"))?.balanceCents, 10_000);
+    const withCache = await runHostedChat(
+      store, { ...searchEnv, POLYAGENT_CREDITS_CACHED_INPUT_USD_PER_MILLION: "0.5" },
+      "user-1", { input: "hello", requestId: "req-jcache-1" }, fetchImpl, NOW,
+    );
+    assert.equal(withCache.status, 200);
+    assert.deepEqual(withCache.body.usage, { inputTokens: 1000, outputTokens: 500, cachedTokens: 800 });
+    assert.equal(withCache.body.cachedInputBilledAtFullRate, undefined);
+    // Uncached 200 x $2 + cached 800 x $0.50 + 500 x $10, per 1M = $0.0058 -> 1 cent.
+    assert.equal(withCache.body.costCents, 1);
+    const noCacheVar = await runHostedChat(
+      store, searchEnv, "user-1", { input: "hello", requestId: "req-jcache-2" }, fetchImpl, NOW,
+    );
+    assert.equal(noCacheVar.status, 200);
+    assert.equal(noCacheVar.body.cachedInputBilledAtFullRate, true);
+    // 1000 x $2 + 500 x $10, per 1M = $0.007 -> 1 cent.
+    assert.equal(noCacheVar.body.costCents, 1);
   });
 });

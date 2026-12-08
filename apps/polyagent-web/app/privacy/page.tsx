@@ -13,7 +13,7 @@ export default function PrivacyPage() {
       </ul>
       <h2>Leaves when you use a feature</h2>
       <ul>
-        <li>Chat text, tool results, and the notes you saved are sent to the model provider you configure. The default is xAI at <span className="mono">https://api.x.ai/v1</span>.</li>
+        <li>Chat text, tool results, and the notes you saved are sent to the model provider you configure. The default is OpenAI at <span className="mono">https://api.openai.com/v1</span>.</li>
         <li>Polypad tool calls go to <span className="mono">https://polypad.family/api/mcp</span>. Other MCP servers you add receive the calls you approve for them.</li>
         <li>Wallet reads call a public Arbitrum RPC (<span className="mono">https://arb1.arbitrum.io/rpc</span> unless you change it). That request contains the address you asked about.</li>
         <li>Starting the cloud computer sends the E2B API key to E2B and runs a desktop sandbox there. Files and shell output from that sandbox come back to the app.</li>
@@ -22,8 +22,8 @@ export default function PrivacyPage() {
       <h2>Hosted chat (Poly credits)</h2>
       <p>
         Hosted chat is different from bring-your-own-key chat. When you use Poly credits,
-        the Polyagent server sees your prompt and forwards it to xAI (<span className="mono">https://api.x.ai/v1/responses</span>),
-        which processes it and returns a reply. The server meters the reply from xAI&apos;s
+        the Polyagent server sees your prompt and forwards it to OpenAI (<span className="mono">https://api.openai.com/v1/responses</span>),
+        which processes it and returns a reply. The server meters the reply from OpenAI&apos;s
         reported token usage and debits your Poly credit balance for it. The server does not
         store your prompts after the reply. Sync ciphertext is unchanged: the server still
         cannot read your synced chats, notes, projects, or tasks — only the prompts you

@@ -21,8 +21,10 @@ interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   costCents?: number;
-  usage?: { inputTokens: number; outputTokens: number };
-  /** Sources xAI cited for this reply (xAI live search). */
+  usage?: { inputTokens: number; outputTokens: number; cachedTokens?: number };
+  /** True when cached input was billed at the full input rate (cached rate not configured). */
+  cachedInputBilledAtFullRate?: boolean;
+  /** Sources OpenAI cited for this reply (OpenAI live search). */
   citations?: { url: string; title: string }[];
   /** What the reply's searches cost, in cents, when search was on. */
   searchCents?: number;
@@ -80,7 +82,9 @@ function searchLabel(search: SearchCounts, searchCents: number): string {
   return `${parts.join(", ")} (${dollars(searchCents)})`;
 }
 
-type SearchChoice = "off" | "web" | "x" | "both";
+type SearchChoice = "off" | "web";
+// X search is not offered on hosted chat: OpenAI has no X search tool,
+// so an X turn would 503. (Desktop BYO keys keep their own search.)
 
 /** The metered search on a done / tool_calls event, if the server sent one. */
 function parseSearchEvent(event: Record<string, unknown>): { searchCents: number; search: SearchCounts } | null {
@@ -119,9 +123,9 @@ export default function ChatClient() {
   const [token, setToken] = useState("");
   const [balance, setBalance] = useState<Balance | null>(null);
   const [loadError, setLoadError] = useState("");
-  const [models, setModels] = useState<string[]>(["grok-4.7"]);
-  const [model, setModel] = useState("grok-4.7");
-  // Live search rides on the hosted xAI key and is billed per search
+  const [models, setModels] = useState<string[]>(["gpt-5.2", "gpt-4o-mini"]);
+  const [model, setModel] = useState("gpt-5.2");
+  // Live search rides on the hosted OpenAI key and is billed per search
   // on top of the reply (see lib/credits/hosted.ts). Web is on by
   // default, matching the desktop's default; turn it off to keep a
   // reply to token cost only.
@@ -134,6 +138,9 @@ export default function ChatClient() {
   const [streaming, setStreaming] = useState(false);
   const [streamError, setStreamError] = useState("");
   const [needsTopup, setNeedsTopup] = useState(false);
+  const [claimingTrial, setClaimingTrial] = useState(false);
+  const [trialHidden, setTrialHidden] = useState(false);
+  const [trialError, setTrialError] = useState("");
   const [lastFailed, setLastFailed] = useState("");
   const [recording, setRecording] = useState(false);
   const [speakingIndex, setSpeakingIndex] = useState<number | null>(null);
@@ -227,6 +234,34 @@ export default function ChatClient() {
     }
   }, []);
 
+  // The $5 trial grant is one claim per account (POST /api/credits/trial).
+  // Shown next to the balance while the balance is zero; a 409 means it
+  // was already claimed, so the button hides instead of erroring.
+  const claimTrial = async () => {
+    setTrialError("");
+    setClaimingTrial(true);
+    try {
+      const res = await fetch("/api/credits/trial", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}` },
+      });
+      if (res.status === 409) {
+        setTrialHidden(true);
+        return;
+      }
+      if (!res.ok) {
+        setTrialError("The free $5 could not be claimed right now — try again in a moment.");
+        return;
+      }
+      setTrialHidden(true);
+      await loadBalance(token);
+    } catch {
+      setTrialError("The free $5 could not be claimed right now — try again in a moment.");
+    } finally {
+      setClaimingTrial(false);
+    }
+  };
+
   const loadModels = useCallback(async () => {
     try {
       const res = await fetch("/api/credits/models");
@@ -236,7 +271,7 @@ export default function ChatClient() {
         setModel(body.default ?? body.models[0]);
       }
     } catch {
-      // The picker keeps its grok-4.7 fallback; the server still enforces
+      // The picker keeps its gpt-5.2 fallback; the server still enforces
       // the allowlist and will 400 anything it does not serve.
     }
   }, []);
@@ -630,7 +665,7 @@ export default function ChatClient() {
                   messages: conv.messages.map((m, i) => (i === conv.messages.length - 1 ? { ...m, content: snapshot } : m)),
                 }));
               } else if (event.type === "citations" && Array.isArray(event.citations)) {
-                // Sources xAI cited, with their links — rendered under the
+                // Sources OpenAI cited, with their links — rendered under the
                 // reply so every searched fact can be checked.
                 const citations = (event.citations as Array<Record<string, unknown>>)
                   .filter((c) => typeof c.url === "string" && /^https?:\/\//.test(c.url))
@@ -665,7 +700,8 @@ export default function ChatClient() {
                 }
               } else if (event.type === "done") {
                 settled = true;
-                const usage = event.usage as { inputTokens?: number; outputTokens?: number } | undefined;
+                const usage = event.usage as { inputTokens?: number; outputTokens?: number; cachedTokens?: number } | undefined;
+                const cachedInputBilledAtFullRate = event.cachedInputBilledAtFullRate === true ? true : undefined;
                 const costCents = typeof event.costCents === "number" ? event.costCents : undefined;
                 if (typeof event.balanceCents === "number") {
                   setBalance((prev) => (prev ? { ...prev, balanceCents: event.balanceCents as number } : prev));
@@ -677,7 +713,7 @@ export default function ChatClient() {
                   updatedAt: Date.now(),
                   messages: conv.messages.map((m, i) =>
                     i === conv.messages.length - 1
-                      ? { ...m, content: snapshot, costCents, usage: usage ? { inputTokens: usage.inputTokens ?? 0, outputTokens: usage.outputTokens ?? 0 } : undefined, ...(search ?? {}) }
+                      ? { ...m, content: snapshot, costCents, usage: usage ? { inputTokens: usage.inputTokens ?? 0, outputTokens: usage.outputTokens ?? 0, cachedTokens: usage.cachedTokens } : undefined, cachedInputBilledAtFullRate, ...(search ?? {}) }
                       : m,
                   ),
                 }));
@@ -766,6 +802,12 @@ export default function ChatClient() {
           Balance: <strong>{dollars(balance.balanceCents)}</strong>
           {balance.email ? ` · ${balance.email}` : ""}
         </span>
+        {balance.balanceCents === 0 && !trialHidden && (
+          <button type="button" className="btn" onClick={claimTrial} disabled={claimingTrial}>
+            {claimingTrial ? "Claiming…" : "Get your free $5"}
+          </button>
+        )}
+        {trialError && <span className="notice">{trialError}</span>}
         <a className="btn" href={topUpHref(token)}>Top up</a>
         <label className="chat-model">
           Model
@@ -780,9 +822,8 @@ export default function ChatClient() {
           <select value={search} onChange={(event) => setSearch(event.target.value as SearchChoice)} disabled={streaming}>
             <option value="off">Off</option>
             <option value="web">Web</option>
-            <option value="x">X</option>
-            <option value="both">Web + X</option>
           </select>
+          <span className="chat-note">X search isn&rsquo;t available on hosted chat — OpenAI has no X search tool. Use web search instead.</span>
         </label>
         <button type="button" className="btn" onClick={startNewChat} disabled={streaming}>
           New chat
@@ -912,7 +953,7 @@ export default function ChatClient() {
                   {message.role === "assistant" && message.citations && message.citations.length > 0 && (
                     <details className="msg-sources">
                       <summary>
-                        {message.citations.length === 1 ? "1 source" : `${message.citations.length} sources`} (xAI live search)
+                        {message.citations.length === 1 ? "1 source" : `${message.citations.length} sources`} (OpenAI live search)
                       </summary>
                       <ul>
                         {message.citations.map((citation) => (
@@ -933,7 +974,7 @@ export default function ChatClient() {
                           {message.search && message.searchCents !== undefined && searchLabel(message.search, message.searchCents)
                             ? ` · ${searchLabel(message.search, message.searchCents)}`
                             : ""}
-                          {message.usage ? ` · ${message.usage.inputTokens + message.usage.outputTokens} tokens` : ""}
+                          {message.usage ? ` · ${message.usage.inputTokens + message.usage.outputTokens} tokens${message.usage.cachedTokens ? ` (${message.usage.cachedTokens} cached)` : ""}${message.cachedInputBilledAtFullRate ? " · cached input billed at full rate" : ""}` : ""}
                         </>
                       )}
                       {message.imageCents !== undefined && (

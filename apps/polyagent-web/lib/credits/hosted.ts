@@ -1,29 +1,46 @@
 /**
- * Hosted xAI proxy (docs/polyagent-credits.md, v1).
+ * Hosted OpenAI proxy (docs/polyagent-credits.md, v1).
  *
- * Endpoint: POST /api/credits/chat. The server key POLYAGENT_XAI_API_KEY
- * lives only on the server; clients send the Polyagent session token.
+ * Endpoint: POST /api/credits/chat. The server key
+ * POLYAGENT_OPENAI_API_KEY lives only on the server; clients send the
+ * Polyagent session token.
  *
  * Reserve-then-settle: reserve the maximum this request may cost first
- * (conditional decrement — if no row updates, xAI is never called), call
- * https://api.x.ai/v1/responses, meter from response.completed usage
- * (never from a client-sent number), debit the actual marked-up cost and
- * release the rest. Request id unique: a retry does not double-reserve.
- * On failure before usage is known, release the reserve.
+ * (conditional decrement — if no row updates, OpenAI is never called),
+ * call https://api.openai.com/v1/responses, meter from
+ * response.completed usage (never from a client-sent number), debit the
+ * actual marked-up cost and release the rest. Request id unique: a retry
+ * does not double-reserve. On failure before usage is known, release the
+ * reserve.
  *
- * Live search (below): a client may ask for `search: "web" | "x" |
- * "both"`. The proxy — never the client — adds xAI's server-side
- * `web_search` / `x_search` tools to the request. Search is billed from
- * xAI's reported `server_side_tool_usage_details` (web calls, X posts
- * fetched, X profiles fetched) at the configured per-unit prices, with
+ * Default model: GPT-5.2 (gpt-5.2; OpenAI list $1.75 input / $14.00
+ * output per 1M tokens, cached input $0.175 — verified Dec 7, 2026
+ * against OpenAI's own pricing page). gpt-4o-mini stays on the
+ * allowlist as the economy option ($0.15 / $0.60 per 1M). The allowlist
+ * is config only: POLYAGENT_CREDITS_ALLOWED_MODELS (comma-separated).
+ * Adding a second model (e.g. gpt-4o) is an env change, not a code
+ * change. Cached input tokens (usage.input_tokens_details.cached_tokens)
+ * bill at POLYAGENT_CREDITS_CACHED_INPUT_USD_PER_MILLION when set;
+ * until it is set they bill at the full input rate and the reply says
+ * so (cachedInputBilledAtFullRate) instead of silently overcharging.
+ * NOTE: GPT-5.2 is a reasoning model — its reasoning tokens are billed
+ * as output tokens even though they are never visible in the reply.
+ *
+ * Live search (below): a client may ask for `search: "web"`. The proxy
+ * — never the client — adds OpenAI's server-side `web_search` tool to
+ * the request. Web search is billed $0.01 per call (OpenAI $10 per 1,000
+ * calls) at the configured POLYAGENT_CREDITS_SEARCH_USD_PER_CALL, with
  * the same markup as tokens, and the reserve covers the per-reply call
  * cap so the server never debits more than it reserved. Search is OFF
- * until the prices are set (they default to 0): a search request with
- * no prices configured 503s with a plain-language "not set up yet"
- * message and never calls xAI. Voice and image live on their own
- * hosted routes (lib/credits/voice-image.ts): transcription, read-aloud,
- * and image generation, each metered through Poly credits with the
- * same reserve-then-settle and config-gate pattern.
+ * until the price is set (it defaults to 0): a search request with no
+ * price configured 503s with a plain-language "not set up yet" message
+ * and never calls OpenAI. Search content tokens are inside the usage
+ * input tokens, so they are already metered by the token path. X search
+ * has NO OpenAI equivalent: search "x" or "both" 503s with a plain
+ * message saying so — never a faked result. Voice and image live on
+ * their own hosted routes (lib/credits/voice-image.ts): transcription,
+ * read-aloud, and image generation, each metered through Poly credits
+ * with the same reserve-then-settle and config-gate pattern.
  *
  * Limits: one hosted request per user at a time, a max output-token cap,
  * and a per-minute request cap. (The in-process caps below are per
@@ -33,20 +50,23 @@
 import type { AccountStore } from "../account-store.ts";
 import { envInt, envNum } from "./constants.ts";
 
-export const XAI_RESPONSES_URL = "https://api.x.ai/v1/responses";
-export const DEFAULT_MODEL = "grok-4.7";
+export const OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses";
+export const DEFAULT_MODEL = "gpt-5.2";
+/** Economy option on the hosted allowlist (OpenAI $0.15 / $0.60 per 1M). */
+export const ECONOMY_MODEL = "gpt-4o-mini";
 
 /**
  * Models the hosted proxy may serve, from
- * POLYAGENT_CREDITS_ALLOWED_MODELS (comma-separated). Default: grok-4.7
- * only. The default model is grok-4.7 when it is on the list.
+ * POLYAGENT_CREDITS_ALLOWED_MODELS (comma-separated). Default:
+ * gpt-5.2 and gpt-4o-mini (economy). The default model is gpt-5.2
+ * when it is on the list. Adding another model is an env change only.
  */
 export function allowedModels(env: Env): { models: string[]; default: string } {
   const listed = (env.POLYAGENT_CREDITS_ALLOWED_MODELS ?? "")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
-  const models = listed.length > 0 ? [...new Set(listed)] : [DEFAULT_MODEL];
+  const models = listed.length > 0 ? [...new Set(listed)] : [DEFAULT_MODEL, ECONOMY_MODEL];
   return { models, default: models.includes(DEFAULT_MODEL) ? DEFAULT_MODEL : models[0] };
 }
 
@@ -55,6 +75,14 @@ type Env = Record<string, string | undefined>;
 export function hostedPricing(env: Env): {
   inputUsdPerMillion: number;
   outputUsdPerMillion: number;
+  /** Per-1M price for prompt-cache reads. 0 = not configured: cached
+   *  tokens bill at the full input rate and the reply says so
+   *  (cachedInputBilledAtFullRate) instead of silently overcharging.
+   *  One var for the whole proxy: set it to the default model's cached
+   *  rate ($0.175 for gpt-5.2). A second model with a different cached
+   *  rate (gpt-4o-mini: $0.075) would need a per-model table — not
+   *  built; the overcharge on its cache hits is bounded by the ceil. */
+  cachedInputUsdPerMillion: number;
   markupBps: number;
   maxOutputTokens: number;
   perMinuteCap: number;
@@ -62,38 +90,90 @@ export function hostedPricing(env: Env): {
   return {
     inputUsdPerMillion: envNum(env, "POLYAGENT_CREDITS_INPUT_USD_PER_MILLION", 0),
     outputUsdPerMillion: envNum(env, "POLYAGENT_CREDITS_OUTPUT_USD_PER_MILLION", 0),
+    cachedInputUsdPerMillion: envNum(env, "POLYAGENT_CREDITS_CACHED_INPUT_USD_PER_MILLION", 0),
     markupBps: envInt(env, "POLYAGENT_CREDITS_MARKUP_BPS", 0),
     maxOutputTokens: envInt(env, "POLYAGENT_CREDITS_MAX_OUTPUT_TOKENS", 4096),
     perMinuteCap: envInt(env, "POLYAGENT_CREDITS_HOSTED_RPM", 10),
   };
 }
 
-/** Marked-up cost in whole cents (ceiled, so the server never undercharges). */
+/**
+ * Token usage as OpenAI reports it: input/output counts plus the
+ * prompt-cache subset of the input (usage.input_tokens_details
+ * .cached_tokens). Null when the counts are missing or malformed.
+ * GPT-5.2 is a reasoning model: its reasoning tokens arrive inside
+ * output_tokens and are billed as output, even though the reply never
+ * shows them.
+ */
+export interface TokenUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cachedTokens: number;
+}
+
+export function parseTokenUsage(usage: unknown): TokenUsage | null {
+  if (!usage || typeof usage !== "object") return null;
+  const record = usage as Record<string, unknown>;
+  const input = record.input_tokens;
+  const output = record.output_tokens;
+  if (typeof input !== "number" || typeof output !== "number") return null;
+  const details = record.input_tokens_details;
+  const cached =
+    details && typeof details === "object" && typeof (details as Record<string, unknown>).cached_tokens === "number"
+      ? Math.max(0, Math.trunc((details as Record<string, unknown>).cached_tokens as number))
+      : 0;
+  return {
+    inputTokens: Math.max(0, Math.trunc(input)),
+    outputTokens: Math.max(0, Math.trunc(output)),
+    cachedTokens: Math.min(cached, Math.max(0, Math.trunc(input))),
+  };
+}
+
+/**
+ * Marked-up cost in whole cents (ceiled, so the server never
+ * undercharges). `cachedTokens` is the prompt-cache subset of
+ * `inputTokens`, billed at `cachedUsdPerMillion` (pass the full input
+ * rate when no cached rate is configured — the caller flags that in
+ * the reply instead of silently overcharging).
+ */
 export function costCents(
   inputTokens: number,
   outputTokens: number,
   inputUsdPerMillion: number,
   outputUsdPerMillion: number,
   markupBps: number,
+  cachedTokens = 0,
+  cachedUsdPerMillion = inputUsdPerMillion,
 ): number {
+  const uncachedTokens = Math.max(0, inputTokens - Math.max(0, cachedTokens));
   const raw =
-    (inputTokens * inputUsdPerMillion) / 1_000_000 +
+    (uncachedTokens * inputUsdPerMillion) / 1_000_000 +
+    (Math.max(0, cachedTokens) * cachedUsdPerMillion) / 1_000_000 +
     (outputTokens * outputUsdPerMillion) / 1_000_000;
   const markedUp = raw * (1 + markupBps / 10_000);
   return Math.ceil(markedUp * 100);
 }
 
-// --- Hosted live search (xAI server-side web_search / x_search) ---
+// --- Hosted live search (OpenAI server-side web_search) ---
 //
-// The provider is xAI itself: live search runs on the same
-// POLYAGENT_XAI_API_KEY as hosted chat, so no second key exists to
+// The provider is OpenAI itself: live search runs on the same
+// POLYAGENT_OPENAI_API_KEY as hosted chat, so no second key exists to
 // configure. What gates search is the per-unit price — the server must
-// know what to debit per search before it may run one. All four vars
-// default to 0 (search off); set them to xAI's published rates to turn
-// search on (web $5 per 1,000 calls = $0.005/call; X $5 per 1,000 posts
-// fetched and $10 per 1,000 profiles fetched, since Sep 21 2026), plus
-// whatever markup Jonathan wants on top — the token markup applies to
-// search too. Jon's call: the exact prices, and the per-reply cap.
+// know what to debit per search before it may run one. The web price
+// defaults to 0 (search off); set POLYAGENT_CREDITS_SEARCH_USD_PER_CALL
+// to OpenAI's published rate ($10 per 1,000 calls = $0.01/call,
+// verified Dec 7, 2026) to turn it on, plus whatever markup Jonathan
+// wants on top — the token markup applies to search too. Jon's call:
+// the exact price, and the per-reply cap.
+//
+// X search has NO OpenAI equivalent, so it is gone from hosted turns:
+// search "x" or "both" 503s with a plain message (see
+// searchConfigError) instead of a faked result. The X price vars
+// (POLYAGENT_CREDITS_X_SEARCH_*) are dead config — left in the pricing
+// shape only so old env files do not break, and never billed. The web
+// search count comes from the web_search_call output items (OpenAI
+// reports no search counts in usage); the search content tokens ride
+// inside usage.input_tokens and are metered by the token path.
 
 export type SearchKind = "web" | "x" | "both";
 
@@ -130,32 +210,34 @@ export interface SearchUsage {
 
 export const EMPTY_SEARCH_USAGE: SearchUsage = { webCalls: 0, xPosts: 0, xProfiles: 0 };
 
-/** Plain-language config error for a search request the server cannot
- *  bill yet, or null when the requested kind is priced and allowed. */
+/**
+ * Plain-language config error for a search request the server cannot
+ * run, or null when the requested kind is priced and allowed. X search
+ * is never allowed: OpenAI has no X search tool, so "x" and "both"
+ * fail here with a plain message instead of a faked result.
+ */
 export function searchConfigError(kind: SearchKind, pricing: SearchPricing): string | null {
+  if (kind === "x" || kind === "both") {
+    return "X search isn't available on hosted chat — OpenAI has no X search tool. Use web search instead.";
+  }
   if (pricing.maxCalls <= 0) {
     return "Web search isn't set up yet — it needs a search key. Set POLYAGENT_CREDITS_SEARCH_MAX_CALLS above 0.";
   }
-  if (kind === "web" || kind === "both") {
-    if (pricing.webUsdPerCall <= 0) {
-      return "Web search isn't set up yet — it needs a search key. Set POLYAGENT_CREDITS_SEARCH_USD_PER_CALL.";
-    }
-  }
-  if (kind === "x" || kind === "both") {
-    if (pricing.xUsdPerPost <= 0 || pricing.xUsdPerProfile <= 0) {
-      return "X search isn't set up yet — it needs a search key. Set POLYAGENT_CREDITS_X_SEARCH_USD_PER_POST and POLYAGENT_CREDITS_X_SEARCH_USD_PER_PROFILE.";
-    }
+  if (pricing.webUsdPerCall <= 0) {
+    return "Web search isn't set up yet — it needs a search key. Set POLYAGENT_CREDITS_SEARCH_USD_PER_CALL.";
   }
   return null;
 }
 
-/** The server-side tools the proxy adds for a search request. The
- *  client never supplies these — only the two xAI tool types exist. */
-export function searchServerTools(kind: SearchKind): Array<{ type: "web_search" | "x_search" }> {
-  const tools: Array<{ type: "web_search" | "x_search" }> = [];
-  if (kind === "web" || kind === "both") tools.push({ type: "web_search" });
-  if (kind === "x" || kind === "both") tools.push({ type: "x_search" });
-  return tools;
+/**
+ * The server-side tools the proxy adds for a search request. The
+ * client never supplies these — only OpenAI's `web_search` exists on
+ * the hosted provider. "x" and "both" never reach here: the config
+ * gate above 503s them first, so they map to no tools rather than a
+ * silent web-only downgrade.
+ */
+export function searchServerTools(kind: SearchKind): Array<{ type: "web_search" }> {
+  return kind === "web" ? [{ type: "web_search" }] : [];
 }
 
 /** Marked-up search cost in whole cents (ceiled, like token cost). */
@@ -183,12 +265,13 @@ export function searchReserveCents(kind: SearchKind, pricing: SearchPricing, mar
 }
 
 /**
- * xAI's reported search counts, from
- * `usage.server_side_tool_usage_details` (web_search_calls,
- * x_posts_fetched, x_users_fetched). Null when the details object is
- * absent — the caller falls back to counting streamed output items
- * (web only) or fails closed (X, where the per-post count has no
- * fallback).
+ * Search counts from `usage.server_side_tool_usage_details`
+ * (web_search_calls, x_posts_fetched, x_users_fetched). That object
+ * is the old xAI shape — OpenAI reports no search counts in usage, so
+ * this returns null on the live path and the caller falls back to
+ * counting web_search_call output items (web only) or fails closed
+ * (X, where the per-post count has no fallback). Kept for compat, in
+ * case a future provider reports the details again.
  */
 export function parseSearchUsageDetails(usage: unknown): SearchUsage | null {
   if (!usage || typeof usage !== "object") return null;
@@ -235,7 +318,7 @@ export function searchUsageFromPayload(
   if (details) return { usage: details };
   const items = countSearchCallsFromOutput(payload.output);
   if ((kind === "x" || kind === "both") && items.xCalls > 0) {
-    return { error: "xAI did not report X search usage for this reply, so nothing was charged. Try again." };
+    return { error: "OpenAI did not report X search usage for this reply, so nothing was charged. Try again." };
   }
   return { usage: { webCalls: items.webCalls, xPosts: 0, xProfiles: 0 } };
 }
@@ -275,7 +358,7 @@ export function addSearchCitation(citations: SearchCitation[], value: unknown): 
 }
 
 /**
- * Every source xAI cites for a completed response: the top-level
+ * Every source OpenAI cites for a completed response: the top-level
  * `citations` array plus the url_citation annotations on output text.
  * The list is what the client renders as "Sources" — the user can
  * verify every searched fact against its link.
@@ -356,9 +439,9 @@ export async function runHostedChat(
   fetchImpl: typeof fetch = fetch,
   now = Date.now(),
 ): Promise<HostedResult> {
-  const apiKey = env.POLYAGENT_XAI_API_KEY;
+  const apiKey = env.POLYAGENT_OPENAI_API_KEY;
   if (!apiKey) {
-    return { ok: false, status: 503, body: { error: "Hosted chat is not configured. Set POLYAGENT_XAI_API_KEY." } };
+    return { ok: false, status: 503, body: { error: "Hosted chat is not configured. Set POLYAGENT_OPENAI_API_KEY." } };
   }
   const pricing = hostedPricing(env);
   if (pricing.inputUsdPerMillion <= 0 || pricing.outputUsdPerMillion <= 0) {
@@ -369,6 +452,15 @@ export async function runHostedChat(
   const searchError = searchKind ? searchConfigError(searchKind, searchPricing) : null;
   if (searchError) {
     return { ok: false, status: 503, body: { error: searchError } };
+  }
+  // The JSON route used to pass any client model string straight to the
+  // provider; the stream route already enforces the allowlist, so this
+  // route does too — a stale client asking for grok-4.7 gets a plain
+  // 400 naming the models the proxy serves, never a provider 502.
+  const { models, default: defaultModel } = allowedModels(env);
+  const model = body.model ?? defaultModel;
+  if (!models.includes(model)) {
+    return { ok: false, status: 400, body: { error: `Model ${model} is not available for hosted chat. Pick one of: ${models.join(", ")}.` } };
   }
   const inputText = typeof body.input === "string" ? body.input : JSON.stringify(body.input ?? "");
   if (!inputText || inputText.length > 200_000) {
@@ -396,39 +488,46 @@ export async function runHostedChat(
     }
     let response: Response;
     try {
-      response = await fetchImpl(XAI_RESPONSES_URL, {
+      response = await fetchImpl(OPENAI_RESPONSES_URL, {
         method: "POST",
         headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
         body: JSON.stringify({
-          model: body.model ?? DEFAULT_MODEL,
+          model,
           // Pass the client's input through as-is (string or Responses
           // item array). inputText above is only the reserve/cap estimate.
           input: body.input ?? inputText,
           max_output_tokens: maxOutputTokens,
           // Server-side search tools are added by the proxy, never by
-          // the client — only web_search / x_search exist here.
+          // the client — only web_search exists on the hosted provider.
           ...(searchKind ? { tools: searchServerTools(searchKind) } : {}),
         }),
       });
     } catch {
       await store.releaseReserve(userId, requestId, reserveCents, now);
-      return { ok: false, status: 502, body: { error: "Could not reach xAI. Your credits were not spent." } };
+      return { ok: false, status: 502, body: { error: "Could not reach OpenAI. Your credits were not spent." } };
     }
     const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
     if (!response.ok) {
       await store.releaseReserve(userId, requestId, reserveCents, now);
       const message = typeof payload.error === "object" && payload.error !== null && "message" in payload.error
         ? String((payload.error as { message: unknown }).message)
-        : `xAI returned ${response.status}.`;
+        : `OpenAI returned ${response.status}.`;
       return { ok: false, status: response.status === 402 || response.status === 429 ? 502 : response.status, body: { error: `Hosted chat is unavailable: ${message} Your credits were not spent.` } };
     }
-    const usage = (payload as { usage?: { input_tokens?: number; output_tokens?: number } }).usage;
-    const completed = (payload as { completed?: { usage?: { input_tokens?: number; output_tokens?: number } } }).completed;
-    const counted = completed?.usage ?? usage;
-    if (!counted || typeof counted.input_tokens !== "number" || typeof counted.output_tokens !== "number") {
+    const usage = (payload as { usage?: unknown }).usage;
+    const completed = (payload as { completed?: { usage?: unknown } }).completed;
+    const counted = parseTokenUsage(completed?.usage ?? usage);
+    if (!counted) {
       await store.releaseReserve(userId, requestId, reserveCents, now);
-      return { ok: false, status: 502, body: { error: "xAI did not report usage for this reply, so nothing was charged. Try again." } };
+      return { ok: false, status: 502, body: { error: "OpenAI did not report usage for this reply, so nothing was charged. Try again." } };
     }
+    // Cached input bills at the cached rate when it is configured;
+    // otherwise at the full input rate — and the reply flags that, so
+    // a cache hit is never silently billed at full price.
+    const cachedRate = pricing.cachedInputUsdPerMillion > 0
+      ? pricing.cachedInputUsdPerMillion
+      : pricing.inputUsdPerMillion;
+    const cachedAtFullRate = counted.cachedTokens > 0 && pricing.cachedInputUsdPerMillion <= 0;
     let searchUsage: SearchUsage = { ...EMPTY_SEARCH_USAGE };
     let searchCents = 0;
     if (searchKind) {
@@ -441,7 +540,7 @@ export async function runHostedChat(
       searchCents = searchCostCents(searchUsage, searchPricing, pricing.markupBps);
     }
     const actualCents = Math.min(
-      costCents(counted.input_tokens, counted.output_tokens, pricing.inputUsdPerMillion, pricing.outputUsdPerMillion, pricing.markupBps)
+      costCents(counted.inputTokens, counted.outputTokens, pricing.inputUsdPerMillion, pricing.outputUsdPerMillion, pricing.markupBps, counted.cachedTokens, cachedRate)
         + searchCents,
       reserveCents,
     );
@@ -451,8 +550,13 @@ export async function runHostedChat(
     return {
       ok: true, status: 200,
       body: {
-        ok: true, text, model: payload.model ?? body.model ?? DEFAULT_MODEL,
-        usage: { inputTokens: counted.input_tokens, outputTokens: counted.output_tokens },
+        ok: true, text, model: payload.model ?? model,
+        usage: {
+          inputTokens: counted.inputTokens,
+          outputTokens: counted.outputTokens,
+          ...(counted.cachedTokens > 0 ? { cachedTokens: counted.cachedTokens } : {}),
+        },
+        ...(cachedAtFullRate ? { cachedInputBilledAtFullRate: true } : {}),
         costCents: actualCents, balanceCents: settled.balanceAfterCents, requestId,
         ...(searchKind ? { search: { ...searchUsage, searchCents } } : {}),
         ...(citations.length > 0 ? { citations } : {}),
@@ -465,24 +569,25 @@ export async function runHostedChat(
 
 // --- Streaming hosted chat (POST /api/credits/chat/stream) ---
 //
-// Same reserve-then-settle as runHostedChat, but the xAI Responses API is
+// Same reserve-then-settle as runHostedChat, but the OpenAI Responses API is
 // called with stream:true and its SSE events are translated into the
 // shared stream contract:
 //
 //   {"type":"delta","text":"..."}            text chunks, in order
 //   {"type":"tool_calls","calls":[...]}      final event when the model wants tools
-//   {"type":"citations","provider":"xAI live search","citations":[{url,title}...]}
-//                                             sources xAI cited, before the final event
+//   {"type":"citations","provider":"OpenAI live search","citations":[{url,title}...]}
+//                                             sources OpenAI cited, before the final event
 //   {"type":"done","usage":{...},"costCents":N,"balanceCents":N}
 //                                             final event on a plain completion
 //   {"type":"error","message":"..."}         mid-stream failure; nothing charged
 //
-// A search turn (body.search "web" | "x" | "both") adds the matching
-// xAI server-side search tools and reports the metered search in the
-// final event as searchCents + search {webCalls, xPosts, xProfiles};
-// the tool_calls final event carries the same cost fields. Search is
-// 503'd with a plain-language "not set up yet" message when the
-// per-unit search prices are not configured (see hostedSearchPricing).
+// A search turn (body.search "web") adds OpenAI's server-side
+// web_search tool and reports the metered search in the final event
+// as searchCents + search {webCalls, xPosts, xProfiles}; the
+// tool_calls final event carries the same cost fields. Search is 503'd
+// with a plain-language "not set up yet" message when the per-unit
+// search price is not configured (see hostedSearchPricing), and X
+// search ("x" | "both") 503s as unavailable — OpenAI has no X search.
 //
 // Errors before the first event keep the JSON route's semantics (400 bad
 // model / 402 reserve failed / 503 not configured) as plain HTTP errors.
@@ -525,7 +630,7 @@ function parseMessages(value: unknown): StreamChatMessage[] | null {
   return messages;
 }
 
-/** Convert an xAI Responses-style `input` (string, or an array of
+/** Convert a Responses-style `input` (string, or an array of
  *  Responses items) into {role, content} turns, so clients that speak the
  *  JSON route's shape — the mobile app sends `{model, input, ...}` — can
  *  use the stream route without also sending `messages`. Text parts are
@@ -600,9 +705,9 @@ export async function runHostedChatStream(
   now = Date.now(),
   signal?: AbortSignal,
 ): Promise<StreamResult> {
-  const apiKey = env.POLYAGENT_XAI_API_KEY;
+  const apiKey = env.POLYAGENT_OPENAI_API_KEY;
   if (!apiKey) {
-    return { ok: false, status: 503, body: { error: "Hosted chat is not configured. Set POLYAGENT_XAI_API_KEY." } };
+    return { ok: false, status: 503, body: { error: "Hosted chat is not configured. Set POLYAGENT_OPENAI_API_KEY." } };
   }
   const pricing = hostedPricing(env);
   if (pricing.inputUsdPerMillion <= 0 || pricing.outputUsdPerMillion <= 0) {
@@ -669,7 +774,7 @@ export async function runHostedChatStream(
 
   let response: Response;
   try {
-    response = await fetchImpl(XAI_RESPONSES_URL, {
+    response = await fetchImpl(OPENAI_RESPONSES_URL, {
       method: "POST",
       headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
       body: JSON.stringify({
@@ -690,7 +795,7 @@ export async function runHostedChatStream(
     finishHosted(userId);
     if (signal?.aborted) return { ok: false, status: 499, body: { error: "The hosted reply was cancelled. Your credits were not spent." } };
     void err;
-    return { ok: false, status: 502, body: { error: "Could not reach xAI. Your credits were not spent." } };
+    return { ok: false, status: 502, body: { error: "Could not reach OpenAI. Your credits were not spent." } };
   }
   if (!response.ok) {
     const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
@@ -698,13 +803,13 @@ export async function runHostedChatStream(
     finishHosted(userId);
     const message = typeof payload.error === "object" && payload.error !== null && "message" in payload.error
       ? String((payload.error as { message: unknown }).message)
-      : `xAI returned ${response.status}.`;
+      : `OpenAI returned ${response.status}.`;
     return { ok: false, status: response.status === 402 || response.status === 429 ? 502 : response.status, body: { error: `Hosted chat is unavailable: ${message} Your credits were not spent.` } };
   }
   if (!response.body) {
     await store.releaseReserve(userId, requestId, reserveCents, now);
     finishHosted(userId);
-    return { ok: false, status: 502, body: { error: "xAI returned no reply stream. Your credits were not spent." } };
+    return { ok: false, status: 502, body: { error: "OpenAI returned no reply stream. Your credits were not spent." } };
   }
 
   const upstream = response.body;
@@ -816,19 +921,29 @@ export async function runHostedChatStream(
                 return;
               } else if (type === "response.completed") {
                 const resp = event.response as Record<string, unknown> | undefined;
-                const usage = resp?.usage as { input_tokens?: number; output_tokens?: number } | undefined;
-                if (!usage || typeof usage.input_tokens !== "number" || typeof usage.output_tokens !== "number") {
-                  await fail("xAI did not report usage for this reply, so nothing was charged. Try again.");
+                const usage = parseTokenUsage(resp?.usage);
+                if (!usage) {
+                  await fail("OpenAI did not report usage for this reply, so nothing was charged. Try again.");
                   return;
                 }
+                // Cached input bills at the cached rate when configured;
+                // otherwise at the full input rate, flagged on the done
+                // event (see the JSON route for why it is never silent).
+                const cachedRate = pricing.cachedInputUsdPerMillion > 0
+                  ? pricing.cachedInputUsdPerMillion
+                  : pricing.inputUsdPerMillion;
+                const cachedAtFullRate = usage.cachedTokens > 0 && pricing.cachedInputUsdPerMillion <= 0;
                 let searchUsage: SearchUsage = { ...EMPTY_SEARCH_USAGE };
                 let searchCents = 0;
                 if (searchKind) {
-                  const details = parseSearchUsageDetails(usage);
+                  // The raw usage, not the parsed token counts: the
+                  // provider's server-side tool details ride on the raw
+                  // object and do not survive parseTokenUsage.
+                  const details = parseSearchUsageDetails(resp?.usage);
                   if (details) {
                     searchUsage = details;
                   } else if (xCallItems > 0) {
-                    await fail("xAI did not report X search usage for this reply, so nothing was charged. Try again.");
+                    await fail("OpenAI did not report X search usage for this reply, so nothing was charged. Try again.");
                     return;
                   } else {
                     searchUsage = { webCalls: webCallItems, xPosts: 0, xProfiles: 0 };
@@ -836,7 +951,7 @@ export async function runHostedChatStream(
                   searchCents = searchCostCents(searchUsage, searchPricing, pricing.markupBps);
                 }
                 const actualCents = Math.min(
-                  costCents(usage.input_tokens, usage.output_tokens, pricing.inputUsdPerMillion, pricing.outputUsdPerMillion, pricing.markupBps)
+                  costCents(usage.inputTokens, usage.outputTokens, pricing.inputUsdPerMillion, pricing.outputUsdPerMillion, pricing.markupBps, usage.cachedTokens, cachedRate)
                     + searchCents,
                   reserveCents,
                 );
@@ -847,11 +962,19 @@ export async function runHostedChatStream(
                   for (const entry of citationsFromResponsesPayload(resp)) addSearchCitation(citations, entry);
                 }
                 if (citations.length > 0) {
-                  controller.enqueue(sseEncode({ type: "citations", provider: "xAI live search", citations }));
+                  controller.enqueue(sseEncode({ type: "citations", provider: "OpenAI live search", citations }));
                 }
                 const searchFields = searchKind
                   ? { searchCents, search: { webCalls: searchUsage.webCalls, xPosts: searchUsage.xPosts, xProfiles: searchUsage.xProfiles } }
                   : {};
+                const usageFields = {
+                  usage: {
+                    inputTokens: usage.inputTokens,
+                    outputTokens: usage.outputTokens,
+                    ...(usage.cachedTokens > 0 ? { cachedTokens: usage.cachedTokens } : {}),
+                  },
+                  ...(cachedAtFullRate ? { cachedInputBilledAtFullRate: true } : {}),
+                };
                 if (calls.size > 0) {
                   controller.enqueue(sseEncode({
                     type: "tool_calls",
@@ -865,7 +988,7 @@ export async function runHostedChatStream(
                 } else {
                   controller.enqueue(sseEncode({
                     type: "done",
-                    usage: { inputTokens: usage.input_tokens, outputTokens: usage.output_tokens },
+                    ...usageFields,
                     costCents: actualCents,
                     balanceCents: settled.balanceAfterCents,
                     ...searchFields,

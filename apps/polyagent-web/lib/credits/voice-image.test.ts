@@ -22,16 +22,16 @@ import {
 
 const NOW = 1_700_000_100_000;
 const ENV = {
-  POLYAGENT_XAI_API_KEY: "test-xai-key",
-  POLYAGENT_CREDITS_STT_USD_PER_MINUTE: "0.002",
+  POLYAGENT_OPENAI_API_KEY: "test-openai-key",
+  POLYAGENT_CREDITS_STT_USD_PER_MINUTE: "0.006",
   POLYAGENT_CREDITS_TTS_USD_PER_MILLION_CHARS: "15",
-  POLYAGENT_CREDITS_IMAGE_USD_PER_IMAGE: "0.04",
+  POLYAGENT_CREDITS_IMAGE_USD_PER_IMAGE: "0.042",
   POLYAGENT_CREDITS_MARKUP_BPS: "0",
 };
 const PRICING: VoiceImagePricing = {
-  sttUsdPerMinute: 0.002,
+  sttUsdPerMinute: 0.006,
   ttsUsdPerMillionChars: 15,
-  imageUsdPerImage: 0.04,
+  imageUsdPerImage: 0.042,
   markupBps: 0,
 };
 
@@ -82,10 +82,10 @@ describe("config gates", () => {
 });
 
 describe("metering math", () => {
-  it("STT bills ceiled minutes: 90 s at $0.002/min is 1 cent", () => {
-    assert.equal(sttCostCents(90, PRICING), 1);
+  it("STT bills ceiled minutes: 90 s at $0.006/min is 2 cents", () => {
+    assert.equal(sttCostCents(90, PRICING), 2);
     assert.equal(sttCostCents(60, PRICING), 1);
-    assert.equal(sttCostCents(61, PRICING), 1);
+    assert.equal(sttCostCents(61, PRICING), 2);
     assert.equal(sttCostCents(0, PRICING), 0);
   });
 
@@ -94,15 +94,15 @@ describe("metering math", () => {
     assert.equal(ttsCostCents(0, PRICING), 0);
   });
 
-  it("an image is a flat per-image price: $0.04 is 4 cents", () => {
-    assert.equal(imageCostCents(PRICING), 4);
+  it("an image is a flat per-image price: $0.042 is 5 cents", () => {
+    assert.equal(imageCostCents(PRICING), 5);
   });
 
   it("the shared markup applies and the ceil never undercharges", () => {
     const marked = { ...PRICING, markupBps: 1000 };
-    assert.equal(imageCostCents(marked), 5); // $0.044 -> 5c
+    assert.equal(imageCostCents(marked), 5); // $0.0462 -> 5c
     assert.equal(ttsCostCents(1000, marked), 2); // $0.0165 -> 2c
-    assert.equal(sttCostCents(60, marked), 1); // $0.0022 -> 1c
+    assert.equal(sttCostCents(60, marked), 1); // $0.0066 -> 1c
   });
 });
 
@@ -154,9 +154,15 @@ describe("parseAudioInput / parseTtsInput / parseImagePrompt", () => {
     assert.equal("error" in parsed, false);
     if (!("error" in parsed)) {
       assert.equal(parsed.tts.text, "Hello there.");
-      assert.equal(parsed.tts.voiceId, "ara");
+      // The desktop's old xAI voice name maps to the nearest OpenAI voice.
+      assert.equal(parsed.tts.voiceId, "shimmer");
       assert.equal(parsed.tts.speed, 1.5);
     }
+    const noVoice = parseTtsInput({ text: "Hello." });
+    assert.equal("error" in noVoice, false);
+    if (!("error" in noVoice)) assert.equal(noVoice.tts.voiceId, "alloy");
+    const badVoice = parseTtsInput({ text: "Hello.", voiceId: "borg" });
+    assert.match("error" in badVoice ? badVoice.error : "", /Unknown voice/);
     const empty = parseTtsInput({ text: "   " });
     assert.match("error" in empty ? empty.error : "", /nothing to read aloud/);
     const tooLong = parseTtsInput({ text: "x".repeat(8001) });
@@ -172,14 +178,14 @@ describe("parseAudioInput / parseTtsInput / parseImagePrompt", () => {
 });
 
 describe("generatedImageFromPayload", () => {
-  it("reads b64_json + mime_type, defaulting to jpeg", () => {
+  it("reads b64_json + mime_type, defaulting to png (gpt-image-1's default output)", () => {
     assert.deepEqual(generatedImageFromPayload({ data: [{ b64_json: "aaaa", mime_type: "image/png" }] }), {
       mediaType: "image/png",
       dataUrl: "data:image/png;base64,aaaa",
     });
     assert.deepEqual(generatedImageFromPayload({ data: [{ b64_json: "bbbb" }] }), {
-      mediaType: "image/jpeg",
-      dataUrl: "data:image/jpeg;base64,bbbb",
+      mediaType: "image/png",
+      dataUrl: "data:image/png;base64,bbbb",
     });
     assert.equal(generatedImageFromPayload({ data: [] }), null);
     assert.equal(generatedImageFromPayload({ data: [{ url: "https://example.com/x.jpg" }] }), null);
@@ -193,7 +199,7 @@ describe("runHostedTranscribe", () => {
     durationSeconds: 90,
   };
 
-  it("transcribes, settles the ceiled-minute cost, and never calls xAI unpriced", async () => {
+  it("transcribes, settles the ceiled-minute cost, and never calls OpenAI unpriced", async () => {
     const { store, userId } = await fundedStore();
     let calls = 0;
     let sentUrl = "";
@@ -201,39 +207,39 @@ describe("runHostedTranscribe", () => {
       calls += 1;
       sentUrl = String(url);
       assert.equal(init?.method, "POST");
-      assert.equal((init?.headers as Record<string, string>).authorization, "Bearer test-xai-key");
+      assert.equal((init?.headers as Record<string, string>).authorization, "Bearer test-openai-key");
       assert.ok(init?.body instanceof FormData);
-      assert.equal((init.body as FormData).get("model"), "grok-voice-transcribe-2.0");
+      assert.equal((init.body as FormData).get("model"), "gpt-4o-transcribe");
       return new Response(JSON.stringify({ text: "hello there" }), { status: 200 });
     }) as typeof fetch;
     const result = await runHostedTranscribe(store, ENV, userId, audioBody, fetchImpl, NOW);
     assert.equal(result.ok, true);
     assert.equal(result.body.text, "hello there");
-    assert.equal(result.body.costCents, 1);
+    assert.equal(result.body.costCents, 2);
     assert.equal(result.body.billedMinutes, 2);
-    assert.equal(await balanceOf(store, userId), 10_000 - 1);
+    assert.equal(await balanceOf(store, userId), 10_000 - 2);
     assert.equal(calls, 1);
-    assert.equal(sentUrl, "https://api.x.ai/v1/stt");
+    assert.equal(sentUrl, "https://api.openai.com/v1/audio/transcriptions");
   });
 
-  it("503s before calling xAI when STT is unpriced, and when the key is missing", async () => {
+  it("503s before calling OpenAI when STT is unpriced, and when the key is missing", async () => {
     const { store, userId } = await fundedStore();
     let calls = 0;
     const fetchImpl = (async () => {
       calls += 1;
       return new Response("{}", { status: 200 });
     }) as typeof fetch;
-    const unpriced = await runHostedTranscribe(store, { POLYAGENT_XAI_API_KEY: "k" }, userId, audioBody, fetchImpl, NOW);
+    const unpriced = await runHostedTranscribe(store, { POLYAGENT_OPENAI_API_KEY: "k" }, userId, audioBody, fetchImpl, NOW);
     assert.equal(unpriced.status, 503);
     assert.match(String(unpriced.body.error), /POLYAGENT_CREDITS_STT_USD_PER_MINUTE/);
     const noKey = await runHostedTranscribe(store, { POLYAGENT_CREDITS_STT_USD_PER_MINUTE: "0.002" }, userId, audioBody, fetchImpl, NOW);
     assert.equal(noKey.status, 503);
-    assert.match(String(noKey.body.error), /POLYAGENT_XAI_API_KEY/);
+    assert.match(String(noKey.body.error), /POLYAGENT_OPENAI_API_KEY/);
     assert.equal(calls, 0);
     assert.equal(await balanceOf(store, userId), 10_000);
   });
 
-  it("402s without calling xAI when the balance cannot cover the reserve", async () => {
+  it("402s without calling OpenAI when the balance cannot cover the reserve", async () => {
     const { store, userId } = await fundedStore(0);
     let calls = 0;
     const fetchImpl = (async () => {
@@ -245,7 +251,7 @@ describe("runHostedTranscribe", () => {
     assert.equal(calls, 0);
   });
 
-  it("releases the reserve and charges nothing when xAI fails", async () => {
+  it("releases the reserve and charges nothing when OpenAI fails", async () => {
     const { store, userId } = await fundedStore();
     const fetchImpl = (async () => new Response("boom", { status: 500 })) as typeof fetch;
     const result = await runHostedTranscribe(store, ENV, userId, audioBody, fetchImpl, NOW);
@@ -273,19 +279,21 @@ describe("runHostedSpeak", () => {
     assert.equal(result.body.audioBase64, Buffer.from(audioBytes).toString("base64"));
     assert.equal(await balanceOf(store, userId), 10_000 - 1);
     const parsed = JSON.parse(sentBody) as Record<string, unknown>;
-    assert.equal(parsed.text, text);
-    assert.equal(parsed.voice_id, "eve");
-    assert.equal(parsed.language, "en");
+    assert.equal(parsed.model, "tts-1");
+    assert.equal(parsed.input, text);
+    // The desktop's old xAI voice "eve" maps to OpenAI "nova".
+    assert.equal(parsed.voice, "nova");
+    assert.equal(parsed.speed, 1);
   });
 
-  it("503s before calling xAI when TTS is unpriced and releases on provider failure", async () => {
+  it("503s before calling OpenAI when TTS is unpriced and releases on provider failure", async () => {
     const { store, userId } = await fundedStore();
     let calls = 0;
     const okFetch = (async () => {
       calls += 1;
       return new Response(new Uint8Array([1]), { status: 200 });
     }) as typeof fetch;
-    const unpriced = await runHostedSpeak(store, { POLYAGENT_XAI_API_KEY: "k" }, userId, { text: "hi" }, okFetch, NOW);
+    const unpriced = await runHostedSpeak(store, { POLYAGENT_OPENAI_API_KEY: "k" }, userId, { text: "hi" }, okFetch, NOW);
     assert.equal(unpriced.status, 503);
     assert.match(String(unpriced.body.error), /POLYAGENT_CREDITS_TTS_USD_PER_MILLION_CHARS/);
     assert.equal(calls, 0);
@@ -306,31 +314,33 @@ describe("runHostedImage", () => {
     }) as typeof fetch;
     const result = await runHostedImage(store, ENV, userId, { prompt: "draw me a red panda" }, fetchImpl, NOW);
     assert.equal(result.ok, true);
-    assert.equal(result.body.costCents, 4);
+    assert.equal(result.body.costCents, 5);
     assert.deepEqual(result.body.image, { mediaType: "image/jpeg", dataUrl: "data:image/jpeg;base64,aGVsbG8=" });
-    assert.equal(await balanceOf(store, userId), 10_000 - 4);
+    assert.equal(await balanceOf(store, userId), 10_000 - 5);
     const parsed = JSON.parse(sentBody) as Record<string, unknown>;
-    assert.equal(parsed.model, "grok-imagine-image-2.0");
+    assert.equal(parsed.model, "gpt-image-1");
     assert.equal(parsed.prompt, "draw me a red panda");
     assert.equal(parsed.n, 1);
-    assert.equal(parsed.response_format, "b64_json");
+    assert.equal(parsed.size, "1024x1024");
+    assert.equal(parsed.quality, "medium");
+    assert.equal(parsed.response_format, undefined);
   });
 
-  it("503s before calling xAI when image generation is unpriced", async () => {
+  it("503s before calling OpenAI when image generation is unpriced", async () => {
     const { store, userId } = await fundedStore();
     let calls = 0;
     const fetchImpl = (async () => {
       calls += 1;
       return new Response("{}", { status: 200 });
     }) as typeof fetch;
-    const result = await runHostedImage(store, { POLYAGENT_XAI_API_KEY: "k" }, userId, { prompt: "a cat" }, fetchImpl, NOW);
+    const result = await runHostedImage(store, { POLYAGENT_OPENAI_API_KEY: "k" }, userId, { prompt: "a cat" }, fetchImpl, NOW);
     assert.equal(result.status, 503);
     assert.match(String(result.body.error), /POLYAGENT_CREDITS_IMAGE_USD_PER_IMAGE/);
     assert.equal(calls, 0);
     assert.equal(await balanceOf(store, userId), 10_000);
   });
 
-  it("402s without calling xAI on a low balance and releases on provider failure", async () => {
+  it("402s without calling OpenAI on a low balance and releases on provider failure", async () => {
     const { store: broke, userId: brokeId } = await fundedStore(2);
     let calls = 0;
     const fetchImpl = (async () => {

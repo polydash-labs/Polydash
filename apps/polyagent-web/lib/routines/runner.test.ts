@@ -5,19 +5,19 @@ import { runDueRoutines, runOneRoutineNow } from "./runner.ts";
 
 const NOW = Date.UTC(2026, 11, 7, 18, 0, 0); // Mon 10:00 LA
 const ENV: Record<string, string | undefined> = {
-  POLYAGENT_XAI_API_KEY: "test-key",
+  POLYAGENT_OPENAI_API_KEY: "test-key",
   POLYAGENT_CREDITS_INPUT_USD_PER_MILLION: "1",
   POLYAGENT_CREDITS_OUTPUT_USD_PER_MILLION: "5",
   POLYAGENT_CREDITS_MARKUP_BPS: "0",
 };
 
-function xaiOk(text: string) {
+function openaiOk(text: string) {
   const calls: Array<{ url: string; body: string }> = [];
   const fetchImpl = (async (url: string, init: { body?: string }) => {
     calls.push({ url, body: String(init.body ?? "") });
     return new Response(
       JSON.stringify({
-        model: "grok-4.7",
+        model: "gpt-5.2",
         output: [{ type: "message", content: [{ type: "output_text", text }] }],
         usage: { input_tokens: 10, output_tokens: 20 },
         completed: { usage: { input_tokens: 10, output_tokens: 20 } },
@@ -28,9 +28,9 @@ function xaiOk(text: string) {
   return { fetchImpl, calls };
 }
 
-function xaiFailing() {
+function openaiFailing() {
   const fetchImpl = (async () =>
-    new Response(JSON.stringify({ error: { message: "xAI is down." } }), {
+    new Response(JSON.stringify({ error: { message: "OpenAI is down." } }), {
       status: 500,
       headers: { "content-type": "application/json" },
     })) as unknown as typeof fetch;
@@ -57,11 +57,14 @@ async function storeWithRoutine(prompt: string, balanceCents: number, nextRunAt 
 describe("hosted routine runner", () => {
   it("a due routine runs, settles its cost, and advances its next run", async () => {
     const { store, routine } = await storeWithRoutine("Summarize the news.", 500);
-    const { fetchImpl, calls } = xaiOk("Morning news: quiet.");
+    const { fetchImpl, calls } = openaiOk("Morning news: quiet.");
     const summary = await runDueRoutines(store, ENV, fetchImpl, NOW);
     assert.equal(summary.claimed, 1);
     assert.equal(summary.done, 1);
     assert.equal(calls.length, 1);
+    // The routine turn runs through the OpenAI hosted proxy.
+    assert.equal(calls[0].url, "https://api.openai.com/v1/responses");
+    assert.match(calls[0].body, /"model":"gpt-5.2"/);
     const runs = await store.listRoutineRuns("user-1", routine.id, 5);
     assert.equal(runs.length, 1);
     assert.equal(runs[0].status, "done");
@@ -75,9 +78,9 @@ describe("hosted routine runner", () => {
     assert.equal(account?.balanceCents, 499);
   });
 
-  it("a routine with no balance does not run, is not a failure, and xAI is never called", async () => {
+  it("a routine with no balance does not run, is not a failure, and OpenAI is never called", async () => {
     const { store, routine } = await storeWithRoutine("Summarize the news.", 0);
-    const { fetchImpl, calls } = xaiOk("Morning news: quiet.");
+    const { fetchImpl, calls } = openaiOk("Morning news: quiet.");
     const summary = await runDueRoutines(store, ENV, fetchImpl, NOW);
     assert.equal(summary.skippedNoBalance, 1);
     assert.equal(calls.length, 0);
@@ -91,7 +94,7 @@ describe("hosted routine runner", () => {
 
   it("an approval-class prompt runs as a draft, never as an execution", async () => {
     const { store, routine } = await storeWithRoutine("Buy 0.01 ETH and tell me the price.", 500);
-    const { fetchImpl, calls } = xaiOk("I would buy 0.01 ETH at $3,000 — approve in chat to proceed.");
+    const { fetchImpl, calls } = openaiOk("I would buy 0.01 ETH at $3,000 — approve in chat to proceed.");
     const summary = await runDueRoutines(store, ENV, fetchImpl, NOW);
     assert.equal(summary.drafts, 1);
     assert.equal(summary.done, 0);
@@ -105,7 +108,7 @@ describe("hosted routine runner", () => {
 
   it("three failed runs in a row pause the routine", async () => {
     const { store, routine } = await storeWithRoutine("Summarize the news.", 500);
-    const failing = xaiFailing();
+    const failing = openaiFailing();
     for (let tick = 0; tick < 3; tick += 1) {
       await store.updateRoutine("user-1", routine.id, { nextRunAt: NOW - 1000, updatedAt: NOW });
       const summary = await runDueRoutines(store, ENV, failing, NOW);
@@ -124,8 +127,8 @@ describe("hosted routine runner", () => {
 
   it("a config outage (503) is recorded but does not count toward the pause", async () => {
     const { store, routine } = await storeWithRoutine("Summarize the news.", 500);
-    const noKey = { ...ENV, POLYAGENT_XAI_API_KEY: undefined };
-    const { fetchImpl } = xaiOk("unused");
+    const noKey = { ...ENV, POLYAGENT_OPENAI_API_KEY: undefined };
+    const { fetchImpl } = openaiOk("unused");
     const summary = await runDueRoutines(store, noKey, fetchImpl, NOW);
     assert.equal(summary.failed, 1);
     const after = await store.getRoutine("user-1", routine.id);
@@ -158,7 +161,7 @@ describe("hosted routine runner", () => {
       startedAt: NOW - 60_000,
       finishedAt: NOW - 60_000,
     });
-    const { fetchImpl, calls } = xaiOk("unused");
+    const { fetchImpl, calls } = openaiOk("unused");
     const summary = await runDueRoutines(store, capped, fetchImpl, NOW);
     assert.equal(summary.skipped, 1);
     assert.equal(calls.length, 0);
@@ -170,7 +173,7 @@ describe("hosted routine runner", () => {
   it("run-now refuses a paused routine and does not move the schedule", async () => {
     const { store, routine } = await storeWithRoutine("Summarize the news.", 500);
     await store.updateRoutine("user-1", routine.id, { paused: true, updatedAt: NOW });
-    const { fetchImpl } = xaiOk("unused");
+    const { fetchImpl } = openaiOk("unused");
     const result = await runOneRoutineNow(store, ENV, "user-1", routine.id, fetchImpl, NOW);
     assert.ok("error" in result);
     assert.match(result.error, /paused itself/);
@@ -179,7 +182,7 @@ describe("hosted routine runner", () => {
   it("run-now on a live routine runs once and leaves nextRunAt alone", async () => {
     const { store, routine } = await storeWithRoutine("Summarize the news.", 500);
     const before = await store.getRoutine("user-1", routine.id);
-    const { fetchImpl } = xaiOk("Ran now.");
+    const { fetchImpl } = openaiOk("Ran now.");
     const result = await runOneRoutineNow(store, ENV, "user-1", routine.id, fetchImpl, NOW);
     assert.ok("run" in result);
     assert.equal(result.run.status, "done");

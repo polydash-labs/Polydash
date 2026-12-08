@@ -3,16 +3,17 @@ import { buildXaiResponsesBody, readResponsesDelta, takeSseEvents, type XaiCitat
 /**
  * Hosted Poly credits chat (v1).
  *
- * When no bring-your-own xAI key is in the secure store, chat goes
- * through the Polyagent hosted proxy instead of api.x.ai. The
- * Polyagent session token is the credential; the server xAI key never
+ * When no bring-your-own key is in the secure store, chat goes
+ * through the Polyagent hosted proxy (OpenAI) instead of a provider
+ * directly. The Polyagent session token is the credential; the server
+ * OpenAI key never
  * leaves the server and is never written into the secure store or a
  * sync blob. BYO mode (a stored key) never touches this path.
  *
  * Contract (POST /api/credits/chat/stream lives in apps/polyagent-web):
  *
  *   POST {origin}/api/credits/chat/stream — SSE. Same auth as POST
- *     /api/credits/chat, and the same xAI Responses body the app
+ *     /api/credits/chat, and the same Responses body the app
  *     already builds ({ model, input, stream: true, ... }), PLUS a
  *     `messages` list of {role, content} turns — the stream route
  *     reads messages, not the Responses `input` (verified in
@@ -32,7 +33,7 @@ import { buildXaiResponsesBody, readResponsesDelta, takeSseEvents, type XaiCitat
  *       {"type":"error","message":"plain-language sentence"} —
  *         mid-stream failure.
  *     HTTP errors before the first event keep the JSON route's
- *     semantics: 402 the reserve failed (nothing charged), 503 xAI
+ *     semantics: 402 the reserve failed (nothing charged), 503 OpenAI
  *     is unavailable (nothing debited), 401 the session expired.
  *   The JSON POST /api/credits/chat route stays unchanged on the
  *     server; the mobile app no longer calls it.
@@ -51,9 +52,9 @@ import { buildXaiResponsesBody, readResponsesDelta, takeSseEvents, type XaiCitat
  *     Revokes the session server-side. Sign-out calls it, then clears
  *     the local token regardless of the result.
  *
- * Trial credits are off by default (amount 0); nothing here enables
- * them. On insufficient balance the caller keeps the draft, does not
- * sign the user out, does not call xAI, and opens the pay page with
+ * Trial credits: new accounts get $5 once (see /api/credits/trial).
+ * On insufficient balance the caller keeps the draft, does not
+ * sign the user out, does not call OpenAI, and opens the pay page with
  * the session; the person re-sends the same draft by hand after
  * topping up.
  */
@@ -342,6 +343,7 @@ export async function streamHostedReply(input: {
 }): Promise<HostedReply> {
   const fetchImpl = input.fetchImpl ?? fetch;
   const body = buildXaiResponsesBody({
+    model: "gpt-5.2",
     text: input.text,
     history: input.history,
     images: input.images,
@@ -360,7 +362,7 @@ export async function streamHostedReply(input: {
     });
     if (response.status === 402) throw new InsufficientBalanceError();
     if (!response.ok) {
-      if (response.status === 503) throw new Error("xAI is unavailable right now. Your credits were not charged. Try again in a moment.");
+      if (response.status === 503) throw new Error("OpenAI is unavailable right now. Your credits were not charged. Try again in a moment.");
       if (response.status === 401) throw new Error("The Polyagent session expired. Sign in again.");
       throw new Error(`Polyagent credits chat failed (${response.status}).`);
     }
@@ -373,7 +375,7 @@ export async function streamHostedReply(input: {
   });
   if (response.status === 402) throw new InsufficientBalanceError();
   if (!response.ok) {
-    if (response.status === 503) throw new Error("xAI is unavailable right now. Your credits were not charged. Try again in a moment.");
+    if (response.status === 503) throw new Error("OpenAI is unavailable right now. Your credits were not charged. Try again in a moment.");
     if (response.status === 401) throw new Error("The Polyagent session expired. Sign in again.");
     throw new Error(`Polyagent credits chat failed (${response.status}).`);
   }

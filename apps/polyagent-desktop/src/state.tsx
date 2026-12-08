@@ -237,7 +237,7 @@ interface AgentApi {
   clearKey: (account: string) => Promise<void>;
   keyStatus: Record<string, boolean>;
   refreshKeyStatus: () => Promise<void>;
-  /** True when chat is paid with hosted Poly credits: xAI provider, no BYO key, signed in. */
+  /** True when chat is paid with hosted Poly credits: hosted provider (OpenAI proxy), no BYO key, signed in. */
   hostedMode: boolean;
   /** Remaining hosted balance in cents, when signed in and the server answers. */
   creditBalanceCents: number | null;
@@ -374,8 +374,9 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
   }, []);
 
   /**
-   * Models for the header picker. xAI without a BYO key is hosted, so
-   * the list is the server allowlist; otherwise ask the provider's
+   * Models for the header picker. The hosted provider without a BYO
+   * key is hosted, so the list is the server allowlist; otherwise ask
+   * the provider's
    * /models endpoint and fall back to the curated list.
    */
   const refreshModels = useCallback(async () => {
@@ -444,8 +445,8 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
   refreshWalletRef.current = refreshWallet;
 
   /**
-   * Hosted voice/image applies when chat itself is hosted: the xAI
-   * provider with no stored key and a Polyagent session. A stored key
+   * Hosted voice/image applies when chat itself is hosted: the
+   * hosted provider with no stored key and a Polyagent session. A stored key
    * always wins (BYO voice/image, unmetered). The session token is
    * read fresh each call so signing out mid-session cannot reuse one.
    */
@@ -746,9 +747,10 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       const project = conversation?.projectId ? store.listProjects().find((item) => item.id === conversation.projectId) ?? null : null;
       const pinned = project ? store.listProjectFiles(project.id) : [];
       const lastUser = [...history].reverse().find((message) => message.role === "user");
-      // No BYO xAI key: chat is hosted and paid with Poly credits.
-      // The proxy is chosen per turn, so adding a key in Settings
-      // switches the next turn back to direct xAI with no restart.
+      // No BYO key on the hosted provider: chat is hosted and paid
+      // with Poly credits. The proxy is chosen per turn, so adding a
+      // key in Settings switches the next turn back to direct provider
+      // calls with no restart.
       const useHosted = provider.id === "xai" && !(await keychainHas(provider.keyAccount));
       usedHosted = useHosted;
       // Hosted turns only offer read-only Polypad and Google tools to the
@@ -780,7 +782,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
               provider,
               model: modelToUse,
               // Same live-search toggles as the BYO path: the proxy
-              // adds xAI's server-side search tools and meters them.
+              // adds OpenAI's server-side search tools and meters them.
               webSearch: settingsNow.webSearch,
               xSearch: settingsNow.xSearch,
               signal: controller.signal,
@@ -948,13 +950,13 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       if (!background && !usedHosted && settingsNow.autoSpeak && lastAssistant?.content.trim()) void speak("latest", lastAssistant.content);
     } catch (err) {
       if (isInsufficientBalanceError(err)) {
-        // Keep the draft, stay signed in, do not call xAI. The last
+        // Keep the draft, stay signed in, do not call OpenAI. The last
         // user message is the draft; the person sends it again after
         // topping up. Background runs never open a browser.
         const lastUser = [...store.listMessages(conversationId)].reverse().find((message) => message.role === "user");
         if (lastUser?.content.trim()) setBlockedDraft(lastUser.content);
         if (background) throw err;
-        setError("Your Poly credits balance is too low to reserve this reply. The pay page opened in your browser — top up, then send the same message again. Nothing was sent to xAI and you are still signed in.");
+        setError("Your Poly credits balance is too low to reserve this reply. The pay page opened in your browser — top up, then send the same message again. Nothing was sent to OpenAI and you are still signed in.");
         void openTopUp();
         void refreshCreditBalance();
       } else if (!isAbortError(err) && !controller.signal.aborted) {
@@ -1467,7 +1469,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       : tableRate ?? { usdPerMillionInput: 0, usdPerMillionOutput: 0 };
     const rateEstimated = !customRate && tableRate != null;
     const writes = walletWritesEnabled(readWalletBuildFlag(import.meta.env), settings.walletWrites);
-    // Hosted chat: xAI provider, no BYO key in the keychain, signed in.
+    // Hosted chat: hosted provider (OpenAI proxy), no BYO key in the keychain, signed in.
     const hostedMode = provider.id === "xai" && keyStatus[provider.keyAccount] !== true && hasSession;
     return {
       booting,

@@ -13,9 +13,9 @@
  * Outcome map:
  * - runHostedChat ok → status "done" (or "draft" when the prompt needs
  *   approval), cost + balance recorded, failure count reset.
- * - 402 → status "skipped_no_balance", no xAI call was made, NOT a
+ * - 402 → status "skipped_no_balance", no OpenAI call was made, NOT a
  *   failure. The routine tries again at its next scheduled time.
- * - 503 (not configured: no xAI key / no pricing) → status "failed"
+ * - 503 (not configured: no OpenAI key / no pricing) → status "failed"
  *   with a plain note, but NOT counted toward the auto-pause: the
  *   routine did nothing wrong, the server is unconfigured.
  * - Any other failure → status "failed", consecutiveFailures + 1.

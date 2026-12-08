@@ -13,10 +13,10 @@ export default function AdminPage() {
     <main className="prose">
       <h1>Credits admin</h1>
       <p>
-        Outstanding is the xAI usage still owed to people, at the marked-up rate. Spent is
+        Outstanding is the OpenAI usage still owed to people, at the marked-up rate. Spent is
         usage the hosted proxy already consumed. Trial and bonus cents are outstanding with
         no matching deposit. The treasury balances are live token balances — they fall after
-        Jonathan withdraws to buy xAI usage. This page never moves funds.
+        Jonathan withdraws to buy OpenAI usage. This page never moves funds.
       </p>
       <AdminClient />
     </main>

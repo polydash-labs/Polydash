@@ -112,16 +112,16 @@ describe("parseHostedStreamEvent", () => {
       balanceCents: undefined,
       search: undefined,
     });
-    expect(parseHostedStreamEvent(sseFrame({ type: "error", message: "xAI is down." }))).toEqual({
+    expect(parseHostedStreamEvent(sseFrame({ type: "error", message: "OpenAI is down." }))).toEqual({
       type: "error",
-      message: "xAI is down.",
+      message: "OpenAI is down.",
     });
   });
 
   it("parses citations events and search cost fields on done and tool_calls", () => {
     expect(parseHostedStreamEvent(sseFrame({
       type: "citations",
-      provider: "xAI live search",
+      provider: "OpenAI live search",
       citations: [
         { url: "https://example.com/a", title: "A" },
         { url: "javascript:alert(1)", title: "evil" },
@@ -130,7 +130,7 @@ describe("parseHostedStreamEvent", () => {
       ],
     }))).toEqual({
       type: "citations",
-      provider: "xAI live search",
+      provider: "OpenAI live search",
       citations: [{ url: "https://example.com/a", title: "A" }],
     });
     expect(parseHostedStreamEvent(sseFrame({
@@ -188,6 +188,7 @@ describe("hostedResponsesCompleter", () => {
     const complete = hostedResponsesCompleter({
       baseUrl: "https://polyagent.cloud",
       provider: getProvider("xai"),
+      model: "gpt-5.2",
       getSessionToken: async () => "session-token",
       onDelta: (text) => {
         deltas.push(text);
@@ -214,7 +215,7 @@ describe("hostedResponsesCompleter", () => {
     expect(seen).toHaveLength(1);
     expect(seen[0]?.url).toBe("https://polyagent.cloud/api/credits/chat/stream");
     expect(seen[0]?.auth).toBe("Bearer session-token");
-    expect(seen[0]?.body.model).toBe("grok-4.7");
+    expect(seen[0]?.body.model).toBe("gpt-5.2");
     expect(seen[0]?.body.messages).toEqual([{ role: "user", content: "hi" }]);
     expect(seen[0]?.body.tools).toBeUndefined();
     expect(seen[0]?.body.toolResults).toBeUndefined();
@@ -279,13 +280,13 @@ describe("hostedResponsesCompleter", () => {
       fetchImpl: (async () =>
         sseResponse(
           sseFrame({ type: "delta", text: "partial " })
-          + sseFrame({ type: "error", message: "xAI is unavailable right now." }),
+          + sseFrame({ type: "error", message: "OpenAI is unavailable right now." }),
         )) as typeof fetch,
     });
-    await expect(complete([{ role: "user", content: "hi" }], [])).rejects.toThrow("xAI is unavailable right now.");
+    await expect(complete([{ role: "user", content: "hi" }], [])).rejects.toThrow("OpenAI is unavailable right now.");
   });
 
-  it("throws InsufficientBalanceError on 402 and never calls xAI", async () => {
+  it("throws InsufficientBalanceError on 402 and never calls OpenAI", async () => {
     let calls = 0;
     const complete = hostedResponsesCompleter({
       baseUrl: "https://polyagent.cloud",
@@ -301,14 +302,14 @@ describe("hostedResponsesCompleter", () => {
     expect(calls).toBe(2);
   });
 
-  it("reports xAI downtime as a 503 without debiting", async () => {
+  it("reports OpenAI downtime as a 503 without debiting", async () => {
     const complete = hostedResponsesCompleter({
       baseUrl: "https://polyagent.cloud",
       provider: getProvider("xai"),
       getSessionToken: async () => "session-token",
       fetchImpl: (async () => new Response("upstream down", { status: 503 })) as typeof fetch,
     });
-    await expect(complete([{ role: "user", content: "hi" }], [])).rejects.toThrow("xAI is unavailable");
+    await expect(complete([{ role: "user", content: "hi" }], [])).rejects.toThrow("OpenAI is unavailable");
   });
 
   it("surfaces the proxy's plain-language 503 when search is not set up yet", async () => {
@@ -370,7 +371,7 @@ describe("hostedResponsesCompleter", () => {
           sseFrame({ type: "delta", text: "News: " })
           + sseFrame({
               type: "citations",
-              provider: "xAI live search",
+              provider: "OpenAI live search",
               citations: [{ url: "https://example.com/news", title: "Today's news" }],
             })
           + sseFrame({ type: "delta", text: "something happened." })

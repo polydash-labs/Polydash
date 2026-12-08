@@ -1,31 +1,37 @@
 /**
- * Hosted voice + image (xAI, metered through Poly credits).
+ * Hosted voice + image (OpenAI, metered through Poly credits).
  *
  * Three hosted endpoints, all behind the same config-gate pattern as
  * hosted live search (lib/credits/hosted.ts): the price vars default
  * to 0 = off, and an unpriced request 503s with a plain-language
- * message naming the var before xAI is ever called. Nothing is faked,
- * nothing is silently dropped.
+ * message naming the var before OpenAI is ever called. Nothing is
+ * faked, nothing is silently dropped. Rates below are OpenAI's
+ * published list prices, verified Dec 7, 2026 against OpenAI's own
+ * pricing page (developers.openai.com/api/docs/pricing/).
  *
  *   POST /api/credits/voice/transcribe — speech-to-text
- *     xAI POST /v1/stt, model grok-voice-transcribe-2.0. The client
- *     sends { audioBase64, mimeType, durationSeconds }; the proxy
- *     forwards the audio as multipart/form-data. xAI's published REST
- *     STT price is $0.10/hr, so the price var is per minute:
- *     POLYAGENT_CREDITS_STT_USD_PER_MINUTE (set 0.002 to cover it
- *     with a little headroom). Billed minutes are ceiled.
+ *     OpenAI POST /v1/audio/transcriptions, model gpt-4o-transcribe.
+ *     The client sends { audioBase64, mimeType, durationSeconds };
+ *     the proxy forwards the audio as multipart/form-data. OpenAI's
+ *     published price is $0.006/minute, so the price var is per
+ *     minute: POLYAGENT_CREDITS_STT_USD_PER_MINUTE (set 0.006).
+ *     Billed minutes are ceiled. (Whisper-1 is the same $0.006/min;
+ *     gpt-4o-transcribe is the better model, so it is the one used.)
  *   POST /api/credits/voice/speak — text-to-speech
- *     xAI POST /v1/tts, voice eve/ara/rex, speed 0.7–1.5. xAI's
- *     published TTS price is $15 per 1M characters, so the price var
- *     is per million characters:
- *     POLYAGENT_CREDITS_TTS_USD_PER_MILLION_CHARS.
+ *     OpenAI POST /v1/audio/speech, model tts-1, speed 0.7–1.5.
+ *     OpenAI's published TTS price is $15 per 1M characters, so the
+ *     price var is per million characters:
+ *     POLYAGENT_CREDITS_TTS_USD_PER_MILLION_CHARS (set 15).
+ *     (gpt-4o-mini-tts was considered and passed over: it is priced
+ *     per token, not per character, and the speech endpoint returns
+ *     no usage object, so per-character metering could not be exact.)
  *   POST /api/credits/image/generate — "draw me X"
- *     xAI POST /v1/images/generations, model grok-imagine-image-2.0
- *     (the same model + response shape as the desktop's BYO draw in
- *     apps/polyagent-desktop/src/lib/imagine.ts), n: 1,
- *     response_format b64_json. xAI's published price is $0.04 per
- *     image, so the price var is per image:
- *     POLYAGENT_CREDITS_IMAGE_USD_PER_IMAGE.
+ *     OpenAI POST /v1/images/generations, model gpt-image-1,
+ *     size 1024x1024, quality medium, n: 1. gpt-image-1 always
+ *     returns b64_json. OpenAI's published price for that size and
+ *     quality is $0.042 per image, so the price var is per image:
+ *     POLYAGENT_CREDITS_IMAGE_USD_PER_IMAGE (set 0.042). The prompt's
+ *     text tokens add ~$0.0001 and are not billed separately.
  *
  * The token markup (POLYAGENT_CREDITS_MARKUP_BPS) applies to all
  * three, and costs are ceiled to whole cents like token cost, so the
@@ -37,19 +43,19 @@
  * audio length, which the server does not decode — see the metering
  * gap below.
  *
- * METERING GAP (STT duration is client-reported): xAI's STT response
- * carries no duration and no usage object, so the server cannot verify
- * how long the audio was. The client reports durationSeconds (measured
- * from the MediaRecorder session) and the server bills ceiled minutes
- * of it. A modified client could under-report its duration and underpay.
- * Bounds limit the exposure: duration must be 1–600 seconds and the
- * audio at most 10 MB, and the reserve is the billed amount — the
- * server never debits more than it reserved. A server-side duration
- * probe (ffprobe / decoding the container) would close this gap; it
- * is not built here.
+ * METERING GAP (STT duration is client-reported): OpenAI's STT
+ * response carries no duration and no usage object, so the server
+ * cannot verify how long the audio was. The client reports
+ * durationSeconds (measured from the MediaRecorder session) and the
+ * server bills ceiled minutes of it. A modified client could
+ * under-report its duration and underpay. Bounds limit the exposure:
+ * duration must be 1–600 seconds and the audio at most 10 MB, and the
+ * reserve is the billed amount — the server never debits more than it
+ * reserved. A server-side duration probe (ffprobe / decoding the
+ * container) would close this gap; it is not built here.
  *
  * Privacy: audio bytes and image prompts are the user's data. They are
- * forwarded to xAI for that one call only, never stored server-side
+ * forwarded to OpenAI for that one call only, never stored server-side
  * beyond the turn, never logged, and never written to the ledger (the
  * ledger records cents + request id, like hosted chat).
  */
@@ -57,14 +63,22 @@
 import type { AccountStore } from "../account-store.ts";
 import { envNum } from "./constants.ts";
 
-export const XAI_STT_URL = "https://api.x.ai/v1/stt";
-export const STT_MODEL = "grok-voice-transcribe-2.0";
-export const XAI_TTS_URL = "https://api.x.ai/v1/tts";
-export const XAI_IMAGE_GENERATIONS_URL = "https://api.x.ai/v1/images/generations";
-export const IMAGE_MODEL = "grok-imagine-image-2.0";
+export const OPENAI_TRANSCRIPTIONS_URL = "https://api.openai.com/v1/audio/transcriptions";
+export const STT_MODEL = "gpt-4o-transcribe";
+export const OPENAI_SPEECH_URL = "https://api.openai.com/v1/audio/speech";
+export const OPENAI_IMAGE_GENERATIONS_URL = "https://api.openai.com/v1/images/generations";
+export const IMAGE_MODEL = "gpt-image-1";
+/** gpt-image-1 speech model for read-aloud (OpenAI $15 per 1M chars). */
+export const TTS_MODEL = "tts-1";
 
-export const TTS_VOICES = ["eve", "ara", "rex"] as const;
-export const DEFAULT_TTS_VOICE = "eve";
+export const TTS_VOICES = ["alloy", "echo", "fable", "onyx", "nova", "shimmer"] as const;
+/**
+ * The desktop shipped OpenAI voice names (its BYO default is "eve").
+ * Hosted read-aloud maps them to the nearest OpenAI voice so
+ * existing installs keep working; new clients send OpenAI names.
+ */
+export const LEGACY_TTS_VOICES: Record<string, string> = { eve: "nova", ara: "shimmer", rex: "onyx" };
+export const DEFAULT_TTS_VOICE = "alloy";
 export const TTS_MIN_SPEED = 0.7;
 export const TTS_MAX_SPEED = 1.5;
 export const TTS_MAX_CHARS = 8_000;
@@ -171,7 +185,7 @@ export interface ParsedAudio {
 
 /** Validate a transcription request body. The audio is base64 in JSON
  *  (the desktop and web clients both record with MediaRecorder and
- *  already hold the bytes); multipart upload is the xAI side only. */
+ *  already hold the bytes); multipart upload is the OpenAI side only. */
 export function parseAudioInput(body: Record<string, unknown>): { audio: ParsedAudio } | { error: string } {
   const base64 = body.audioBase64;
   if (typeof base64 !== "string" || base64.trim() === "") {
@@ -211,7 +225,15 @@ export function parseTtsInput(body: Record<string, unknown>): { tts: ParsedTts }
     return { error: `Read-aloud takes at most ${TTS_MAX_CHARS.toLocaleString()} characters at a time.` };
   }
   const rawVoice = typeof body.voiceId === "string" ? body.voiceId.trim().toLowerCase() : "";
-  const voiceId = /^[a-z0-9_-]{1,64}$/.test(rawVoice) ? rawVoice : DEFAULT_TTS_VOICE;
+  // OpenAI voices only. The desktop's old xAI names map to the nearest
+  // OpenAI voice (see LEGACY_TTS_VOICES); anything else is a plain 400
+  // naming the voices that exist, never a silent substitution.
+  const voiceId = rawVoice === ""
+    ? DEFAULT_TTS_VOICE
+    : (LEGACY_TTS_VOICES[rawVoice] ?? ((TTS_VOICES as readonly string[]).includes(rawVoice) ? rawVoice : ""));
+  if (!voiceId) {
+    return { error: `Unknown voice "${rawVoice}". Pick one of: ${TTS_VOICES.join(", ")}.` };
+  }
   const rawSpeed = typeof body.speed === "number" ? body.speed : 1;
   const speed = Number.isFinite(rawSpeed)
     ? Math.min(TTS_MAX_SPEED, Math.max(TTS_MIN_SPEED, rawSpeed))
@@ -255,8 +277,10 @@ export interface GeneratedImage {
   dataUrl: string;
 }
 
-/** The xAI images response shape (same as the desktop BYO parser):
- *  data[0].b64_json (+ mime_type). Null when there is no image. */
+/** The OpenAI images response shape: data[0].b64_json (+ mime_type).
+ *  gpt-image-1 always returns b64_json and defaults to PNG output, so
+ *  a missing mime_type means PNG, not JPEG. Null when there is no
+ *  image. (The desktop BYO draw has its own parser in imagine.ts.) */
 export function generatedImageFromPayload(payload: unknown): GeneratedImage | null {
   const data = payload && typeof payload === "object" ? (payload as { data?: unknown }).data : undefined;
   const first = Array.isArray(data) ? data[0] : undefined;
@@ -264,7 +288,7 @@ export function generatedImageFromPayload(payload: unknown): GeneratedImage | nu
   const record = first as { b64_json?: unknown; mime_type?: unknown };
   if (typeof record.b64_json !== "string" || !record.b64_json.trim()) return null;
   const mediaType =
-    record.mime_type === "image/png" || record.mime_type === "image/webp" ? record.mime_type : "image/jpeg";
+    record.mime_type === "image/jpeg" || record.mime_type === "image/webp" ? record.mime_type : "image/png";
   return { mediaType, dataUrl: `data:${mediaType};base64,${record.b64_json.trim()}` };
 }
 
@@ -296,9 +320,9 @@ export async function runHostedTranscribe(
   fetchImpl: typeof fetch = fetch,
   now = Date.now(),
 ): Promise<HostedResult> {
-  const apiKey = env.POLYAGENT_XAI_API_KEY;
+  const apiKey = env.POLYAGENT_OPENAI_API_KEY;
   if (!apiKey) {
-    return { ok: false, status: 503, body: { error: "Hosted voice isn't configured. Set POLYAGENT_XAI_API_KEY." } };
+    return { ok: false, status: 503, body: { error: "Hosted voice isn't configured. Set POLYAGENT_OPENAI_API_KEY." } };
   }
   const pricing = hostedVoiceImagePricing(env);
   const configError = sttConfigError(pricing);
@@ -315,16 +339,15 @@ export async function runHostedTranscribe(
     const form = new FormData();
     form.append("model", STT_MODEL);
     form.append("language", "en");
-    form.append("format", "true");
     form.append("file", new Blob([audio.bytes as BlobPart], { type: audio.mimeType }), audioFilename(audio.mimeType));
-    response = await fetchImpl(XAI_STT_URL, {
+    response = await fetchImpl(OPENAI_TRANSCRIPTIONS_URL, {
       method: "POST",
       headers: { authorization: `Bearer ${apiKey}` },
       body: form,
     });
   } catch {
     await store.releaseReserve(userId, requestId, reserveCents, now);
-    return { ok: false, status: 502, body: { error: "Could not reach xAI. Your credits were not spent." } };
+    return { ok: false, status: 502, body: { error: "Could not reach OpenAI. Your credits were not spent." } };
   }
   const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
   if (!response.ok) {
@@ -334,7 +357,7 @@ export async function runHostedTranscribe(
   const text = parseSttText(payload);
   if (text === null) {
     await store.releaseReserve(userId, requestId, reserveCents, now);
-    return { ok: false, status: 502, body: { error: "xAI returned a transcription with no text. Your credits were not spent." } };
+    return { ok: false, status: 502, body: { error: "OpenAI returned a transcription with no text. Your credits were not spent." } };
   }
   // The provider did the work even when nothing was heard, so the
   // reserve settles — the client says "No speech was heard" for "".
@@ -362,9 +385,9 @@ export async function runHostedSpeak(
   fetchImpl: typeof fetch = fetch,
   now = Date.now(),
 ): Promise<HostedResult> {
-  const apiKey = env.POLYAGENT_XAI_API_KEY;
+  const apiKey = env.POLYAGENT_OPENAI_API_KEY;
   if (!apiKey) {
-    return { ok: false, status: 503, body: { error: "Hosted voice isn't configured. Set POLYAGENT_XAI_API_KEY." } };
+    return { ok: false, status: 503, body: { error: "Hosted voice isn't configured. Set POLYAGENT_OPENAI_API_KEY." } };
   }
   const pricing = hostedVoiceImagePricing(env);
   const configError = ttsConfigError(pricing);
@@ -378,14 +401,14 @@ export async function runHostedSpeak(
   if (refused) return refused;
   let response: Response;
   try {
-    response = await fetchImpl(XAI_TTS_URL, {
+    response = await fetchImpl(OPENAI_SPEECH_URL, {
       method: "POST",
       headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
-      body: JSON.stringify({ text: tts.text, voice_id: tts.voiceId, language: "en", speed: tts.speed }),
+      body: JSON.stringify({ model: TTS_MODEL, input: tts.text, voice: tts.voiceId, speed: tts.speed }),
     });
   } catch {
     await store.releaseReserve(userId, requestId, reserveCents, now);
-    return { ok: false, status: 502, body: { error: "Could not reach xAI. Your credits were not spent." } };
+    return { ok: false, status: 502, body: { error: "Could not reach OpenAI. Your credits were not spent." } };
   }
   if (!response.ok) {
     await store.releaseReserve(userId, requestId, reserveCents, now);
@@ -394,7 +417,7 @@ export async function runHostedSpeak(
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (bytes.length === 0) {
     await store.releaseReserve(userId, requestId, reserveCents, now);
-    return { ok: false, status: 502, body: { error: "xAI returned no audio. Your credits were not spent." } };
+    return { ok: false, status: 502, body: { error: "OpenAI returned no audio. Your credits were not spent." } };
   }
   const settled = await store.settleCredits(userId, requestId, reserveCents, reserveCents, now);
   let audioBase64 = "";
@@ -425,9 +448,9 @@ export async function runHostedImage(
   fetchImpl: typeof fetch = fetch,
   now = Date.now(),
 ): Promise<HostedResult> {
-  const apiKey = env.POLYAGENT_XAI_API_KEY;
+  const apiKey = env.POLYAGENT_OPENAI_API_KEY;
   if (!apiKey) {
-    return { ok: false, status: 503, body: { error: "Image generation isn't configured. Set POLYAGENT_XAI_API_KEY." } };
+    return { ok: false, status: 503, body: { error: "Image generation isn't configured. Set POLYAGENT_OPENAI_API_KEY." } };
   }
   const pricing = hostedVoiceImagePricing(env);
   const configError = imageConfigError(pricing);
@@ -440,14 +463,16 @@ export async function runHostedImage(
   if (refused) return refused;
   let response: Response;
   try {
-    response = await fetchImpl(XAI_IMAGE_GENERATIONS_URL, {
+    response = await fetchImpl(OPENAI_IMAGE_GENERATIONS_URL, {
       method: "POST",
       headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
-      body: JSON.stringify({ model: IMAGE_MODEL, prompt: parsed.prompt, n: 1, response_format: "b64_json" }),
+      // gpt-image-1 always returns b64_json; quality medium at
+      // 1024x1024 is the $0.042/image price in the module header.
+      body: JSON.stringify({ model: IMAGE_MODEL, prompt: parsed.prompt, n: 1, size: "1024x1024", quality: "medium" }),
     });
   } catch {
     await store.releaseReserve(userId, requestId, reserveCents, now);
-    return { ok: false, status: 502, body: { error: "Could not reach xAI. Your credits were not spent." } };
+    return { ok: false, status: 502, body: { error: "Could not reach OpenAI. Your credits were not spent." } };
   }
   const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
   if (!response.ok) {
@@ -457,7 +482,7 @@ export async function runHostedImage(
   const image = generatedImageFromPayload(payload);
   if (!image) {
     await store.releaseReserve(userId, requestId, reserveCents, now);
-    return { ok: false, status: 502, body: { error: "xAI returned an image response with no image data. Your credits were not spent." } };
+    return { ok: false, status: 502, body: { error: "OpenAI returned an image response with no image data. Your credits were not spent." } };
   }
   const settled = await store.settleCredits(userId, requestId, reserveCents, reserveCents, now);
   return {

@@ -43,6 +43,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               <a href="/connectors">Connectors</a>
               <a href="/approvals">Approvals</a>
               <a href="/credits/pay">Top up</a>
+              <a href="/pricing">Pricing</a>
               <a href="/privacy">Privacy</a>
               <a href="https://github.com/polydash-labs/Polydash/tree/main/apps/polyagent-desktop">Source</a>
               <HeaderPrivyButton />

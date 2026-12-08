@@ -32,7 +32,7 @@ export const PROVIDERS: readonly Provider[] = [
     id: "openai",
     label: "OpenAI",
     baseUrl: "https://api.openai.com/v1",
-    defaultModel: "gpt-4o",
+    defaultModel: "gpt-5.2",
     keyAccount: "provider:openai",
     keyUrl: "https://platform.openai.com/api-keys",
   },
