@@ -40,7 +40,7 @@ export interface McpServerConfig {
   secretEnv?: string;
   /** Display name from the provider. Not a token. */
   accountLabel?: string;
-  /** Broker provider id when auth is broker: github, google, slack, x, notion, vercel. */
+  /** Broker provider id when auth is broker: github, google, slack, x, notion, vercel, linear, spotify. */
   brokerProvider?: string;
 }
 

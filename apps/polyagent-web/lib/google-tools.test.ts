@@ -27,12 +27,13 @@ describe("google tool catalog", () => {
   it("lists only read-only tools, and no write tool exists", () => {
     assert.deepEqual(
       GOOGLE_TOOLS.map((tool) => tool.name),
-      ["gmail_search", "gmail_read_message", "gmail_list_labels", "drive_list_files", "drive_read_file"],
+      ["gmail_search", "gmail_read_message", "gmail_list_labels", "drive_list_files", "drive_read_file", "calendar_list_events", "calendar_search_events", "calendar_read_event"],
     );
     for (const tool of GOOGLE_TOOLS) assert.equal(tool.readOnlyHint, true);
     const names = GOOGLE_TOOLS.map((tool) => tool.name).join(" ");
     assert.doesNotMatch(names, /send|delete|modify|share|upload|create|trash/);
     assert.equal(isGoogleTool("gmail_search"), true);
+    assert.equal(isGoogleTool("calendar_list_events"), true);
     assert.equal(isGoogleTool("gmail_send"), false);
   });
 });
@@ -145,11 +146,78 @@ describe("drive tools", () => {
   });
 });
 
+describe("calendar tools", () => {
+  const event = {
+    id: "e1",
+    summary: "Dentist",
+    description: "Checkup",
+    location: "Main St",
+    htmlLink: "https://calendar.google.com/event?eid=e1",
+    start: { dateTime: "2026-12-08T10:00:00-08:00" },
+    end: { dateTime: "2026-12-08T11:00:00-08:00" },
+    attendees: [{ email: "a@b.c", displayName: "Ann", responseStatus: "accepted" }],
+  };
+
+  it("lists upcoming events from now, soonest first", async () => {
+    const seen: string[] = [];
+    const fetchImpl = (async (url: string | URL) => {
+      seen.push(String(url));
+      return jsonResponse({ items: [event] });
+    }) as typeof fetch;
+    const out = JSON.parse(await executeGoogleTool("calendar_list_events", {}, TOKEN, fetchImpl)) as {
+      events: Array<{ id: string; title: string; start: string }>;
+    };
+    assert.equal(out.events.length, 1);
+    assert.equal(out.events[0].title, "Dentist");
+    assert.match(seen[0], /\/calendars\/primary\/events\?/);
+    assert.match(seen[0], /singleEvents=true/);
+    assert.match(seen[0], /orderBy=startTime/);
+  });
+
+  it("searches by text and reads one event in full", async () => {
+    const seen: string[] = [];
+    const fetchImpl = (async (url: string | URL) => {
+      seen.push(String(url));
+      if (String(url).includes("/events/e1")) return jsonResponse(event);
+      return jsonResponse({ items: [event] });
+    }) as typeof fetch;
+    const found = JSON.parse(await executeGoogleTool("calendar_search_events", { query: "dentist" }, TOKEN, fetchImpl)) as {
+      events: Array<{ id: string }>;
+    };
+    assert.equal(found.events.length, 1);
+    assert.match(seen[0], /q=dentist/);
+    assert.match(await executeGoogleTool("calendar_search_events", { query: "  " }, TOKEN, fetchImpl), /Give calendar_search_events a query/);
+    const read = JSON.parse(await executeGoogleTool("calendar_read_event", { eventId: "e1" }, TOKEN, fetchImpl)) as {
+      title: string;
+      attendees: Array<{ email: string }>;
+    };
+    assert.equal(read.title, "Dentist");
+    assert.deepEqual(read.attendees, [{ email: "a@b.c", name: "Ann", status: "accepted" }]);
+  });
+
+  it("runs through the route with the caller's token", async () => {
+    const fetchImpl = (async () => jsonResponse({ items: [event] })) as typeof fetch;
+    const response = await handleGoogleTool(
+      new Request("https://polyagent.cloud/api/google/tools", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` },
+        body: JSON.stringify({ tool: "calendar_list_events", arguments: {} }),
+      }),
+      fetchImpl,
+    );
+    assert.equal(response.status, 200);
+    const body = (await response.json()) as { ok: boolean; tool: string; result: { events: Array<{ title: string }> } };
+    assert.equal(body.tool, "calendar_list_events");
+    assert.equal(body.result.events[0].title, "Dentist");
+  });
+});
+
 describe("googleErrorText", () => {
   it("explains 401/403/404 plainly", () => {
     assert.match(googleErrorText(401, "bad", "https://gmail.googleapis.com/x"), /Sign in again/);
     assert.match(googleErrorText(403, "denied", "https://www.googleapis.com/drive/v3/files"), /403/);
     assert.match(googleErrorText(404, undefined, "https://gmail.googleapis.com/x"), /not found/);
+    assert.match(googleErrorText(401, "bad", "https://www.googleapis.com/calendar/v3/calendars/primary/events"), /Calendar.*Sign in again/);
   });
 });
 

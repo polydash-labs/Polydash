@@ -54,6 +54,18 @@ export function classifyToolCall(input: ToolApprovalInput): ApprovalDecision {
   if (name === "local_run_code") {
     return decision("mutate", "This runs a program on this computer.");
   }
+  if (name === "telegram_send_message") {
+    return decision("send", "This sends a Telegram message from the bot.");
+  }
+  if (name === "discord_send_message") {
+    return decision("send", "This sends a Discord message from the bot.");
+  }
+  if (name === "spotify_play") {
+    return decision("mutate", "This starts playback on your Spotify devices.");
+  }
+  if (name === "spotify_pause") {
+    return decision("mutate", "This pauses playback on your Spotify devices.");
+  }
   if (name === "computer_write_file" || name === "memory_write") {
     return decision("mutate", "This writes data the agent will keep.");
   }

@@ -20,6 +20,15 @@ async function loadRelease(): Promise<{ release: GithubRelease | null; error: st
   }
 }
 
+const FEATURES = [
+  { href: "/chat", title: "Chat", body: "Ask questions and get answers, with your conversation history kept on your machine." },
+  { href: "/connectors", title: "Polypad tools", body: "It can use Polypad tools, and you can add other tool servers too." },
+  { href: "/approvals", title: "A computer of its own", body: "It can run commands and browse the web on its own computer — but only after you approve it." },
+  { href: "/routines", title: "Memory and routines", body: "Notes stay in a file on your computer, and routines can run on a schedule while the app is open — or on the server, even when the app is closed." },
+  { href: "/approvals", title: "Approvals and a cost meter", body: "Anything that spends, sends, or posts waits for your OK, and you can see what each reply costs." },
+  { href: "/credits/pay", title: "Agent wallet, read first", body: "It can read your agent wallet. Sending money from it is turned off for now." },
+];
+
 export default async function HomePage() {
   const { release, error } = await loadRelease();
   const downloads = release ? pickDownloads(release.assets) : null;
@@ -37,32 +46,49 @@ export default async function HomePage() {
           <a className="btn" href="#download">Download the app</a>
         </p>
       </section>
-      <section id="screenshots" aria-label="App screenshots">
+      <section id="screenshots" aria-label="See it in action">
         <h2>See it in action</h2>
         <div className="shots">
-          <figure className="shot">
-            <div className="shot-frame">
-              <span className="shot-label">Chat view</span>
-              <span className="shot-soon">Real app screenshot — not captured yet</span>
-            </div>
-            <figcaption>Ask a question, get an answer, keep the thread.</figcaption>
-          </figure>
-          <figure className="shot">
-            <div className="shot-frame">
-              <span className="shot-label">Approval dialog</span>
-              <span className="shot-soon">Real app screenshot — not captured yet</span>
-            </div>
-            <figcaption>Spending, sending, or posting waits for your OK.</figcaption>
-          </figure>
-          <figure className="shot">
-            <div className="shot-frame">
-              <span className="shot-label">Cost meter</span>
-              <span className="shot-soon">Real app screenshot — not captured yet</span>
-            </div>
-            <figcaption>See what each reply costs before it adds up.</figcaption>
-          </figure>
+          <a className="shot" href="/chat">
+            <span className="shot-visual">
+              <span className="msg msg-user">
+                <span className="msg-role">You</span>
+                <span className="msg-text">What did my last reply cost?</span>
+              </span>
+              <span className="msg">
+                <span className="msg-role">Polyagent · GPT-5.2</span>
+                <span className="msg-text">0.4¢ — a short reply. You have 500 credits ($5.00) on your balance.</span>
+                <span className="msg-cost">0.4¢ · GPT-5.2</span>
+              </span>
+            </span>
+            <span className="shot-title">Chat</span>
+            <span className="shot-cap">Ask a question, get an answer, keep the thread.</span>
+            <span className="shot-link">Try hosted chat →</span>
+          </a>
+          <a className="shot" href="/approvals">
+            <span className="shot-visual">
+              <span className="mock-approval-title">Send 25 USDG</span>
+              <span className="mock-approval-sub">Agent wallet · $100/day limit</span>
+              <span className="mock-approval-btns">
+                <span className="mock-btn mock-btn-deny">Deny</span>
+                <span className="mock-btn">Approve</span>
+              </span>
+            </span>
+            <span className="shot-title">Approvals</span>
+            <span className="shot-cap">Spending, sending, or posting waits for your OK.</span>
+            <span className="shot-link">How approvals work →</span>
+          </a>
+          <a className="shot" href="/pricing">
+            <span className="shot-visual">
+              <span className="balance-line">Balance: <strong>500 credits ($5.00)</strong></span>
+              <span className="mock-row"><span>Last reply</span><span>0.4¢ · GPT-5.2</span></span>
+              <span className="mock-row"><span>Free trial</span><span>$5 on sign-up</span></span>
+            </span>
+            <span className="shot-title">Cost meter</span>
+            <span className="shot-cap">See what each reply costs before it adds up.</span>
+            <span className="shot-link">See pricing →</span>
+          </a>
         </div>
-        <p className="note">Screenshots are captured from the real desktop app. These slots are waiting on the first captures.</p>
       </section>
       <div className="downloads" id="download">
         <Download os="macOS" asset={downloads?.mac ?? null} />
@@ -89,30 +115,12 @@ export default async function HomePage() {
       <section id="features">
         <h2>What it does</h2>
         <div className="grid">
-          <article className="card">
-            <h3>Chat</h3>
-            <p>Ask questions and get answers, with your conversation history kept on your machine.</p>
-          </article>
-          <article className="card">
-            <h3>Polypad tools</h3>
-            <p>It can use Polypad tools, and you can add other tool servers too.</p>
-          </article>
-          <article className="card">
-            <h3>A computer of its own</h3>
-            <p>It can run commands and browse the web on its own computer — but only after you approve it.</p>
-          </article>
-          <article className="card">
-            <h3>Memory and routines</h3>
-            <p>Notes stay in a file on your computer, and routines can run on a schedule while the app is open — or on the server, from <a href="/routines">Routines</a>, even when the app is closed.</p>
-          </article>
-          <article className="card">
-            <h3>Approvals and a cost meter</h3>
-            <p>Anything that spends, sends, or posts waits for your OK, and you can see what each reply costs.</p>
-          </article>
-          <article className="card">
-            <h3>Agent wallet, read first</h3>
-            <p>It can read your agent wallet. Sending money from it is turned off for now.</p>
-          </article>
+          {FEATURES.map((item) => (
+            <a className="card card-link" key={item.title} href={item.href}>
+              <h3>{item.title}</h3>
+              <p>{item.body}</p>
+            </a>
+          ))}
         </div>
       </section>
 
@@ -121,10 +129,10 @@ export default async function HomePage() {
         <p className="lede">Connect opens the browser. You approve, and the desktop app comes back signed in. Tokens stay in the OS keychain.</p>
         <div className="grid">
           {CONNECTORS.map((item) => (
-            <article className="card" key={item.name}>
+            <a className="card card-link" key={item.id} href={`/connectors#connector-${item.id}`}>
               <h3>{item.name}</h3>
               <p>{item.detail}</p>
-            </article>
+            </a>
           ))}
         </div>
         <p><a href="/connectors">How connecting works</a></p>

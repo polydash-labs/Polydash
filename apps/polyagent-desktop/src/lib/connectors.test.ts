@@ -27,10 +27,15 @@ describe("connectors", () => {
       "github",
       "gmail",
       "gdrive",
+      "gcal",
       "slack",
       "notion",
       "x",
       "vercel",
+      "telegram",
+      "discord",
+      "linear",
+      "spotify",
     ]);
   });
 
@@ -40,10 +45,15 @@ describe("connectors", () => {
       "github",
       "gmail",
       "gdrive",
+      "gcal",
       "slack",
       "notion",
       "x",
       "vercel",
+      "telegram",
+      "discord",
+      "linear",
+      "spotify",
     ]);
     // Gmail and Drive have local read-only tools (no remote MCP server),
     // so they are offered as Sign in cards behind the Google broker.
@@ -52,6 +62,20 @@ describe("connectors", () => {
     expect(presetById("gmail")?.brokerProvider).toBe("google");
     expect(presetById("gdrive")?.brokerProvider).toBe("google");
     expect(serverFromPreset(presetById("gmail")!)).toMatchObject({ url: "", auth: "broker" });
+    // Calendar shares the Google broker with Gmail and Drive.
+    expect(presetById("gcal")?.brokerProvider).toBe("google");
+    expect(serverFromPreset(presetById("gcal")!)).toMatchObject({ url: "", auth: "broker" });
+    // Telegram and Discord take a pasted bot token, kept in the keychain.
+    expect(presetById("telegram")?.auth).toBe("apikey");
+    expect(presetById("telegram")?.keyPlaceholder).toContain("BotFather");
+    expect(presetById("discord")?.auth).toBe("apikey");
+    expect(presetById("discord")?.keyPlaceholder).toContain("Discord developer portal");
+    expect(serverFromPreset(presetById("telegram")!)).toMatchObject({ url: "", auth: "apikey", enabled: false });
+    // Linear and Spotify sign in through the broker like GitHub and Slack.
+    expect(presetById("linear")?.brokerProvider).toBe("linear");
+    expect(presetById("spotify")?.brokerProvider).toBe("spotify");
+    expect(serverFromPreset(presetById("linear")!)).toMatchObject({ url: "", auth: "broker" });
+    expect(serverFromPreset(presetById("spotify")!)).toMatchObject({ url: "", auth: "broker" });
   });
 
   it("adds a preset without putting the token in the saved config", () => {

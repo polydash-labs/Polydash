@@ -1,0 +1,138 @@
+// Interactive connector cards for /connectors.
+//
+// Every card is a real tap target: tapping it opens a panel with the
+// connector's live status (from /api/oauth/<provider>/status) and the
+// exact step to connect it. Cards used to be plain articles that did
+// nothing when tapped.
+//
+// The sign-in itself happens in the desktop app: the OAuth broker only
+// starts a flow the desktop initiates with a PKCE ticket, so a web
+// "Sign in" button would fail. The panel says so plainly and gives the
+// desktop step instead of a dead button.
+"use client";
+
+import { useEffect, useState } from "react";
+import { CONNECTORS, type Connector } from "@/lib/connectors";
+
+type Status = "checking" | "configured" | "not-set-up" | "unknown";
+
+function brokerProviders(): string[] {
+  const seen = new Set<string>();
+  for (const item of CONNECTORS) {
+    if (item.connect.kind === "broker") seen.add(item.connect.provider);
+  }
+  return [...seen];
+}
+
+function statusPill(item: Connector, status: Status): { text: string; className: string } {
+  if (item.connect.kind === "builtin") return { text: "Built in", className: "conn-status conn-status-ok" };
+  if (item.connect.kind === "token") return { text: "Desktop setup", className: "conn-status" };
+  if (status === "checking") return { text: "Checking…", className: "conn-status" };
+  if (status === "configured") return { text: "Ready to connect", className: "conn-status conn-status-ok" };
+  if (status === "not-set-up") return { text: "Not set up yet", className: "conn-status conn-status-off" };
+  return { text: "Status unknown", className: "conn-status" };
+}
+
+function ConnectPanel({ item, status }: { item: Connector; status: Status }) {
+  if (item.connect.kind === "builtin") {
+    return (
+      <div className="conn-body">
+        <p>{item.detail}</p>
+        <p>Built in — no sign-in needed.</p>
+        <p>
+          <a href={item.connect.href}>{item.connect.label} →</a>
+        </p>
+      </div>
+    );
+  }
+  if (item.connect.kind === "token") {
+    return (
+      <div className="conn-body">
+        <p>{item.detail}</p>
+        <p>
+          In the desktop app: Connectors → {item.name} → paste the token. It goes straight to the
+          operating system keychain — it is never sent to polyagent.cloud.
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className="conn-body">
+      <p>{item.detail}</p>
+      {status === "not-set-up" ? (
+        <p>
+          Not set up yet — the {item.name} OAuth app still needs to be created and its keys added to
+          polyagent.cloud. Until then, signing in from the desktop app will say so.
+        </p>
+      ) : (
+        <p>
+          Sign in from the Polyagent desktop app: Connectors → {item.name} → Sign in. The token
+          stays in the operating system keychain.
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function ConnectorCards() {
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [statusByProvider, setStatusByProvider] = useState<Record<string, Status>>({});
+
+  useEffect(() => {
+    const providers = brokerProviders();
+    let cancelled = false;
+    Promise.all(
+      providers.map(async (provider): Promise<[string, Status]> => {
+        try {
+          const res = await fetch(`/api/oauth/${provider}/status`);
+          if (!res.ok) return [provider, "unknown"];
+          const body = (await res.json()) as { configured?: unknown };
+          return [provider, body.configured === true ? "configured" : "not-set-up"];
+        } catch {
+          return [provider, "unknown"];
+        }
+      }),
+    ).then((entries) => {
+      if (!cancelled) setStatusByProvider(Object.fromEntries(entries));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return (
+    <div className="grid">
+      {CONNECTORS.map((item) => {
+        const status: Status =
+          item.connect.kind === "broker" ? (statusByProvider[item.connect.provider] ?? "checking") : "unknown";
+        const pill = statusPill(item, status);
+        const open = openId === item.id;
+        return (
+          <article className="card conn-card" key={item.id} id={`connector-${item.id}`}>
+            <button
+              type="button"
+              className="conn-head"
+              aria-expanded={open}
+              aria-controls={`conn-body-${item.id}`}
+              onClick={() => setOpenId(open ? null : item.id)}
+            >
+              <span className="conn-head-top">
+                <span className="conn-name">{item.name}</span>
+                <span className={pill.className}>{pill.text}</span>
+                <span className={`conn-chevron${open ? " conn-chevron-open" : ""}`} aria-hidden="true">
+                  ›
+                </span>
+              </span>
+              <span className="conn-hint">{open ? "Tap to close" : "Tap to see how to connect"}</span>
+            </button>
+            {open && (
+              <div className="conn-body-wrap" id={`conn-body-${item.id}`}>
+                <ConnectPanel item={item} status={status} />
+              </div>
+            )}
+          </article>
+        );
+      })}
+    </div>
+  );
+}

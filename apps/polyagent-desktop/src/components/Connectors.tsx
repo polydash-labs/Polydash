@@ -79,6 +79,13 @@ export function Connectors() {
         agent.saveServer({ ...server, enabled: true });
         return;
       }
+      // Pasted-key servers (Telegram, Discord) have no sign-in flow:
+      // the server is saved and the key is pasted in the panel below.
+      // connectServer would throw for them, so stop here.
+      if (server.auth === "apikey" || server.auth === "bearer") {
+        agent.saveServer(server);
+        return;
+      }
       const outcome = await connectServer(server, { listen: oauthListen, wait: oauthWait, open: openExternal });
       if (outcome.kind === "setup_needed") {
         setSetup((current) => ({ ...current, [server.id]: true }));
@@ -107,6 +114,16 @@ export function Connectors() {
     // client secret, which a public client never has. Say so plainly.
     if (secret?.tier === "mcp" && server.brokerProvider === "notion") {
       setInfo("Disconnected in this app. Also remove Polyagent in Notion → Settings → My connections — the token itself is still valid until you do.");
+    } else if (secret?.tier === "broker" && (server.brokerProvider === "linear" || server.brokerProvider === "spotify")) {
+      // Neither Linear nor Spotify offers a token-revocation endpoint,
+      // so the broker cannot kill the token server-side. The keychain
+      // copy is gone; the live token stays valid until it expires or
+      // the user removes Polyagent in the provider's settings.
+      setInfo(
+        server.brokerProvider === "linear"
+          ? "Disconnected in this app. Also remove Polyagent in Linear → Settings → Security — the token itself is still valid until you do."
+          : "Disconnected in this app. Also remove Polyagent in Spotify → Account → Apps — the token itself is still valid until you do.",
+      );
     } else {
       setInfo(null);
     }
@@ -239,7 +256,7 @@ export function Connectors() {
             {keyDraftFor === server.id && (server.auth === "apikey" || server.auth === "bearer") && (
               <div className="row">
                 <label className="field">API key
-                  <input type="password" autoComplete="off" placeholder={server.auth === "apikey" ? `Key sent as ${server.apiKeyHeader ?? "x-api-key"}` : "Bearer token"} value={keyDraft} onChange={(event) => setKeyDraft(event.target.value)} />
+                  <input type="password" autoComplete="off" placeholder={preset?.keyPlaceholder ?? (server.auth === "apikey" ? `Key sent as ${server.apiKeyHeader ?? "x-api-key"}` : "Bearer token")} value={keyDraft} onChange={(event) => setKeyDraft(event.target.value)} />
                 </label>
                 <button className="primary" type="button" onClick={() => void savePastedKey(server)}>Save key</button>
               </div>

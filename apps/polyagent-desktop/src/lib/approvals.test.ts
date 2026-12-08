@@ -33,6 +33,33 @@ describe("approvals", () => {
     expect(classifyToolCall({ name: "mystery_tool" })).toMatchObject({ kind: "sign", requiresApproval: true });
   });
 
+  it("stops connector writes and lets connector reads through", () => {
+    // Reads are free.
+    expect(classifyToolCall({ name: "calendar_list_events", readOnlyHint: true }).requiresApproval).toBe(false);
+    expect(classifyToolCall({ name: "telegram_read_messages", readOnlyHint: true }).requiresApproval).toBe(false);
+    expect(classifyToolCall({ name: "discord_read_messages", readOnlyHint: true }).requiresApproval).toBe(false);
+    expect(classifyToolCall({ name: "linear_list_issues", readOnlyHint: true }).requiresApproval).toBe(false);
+    expect(classifyToolCall({ name: "spotify_current_playback", readOnlyHint: true }).requiresApproval).toBe(false);
+    // Sends and playback changes always stop for approval, even with a
+    // read-only hint in the description — the name decides.
+    expect(classifyToolCall({ name: "telegram_send_message", description: "Send a Telegram message" })).toMatchObject({
+      kind: "send",
+      requiresApproval: true,
+    });
+    expect(classifyToolCall({ name: "discord_send_message", description: "Send a Discord message" })).toMatchObject({
+      kind: "send",
+      requiresApproval: true,
+    });
+    expect(classifyToolCall({ name: "spotify_play", description: "Start playback" })).toMatchObject({
+      kind: "mutate",
+      requiresApproval: true,
+    });
+    expect(classifyToolCall({ name: "spotify_pause", description: "Pause playback" })).toMatchObject({
+      kind: "mutate",
+      requiresApproval: true,
+    });
+  });
+
   it("classifies shell, browser, computer start, and wallet actions", () => {
     expect(classifyShell("ls -la").requiresApproval).toBe(false);
     expect(classifyShell("cat notes.txt").kind).toBe("read");

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  CALENDAR_TOOLS,
   DRIVE_TOOLS,
   GMAIL_TOOLS,
   executeGoogleTool,
@@ -25,22 +26,26 @@ function textResponse(body: string, status = 200): Response {
 const TOKEN = "ya29.test-token";
 
 describe("google tool catalog", () => {
-  it("offers Gmail and Drive tools, all marked read-only", () => {
+  it("offers Gmail, Drive, and Calendar tools, all marked read-only", () => {
     expect(GMAIL_TOOLS.map((tool) => tool.name)).toEqual(["gmail_search", "gmail_read_message", "gmail_list_labels"]);
     expect(DRIVE_TOOLS.map((tool) => tool.name)).toEqual(["drive_list_files", "drive_read_file"]);
-    for (const tool of [...GMAIL_TOOLS, ...DRIVE_TOOLS]) expect(tool.readOnlyHint).toBe(true);
+    expect(CALENDAR_TOOLS.map((tool) => tool.name)).toEqual(["calendar_list_events", "calendar_search_events", "calendar_read_event"]);
+    for (const tool of [...GMAIL_TOOLS, ...DRIVE_TOOLS, ...CALENDAR_TOOLS]) expect(tool.readOnlyHint).toBe(true);
     expect(googleToolsFor("gmail")).toBe(GMAIL_TOOLS);
     expect(googleToolsFor("gdrive")).toBe(DRIVE_TOOLS);
+    expect(googleToolsFor("gcal")).toBe(CALENDAR_TOOLS);
     expect(isGoogleServerId("gmail")).toBe(true);
     expect(isGoogleServerId("gdrive")).toBe(true);
+    expect(isGoogleServerId("gcal")).toBe(true);
     expect(isGoogleServerId("slack")).toBe(false);
     expect(isGoogleTool("gmail_search")).toBe(true);
     expect(isGoogleTool("drive_read_file")).toBe(true);
+    expect(isGoogleTool("calendar_list_events")).toBe(true);
     expect(isGoogleTool("gmail_send")).toBe(false);
   });
 
   it("has no write tool in the catalog", () => {
-    const names = [...GMAIL_TOOLS, ...DRIVE_TOOLS].map((tool) => tool.name).join(" ");
+    const names = [...GMAIL_TOOLS, ...DRIVE_TOOLS, ...CALENDAR_TOOLS].map((tool) => tool.name).join(" ");
     expect(names).not.toMatch(/send|delete|modify|share|upload|create|trash/);
   });
 });
@@ -192,11 +197,80 @@ describe("drive tools", () => {
   });
 });
 
+describe("calendar tools", () => {
+  const event = {
+    id: "e1",
+    summary: "Dentist",
+    description: "Checkup",
+    location: "Main St",
+    htmlLink: "https://calendar.google.com/event?eid=e1",
+    start: { dateTime: "2026-12-08T10:00:00-08:00" },
+    end: { dateTime: "2026-12-08T11:00:00-08:00" },
+    attendees: [{ email: "a@b.c", displayName: "Ann", responseStatus: "accepted" }],
+  };
+
+  it("lists upcoming events from now, soonest first", async () => {
+    const seen: string[] = [];
+    const fetchImpl = (async (url: string | URL) => {
+      seen.push(String(url));
+      return jsonResponse({ items: [event] });
+    }) as typeof fetch;
+    const out = JSON.parse(await executeGoogleTool("calendar_list_events", {}, TOKEN, fetchImpl)) as {
+      events: Array<{ id: string; title: string; start: string }>;
+    };
+    expect(out.events).toEqual([
+      {
+        id: "e1",
+        title: "Dentist",
+        start: "2026-12-08T10:00:00-08:00",
+        end: "2026-12-08T11:00:00-08:00",
+        location: "Main St",
+        description: "Checkup",
+        htmlLink: "https://calendar.google.com/event?eid=e1",
+      },
+    ]);
+    expect(seen[0]).toContain("/calendars/primary/events?");
+    expect(seen[0]).toContain("singleEvents=true");
+    expect(seen[0]).toContain("orderBy=startTime");
+    expect(seen[0]).toContain("timeMin=");
+  });
+
+  it("searches by text and reads one event in full", async () => {
+    const seen: string[] = [];
+    const fetchImpl = (async (url: string | URL) => {
+      seen.push(String(url));
+      if (String(url).includes("/events/e1")) return jsonResponse(event);
+      return jsonResponse({ items: [event] });
+    }) as typeof fetch;
+    const found = JSON.parse(await executeGoogleTool("calendar_search_events", { query: "dentist" }, TOKEN, fetchImpl)) as {
+      events: Array<{ id: string }>;
+    };
+    expect(found.events).toHaveLength(1);
+    expect(seen[0]).toContain("q=dentist");
+    expect(await executeGoogleTool("calendar_search_events", { query: "  " }, TOKEN, fetchImpl)).toMatch(/Give calendar_search_events a query/);
+    const read = JSON.parse(await executeGoogleTool("calendar_read_event", { eventId: "e1" }, TOKEN, fetchImpl)) as {
+      title: string;
+      attendees: Array<{ email: string }>;
+    };
+    expect(read.title).toBe("Dentist");
+    expect(read.attendees).toEqual([{ email: "a@b.c", name: "Ann", status: "accepted" }]);
+    expect(await executeGoogleTool("calendar_read_event", { eventId: "" }, TOKEN, fetchImpl)).toMatch(/eventId/);
+  });
+
+  it("says so plainly when there are no events", async () => {
+    const fetchImpl = (async () => jsonResponse({ items: [] })) as typeof fetch;
+    const out = JSON.parse(await executeGoogleTool("calendar_list_events", {}, TOKEN, fetchImpl)) as { events: unknown[]; note: string };
+    expect(out.events).toEqual([]);
+    expect(out.note).toMatch(/No upcoming events/);
+  });
+});
+
 describe("google error text", () => {
   it("explains 401/403/404 plainly", () => {
     expect(googleErrorText(401, "bad", "https://gmail.googleapis.com/x")).toMatch(/Sign in again/);
     expect(googleErrorText(403, "denied", "https://www.googleapis.com/drive/v3/files")).toMatch(/403/);
     expect(googleErrorText(404, undefined, "https://gmail.googleapis.com/x")).toMatch(/not found/);
+    expect(googleErrorText(401, "bad", "https://www.googleapis.com/calendar/v3/calendars/primary/events")).toMatch(/Calendar.*Sign in again/);
   });
 
   it("rejects unknown tools without throwing", async () => {
