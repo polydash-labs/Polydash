@@ -10,8 +10,13 @@ import {
   centsFromUsdc,
   centsFromUsdg,
   checkPriceGuard,
+  cryptoAmountFor,
+  formatUsd,
   polydashUsdFromSqrtPrice,
 } from "./pricing.ts";
+import { cronAuthorized } from "./http.ts";
+import { claimTrial } from "./trial.ts";
+import { walletSignIn, walletSignInNonce } from "./wallet-signin.ts";
 import { processNativeTransfer, processTransferLog } from "./watcher.ts";
 import { costCents, runHostedChat } from "./hosted.ts";
 import { walletLink, walletNonce } from "./wallets.ts";
@@ -97,6 +102,62 @@ describe("credits pricing (pure)", () => {
     assert.equal(costCents(1_000_000, 0, 2, 10, 0), 200);
     assert.equal(costCents(0, 1_000_000, 2, 10, 1000), 1100); // 10% markup
     assert.equal(costCents(1, 0, 2, 10, 0), 1); // ceiled, never undercharged
+  });
+});
+
+describe("pay page price math (Dec 8, 2026: dollars vs cents)", () => {
+  // The pay page keeps its amount in DOLLARS and prices in DOLLARS, so
+  // amount / price is the crypto amount. An earlier draft passed the
+  // dollar price to dollars() (cents) and showed "~$14.49 per ETH" for a
+  // $1,448.46 spot price; these tests pin the correct math and display.
+  it("prices $0.05 at $1,448.46/ETH as 0.0000345 ETH", () => {
+    assert.equal(cryptoAmountFor(0.05, 1448.46).toFixed(7), "0.0000345");
+  });
+
+  it("prices the Dec 7 screenshot case: $5 at $1,448.46/ETH is 0.0035 ETH", () => {
+    assert.equal(cryptoAmountFor(5, 1448.46).toFixed(4), "0.0035");
+  });
+
+  it("formats the ETH spot price as $1,448.46, not $14.49", () => {
+    assert.equal(formatUsd(1448.46), "$1,448.46");
+  });
+
+  it("formats a $5 top-up as $5.00", () => {
+    assert.equal(formatUsd(5), "$5.00");
+  });
+
+  it("returns 0 for a missing or non-positive price", () => {
+    assert.equal(cryptoAmountFor(5, 0), 0);
+    assert.equal(cryptoAmountFor(5, -1), 0);
+    assert.equal(cryptoAmountFor(0, 1448.46), 0);
+  });
+});
+
+describe("watcher cron auth", () => {
+  const req = (auth?: string) =>
+    new Request(
+      "https://polyagent.cloud/api/credits/watch",
+      auth ? { headers: { authorization: auth } } : {},
+    );
+
+  it("accepts the routines cron secret as a fallback", () => {
+    assert.equal(cronAuthorized({ POLYAGENT_ROUTINES_CRON_SECRET: "s3cr3t" }, req("Bearer s3cr3t")), true);
+  });
+
+  it("accepts a dedicated watch secret first", () => {
+    assert.equal(
+      cronAuthorized(
+        { POLYAGENT_CREDITS_WATCH_SECRET: "w4tch", POLYAGENT_ROUTINES_CRON_SECRET: "s3cr3t" },
+        req("Bearer w4tch"),
+      ),
+      true,
+    );
+  });
+
+  it("rejects a wrong bearer, a missing header, and a missing secret", () => {
+    assert.equal(cronAuthorized({ POLYAGENT_ROUTINES_CRON_SECRET: "s3cr3t" }, req("Bearer nope")), false);
+    assert.equal(cronAuthorized({ POLYAGENT_ROUTINES_CRON_SECRET: "s3cr3t" }, req()), false);
+    assert.equal(cronAuthorized({}, req("Bearer s3cr3t")), false);
   });
 });
 
@@ -467,5 +528,76 @@ describe("hosted proxy live search (JSON route)", () => {
     assert.equal(noCacheVar.body.cachedInputBilledAtFullRate, true);
     // 1000 x $2 + 500 x $10, per 1M = $0.007 -> 1 cent.
     assert.equal(noCacheVar.body.costCents, 1);
+  });
+});
+
+describe("trial claim (Dec 8, 2026: the tap did nothing)", () => {
+  const trialEnv = { POLYAGENT_CREDITS_TRIAL_CENTS: "500" };
+
+  function trialRequest(sessionToken: string) {
+    return new Request("https://polyagent.cloud/api/credits/trial", {
+      method: "POST",
+      headers: { authorization: `Bearer ${sessionToken}` },
+    });
+  }
+
+  it("grants $5 once, then 409s with a message the client can show", async () => {
+    const store = new MemoryAccountStore();
+    await store.putUser({ id: "user-1", email: "ada@example.com", syncSalt: "salt", createdAt: NOW });
+    const { sessionToken } = await createSession(store, { id: "user-1", email: "ada@example.com", syncSalt: "salt" }, NOW);
+
+    const first = await claimTrial(store, trialEnv, trialRequest(sessionToken), NOW);
+    assert.equal(first.status, 200);
+    assert.deepEqual(await first.json(), { ok: true, grantedCents: 500, balanceCents: 500 });
+
+    const second = await claimTrial(store, trialEnv, trialRequest(sessionToken), NOW);
+    assert.equal(second.status, 409);
+    const body = await second.json() as { error?: string };
+    assert.match(body.error ?? "", /already claimed/);
+    assert.equal((await store.getCreditAccount("user-1"))?.balanceCents, 500);
+  });
+
+  it("rejects wallet-only accounts with the verified-email reason, not a generic retry", async () => {
+    const store = new MemoryAccountStore();
+    await store.putUser({ id: "user-1", email: null, syncSalt: "salt", createdAt: NOW });
+    const { sessionToken } = await createSession(store, { id: "user-1", email: null, syncSalt: "salt" }, NOW);
+
+    const res = await claimTrial(store, trialEnv, trialRequest(sessionToken), NOW);
+    assert.equal(res.status, 403);
+    const body = await res.json() as { error?: string };
+    assert.match(body.error ?? "", /verified email/);
+    assert.equal((await store.getCreditAccount("user-1"))?.balanceCents, undefined);
+  });
+
+  it("wallet sign-in grants the trial to a returning account that never got one, never twice", async () => {
+    const account = privateKeyToAccount("0x0000000000000000000000000000000000000000000000000000000000000002");
+    const store = new MemoryAccountStore();
+    async function signIn(env: Record<string, string | undefined>) {
+      const nonceRes = await walletSignInNonce(store, new Request("https://polyagent.cloud/api/credits/wallet-signin/nonce", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ address: account.address }),
+      }), NOW);
+      assert.equal(nonceRes.status, 200);
+      const { message } = await nonceRes.json() as { message: string };
+      const signature = await account.signMessage({ message });
+      const res = await walletSignIn(store, env, new Request("https://polyagent.cloud/api/credits/wallet-signin/verify", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ address: account.address, signature }),
+      }), NOW);
+      assert.equal(res.status, 200);
+      return await res.json() as { trialGrantedCents: number; userId: string };
+    }
+
+    // Trial off at first sign-in: new account, no grant.
+    const first = await signIn({});
+    assert.equal(first.trialGrantedCents, 0);
+    // Trial on, same wallet signs in again: the stranded account gets its $5 now.
+    const second = await signIn(trialEnv);
+    assert.equal(second.trialGrantedCents, 500);
+    assert.equal((await store.getCreditAccount(second.userId))?.balanceCents, 500);
+    // A third sign-in grants nothing more.
+    const third = await signIn(trialEnv);
+    assert.equal(third.trialGrantedCents, 0);
+    assert.equal((await store.getCreditAccount(second.userId))?.balanceCents, 500);
   });
 });

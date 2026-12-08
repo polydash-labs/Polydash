@@ -9,7 +9,7 @@ import {
   TREASURY_DEFAULT,
   maxTopupCents,
 } from "@/lib/credits/constants";
-import { getEthUsd, polydashUsdFromSqrtPrice, STATE_VIEW_ABI } from "@/lib/credits/pricing";
+import { cryptoAmountFor, formatUsd, getEthUsd, polydashUsdFromSqrtPrice, STATE_VIEW_ABI } from "@/lib/credits/pricing";
 import { privyEnabled } from "@/lib/privy-config";
 import { PrivySignInPanel, PrivyWalletLink } from "@/components/privy/privy-auth";
 import { WalletSignInPanel } from "@/components/wallet/wallet-auth";
@@ -69,6 +69,13 @@ interface Balance {
 type Asset = "eth" | "usdg" | "polydash";
 type Estimate = { priceUsd: number } | "loading" | "unavailable";
 
+/**
+ * Cents only. amountCents from the ledger/server is genuinely cents, so
+ * outcomeMessage may use this. Everything else on this page is DOLLARS
+ * (amount, estimate.priceUsd) and must use formatUsd() from pricing.ts —
+ * passing dollars here divides by 100 and showed "~$14.49 per ETH" for a
+ * $1,448.46 spot price (Dec 8, 2026).
+ */
 function dollars(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`;
 }
@@ -324,13 +331,15 @@ export default function PayClient() {
     setCustomAmount("");
   }
 
+  // Amount and price are both dollars, so amount / price is the crypto
+  // amount (cryptoAmountFor) — no /100 anywhere; see pricing.ts.
   const polydashTokens =
     asset === "polydash" && estimate !== "loading" && estimate !== "unavailable"
-      ? amount / estimate.priceUsd
+      ? cryptoAmountFor(amount, estimate.priceUsd)
       : null;
   const ethAmount =
     asset === "eth" && estimate !== "loading" && estimate !== "unavailable"
-      ? amount / estimate.priceUsd
+      ? cryptoAmountFor(amount, estimate.priceUsd)
       : null;
   // Polypad's Coinbase Wallet deep link: opens this page inside the
   // wallet app's browser, where the wallet can send from.
@@ -408,7 +417,7 @@ export default function PayClient() {
         <li className={step >= 2 ? "step step-current" : "step step-locked"} aria-current={step === 2 ? "step" : undefined}>
           <span className="step-num">{done ? "✓" : "2"}</span>
           <div>
-            <h2>Send {dollars(amount)}</h2>
+            <h2>Send {formatUsd(amount)}</h2>
             {linked.length === 0 ? (
               <p>Link a wallet first — step 1 above.</p>
             ) : (
@@ -472,7 +481,7 @@ export default function PayClient() {
                   <QrCode text={treasury} />
                   <div>
                     <p className="send-amount">
-                      Send <strong>{dollars(amount)}</strong>
+                      Send <strong>{formatUsd(amount)}</strong>
                     </p>
                     {asset === "usdg" ? (
                       <p>
@@ -490,7 +499,7 @@ export default function PayClient() {
                       ) : (
                         <p>
                           About <strong>{ethAmount?.toFixed(4)} ETH</strong> at the current
-                          Coinbase price (~{dollars(estimate.priceUsd)} per ETH). The exact credit
+                          Coinbase price (~{formatUsd(estimate.priceUsd)} per ETH). The exact credit
                           is priced when your payment lands, so it may differ a little.
                         </p>
                       )
@@ -504,7 +513,7 @@ export default function PayClient() {
                     ) : (
                       <p>
                         About <strong>{polydashTokens?.toFixed(2)} $Polydash</strong> at the
-                        current pool price (~{dollars(estimate.priceUsd)} each). The exact credit
+                        current pool price (~{formatUsd(estimate.priceUsd)} each). The exact credit
                         is priced when your payment lands, so it may differ a little.
                       </p>
                     )}
@@ -543,8 +552,8 @@ export default function PayClient() {
                 </div>
                 {!done && (
                   <p className="waiting">
-                    Waiting for your payment — we check your balance every few seconds. It usually
-                    takes a few minutes for the transfer to confirm.
+                    Waiting for your payment — we watch the chain and credit it automatically,
+                    usually within a few minutes of it confirming.
                   </p>
                 )}
               </>

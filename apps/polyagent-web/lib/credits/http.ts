@@ -36,3 +36,24 @@ export async function requireAdmin(
   if (!isAdmin(env, session.email)) return { session: null, error: json({ error: "Not found." }, 404) };
   return { session, error: null };
 }
+
+/**
+ * Vercel Cron authorization for the watcher (and any other cron route).
+ * Vercel sends `Authorization: Bearer <CRON_SECRET>` for cron calls.
+ * Accepts a dedicated watch secret, Vercel's generated CRON_SECRET, or
+ * the routines cron secret (POLYAGENT_ROUTINES_CRON_SECRET) — the last
+ * is the only cron secret set in Vercel today, and the routines route
+ * documents it as the value Jon set to Vercel's generated one. False
+ * when no secret is configured at all: cron endpoints never run
+ * unauthenticated.
+ */
+export function cronAuthorized(
+  env: Record<string, string | undefined>,
+  request: Request,
+): boolean {
+  const expected =
+    env.POLYAGENT_CREDITS_WATCH_SECRET ?? env.CRON_SECRET ?? env.POLYAGENT_ROUTINES_CRON_SECRET ?? "";
+  if (!expected) return false;
+  const header = request.headers.get("authorization") ?? "";
+  return header === `Bearer ${expected}`;
+}
