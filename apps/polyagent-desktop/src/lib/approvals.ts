@@ -43,6 +43,15 @@ export function classifyToolCall(input: ToolApprovalInput): ApprovalDecision {
   if (name === "computer_run_code") {
     return decision("mutate", "This runs a program on the cloud computer.");
   }
+  if (name === "local_list_files" || name === "local_read_file" || name === "local_search_files") {
+    return decision("read", "This only reads files inside folders the user shared.");
+  }
+  if (name === "local_write_file") {
+    return decision("mutate", "This changes a file on this computer.");
+  }
+  if (name === "local_run_code") {
+    return decision("mutate", "This runs a program on this computer.");
+  }
   if (name === "computer_write_file" || name === "memory_write") {
     return decision("mutate", "This writes data the agent will keep.");
   }
@@ -92,7 +101,10 @@ function isObviouslyRead(name: string): boolean {
     name === "memory_search" ||
     name === "computer_read_file" ||
     name === "computer_screenshot" ||
-    name === "computer_status"
+    name === "computer_status" ||
+    name === "local_list_files" ||
+    name === "local_read_file" ||
+    name === "local_search_files"
   );
 }
 
@@ -178,6 +190,10 @@ export function approvalSummary(name: string, args: unknown, decision: ApprovalD
     if (amount) lines.push({ label: "Amount", value: token ? `${amount} ${token}` : amount });
     const where = firstArgString(obj, ["url", "link"]);
     if (where) lines.push({ label: "Where", value: where });
+    const file = firstArgString(obj, ["path", "folder", "file"]);
+    if (file) lines.push({ label: "File", value: file });
+    const language = firstArgString(obj, ["language"]);
+    if (language) lines.push({ label: "Language", value: language });
     const command = firstArgString(obj, ["command"]);
     if (command) lines.push({ label: "Command", value: command });
   }

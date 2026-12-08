@@ -1289,6 +1289,8 @@ function Settings() {
   const [key, setKey] = useState("");
   const [polypad, setPolypad] = useState("");
   const [e2b, setE2b] = useState("");
+  const [folder, setFolder] = useState("");
+  const [folderError, setFolderError] = useState<string | null>(null);
   const [update, setUpdate] = useState<string | null>(null);
   const [keyError, setKeyError] = useState<string | null>(null);
   function storeKey(account: string, secret: string, clear: () => void) {
@@ -1397,6 +1399,28 @@ function Settings() {
         </label>
         <button className="ghost" type="button" onClick={() => storeKey("e2b", e2b, () => setE2b(""))}>Save E2B key</button>
         {keyError && <p className="error">{keyError}</p>}
+      </div>
+      <div className="panel">
+        <h3>Your files on this computer</h3>
+        <p>Polyagent can read files in the folders you choose. It will always ask before changing, deleting, or running anything. Files are never sent anywhere except to the model you are chatting with, as part of a reply. Your whole home folder and system folders can never be shared — pick one folder at a time.</p>
+        {agent.localFolders.length === 0
+          ? <p>No folders shared yet. Add one below and Polyagent can read the files inside it.</p>
+          : (
+            <ul>
+              {agent.localFolders.map((shared) => (
+                <li key={shared.path}>
+                  <span>{shared.path}</span>
+                  {" "}
+                  <button className="ghost" type="button" onClick={() => agent.revokeLocalFolder(shared.path)}>Remove</button>
+                </li>
+              ))}
+            </ul>
+          )}
+        <label className="field">Add a folder
+          <input value={folder} autoComplete="off" placeholder="/Users/you/Documents/projects" onChange={(event) => setFolder(event.target.value)} />
+        </label>
+        <button className="primary" type="button" onClick={() => void agent.grantLocalFolder(folder).then((error) => { setFolderError(error); if (!error) setFolder(""); })}>Share this folder</button>
+        {folderError && <p className="error">{folderError}</p>}
       </div>
       <div className="panel">
         <h3>Connectors</h3>

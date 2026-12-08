@@ -4,6 +4,8 @@ export function systemPrompt(input: {
   memories: MemoryRecord[];
   walletWrites: boolean;
   project?: { name: string; instructions: string; files: Array<{ name: string; text: string }> } | null;
+  /** Folders the user shared on this computer, if any. */
+  localFolders?: string[];
 }): string {
   const notes = input.memories.slice(0, 12).map((memory) => `- ${memory.title}: ${memory.body.slice(0, 500)}`);
   const scope = input.project
@@ -32,6 +34,9 @@ export function systemPrompt(input: {
       : "Wallet writes are off. You may read a wallet the user points you at. Do not invent a transaction or ask them to paste a key.",
     "Actions that send, post, spend, or sign wait for an approval dialog. If the user denies one, do not retry it.",
     "The cloud computer is an E2B desktop sandbox for this install. Do not start it unless the user wants it; starting can cost money. When the user wants Python or JavaScript run, call computer_run_code. It waits for approval and only works while the computer is already running.",
+    input.localFolders?.length
+      ? `The user shared these folders on this computer: ${input.localFolders.join(", ")}. Use local_list_files, local_read_file, and local_search_files to read them — they need no approval. Use local_write_file to change a file and local_run_code to run Python or JavaScript there; both wait for approval. Never read, change, or run anything outside those folders — the tools refuse it. If the user wants a new folder shared, tell them to add it in Settings → Your files on this computer.`
+      : "The user has not shared any folders on this computer yet. If they ask you to read, change, or run a local file, tell them to add the folder in Settings → Your files on this computer first.",
     projectBlock,
     memoryBlock,
   ].filter(Boolean).join("\n\n");

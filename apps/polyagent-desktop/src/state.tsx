@@ -572,7 +572,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       },
     });
     return settled.output;
-  }, [ask, computer, persist, reloadLists]);
+  }, [ask, computer, localFiles, persist, reloadLists]);
 
   const appendVoiceLine = useCallback((role: "user" | "assistant", text: string) => {
     const store = storeRef.current;
@@ -846,7 +846,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       }
       if (usedHosted) void refreshCreditBalance();
     }
-  }, [ask, computer, openTopUp, persist, refreshCreditBalance, reloadLists, speak]);
+  }, [ask, computer, localFiles, openTopUp, persist, refreshCreditBalance, reloadLists, speak]);
 
   /** Retry: the last user message is already persisted, so re-run the turn. */
   const retryLast = useCallback(async () => {
