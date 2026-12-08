@@ -186,6 +186,24 @@ export async function privySignIn(
     };
     await store.putUser(user);
   }
+  // Backfill the verified email on a returning Privy account whose row
+  // has none. An account created when the identity carried no email
+  // keeps email null forever otherwise: Privy access tokens carry no
+  // email claim, and the API lookup above fails closed and is swallowed,
+  // so a failed lookup at creation poisons the row. The trial claim
+  // then 403s for a signed-in email user (Jon, Dec 8 — balance $0.00,
+  // "Get your free $5" answered "needs a verified email"), and the
+  // wallet auto-grant never runs for an email account. Only fill a
+  // missing email, never overwrite one, and never take an email
+  // another account already holds — in that case sign-in still
+  // succeeds and the email stays missing.
+  if (!user.email && identity.email) {
+    const clash = await store.getUserByEmail(identity.email);
+    if (!clash) {
+      user = { ...user, email: identity.email };
+      await store.putUser(user);
+    }
+  }
   // The Privy embedded wallet auto-links when Privy reports it for this user.
   for (const address of identity.wallets) {
     await store.linkWallet(user.id, address, now);
