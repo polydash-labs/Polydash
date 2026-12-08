@@ -15,6 +15,18 @@ export interface Connector {
   connect: ConnectorConnect;
 }
 
+/**
+ * The one tap that works from the panel, on any device. Connecting a
+ * service happens in the Polyagent desktop app (Mac/Windows) — there is
+ * no phone app and the web cannot finish an OAuth flow on its own — so
+ * every panel links there instead of dead-ending at a sentence. The
+ * built-in connector links to hosted chat, which does work on the phone.
+ */
+export function connectCta(item: Connector): { label: string; href: string } {
+  if (item.connect.kind === "builtin") return { label: item.connect.label, href: item.connect.href };
+  return { label: "Get the desktop app", href: "/#download" };
+}
+
 export const CONNECTORS: Connector[] = [
   { id: "polypad", name: "Polypad", detail: "Built in. Public reads on Robinhood Chain need no token.", connect: { kind: "builtin", href: "/chat", label: "Use Polypad tools in hosted chat" } },
   { id: "github", name: "GitHub", detail: "Connect opens GitHub. The token stays in the desktop keychain. It asks for full repository access (the repo scope, including private repos) — you approve that on GitHub.", connect: { kind: "broker", provider: "github" } },
