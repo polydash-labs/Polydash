@@ -24,6 +24,14 @@ interface AdminData {
   outstandingCents: number;
   spentCents: number;
   creditedByKind: Record<string, number>;
+  usage: {
+    calls: number;
+    costCents: number;
+    inputTokens: number;
+    outputTokens: number;
+    byModel: Array<{ model: string; calls: number; costCents: number }>;
+    byKind: Array<{ kind: string; calls: number; costCents: number }>;
+  };
   payments: Payment[];
   treasury: { polydashRaw: string; usdgRaw: string };
 }
@@ -125,7 +133,45 @@ export default function AdminClient() {
             <article className="card"><h3>Credited — trial</h3><p>{dollars(data.creditedByKind.trial ?? 0)}</p></article>
             <article className="card"><h3>Treasury $Polydash</h3><p className="mono">{data.treasury.polydashRaw}</p></article>
             <article className="card"><h3>Treasury USDG (base units)</h3><p className="mono">{data.treasury.usdgRaw}</p></article>
+            <article className="card"><h3>API calls</h3><p>{data.usage.calls.toLocaleString()}</p></article>
+            <article className="card"><h3>API cost</h3><p>{dollars(data.usage.costCents)}</p></article>
+            <article className="card"><h3>Input tokens</h3><p>{data.usage.inputTokens.toLocaleString()}</p></article>
+            <article className="card"><h3>Output tokens</h3><p>{data.usage.outputTokens.toLocaleString()}</p></article>
           </div>
+          <h2>API usage by model</h2>
+          {data.usage.byModel.length === 0 ? (
+            <p>No settled API calls yet.</p>
+          ) : (
+            <table>
+              <thead><tr><th>Model</th><th>Calls</th><th>Cost</th></tr></thead>
+              <tbody>
+                {data.usage.byModel.map((row) => (
+                  <tr key={row.model}>
+                    <td className="mono">{row.model}</td>
+                    <td>{row.calls.toLocaleString()}</td>
+                    <td>{dollars(row.costCents)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          <h2>API usage by kind</h2>
+          {data.usage.byKind.length === 0 ? (
+            <p>No settled API calls yet.</p>
+          ) : (
+            <table>
+              <thead><tr><th>Kind</th><th>Calls</th><th>Cost</th></tr></thead>
+              <tbody>
+                {data.usage.byKind.map((row) => (
+                  <tr key={row.kind}>
+                    <td>{row.kind}</td>
+                    <td>{row.calls.toLocaleString()}</td>
+                    <td>{dollars(row.costCents)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
           <h2>Payments (unmatched and flagged first)</h2>
           {data.payments.length === 0 && <p>No payments recorded yet.</p>}
           {data.payments.map((payment) => (

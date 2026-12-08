@@ -25,6 +25,16 @@ export async function POST(request: Request) {
     const body = await readJson(request);
     const result = await handlePolypadToolBody(body, fetch);
     if (!result.ok) return cors(json({ error: result.error }, result.status));
+    // Log the call (free — tool calls are not charged) so the user's
+    // API usage shows it. Logging never breaks the tool call: a
+    // failed write is swallowed, and only successful calls are logged —
+    // a refused or failed tool is not a call.
+    try {
+      await store.recordHostedToolCall(session.userId, result.tool, Date.now());
+    } catch {
+      // Ignore: the tool already ran and the user already has the
+      // answer; a missing log row is not worth failing the turn over.
+    }
     return cors(json({ ok: true, tool: result.tool, result: result.result, summary: result.summary }));
   } catch (err) {
     return cors(storeUnavailable(err));
