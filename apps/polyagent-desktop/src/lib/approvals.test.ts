@@ -86,6 +86,29 @@ describe("approvals", () => {
     expect(summary.lines).toContainEqual({ label: "Amount", value: "10 USDG" });
     expect(JSON.stringify(summary)).not.toContain("sk-live");
 
+    // A Polypad prepare says plainly in the dialog that nothing moves
+    // yet — approving it is not approving a completed payment.
+    expect(summary.lines).toContainEqual({
+      label: "Sending",
+      value: "Nothing moves yet — this only prepares it. You sign it in your own wallet afterwards.",
+    });
+    const pay = approvalSummary(
+      "polypad_pay_agent",
+      { recipient: "Pilot Agent", amountUsd: "10" },
+      { kind: "spend", requiresApproval: true, reason: "Pay an agent." },
+    );
+    expect(pay.lines).toContainEqual({ label: "To", value: "Pilot Agent" });
+    expect(pay.lines).toContainEqual({
+      label: "Sending",
+      value: "Nothing moves yet — this only prepares it. You sign it in your own wallet afterwards.",
+    });
+    const read = approvalSummary(
+      "polypad_get_fund",
+      { fund: "Polyfund" },
+      { kind: "read", requiresApproval: false, reason: "This tool is marked read-only." },
+    );
+    expect(read.lines).not.toContainEqual(expect.objectContaining({ label: "Sending" }));
+
     const shell = approvalSummary(
       "computer_shell",
       { command: "ls" },

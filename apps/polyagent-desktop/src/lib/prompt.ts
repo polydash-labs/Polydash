@@ -1,4 +1,5 @@
 import type { MemoryRecord } from "./memory";
+import { polypadActionPrompt } from "./polypad-actions";
 
 export function systemPrompt(input: {
   memories: MemoryRecord[];
@@ -6,6 +7,8 @@ export function systemPrompt(input: {
   project?: { name: string; instructions: string; files: Array<{ name: string; text: string }> } | null;
   /** Folders the user shared on this computer, if any. */
   localFolders?: string[];
+  /** True on a hosted turn (paid with Poly credits): approval-class Polypad actions become drafts. */
+  hosted?: boolean;
 }): string {
   const notes = input.memories.slice(0, 12).map((memory) => `- ${memory.title}: ${memory.body.slice(0, 500)}`);
   const scope = input.project
@@ -29,6 +32,7 @@ export function systemPrompt(input: {
     "When the user states a durable fact or preference — a name, a standing instruction, a project, or a constraint they want kept — call memory_write with a short title and the fact. The note is visible and editable in the Memory panel. Skip one-off questions, secrets, and anything they did not state as something to keep. Do not say a note is saved until the tool result says so.",
     "Polypad is non-custodial. Its tools read data or prepare unsigned transactions on Robinhood Chain (chain id 4663). Never ask for a private key, seed phrase, or keystore. After a prepare tool, show what the user pays, what they receive at least, the fees, and the risks before any signing link.",
     "The agent wallet is a separate ERC-4337 account on Arbitrum One. Staking and token launches are not on that chain.",
+    polypadActionPrompt(input.hosted === true),
     input.walletWrites
       ? "Wallet writes are enabled for this build. Still wait for the approval dialog before any sign or broadcast."
       : "Wallet writes are off. You may read a wallet the user points you at. Do not invent a transaction or ask them to paste a key.",

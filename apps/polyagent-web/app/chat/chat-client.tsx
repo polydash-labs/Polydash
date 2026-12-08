@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Markdown } from "@/components/markdown";
+import { POLYPAD_QUICK_ACTIONS, POLYPAD_READONLY_TOOL_DEFS, polypadActionPrompt } from "@/lib/polypad-actions";
 import { privyEnabled } from "@/lib/privy-config";
 import { PrivySignInPanel } from "@/components/privy/privy-auth";
 
@@ -409,8 +410,34 @@ export default function ChatClient() {
     }
   }
 
-  async function send(userText: string) {
-    const text = userText.trim();
+  /**
+   * One read-only Polypad tool call, through the server route. The
+   * server only runs read-only tools and clips the result; a failure
+   * becomes a plain-language output the model can report, never a
+   * crash. The plain summary (amount, fee, Verified status, fund
+   * value, job id, balances) rides along so the reply shows the
+   * numbers that matter.
+   */
+  async function runPolypadToolCall(call: { id: string; name: string; arguments: Record<string, unknown> }): Promise<{ id: string; output: string }> {
+    try {
+      const res = await fetch("/api/polypad/tools", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ tool: call.name, arguments: call.arguments }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { result?: string; summary?: string; error?: string };
+      if (!res.ok) {
+        return { id: call.id, output: typeof body.error === "string" && body.error ? body.error : "That Polypad lookup failed." };
+      }
+      const text = typeof body.result === "string" ? body.result : "";
+      const summary = typeof body.summary === "string" && body.summary ? `\n\nPlain summary: ${body.summary}` : "";
+      return { id: call.id, output: text + summary };
+    } catch {
+      return { id: call.id, output: "That Polypad lookup did not answer. Try again in a moment." };
+    }
+  }
+
+  async function send(userText: string) {    const text = userText.trim();
     if (!text || streaming || !token) return;
     setStreamError("");
     setNeedsTopup(false);
@@ -446,116 +473,166 @@ export default function ChatClient() {
     setStreaming(true);
     const controller = new AbortController();
     abortRef.current = controller;
+    // Polypad actions are first-class here: the system prompt names
+    // them in plain words, and the read-only Polypad tools ride along
+    // on the turn so the model can look up a fund, a token, an agent,
+    // or the paid-jobs board. Approval-class tools are never sent, so
+    // they can never run from hosted chat — the model drafts them
+    // instead (amount, fee, total) for approval on desktop.
+    const wireMessages = [
+      { role: "system", content: polypadActionPrompt(true) },
+      ...history.map((m) => ({ role: m.role, content: m.content })),
+    ];
+    const baseBody = {
+      messages: wireMessages,
+      model,
+      ...(search !== "off" ? { search } : {}),
+      tools: POLYPAD_READONLY_TOOL_DEFS,
+    };
+    // Hosted tool rounds: when the model asks for read-only Polypad
+    // tools, the page runs each call through POST /api/polypad/tools
+    // and posts the results back for a follow-up turn — up to 3 rounds.
+    // Each follow-up turn is metered separately, like on desktop.
+    let toolResults: Array<{ id: string; output: string }> | undefined;
+    let replyText = "";
+    let settled = false;
     try {
-      const res = await fetch("/api/credits/chat/stream", {
-        method: "POST",
-        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify({
-          messages: history.map((m) => ({ role: m.role, content: m.content })),
-          model,
-          ...(search !== "off" ? { search } : {}),
-        }),
-        signal: controller.signal,
-      });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { error?: string };
-        updateConversation(convId, (conv) => ({ ...conv, messages: conv.messages.slice(0, -1) }));
-        if (res.status === 401) {
-          localStorage.removeItem(SESSION_KEY);
-          setToken("");
-          setBalance(null);
-          setLoadError("Your session expired. Sign in again below to keep chatting.");
-        } else if (res.status === 402) {
-          setNeedsTopup(true);
-          setLastFailed(text);
-        } else {
-          setStreamError(body.error ?? "Hosted chat did not answer. Nothing was charged.");
-        }
-        return;
-      }
-      if (!res.body) {
-        updateConversation(convId, (conv) => ({ ...conv, messages: conv.messages.slice(0, -1) }));
-        setStreamError("The server sent no reply stream. Nothing was charged.");
-        return;
-      }
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      let replyText = "";
-      let settled = false;
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let boundary = buffer.indexOf("\n\n");
-        while (boundary !== -1) {
-          const block = buffer.slice(0, boundary);
-          buffer = buffer.slice(boundary + 2);
-          for (const line of block.split("\n")) {
-            if (!line.startsWith("data:")) continue;
-            let event: Record<string, unknown>;
-            try {
-              event = JSON.parse(line.slice(5).trim()) as Record<string, unknown>;
-            } catch {
-              continue;
+      for (let round = 0; round < 4; round += 1) {
+        const res = await fetch("/api/credits/chat/stream", {
+          method: "POST",
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          body: JSON.stringify(toolResults ? { ...baseBody, toolResults } : baseBody),
+          signal: controller.signal,
+        });
+        if (!res.ok) {
+          const body = (await res.json().catch(() => ({}))) as { error?: string };
+          if (round === 0) {
+            updateConversation(convId, (conv) => ({ ...conv, messages: conv.messages.slice(0, -1) }));
+            if (res.status === 401) {
+              localStorage.removeItem(SESSION_KEY);
+              setToken("");
+              setBalance(null);
+              setLoadError("Your session expired. Sign in again below to keep chatting.");
+            } else if (res.status === 402) {
+              setNeedsTopup(true);
+              setLastFailed(text);
+            } else {
+              setStreamError(body.error ?? "Hosted chat did not answer. Nothing was charged.");
             }
-            if (event.type === "delta" && typeof event.text === "string") {
-              replyText += event.text;
-              const snapshot = replyText;
-              updateConversation(convId, (conv) => ({
-                ...conv,
-                messages: conv.messages.map((m, i) => (i === conv.messages.length - 1 ? { ...m, content: snapshot } : m)),
-              }));
-            } else if (event.type === "citations" && Array.isArray(event.citations)) {
-              // Sources xAI cited, with their links — rendered under the
-              // reply so every searched fact can be checked.
-              const citations = (event.citations as Array<Record<string, unknown>>)
-                .filter((c) => typeof c.url === "string" && /^https?:\/\//.test(c.url))
-                .map((c) => ({ url: c.url as string, title: typeof c.title === "string" ? c.title : "" }));
-              if (citations.length > 0) {
-                const snapshot = citations;
+            return;
+          }
+          setStreamError(body.error ?? "The follow-up reply did not answer. The part already shown still stands.");
+          break;
+        }
+        if (!res.body) {
+          if (round === 0) {
+            updateConversation(convId, (conv) => ({ ...conv, messages: conv.messages.slice(0, -1) }));
+            setStreamError("The server sent no reply stream. Nothing was charged.");
+            return;
+          }
+          setStreamError("The server sent no follow-up stream. The part already shown still stands.");
+          break;
+        }
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let pendingCalls: Array<{ id: string; name: string; arguments: Record<string, unknown> }> = [];
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let boundary = buffer.indexOf("\n\n");
+          while (boundary !== -1) {
+            const block = buffer.slice(0, boundary);
+            buffer = buffer.slice(boundary + 2);
+            for (const line of block.split("\n")) {
+              if (!line.startsWith("data:")) continue;
+              let event: Record<string, unknown>;
+              try {
+                event = JSON.parse(line.slice(5).trim()) as Record<string, unknown>;
+              } catch {
+                continue;
+              }
+              if (event.type === "delta" && typeof event.text === "string") {
+                replyText += event.text;
+                const snapshot = replyText;
                 updateConversation(convId, (conv) => ({
                   ...conv,
-                  messages: conv.messages.map((m, i) => (i === conv.messages.length - 1 ? { ...m, citations: snapshot } : m)),
+                  messages: conv.messages.map((m, i) => (i === conv.messages.length - 1 ? { ...m, content: snapshot } : m)),
                 }));
+              } else if (event.type === "citations" && Array.isArray(event.citations)) {
+                // Sources xAI cited, with their links — rendered under the
+                // reply so every searched fact can be checked.
+                const citations = (event.citations as Array<Record<string, unknown>>)
+                  .filter((c) => typeof c.url === "string" && /^https?:\/\//.test(c.url))
+                  .map((c) => ({ url: c.url as string, title: typeof c.title === "string" ? c.title : "" }));
+                if (citations.length > 0) {
+                  const snapshot = citations;
+                  updateConversation(convId, (conv) => ({
+                    ...conv,
+                    messages: conv.messages.map((m, i) => (i === conv.messages.length - 1 ? { ...m, citations: snapshot } : m)),
+                  }));
+                }
+              } else if (event.type === "tool_calls") {
+                // The model wants read-only Polypad tools. Collect them;
+                // the round ends here and the page runs them below.
+                const calls = Array.isArray(event.calls) ? event.calls : [];
+                pendingCalls = calls.flatMap((call) => {
+                  const entry = call as { id?: string; name?: string; arguments?: unknown };
+                  if (typeof entry.name !== "string" || !entry.name) return [];
+                  const args = entry.arguments && typeof entry.arguments === "object" && !Array.isArray(entry.arguments)
+                    ? (entry.arguments as Record<string, unknown>)
+                    : {};
+                  return [{ id: typeof entry.id === "string" && entry.id ? entry.id : `call_${entry.name}`, name: entry.name, arguments: args }];
+                });
+                const search = parseSearchEvent(event);
+                if (search) {
+                  updateConversation(convId, (conv) => ({
+                    ...conv,
+                    messages: conv.messages.map((m, i) =>
+                      i === conv.messages.length - 1 ? { ...m, ...(search ?? {}) } : m,
+                    ),
+                  }));
+                }
+              } else if (event.type === "done") {
+                settled = true;
+                const usage = event.usage as { inputTokens?: number; outputTokens?: number } | undefined;
+                const costCents = typeof event.costCents === "number" ? event.costCents : undefined;
+                if (typeof event.balanceCents === "number") {
+                  setBalance((prev) => (prev ? { ...prev, balanceCents: event.balanceCents as number } : prev));
+                }
+                const snapshot = replyText;
+                const search = parseSearchEvent(event);
+                updateConversation(convId, (conv) => ({
+                  ...conv,
+                  updatedAt: Date.now(),
+                  messages: conv.messages.map((m, i) =>
+                    i === conv.messages.length - 1
+                      ? { ...m, content: snapshot, costCents, usage: usage ? { inputTokens: usage.inputTokens ?? 0, outputTokens: usage.outputTokens ?? 0 } : undefined, ...(search ?? {}) }
+                      : m,
+                  ),
+                }));
+              } else if (event.type === "error") {
+                setStreamError(typeof event.message === "string" ? event.message : "The reply failed. Nothing was charged.");
               }
-            } else if (event.type === "tool_calls") {
-              const calls = Array.isArray(event.calls) ? event.calls : [];
-              const names = calls.map((c) => (c as { name?: string }).name ?? "a tool").join(", ");
-              replyText += `\n\nThe model asked to use ${names}, which hosted chat on the web can't run yet — it has no tool servers connected. Ask it something it can answer directly.`;
-              const snapshot = replyText;
-              const search = parseSearchEvent(event);
-              updateConversation(convId, (conv) => ({
-                ...conv,
-                messages: conv.messages.map((m, i) =>
-                  i === conv.messages.length - 1
-                    ? { ...m, content: snapshot, ...(search ?? {}) }
-                    : m,
-                ),
-              }));
-            } else if (event.type === "done") {
-              settled = true;
-              const usage = event.usage as { inputTokens?: number; outputTokens?: number } | undefined;
-              const costCents = typeof event.costCents === "number" ? event.costCents : undefined;
-              if (typeof event.balanceCents === "number") {
-                setBalance((prev) => (prev ? { ...prev, balanceCents: event.balanceCents as number } : prev));
-              }
-              const snapshot = replyText;
-              const search = parseSearchEvent(event);
-              updateConversation(convId, (conv) => ({
-                ...conv,
-                updatedAt: Date.now(),
-                messages: conv.messages.map((m, i) =>
-                  i === conv.messages.length - 1
-                    ? { ...m, content: snapshot, costCents, usage: usage ? { inputTokens: usage.inputTokens ?? 0, outputTokens: usage.outputTokens ?? 0 } : undefined, ...(search ?? {}) }
-                    : m,
-                ),
-              }));
-            } else if (event.type === "error") {
-              setStreamError(typeof event.message === "string" ? event.message : "The reply failed. Nothing was charged.");
             }
+            boundary = buffer.indexOf("\n\n");
           }
-          boundary = buffer.indexOf("\n\n");
+          if (pendingCalls.length > 0) break;
+        }
+        if (pendingCalls.length === 0) break;
+        if (round === 3) {
+          replyText += "\n\nThat needed more lookups than one reply allows — ask again and I'll pick up where this left off.";
+          const snapshot = replyText;
+          updateConversation(convId, (conv) => ({
+            ...conv,
+            messages: conv.messages.map((m, i) => (i === conv.messages.length - 1 ? { ...m, content: snapshot } : m)),
+          }));
+          break;
+        }
+        toolResults = [];
+        for (const call of pendingCalls) {
+          toolResults.push(await runPolypadToolCall(call));
         }
       }
       if (!settled && replyText === "") {
@@ -746,6 +823,26 @@ export default function ChatClient() {
           )}
           {streamError && <p className="notice">{streamError}</p>}
 
+          {/* Polypad actions in plain words: one tap fills the composer
+              with an example request — pay an agent, check an agent, find
+              a fund, look up a token, see the paid jobs. Nothing runs
+              until the user sends it; payments and paid jobs are only
+              ever drafted here, never sent. */}
+          <div className="chat-quick" aria-label="Polypad actions">
+            {POLYPAD_QUICK_ACTIONS.map((chip) => (
+              <button
+                key={chip.label}
+                type="button"
+                className="btn"
+                disabled={streaming}
+                title={chip.example}
+                onClick={() => setInput(chip.example)}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+
           <form
             className="chat-composer"
             onSubmit={(event) => {
@@ -795,8 +892,11 @@ export default function ChatClient() {
             reply — the cost line under each reply shows it. Voice input
             is billed per minute of audio, read-aloud per character, and
             each generated image (“draw me…”) at one flat price per
-            image. Your chats are stored in this browser only — clearing
-            browser data loses them.
+            image. Polypad lookups (funds, tokens, agents, jobs) are free
+            reads — only the chat reply costs Poly credits. Payments and
+            paid jobs are drafted here with the exact amount and fee, and
+            need your approval on desktop with your wallet. Your chats are
+            stored in this browser only — clearing browser data loses them.
           </p>
         </section>
       </div>

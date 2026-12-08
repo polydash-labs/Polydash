@@ -7,11 +7,12 @@ export const runtime = "nodejs";
  * caller's own Google access token (Authorization: Bearer, used for this
  * one call only, never stored). See lib/google-tools.ts.
  *
- * NEXT STEP, not wired yet: hosted chat (/chat) has no tool execution at
- * all, so these tools are not offered on hosted turns. Wiring them in
- * means building web-chat tool execution generally (the client runs the
- * tool and sends results back, the way the desktop hosted path does) —
- * it is not a Gmail/Drive-only change.
+ * NOTE: hosted chat (/chat) now executes read-only Polypad tools (see
+ * POST /api/polypad/tools and the tool-round loop in
+ * app/chat/chat-client.tsx) — the general web-chat tool-execution path
+ * exists. Gmail/Drive are not offered on hosted turns yet; wiring them
+ * in means sending their defs on the turn and routing their calls here
+ * the way Polypad calls are routed.
  */
 export function POST(request: Request) {
   return handleGoogleTool(request);

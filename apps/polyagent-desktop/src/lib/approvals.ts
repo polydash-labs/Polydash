@@ -4,6 +4,7 @@
  * starting a paid sandbox do too: they change state or can incur a charge.
  */
 import { isPrepareTool } from "polypad-agent";
+import { isApprovalClassPolypadTool } from "./polypad-actions";
 
 export type ApprovalKind = "read" | "send" | "post" | "spend" | "sign" | "mutate";
 
@@ -196,6 +197,14 @@ export function approvalSummary(name: string, args: unknown, decision: ApprovalD
     if (language) lines.push({ label: "Language", value: language });
     const command = firstArgString(obj, ["command"]);
     if (command) lines.push({ label: "Command", value: command });
+  }
+  // A Polypad prepare is not a send: the dialog says so plainly, so
+  // nobody approves one thinking the money already moved. The user
+  // signs the prepared transaction in their own wallet afterwards;
+  // one-click sending from the desktop's own agent wallet stays off
+  // while wallet writes are off (PR #66).
+  if (isApprovalClassPolypadTool(name)) {
+    lines.push({ label: "Sending", value: "Nothing moves yet — this only prepares it. You sign it in your own wallet afterwards." });
   }
   return {
     title: `Approve this ${KIND_LABEL[decision.kind]}?`,

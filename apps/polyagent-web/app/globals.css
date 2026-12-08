@@ -209,6 +209,8 @@ header.site nav .btn { padding: 6px 14px; border-radius: 999px; font-size: 14px;
 .msg-sources li { margin-bottom: 2px; overflow-wrap: anywhere; }
 .msg-sources a { color: var(--accent); }
 .chat-composer { display: flex; gap: 12px; align-items: flex-end; margin-top: 12px; }
+.chat-quick { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; }
+.chat-quick .btn { border-radius: 999px; padding: 4px 12px; font-size: 13px; }
 .chat-composer label { flex: 1; color: var(--muted); font-size: 14px; }
 .chat-composer textarea { width: 100%; margin-top: 4px; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; padding: 10px; font: inherit; resize: vertical; }
 .chat-composer button { flex: 0 0 auto; }

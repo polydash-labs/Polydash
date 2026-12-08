@@ -24,6 +24,7 @@ import { fetchHostedBalance, hostedPayUrl, hostedResponsesCompleter, isInsuffici
 import { generateHostedImage, speakHostedText, transcribeHostedAudio } from "./lib/hosted-voice";
 import { MemoryStore, relevantMemories, scopedMemories, type ConversationRecord, type MemoryRecord, type MessageSearchHit, type ProjectFileRecord, type ProjectRecord, type RoutineRecord, type StoredMessage, type TaskKind, type TaskRecord } from "./lib/memory";
 import { fetchProviderModels, fallbackModelFor, rateForModel, HOSTED_MODELS } from "./lib/models";
+import { plainDescriptionForPolypadTool, summarizePolypadResult } from "./lib/polypad-actions";
 import { connectorKeyAccount, enabledTools, persistableConfig } from "./lib/connectors";
 import { executeGoogleTool, googleToolsFor, isGoogleServerId } from "./lib/google";
 import { parseConnectorSecret, secretNeedsAuth, tokenNeedsRefresh } from "./lib/oauth";
@@ -682,9 +683,12 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       const history = plan.messages;
       const toolDefs: ToolDefinition[] = [
         ...BUILTIN_TOOLS,
+        // Polypad tools get the catalogue's plain-language description
+        // when one exists, so the model offers them by what they do in
+        // plain words instead of the raw server text.
         ...toolsRef.current.map((tool) => ({
           name: tool.publicName,
-          description: tool.description,
+          description: plainDescriptionForPolypadTool(tool.name) ?? tool.description,
           parameters: tool.inputSchema,
         })),
       ];
@@ -704,7 +708,11 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       // never leaves this machine — so hosted turns can offer them too.
       const hostedToolDefs: ToolDefinition[] = toolsRef.current
         .filter((tool) => (tool.serverId === "polypad" || isGoogleServerId(tool.serverId)) && tool.readOnlyHint === true)
-        .map((tool) => ({ name: tool.publicName, description: tool.description, parameters: tool.inputSchema }));
+        .map((tool) => ({
+          name: tool.publicName,
+          description: plainDescriptionForPolypadTool(tool.name) ?? tool.description,
+          parameters: tool.inputSchema,
+        }));
       const fallbackModel = fallbackModelFor(provider.id);
       const onDelta = (text: string) => {
         streamed += text;
@@ -751,6 +759,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
               walletWrites: writes,
               project: project ? { name: project.name, instructions: project.instructions, files: pinned } : null,
               localFolders: localFoldersRef.current.map((folder) => folder.path),
+              hosted: useHosted,
             }),
           },
           ...(plan.summary ? [{ role: "system", content: plan.summary } as ChatMessage] : []),
@@ -833,7 +842,16 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
           if (!tool) return `Unknown tool ${call.name}.`;
           const server = serversRef.current.find((item) => item.id === tool.serverId);
           if (!server) return "That tool's server is gone.";
-          return callServerTool(server, tool.name, args);
+          const result = await callServerTool(server, tool.name, args);
+          // Polypad results render in place: the plain summary (amount,
+          // fee, Verified status, fund value per share, job id, balances)
+          // rides along with the raw result so the model shows the
+          // numbers that matter instead of a JSON dump.
+          if (server.id === "polypad" || server.url === POLYPAD_MCP_URL) {
+            const summary = summarizePolypadResult(tool.name, result);
+            if (summary) return `${result}\n\nPlain summary: ${summary}`;
+          }
+          return result;
         },
       });
       // One automatic retry with backoff on network/5xx errors only —

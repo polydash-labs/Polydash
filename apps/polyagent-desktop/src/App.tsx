@@ -17,6 +17,7 @@ import { describeTaskSchedule } from "./lib/tasks";
 import { APP_VERSION } from "./lib/version";
 import { AGENT_WALLET, predictWalletAddress, readWallet, type WalletView } from "./lib/wallet";
 import { POLYPAD_MCP_VERSION, type McpServerConfig } from "./lib/mcp";
+import { POLYPAD_QUICK_ACTIONS } from "./lib/polypad-actions";
 import { VoicePanel } from "./components/VoicePanel";
 import { audioConstraints } from "./lib/voice";
 import { useAgent, usageOf, type ViewId } from "./state";
@@ -589,6 +590,24 @@ function Chat() {
             onPointerUp={() => holdMic(false)}
             onPointerLeave={() => { if (holding) holdMic(false); }}
           >{holding ? "Listening" : "Hold to talk"}</button>
+        </div>
+        {/* Polypad actions in plain words: one tap fills the composer
+            with an example request — pay an agent, check an agent, find
+            a fund, look up a token, see the paid jobs. Nothing runs
+            until the user sends it; payments still wait for approval. */}
+        <div className="modes" aria-label="Polypad actions">
+          {POLYPAD_QUICK_ACTIONS.map((chip) => (
+            <button
+              key={chip.label}
+              type="button"
+              className="mode"
+              disabled={agent.busy || !canChat}
+              title={chip.example}
+              onClick={() => setText(chip.example)}
+            >
+              {chip.label}
+            </button>
+          ))}
         </div>
         {modeReason && <p className="mode-note">{modeReason}</p>}
         {chatReason && <p className="mode-note">{chatReason}</p>}
