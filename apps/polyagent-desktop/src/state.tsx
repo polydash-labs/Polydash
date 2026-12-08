@@ -27,6 +27,10 @@ import { fetchProviderModels, fallbackModelFor, rateForModel, HOSTED_MODELS } fr
 import { plainDescriptionForPolypadTool, summarizePolypadResult } from "./lib/polypad-actions";
 import { connectorKeyAccount, enabledTools, persistableConfig } from "./lib/connectors";
 import { executeGoogleTool, googleToolsFor, isGoogleServerId } from "./lib/google";
+import { DISCORD_TOOLS, executeDiscordTool, isDiscordServerId } from "./lib/discord";
+import { LINEAR_TOOLS, executeLinearTool, isLinearServerId } from "./lib/linear";
+import { SPOTIFY_TOOLS, executeSpotifyTool, isSpotifyServerId } from "./lib/spotify";
+import { TELEGRAM_TOOLS, executeTelegramTool, isTelegramServerId } from "./lib/telegram";
 import { parseConnectorSecret, secretNeedsAuth, tokenNeedsRefresh } from "./lib/oauth";
 import { refreshConnectorSecret } from "./lib/oauth-flow";
 import { readWallet, type WalletView } from "./lib/wallet";
@@ -751,13 +755,22 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       // switches the next turn back to direct xAI with no restart.
       const useHosted = provider.id === "xai" && !(await keychainHas(provider.keyAccount));
       usedHosted = useHosted;
-      // Hosted turns only offer read-only Polypad and Google tools to the
-      // model. Anything non-read-only is never sent, so it can never be
+      // Hosted turns only offer read-only Polypad and local REST tools to
+      // the model. Anything non-read-only is never sent, so it can never be
       // auto-run; the approval dialog still guards the execute path.
-      // Google tools run locally on the desktop either way — the token
-      // never leaves this machine — so hosted turns can offer them too.
+      // Local REST tools run on the desktop either way — the token never
+      // leaves this machine — so hosted turns can offer them too.
       const hostedToolDefs: ToolDefinition[] = toolsRef.current
-        .filter((tool) => (tool.serverId === "polypad" || isGoogleServerId(tool.serverId)) && tool.readOnlyHint === true)
+        .filter(
+          (tool) =>
+            (tool.serverId === "polypad" ||
+              isGoogleServerId(tool.serverId) ||
+              isTelegramServerId(tool.serverId) ||
+              isDiscordServerId(tool.serverId) ||
+              isLinearServerId(tool.serverId) ||
+              isSpotifyServerId(tool.serverId)) &&
+            tool.readOnlyHint === true,
+        )
         .map((tool) => ({
           name: tool.publicName,
           description: plainDescriptionForPolypadTool(tool.name) ?? tool.description,
@@ -2191,11 +2204,16 @@ async function stdioEnv(server: McpServerConfig): Promise<Record<string, string>
 
 async function listServerTools(server: McpServerConfig): Promise<McpTool[]> {
   if (isGoogleServerId(server.id)) {
-    // Gmail and Drive have no remote MCP server: their tools are local
-    // REST calls against Google, listed here so the chat can offer them.
-    // The server is only listed while enabled, which needs a sign-in.
+    // Gmail, Drive, and Calendar have no remote MCP server: their tools
+    // are local REST calls against Google, listed here so the chat can
+    // offer them. The server is only listed while enabled, which needs
+    // a sign-in.
     return googleToolsFor(server.id);
   }
+  if (isTelegramServerId(server.id)) return TELEGRAM_TOOLS;
+  if (isDiscordServerId(server.id)) return DISCORD_TOOLS;
+  if (isLinearServerId(server.id)) return LINEAR_TOOLS;
+  if (isSpotifyServerId(server.id)) return SPOTIFY_TOOLS;
   if (server.id === "polypad" || server.url === POLYPAD_MCP_URL) {
     const client = createPolypadClient({
       apiKey: await keychainGet("polypad"),
@@ -2228,6 +2246,17 @@ async function callServerTool(server: McpServerConfig, name: string, args: Recor
     const token = await accessToken(server);
     if (!token) return `Sign in to ${server.name} in Connectors first.`;
     return executeGoogleTool(name, args, token);
+  }
+  // Local REST connectors: the token comes from the keychain (broker
+  // OAuth for Linear/Spotify, pasted bot token for Telegram/Discord)
+  // and is only ever sent to that connector's own API.
+  if (isTelegramServerId(server.id) || isDiscordServerId(server.id) || isLinearServerId(server.id) || isSpotifyServerId(server.id)) {
+    const token = await accessToken(server);
+    if (!token) return `Sign in to ${server.name} in Connectors first.`;
+    if (isTelegramServerId(server.id)) return executeTelegramTool(name, args, token);
+    if (isDiscordServerId(server.id)) return executeDiscordTool(name, args, token);
+    if (isLinearServerId(server.id)) return executeLinearTool(name, args, token);
+    return executeSpotifyTool(name, args, token);
   }
   if (server.id === "polypad" || server.url === POLYPAD_MCP_URL) {
     const client = createPolypadClient({

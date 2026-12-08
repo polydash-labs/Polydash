@@ -16,6 +16,8 @@ export interface ConnectorPreset {
   brokerProvider?: string;
   /** Header that carries the keychain token for auth "apikey". */
   apiKeyHeader?: string;
+  /** Placeholder for the paste-key row, for auth "apikey" presets whose token is not a header key. */
+  keyPlaceholder?: string;
   secretEnv?: string;
   stdioCommand?: string;
   stdioArgs?: string[];
@@ -65,6 +67,15 @@ export const CONNECTOR_PRESETS: readonly ConnectorPreset[] = [
     brokerProvider: "google",
   },
   {
+    id: "gcal",
+    name: "Google Calendar",
+    blurb: "Google Calendar, read-only. Connect opens Google — the same sign-in as Gmail and Drive. The model can list and read your events; it cannot create, change, or delete anything.",
+    transport: "http",
+    url: "",
+    auth: "broker",
+    brokerProvider: "google",
+  },
+  {
     id: "slack",
     name: "Slack",
     blurb: "Slack's remote MCP. Connect opens Slack. Read scopes only.",
@@ -99,6 +110,42 @@ export const CONNECTOR_PRESETS: readonly ConnectorPreset[] = [
     url: "https://mcp.vercel.com",
     auth: "mcp",
     brokerProvider: "vercel",
+  },
+  {
+    id: "telegram",
+    name: "Telegram",
+    blurb: "Telegram, read-only plus approval-gated sends. Paste a bot token from @BotFather — it stays in the OS keychain. The model can list your chats and read recent messages. Sending a message always asks you first.",
+    transport: "http",
+    url: "",
+    auth: "apikey",
+    keyPlaceholder: "Bot token from @BotFather",
+  },
+  {
+    id: "discord",
+    name: "Discord",
+    blurb: "Discord, read-only plus approval-gated sends. Paste a bot token from the Discord developer portal — it stays in the OS keychain. The model can list your servers and channels and read recent messages. Sending a message always asks you first.",
+    transport: "http",
+    url: "",
+    auth: "apikey",
+    keyPlaceholder: "Bot token from the Discord developer portal",
+  },
+  {
+    id: "linear",
+    name: "Linear",
+    blurb: "Linear, read-only. Connect opens Linear. The model can list and search issues and projects; it cannot create or change anything.",
+    transport: "http",
+    url: "",
+    auth: "broker",
+    brokerProvider: "linear",
+  },
+  {
+    id: "spotify",
+    name: "Spotify",
+    blurb: "Spotify, read-only plus approval-gated playback. Connect opens Spotify. The model can search music, list your playlists, and see what is playing. Play and pause always ask you first — the login also asks for playback control, which is only ever used after you approve.",
+    transport: "http",
+    url: "",
+    auth: "broker",
+    brokerProvider: "spotify",
   },
 ];
 

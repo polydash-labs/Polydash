@@ -1,5 +1,5 @@
 /**
- * Gmail + Google Drive read-only tools, server side.
+ * Gmail + Google Drive + Google Calendar read-only tools, server side.
  *
  * The web app never stores a Google token: the broker returns tokens to
  * the desktop only. This module executes one read-only Google call with a
@@ -8,12 +8,14 @@
  *
  * POST /api/google/tools calls handleGoogleTool below. Hosted chat does
  * NOT call this yet — the web /chat page has no tool execution at all, so
- * wiring Gmail/Drive into hosted turns is a separate next step (see the
- * route file). The desktop app calls the same Google APIs directly from
- * its own copy of these tools (apps/polyagent-desktop/src/lib/google.ts).
+ * wiring Gmail/Drive/Calendar into hosted turns is a separate next step
+ * (see the route file). The desktop app calls the same Google APIs
+ * directly from its own copy of these tools
+ * (apps/polyagent-desktop/src/lib/google.ts).
  */
 export const GMAIL_API = "https://gmail.googleapis.com/gmail/v1";
 export const DRIVE_API = "https://www.googleapis.com/drive/v3";
+export const CALENDAR_API = "https://www.googleapis.com/calendar/v3";
 
 /** Largest file body returned to the caller, in characters. */
 export const MAX_TEXT_CHARS = 100_000;
@@ -81,6 +83,47 @@ export const GOOGLE_TOOLS: GoogleToolDef[] = [
     },
     readOnlyHint: true,
   },
+  {
+    name: "calendar_list_events",
+    description: "List upcoming Google Calendar events (read-only). Returns id, title, start, end, location, and description, soonest first. Optional timeMin/timeMax bound the window (RFC 3339, e.g. '2026-12-08T00:00:00-08:00'); without them it lists from now.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        calendarId: { type: "string", description: "Calendar id, default 'primary'." },
+        timeMin: { type: "string", description: "Earliest start (RFC 3339). Default: now." },
+        timeMax: { type: "string", description: "Latest start (RFC 3339)." },
+        maxResults: { type: "number", description: "How many events to return (1-50, default 10)." },
+      },
+    },
+    readOnlyHint: true,
+  },
+  {
+    name: "calendar_search_events",
+    description: "Search Google Calendar events by text (read-only). Searches titles, descriptions, and locations. Returns id, title, start, end, and location.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Text to search for, e.g. 'dentist'." },
+        calendarId: { type: "string", description: "Calendar id, default 'primary'." },
+        maxResults: { type: "number", description: "How many events to return (1-50, default 10)." },
+      },
+      required: ["query"],
+    },
+    readOnlyHint: true,
+  },
+  {
+    name: "calendar_read_event",
+    description: "Read one Google Calendar event in full (read-only). Returns title, start, end, location, description, attendees, and the event link.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        eventId: { type: "string", description: "The event id from calendar_list_events or calendar_search_events." },
+        calendarId: { type: "string", description: "Calendar id, default 'primary'." },
+      },
+      required: ["eventId"],
+    },
+    readOnlyHint: true,
+  },
 ];
 
 export const GOOGLE_TOOL_NAMES = new Set(GOOGLE_TOOLS.map((tool) => tool.name));
@@ -123,7 +166,13 @@ async function readJsonResponse(response: Response, url: string): Promise<unknow
 
 /** Plain-language failure for a Google call. A 401 means the token is dead. */
 export function googleErrorText(status: number, detail: string | undefined, url: string): string {
-  const what = url.includes("gmail.googleapis.com") ? "Gmail" : url.includes("googleapis.com/drive") ? "Drive" : "Google";
+  const what = url.includes("gmail.googleapis.com")
+    ? "Gmail"
+    : url.includes("googleapis.com/drive")
+      ? "Drive"
+      : url.includes("googleapis.com/calendar")
+        ? "Calendar"
+        : "Google";
   if (status === 401) return `${what} rejected the sign-in (401). Sign in again.`;
   if (status === 403) return `${what} refused this request (403): ${detail ?? "the account may not have access."}`;
   if (status === 404) return `That ${what} item was not found (404).`;
@@ -367,6 +416,93 @@ async function driveReadFile(accessToken: string, args: Record<string, unknown>,
   );
 }
 
+function calendarIdOf(args: Record<string, unknown>): string {
+  const id = argString(args, "calendarId");
+  return id || "primary";
+}
+
+interface CalendarEventItem {
+  id?: string;
+  summary?: string;
+  description?: string;
+  location?: string;
+  htmlLink?: string;
+  start?: { dateTime?: string; date?: string };
+  end?: { dateTime?: string; date?: string };
+  attendees?: Array<{ email?: string; displayName?: string; responseStatus?: string }>;
+}
+
+function eventSummary(event: CalendarEventItem): Record<string, unknown> {
+  return {
+    id: event.id,
+    title: event.summary,
+    start: event.start?.dateTime ?? event.start?.date,
+    end: event.end?.dateTime ?? event.end?.date,
+    location: event.location,
+    description: event.description,
+    htmlLink: event.htmlLink,
+  };
+}
+
+async function calendarListEvents(accessToken: string, args: Record<string, unknown>, fetchImpl: FetchImpl): Promise<string> {
+  const maxResults = argCount(args, "maxResults", 10, 50);
+  const params = new URLSearchParams({
+    singleEvents: "true",
+    orderBy: "startTime",
+    maxResults: String(maxResults),
+    timeMin: argString(args, "timeMin") || new Date().toISOString(),
+  });
+  const timeMax = argString(args, "timeMax");
+  if (timeMax) params.set("timeMax", timeMax);
+  const list = (await apiGet(
+    `${CALENDAR_API}/calendars/${encodeURIComponent(calendarIdOf(args))}/events?${params.toString()}`,
+    accessToken,
+    fetchImpl,
+  )) as { items?: CalendarEventItem[] };
+  const events = (list.items ?? []).map(eventSummary);
+  if (events.length === 0) return JSON.stringify({ events: [], note: "No upcoming events in that window." });
+  return JSON.stringify({ events }, null, 2);
+}
+
+async function calendarSearchEvents(accessToken: string, args: Record<string, unknown>, fetchImpl: FetchImpl): Promise<string> {
+  const query = argString(args, "query");
+  if (!query) return "Give calendar_search_events a query, e.g. 'dentist'.";
+  if (query.length > 500) return "That Calendar query is too long (500 characters max).";
+  const maxResults = argCount(args, "maxResults", 10, 50);
+  const params = new URLSearchParams({
+    q: query,
+    singleEvents: "true",
+    orderBy: "startTime",
+    maxResults: String(maxResults),
+  });
+  const list = (await apiGet(
+    `${CALENDAR_API}/calendars/${encodeURIComponent(calendarIdOf(args))}/events?${params.toString()}`,
+    accessToken,
+    fetchImpl,
+  )) as { items?: CalendarEventItem[] };
+  const events = (list.items ?? []).map(eventSummary);
+  if (events.length === 0) return JSON.stringify({ query, events: [], note: "No events matched." });
+  return JSON.stringify({ query, events }, null, 2);
+}
+
+async function calendarReadEvent(accessToken: string, args: Record<string, unknown>, fetchImpl: FetchImpl): Promise<string> {
+  const eventId = argString(args, "eventId");
+  if (!eventId) return "Give calendar_read_event an eventId from calendar_list_events or calendar_search_events.";
+  const event = (await apiGet(
+    `${CALENDAR_API}/calendars/${encodeURIComponent(calendarIdOf(args))}/events/${encodeURIComponent(eventId)}`,
+    accessToken,
+    fetchImpl,
+  )) as CalendarEventItem;
+  return JSON.stringify(
+    {
+      ...eventSummary(event),
+      attendees: (event.attendees ?? []).map((person) => ({ email: person.email, name: person.displayName, status: person.responseStatus })),
+    },
+    null,
+    2,
+  );
+}
+
 /**
  * Run one Gmail/Drive tool and return its result as a string.
  * Unknown tools and Google failures come back as plain text, never thrown.
@@ -390,6 +526,12 @@ export async function executeGoogleTool(
         return await driveListFiles(accessToken, args, fetchImpl);
       case "drive_read_file":
         return await driveReadFile(accessToken, args, fetchImpl);
+      case "calendar_list_events":
+        return await calendarListEvents(accessToken, args, fetchImpl);
+      case "calendar_search_events":
+        return await calendarSearchEvents(accessToken, args, fetchImpl);
+      case "calendar_read_event":
+        return await calendarReadEvent(accessToken, args, fetchImpl);
       default:
         return `Unknown Google tool ${name}.`;
     }
@@ -413,7 +555,7 @@ async function readBody(request: Request): Promise<Record<string, unknown>> {
 }
 
 /**
- * POST /api/google/tools — one read-only Gmail/Drive call.
+ * POST /api/google/tools — one read-only Gmail/Drive/Calendar call.
  * Body: { tool: "gmail_search" | ..., arguments: {...} }.
  * The caller's Google access token comes in as Authorization: Bearer and
  * is used for that one call only — it is never stored or logged.

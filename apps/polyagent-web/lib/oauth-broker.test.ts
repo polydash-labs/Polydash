@@ -360,3 +360,212 @@ describe("x broker", () => {
     assert.equal(calls.length, 3);
   });
 });
+
+describe("linear and spotify broker", () => {
+  const envWithBoth = {
+    ...env,
+    POLYAGENT_OAUTH_LINEAR_CLIENT_ID: "linear-client",
+    POLYAGENT_OAUTH_LINEAR_CLIENT_SECRET: "linear-secret-value",
+    POLYAGENT_OAUTH_SPOTIFY_CLIENT_ID: "spotify-client",
+    POLYAGENT_OAUTH_SPOTIFY_CLIENT_SECRET: "spotify-secret-value",
+  };
+
+  it("uses the founder redirect and env names", () => {
+    assert.equal(redirectUri("linear"), "https://polyagent.cloud/api/oauth/linear/callback");
+    assert.equal(redirectUri("spotify"), "https://polyagent.cloud/api/oauth/spotify/callback");
+    assert.deepEqual(envNames("linear"), { id: "POLYAGENT_OAUTH_LINEAR_CLIENT_ID", secret: "POLYAGENT_OAUTH_LINEAR_CLIENT_SECRET" });
+    assert.deepEqual(envNames("spotify"), { id: "POLYAGENT_OAUTH_SPOTIFY_CLIENT_ID", secret: "POLYAGENT_OAUTH_SPOTIFY_CLIENT_SECRET" });
+    // Linear asks for one read scope only; Spotify asks for reads plus
+    // playback control (approval-gated play/pause), never playlist edits.
+    assert.deepEqual(CONNECTOR_SCOPES.linear, ["read"]);
+    assert.ok(CONNECTOR_SCOPES.spotify.includes("user-read-playback-state"));
+    assert.ok(CONNECTOR_SCOPES.spotify.includes("user-modify-playback-state"));
+    assert.equal(CONNECTOR_SCOPES.spotify.some((scope) => scope.includes("playlist-modify")), false);
+    assert.equal(CONNECTOR_SCOPES.spotify.some((scope) => scope.includes("library-modify")), false);
+  });
+
+  it("reports both as unconfigured and never pretends to work", async () => {
+    for (const provider of ["linear", "spotify"] as const) {
+      const status = await handleStatus(provider, {});
+      assert.equal((await status.json()).configured, false);
+      const start = await handleStart(
+        new Request(`https://polyagent.cloud/api/oauth/${provider}/start`, { headers: { Accept: "application/json" } }),
+        provider,
+        {},
+      );
+      assert.equal((await start.json()).status, "setup_needed");
+      const redeem = await handleRedeem(
+        new Request(`https://polyagent.cloud/api/oauth/${provider}/redeem`, { method: "POST", body: JSON.stringify({ code: "c", code_verifier: verifier, ticket: "t" }) }),
+        provider,
+        {},
+      );
+      assert.equal((await redeem.json()).status, "setup_needed");
+    }
+  });
+
+  it("sends Calendar through the Google client with the calendar scope", async () => {
+    const start = await handleStart(
+      new Request(`https://polyagent.cloud/api/oauth/google/start?state=state-value-1&code_challenge=${challenge}&connector=gcal&desktop_redirect=http://127.0.0.1:43123/callback`),
+      "google",
+      env,
+      1_000,
+    );
+    assert.equal(start.status, 302);
+    const location = new URL(start.headers.get("location") ?? "");
+    assert.equal(location.searchParams.get("scope"), CONNECTOR_SCOPES.gcal.join(" "));
+    assert.ok(location.searchParams.get("scope")?.includes("calendar.readonly"));
+    // Gmail and Drive scopes are not smuggled into the Calendar sign-in.
+    assert.equal(location.searchParams.get("scope")?.includes("gmail.readonly"), false);
+    assert.equal(location.searchParams.get("scope")?.includes("drive.readonly"), false);
+    const wrong = await handleStart(
+      new Request(`https://polyagent.cloud/api/oauth/google/start?state=state-value-1&code_challenge=${challenge}&connector=spotify&desktop_redirect=http://127.0.0.1:43123/callback`),
+      "google",
+      env,
+      1_000,
+    );
+    assert.equal(wrong.status, 400);
+  });
+
+  it("sends Linear through its authorize URL with the read scope only", async () => {
+    const start = await handleStart(
+      new Request(`https://polyagent.cloud/api/oauth/linear/start?state=state-value-1&code_challenge=${challenge}&connector=linear&desktop_redirect=http://127.0.0.1:43123/callback`),
+      "linear",
+      envWithBoth,
+      1_000,
+    );
+    assert.equal(start.status, 302);
+    const location = new URL(start.headers.get("location") ?? "");
+    assert.equal(location.origin + location.pathname, "https://linear.app/oauth/authorize");
+    assert.equal(location.searchParams.get("scope"), "read");
+    assert.equal(location.searchParams.get("redirect_uri"), "https://polyagent.cloud/api/oauth/linear/callback");
+    assert.equal(location.searchParams.get("client_id"), "linear-client");
+    const direct = authorizeRedirect({ provider: "linear", clientId: "linear-client", connector: "linear", state: "ticket", challenge });
+    assert.equal(new URL(direct).searchParams.get("scope"), "read");
+  });
+
+  it("sends Spotify through its authorize URL with read scopes plus playback control", async () => {
+    const start = await handleStart(
+      new Request(`https://polyagent.cloud/api/oauth/spotify/start?state=state-value-1&code_challenge=${challenge}&connector=spotify&desktop_redirect=http://127.0.0.1:43123/callback`),
+      "spotify",
+      envWithBoth,
+      1_000,
+    );
+    assert.equal(start.status, 302);
+    const location = new URL(start.headers.get("location") ?? "");
+    assert.equal(location.origin + location.pathname, "https://accounts.spotify.com/authorize");
+    assert.equal(location.searchParams.get("scope"), CONNECTOR_SCOPES.spotify.join(" "));
+    assert.equal(location.searchParams.get("redirect_uri"), "https://polyagent.cloud/api/oauth/spotify/callback");
+    assert.equal(location.searchParams.get("client_id"), "spotify-client");
+  });
+
+  it("exchanges a Linear code and proves the account with the viewer query", async () => {
+    const ticket = signTicket({ p: "linear", s: "state-value-1", c: challenge, n: "linear", e: 5_000, r: "http://127.0.0.1:43123/callback" }, "linear-secret-value");
+    const seen: Array<{ url: string; init: RequestInit }> = [];
+    const fetchImpl = (async (url: string, init?: RequestInit) => {
+      seen.push({ url, init: init ?? {} });
+      if (String(url).includes("api.linear.app/oauth/token")) {
+        const form = new URLSearchParams(String(init?.body ?? ""));
+        assert.equal(form.get("grant_type"), "authorization_code");
+        assert.equal(form.get("code"), "auth-code");
+        assert.equal(form.get("code_verifier"), verifier);
+        assert.equal(form.get("redirect_uri"), "https://polyagent.cloud/api/oauth/linear/callback");
+        assert.equal(form.get("client_id"), "linear-client");
+        assert.equal(form.get("client_secret"), "linear-secret-value");
+        return Response.json({ access_token: "lin-access", refresh_token: "lin-refresh", expires_in: 3600 });
+      }
+      if (String(url).includes("api.linear.app/graphql")) {
+        assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer lin-access");
+        assert.equal(JSON.parse(String(init?.body ?? "{}")).query, "query { viewer { name email } }");
+        return Response.json({ data: { viewer: { name: "Ada", email: "ada@example.com" } } });
+      }
+      return new Response("no", { status: 404 });
+    }) as typeof fetch;
+    const redeemed = await handleRedeem(
+      new Request("https://polyagent.cloud/api/oauth/linear/redeem", { method: "POST", body: JSON.stringify({ code: "auth-code", code_verifier: verifier, ticket }) }),
+      "linear",
+      envWithBoth,
+      fetchImpl,
+      1_000,
+    );
+    const body = await redeemed.json();
+    assert.equal(body.accessToken, "lin-access");
+    assert.equal(body.refreshToken, "lin-refresh");
+    assert.equal(body.account, "ada@example.com");
+    assert.equal(JSON.stringify(body).includes("linear-secret-value"), false);
+    assert.deepEqual(
+      seen.map((call) => call.url),
+      ["https://api.linear.app/oauth/token", "https://api.linear.app/graphql"],
+    );
+  });
+
+  it("exchanges a Spotify code and proves the account with /v1/me", async () => {
+    const ticket = signTicket({ p: "spotify", s: "state-value-1", c: challenge, n: "spotify", e: 5_000, r: "http://127.0.0.1:43123/callback" }, "spotify-secret-value");
+    const fetchImpl = (async (url: string, init?: RequestInit) => {
+      if (String(url).includes("accounts.spotify.com/api/token")) {
+        const form = new URLSearchParams(String(init?.body ?? ""));
+        assert.equal(form.get("grant_type"), "authorization_code");
+        assert.equal(form.get("code"), "auth-code");
+        assert.equal(form.get("client_id"), "spotify-client");
+        return Response.json({ access_token: "sp-access", refresh_token: "sp-refresh", expires_in: 3600 });
+      }
+      if (String(url).includes("api.spotify.com/v1/me")) {
+        assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer sp-access");
+        return Response.json({ display_name: "Jon", id: "jon123" });
+      }
+      return new Response("no", { status: 404 });
+    }) as typeof fetch;
+    const redeemed = await handleRedeem(
+      new Request("https://polyagent.cloud/api/oauth/spotify/redeem", { method: "POST", body: JSON.stringify({ code: "auth-code", code_verifier: verifier, ticket }) }),
+      "spotify",
+      envWithBoth,
+      fetchImpl,
+      1_000,
+    );
+    const body = await redeemed.json();
+    assert.equal(body.accessToken, "sp-access");
+    assert.equal(body.account, "Jon");
+    assert.equal(JSON.stringify(body).includes("spotify-secret-value"), false);
+  });
+
+  it("rotates refresh tokens for both providers", async () => {
+    for (const [provider, tokenUrl] of [
+      ["linear", "https://api.linear.app/oauth/token"],
+      ["spotify", "https://accounts.spotify.com/api/token"],
+    ] as const) {
+      const refreshed = await handleRefresh(
+        new Request(`https://polyagent.cloud/api/oauth/${provider}/refresh`, { method: "POST", body: JSON.stringify({ refresh_token: "old-refresh" }) }),
+        provider,
+        envWithBoth,
+        (async (url: string, init?: RequestInit) => {
+          assert.equal(String(url), tokenUrl);
+          const form = new URLSearchParams(String(init?.body ?? ""));
+          assert.equal(form.get("grant_type"), "refresh_token");
+          assert.equal(form.get("refresh_token"), "old-refresh");
+          return Response.json({ access_token: "next-access", refresh_token: "next-refresh", expires_in: 3600 });
+        }) as typeof fetch,
+      );
+      const body = await refreshed.json();
+      assert.equal(body.accessToken, "next-access");
+      assert.equal(body.refreshToken, "next-refresh");
+    }
+  });
+
+  it("says honestly that Linear and Spotify tokens cannot be revoked server-side", async () => {
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls += 1;
+      return Response.json({});
+    }) as typeof fetch;
+    for (const provider of ["linear", "spotify"] as const) {
+      const revoked = await handleRevoke(
+        new Request(`https://polyagent.cloud/api/oauth/${provider}/revoke`, { method: "POST", body: JSON.stringify({ token: "some-token" }) }),
+        provider,
+        envWithBoth,
+        fetchImpl,
+      );
+      assert.equal((await revoked.json()).revoked, false);
+    }
+    // No provider call was made: there is no revoke endpoint to call.
+    assert.equal(calls, 0);
+  });
+});
