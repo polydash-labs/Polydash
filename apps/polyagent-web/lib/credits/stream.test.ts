@@ -276,6 +276,78 @@ describe("hosted chat stream (POST /api/credits/chat/stream)", () => {
     assert.equal(events.at(-1)?.type, "error");
     assert.equal((await store.getCreditAccount(userId))?.balanceCents, 10_000);
   });
+
+  it("emits an error event and releases the reserve when OpenAI sends no event within the first-event deadline", async () => {
+    const { store, userId } = await fundedStore();
+    // Upstream headers arrived, then silence forever: the watchdog —
+    // not the platform, not the user — must end the turn.
+    const hangFetch = (async () =>
+      new Response(new ReadableStream({ start() { /* never enqueues */ } }), {
+        status: 200, headers: { "content-type": "text/event-stream" },
+      })) as typeof fetch;
+    const result = await runHostedChatStream(
+      store, ENV, userId,
+      { messages: [{ role: "user", content: "hello" }], requestId: "req-watchdog-1" },
+      hangFetch,
+      NOW,
+      undefined,
+      { firstEventTimeoutMs: 60, heartbeatMs: 10_000 },
+    );
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    const events = await collectEvents(result.stream);
+    assert.equal(events.at(-1)?.type, "error");
+    assert.match(String(events.at(-1)?.message), /took too long/);
+    assert.equal((await store.getCreditAccount(userId))?.balanceCents, 10_000);
+  });
+
+  it("emits thinking events while waiting for the first event", async () => {
+    const { store, userId } = await fundedStore();
+    const delayedFetch = (async () => {
+      const stream = new ReadableStream({
+        start(controller) {
+          setTimeout(() => {
+            controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type: "response.output_text.delta", delta: "hi" })}\n\n`));
+            controller.enqueue(new TextEncoder().encode(`data: ${COMPLETED}\n\n`));
+            controller.close();
+          }, 150);
+        },
+      });
+      return new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } });
+    }) as typeof fetch;
+    const result = await runHostedChatStream(
+      store, ENV, userId,
+      { messages: [{ role: "user", content: "hello" }], requestId: "req-thinking-1" },
+      delayedFetch,
+      NOW,
+      undefined,
+      { firstEventTimeoutMs: 5_000, heartbeatMs: 30 },
+    );
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    const events = await collectEvents(result.stream);
+    assert.equal(events[0]?.type, "thinking");
+    assert.equal(events.find((e) => e.type === "delta")?.text, "hi");
+    assert.equal(events.at(-1)?.type, "done");
+  });
+
+  it("returns a 502 quickly when the OpenAI request never answers", async () => {
+    const { store, userId } = await fundedStore();
+    const neverFetch = (() => new Promise(() => {})) as typeof fetch;
+    const started = Date.now();
+    const result = await runHostedChatStream(
+      store, ENV, userId,
+      { messages: [{ role: "user", content: "hello" }], requestId: "req-fetch-timeout-1" },
+      neverFetch,
+      NOW,
+      undefined,
+      { fetchTimeoutMs: 60 },
+    );
+    assert.equal(Date.now() - started < 2_000, true);
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.equal(result.status, 502);
+    assert.equal((await store.getCreditAccount(userId))?.balanceCents, 10_000);
+  });
 });
 
 describe("hosted chat stream input fallback (Responses-style input)", () => {

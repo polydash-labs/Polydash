@@ -21,6 +21,8 @@ interface SearchCounts {
 interface ChatMessage {
   role: "user" | "assistant";
   content: string;
+  /** True while the reply is still thinking (no text yet) — renders "Thinking…" instead of a blank bubble. */
+  thinking?: boolean;
   costCents?: number;
   usage?: { inputTokens: number; outputTokens: number; cachedTokens?: number };
   /** True when cached input was billed at the full input rate (cached rate not configured). */
@@ -573,7 +575,11 @@ export default function ChatClient() {
     }
     const history: ChatMessage[] = [...(active?.messages ?? []), userMessage];
     // The assistant's reply streams in as one message that grows.
-    const assistantMessage: ChatMessage = { role: "assistant", content: "" };
+    // It starts thinking: the model can reason silently for tens of
+    // seconds before the first token, and a blank bubble reads as a
+    // dead chat. The server's thinking heartbeat keeps this state
+    // alive; the first delta clears it.
+    const assistantMessage: ChatMessage = { role: "assistant", content: "", thinking: true };
     updateConversation(convId, (conv) => ({ ...conv, messages: [...conv.messages, assistantMessage] }));
     setStreaming(true);
     const controller = new AbortController();
@@ -663,7 +669,14 @@ export default function ChatClient() {
                 const snapshot = replyText;
                 updateConversation(convId, (conv) => ({
                   ...conv,
-                  messages: conv.messages.map((m, i) => (i === conv.messages.length - 1 ? { ...m, content: snapshot } : m)),
+                  messages: conv.messages.map((m, i) => (i === conv.messages.length - 1 ? { ...m, content: snapshot, thinking: false } : m)),
+                }));
+              } else if (event.type === "thinking") {
+                // The server's heartbeat: the model is still reasoning.
+                // Keep the "Thinking…" state on the empty reply.
+                updateConversation(convId, (conv) => ({
+                  ...conv,
+                  messages: conv.messages.map((m, i) => (i === conv.messages.length - 1 ? { ...m, thinking: true } : m)),
                 }));
               } else if (event.type === "citations" && Array.isArray(event.citations)) {
                 // Sources OpenAI cited, with their links — rendered under the
@@ -699,6 +712,15 @@ export default function ChatClient() {
                     ),
                   }));
                 }
+                // The round ends with tool calls, not text: the reply
+                // is still thinking while the tools run and the
+                // follow-up streams.
+                if (replyText === "") {
+                  updateConversation(convId, (conv) => ({
+                    ...conv,
+                    messages: conv.messages.map((m, i) => (i === conv.messages.length - 1 ? { ...m, thinking: true } : m)),
+                  }));
+                }
               } else if (event.type === "done") {
                 settled = true;
                 const usage = event.usage as { inputTokens?: number; outputTokens?: number; cachedTokens?: number } | undefined;
@@ -714,12 +736,16 @@ export default function ChatClient() {
                   updatedAt: Date.now(),
                   messages: conv.messages.map((m, i) =>
                     i === conv.messages.length - 1
-                      ? { ...m, content: snapshot, costCents, usage: usage ? { inputTokens: usage.inputTokens ?? 0, outputTokens: usage.outputTokens ?? 0, cachedTokens: usage.cachedTokens } : undefined, cachedInputBilledAtFullRate, ...(search ?? {}) }
+                      ? { ...m, content: snapshot, thinking: false, costCents, usage: usage ? { inputTokens: usage.inputTokens ?? 0, outputTokens: usage.outputTokens ?? 0, cachedTokens: usage.cachedTokens } : undefined, cachedInputBilledAtFullRate, ...(search ?? {}) }
                       : m,
                   ),
                 }));
               } else if (event.type === "error") {
                 setStreamError(typeof event.message === "string" ? event.message : "The reply failed. Nothing was charged.");
+                updateConversation(convId, (conv) => ({
+                  ...conv,
+                  messages: conv.messages.map((m, i) => (i === conv.messages.length - 1 ? { ...m, thinking: false } : m)),
+                }));
               }
             }
             boundary = buffer.indexOf("\n\n");
@@ -938,6 +964,9 @@ export default function ChatClient() {
                     <>
                       {message.image && (
                         <img src={message.image.dataUrl} alt="Generated image" className="msg-image" />
+                      )}
+                      {message.thinking && !message.content.trim() && (
+                        <p className="msg-thinking">Thinking…</p>
                       )}
                       <Markdown text={message.content} />
                       {message.content.trim() && (

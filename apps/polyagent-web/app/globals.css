@@ -302,6 +302,8 @@ header.site nav .btn { padding: 6px 14px; border-radius: 999px; font-size: 14px;
 .msg-user { background: rgba(0, 230, 118, 0.05); }
 .msg-role { margin: 0 0 4px; font-size: 13px; color: var(--faint); font-weight: 600; }
 .msg-text { margin: 0; white-space: pre-wrap; }
+.msg-thinking { margin: 0; color: var(--muted); font-style: italic; animation: msg-thinking-pulse 1.6s ease-in-out infinite; }
+@keyframes msg-thinking-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
 .msg-cost { margin: 8px 0 0; font-size: 13px; color: var(--faint); }
 .msg-image { display: block; max-width: 100%; height: auto; border-radius: 12px; margin: 4px 0 10px; }
 .msg-sources { margin: 10px 0 0; font-size: 13px; color: var(--muted); }

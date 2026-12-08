@@ -5,6 +5,15 @@ import { runHostedChatStream } from "@/lib/credits/hosted";
 
 export const runtime = "nodejs";
 
+// GPT-5.2 reasoning turns can sit silent for tens of seconds before
+// the first token, and tool rounds extend a turn further — the
+// platform default would kill the function mid-turn. 120 s gives
+// multi-round turns room; the proxy's own 45 s silence watchdog
+// (lib/credits/hosted.ts) still ends a stalled turn first with an
+// error event. Team polydash is on the Pro plan, which allows up to
+// 300 s; drop this to 60 if the plan ever changes.
+export const maxDuration = 120;
+
 export function OPTIONS() {
   return emptyCors();
 }
@@ -16,6 +25,9 @@ export function OPTIONS() {
  * reply streams as server-sent events:
  *
  *   {"type":"delta","text":"..."}            text chunks, in order
+ *   {"type":"thinking"}                       heartbeat while the first
+ *                                             event is still pending — the
+ *                                             model is reasoning, not stuck
  *   {"type":"tool_calls","calls":[...]}      final event when the model wants tools;
  *                                             the client runs them, then POSTs a
  *                                             follow-up with {toolResults}
