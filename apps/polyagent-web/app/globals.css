@@ -268,6 +268,13 @@ header.site nav .btn { padding: 6px 14px; border-radius: 999px; font-size: 14px;
   border: 1px solid var(--line); border-radius: 16px; padding: 16px; background: rgba(0, 0, 0, 0.25);
 }
 .qr { width: 160px; height: 160px; flex: 0 0 160px; border-radius: 8px; }
+/* Top-up overflow (Dec 8, 2026): the step content and the send-box text
+ * must shrink below their longest unbreakable line — the 42-char treasury
+ * address. Flex/grid items default to min-width: auto, so without this the
+ * address forced the whole page wider than a phone viewport and
+ * html/body overflow-x: clip cut every paragraph off at the right edge. */
+.step, .step > div, .send-box > div { min-width: 0; }
+.send-box .mono { overflow-wrap: anywhere; word-break: break-all; }
 .send-amount { font-size: 20px; color: var(--ink); }
 .waiting { color: var(--accent); }
 .notice { color: var(--ink); border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: rgba(0, 230, 118, 0.06); }

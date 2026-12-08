@@ -93,6 +93,33 @@ export function centsFromEth(amountWei: bigint, ethUsd: number): number {
   return Number(usd6 / 10_000n);
 }
 
+/**
+ * Display a dollar amount: formatUsd(1448.46) -> "$1,448.46".
+ * Input is DOLLARS, not cents. The pay page keeps its top-up amount in
+ * dollars (presets, custom input, MAX_DOLLARS) and prices in dollars
+ * (getEthUsd, polydashUsdFromSqrtPrice), so dollar values go through
+ * here — never through dollars() (lib/routines.ts), which takes cents
+ * and divides by 100. Passing dollars to dollars() is what showed
+ * "~$14.49 per ETH" for a $1,448.46 spot price (Dec 8, 2026).
+ */
+export function formatUsd(amountDollars: number): string {
+  if (!Number.isFinite(amountDollars)) return "$0.00";
+  return `$${amountDollars.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+/**
+ * Crypto units for a dollar amount at a USD price: cryptoAmountFor(0.05,
+ * 1448.46) -> ~0.0000345 ETH; cryptoAmountFor(5, 1448.46) -> ~0.0035 ETH.
+ * Both inputs are in dollars; the result is in the crypto's own units
+ * (ETH, or $Polydash tokens). The pay page's amount is dollars, so this
+ * is amount / price — do NOT divide the amount by 100 first (that was
+ * the cents/dollars mix-up that would have suggested 100x too little).
+ */
+export function cryptoAmountFor(amountDollars: number, priceUsd: number): number {
+  if (!Number.isFinite(amountDollars) || !Number.isFinite(priceUsd) || priceUsd <= 0 || amountDollars <= 0) return 0;
+  return amountDollars / priceUsd;
+}
+
 let ethUsdCache: { price: number; at: number } | null = null;
 
 /** ETH/USD from Coinbase's public spot API (60 s cache). 0 = unavailable. */

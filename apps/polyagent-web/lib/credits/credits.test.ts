@@ -10,8 +10,11 @@ import {
   centsFromUsdc,
   centsFromUsdg,
   checkPriceGuard,
+  cryptoAmountFor,
+  formatUsd,
   polydashUsdFromSqrtPrice,
 } from "./pricing.ts";
+import { cronAuthorized } from "./http.ts";
 import { processNativeTransfer, processTransferLog } from "./watcher.ts";
 import { costCents, runHostedChat } from "./hosted.ts";
 import { walletLink, walletNonce } from "./wallets.ts";
@@ -97,6 +100,62 @@ describe("credits pricing (pure)", () => {
     assert.equal(costCents(1_000_000, 0, 2, 10, 0), 200);
     assert.equal(costCents(0, 1_000_000, 2, 10, 1000), 1100); // 10% markup
     assert.equal(costCents(1, 0, 2, 10, 0), 1); // ceiled, never undercharged
+  });
+});
+
+describe("pay page price math (Dec 8, 2026: dollars vs cents)", () => {
+  // The pay page keeps its amount in DOLLARS and prices in DOLLARS, so
+  // amount / price is the crypto amount. An earlier draft passed the
+  // dollar price to dollars() (cents) and showed "~$14.49 per ETH" for a
+  // $1,448.46 spot price; these tests pin the correct math and display.
+  it("prices $0.05 at $1,448.46/ETH as 0.0000345 ETH", () => {
+    assert.equal(cryptoAmountFor(0.05, 1448.46).toFixed(7), "0.0000345");
+  });
+
+  it("prices the Dec 7 screenshot case: $5 at $1,448.46/ETH is 0.0035 ETH", () => {
+    assert.equal(cryptoAmountFor(5, 1448.46).toFixed(4), "0.0035");
+  });
+
+  it("formats the ETH spot price as $1,448.46, not $14.49", () => {
+    assert.equal(formatUsd(1448.46), "$1,448.46");
+  });
+
+  it("formats a $5 top-up as $5.00", () => {
+    assert.equal(formatUsd(5), "$5.00");
+  });
+
+  it("returns 0 for a missing or non-positive price", () => {
+    assert.equal(cryptoAmountFor(5, 0), 0);
+    assert.equal(cryptoAmountFor(5, -1), 0);
+    assert.equal(cryptoAmountFor(0, 1448.46), 0);
+  });
+});
+
+describe("watcher cron auth", () => {
+  const req = (auth?: string) =>
+    new Request(
+      "https://polyagent.cloud/api/credits/watch",
+      auth ? { headers: { authorization: auth } } : {},
+    );
+
+  it("accepts the routines cron secret as a fallback", () => {
+    assert.equal(cronAuthorized({ POLYAGENT_ROUTINES_CRON_SECRET: "s3cr3t" }, req("Bearer s3cr3t")), true);
+  });
+
+  it("accepts a dedicated watch secret first", () => {
+    assert.equal(
+      cronAuthorized(
+        { POLYAGENT_CREDITS_WATCH_SECRET: "w4tch", POLYAGENT_ROUTINES_CRON_SECRET: "s3cr3t" },
+        req("Bearer w4tch"),
+      ),
+      true,
+    );
+  });
+
+  it("rejects a wrong bearer, a missing header, and a missing secret", () => {
+    assert.equal(cronAuthorized({ POLYAGENT_ROUTINES_CRON_SECRET: "s3cr3t" }, req("Bearer nope")), false);
+    assert.equal(cronAuthorized({ POLYAGENT_ROUTINES_CRON_SECRET: "s3cr3t" }, req()), false);
+    assert.equal(cronAuthorized({}, req("Bearer s3cr3t")), false);
   });
 });
 
