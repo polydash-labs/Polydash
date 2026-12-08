@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { generateKeyPairSync, sign as cryptoSign } from "node:crypto";
 import { MemoryAccountStore } from "../account-store.ts";
 import { privySignIn, verifyPrivyToken } from "./privy.ts";
+import { claimTrial } from "./trial.ts";
 
 // Privy signs access tokens with ES256 (EC P-256) and issues them with
 // iss "privy.io" — see docs.privy.io access tokens. These tests mint tokens
@@ -264,5 +265,65 @@ describe("privySignIn", () => {
     assert.equal(noToken.status, 400);
     const noEnv = await privySignIn(store, {}, sessionRequest(es256Token()), mockFetch({ keys: [ecJwk] }), NOW);
     assert.equal(noEnv.status, 503);
+  });
+});
+
+describe("privySignIn email backfill (Dec 8, 2026: trial 403 for a signed-in email user)", () => {
+  it("fills a missing email on a returning Privy account, so the trial claim can see it", async () => {
+    const store = new MemoryAccountStore();
+    await store.putUser({ id: "user-1", email: null, syncSalt: "salt", createdAt: NOW, privyUserId: DID });
+    const res = await privySignIn(store, ENV, sessionRequest(es256Token()), mockFetch({ keys: [ecJwk] }, LINKED_USER), NOW);
+    assert.equal(res.status, 200);
+    const user = await store.getUserById("user-1");
+    assert.equal(user?.email, "jon@example.com");
+    assert.equal(user?.privyUserId, DID);
+    assert.equal(store.users.size, 1);
+  });
+
+  it("never overwrites an email the account already has", async () => {
+    const store = new MemoryAccountStore();
+    await store.putUser({ id: "user-1", email: "old@example.com", syncSalt: "salt", createdAt: NOW, privyUserId: DID });
+    const res = await privySignIn(store, ENV, sessionRequest(es256Token()), mockFetch({ keys: [ecJwk] }, LINKED_USER), NOW);
+    assert.equal(res.status, 200);
+    assert.equal((await store.getUserById("user-1"))?.email, "old@example.com");
+  });
+
+  it("leaves the email missing when the identity carries none, and still signs in", async () => {
+    const store = new MemoryAccountStore();
+    await store.putUser({ id: "user-1", email: null, syncSalt: "salt", createdAt: NOW, privyUserId: DID });
+    const walletOnly = { linked_accounts: [{ type: "wallet", address: "0xAbCDEF1234567890abcdef1234567890ABCDEF12" }] };
+    const res = await privySignIn(store, ENV, sessionRequest(es256Token()), mockFetch({ keys: [ecJwk] }, walletOnly), NOW);
+    assert.equal(res.status, 200);
+    assert.equal((await store.getUserById("user-1"))?.email, null);
+  });
+
+  it("never takes an email another account already holds, and still signs in", async () => {
+    const store = new MemoryAccountStore();
+    await store.putUser({ id: "user-1", email: null, syncSalt: "salt", createdAt: NOW, privyUserId: DID });
+    await store.putUser({ id: "user-2", email: "jon@example.com", syncSalt: "salt", createdAt: NOW });
+    const res = await privySignIn(store, ENV, sessionRequest(es256Token()), mockFetch({ keys: [ecJwk] }, LINKED_USER), NOW);
+    assert.equal(res.status, 200);
+    assert.equal((await store.getUserById("user-1"))?.email, null);
+    assert.equal((await store.getUserById("user-2"))?.email, "jon@example.com");
+  });
+
+  it("a backfilled account can then claim the $5 — the full Dec 8 chain", async () => {
+    const store = new MemoryAccountStore();
+    await store.putUser({ id: "user-1", email: null, syncSalt: "salt", createdAt: NOW, privyUserId: DID });
+    const signIn = await privySignIn(store, ENV, sessionRequest(es256Token()), mockFetch({ keys: [ecJwk] }, LINKED_USER), NOW);
+    assert.equal(signIn.status, 200);
+    const { sessionToken } = (await signIn.json()) as { sessionToken?: string };
+    assert.equal(typeof sessionToken, "string");
+    const claim = await claimTrial(
+      store,
+      { POLYAGENT_CREDITS_TRIAL_CENTS: "500" },
+      new Request("https://polyagent.cloud/api/credits/trial", {
+        method: "POST",
+        headers: { authorization: `Bearer ${sessionToken}` },
+      }),
+      NOW,
+    );
+    assert.equal(claim.status, 200);
+    assert.deepEqual(await claim.json(), { ok: true, grantedCents: 500, balanceCents: 500 });
   });
 });

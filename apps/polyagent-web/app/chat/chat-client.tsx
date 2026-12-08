@@ -835,7 +835,7 @@ export default function ChatClient() {
           Balance: <strong>{dollars(balance.balanceCents)}</strong>
           {balance.email ? ` · ${balance.email}` : ""}
         </span>
-        {balance.balanceCents === 0 && balance.trialGrantedAt == null && !trialHidden && (
+        {balance.balanceCents === 0 && balance.trialGrantedAt == null && balance.email != null && !trialHidden && (
           <button type="button" className="btn" onClick={claimTrial} disabled={claimingTrial}>
             {claimingTrial ? "Claiming…" : "Get your free $5"}
           </button>

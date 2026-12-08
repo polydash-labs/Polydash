@@ -32,6 +32,7 @@ import { HOOD_CHAIN_ID } from "@/lib/credits/constants";
 import { privyEnabled } from "@/lib/privy-config";
 import { truncateAddress } from "@/lib/wallet-display";
 import { wagmiAdapter, walletConnectConfigured } from "./wallet-config";
+import { shouldAutoSignWallet } from "./wallet-auto-sign";
 import {
   SESSION_KEY,
   clearWalletSession,
@@ -140,6 +141,12 @@ function HeaderWalletButtonInner({ privyAuthenticated }: { privyAuthenticated: b
   const { open } = useAppKit();
   const [walletAddress, setWalletAddress] = useState<string | null>(null);
   const attemptedFor = useRef<string | null>(null);
+  // Set only by the Connect/Change wallet taps below: auto-sign may
+  // run only for a wallet the user just connected in this mount, never
+  // for a WalletConnect session restored on page load (Dec 8, 2026 —
+  // a restored session fired a signature request on /chat with no
+  // wallet tap). See wallet-auto-sign.ts.
+  const connectRequested = useRef(false);
   const { status, busy, signIn, setStatus } = useWalletSignIn(
     useCallback((token: string, addr: string) => {
       setWalletSession(token, addr);
@@ -152,13 +159,27 @@ function HeaderWalletButtonInner({ privyAuthenticated }: { privyAuthenticated: b
     return subscribeWalletSession(() => setWalletAddress(getWalletAddress()));
   }, []);
 
-  // After the modal connects a wallet, sign in with it once. If the
-  // user declines the signature, the button below lets them retry.
+  // After the modal connects a wallet, sign in with it once — but only
+  // when this mount's connection came from the user's own Connect tap.
+  // A restored session shows the "Sign in as …" button instead and
+  // waits. If the user declines the signature, the button lets them retry.
   useEffect(() => {
-    if (!isConnected || !address || walletAddress) return;
-    if (attemptedFor.current === address.toLowerCase()) return;
-    attemptedFor.current = address.toLowerCase();
-    void signIn(address);
+    if (walletAddress) return;
+    const addr = address;
+    if (
+      !addr ||
+      !shouldAutoSignWallet({
+        isConnected,
+        address: addr,
+        connectRequested: connectRequested.current,
+        attemptedFor: attemptedFor.current,
+      })
+    ) {
+      return;
+    }
+    attemptedFor.current = addr.toLowerCase();
+    connectRequested.current = false;
+    void signIn(addr);
   }, [isConnected, address, walletAddress, signIn]);
 
   async function signOut() {
@@ -181,6 +202,7 @@ function HeaderWalletButtonInner({ privyAuthenticated }: { privyAuthenticated: b
     clearWalletSession();
     setWalletAddress(null);
     attemptedFor.current = null;
+    connectRequested.current = false;
     try {
       await disconnectAsync();
     } catch {
@@ -216,12 +238,12 @@ function HeaderWalletButtonInner({ privyAuthenticated }: { privyAuthenticated: b
           >
             {busy ? "Waiting for your wallet…" : `Sign in as ${truncateAddress(address)}`}
           </button>{" "}
-          <button type="button" className="btn" onClick={() => void open()}>
+          <button type="button" className="btn" onClick={() => { connectRequested.current = true; void open(); }}>
             Change wallet
           </button>
         </>
       ) : (
-        <button type="button" className="btn" onClick={() => void open()} disabled={busy}>
+        <button type="button" className="btn" onClick={() => { connectRequested.current = true; void open(); }} disabled={busy}>
           Connect Wallet
         </button>
       )}
@@ -264,6 +286,13 @@ function WalletSignInPanelInner({ onSession }: { onSession: (sessionToken: strin
   const { disconnectAsync } = useDisconnect();
   const { open } = useAppKit();
   const attemptedFor = useRef<string | null>(null);
+  // Set only by the Connect Wallet tap below: auto-sign may run only
+  // for a wallet the user just connected in this mount, never for a
+  // WalletConnect session restored on page load (Dec 8, 2026 — a
+  // restored session fired a signature request on /chat with no wallet
+  // tap, while Jon was tapping "Continue with email"). See
+  // wallet-auto-sign.ts.
+  const connectRequested = useRef(false);
   const { status, busy, signIn } = useWalletSignIn(
     useCallback(
       (token: string, addr: string) => {
@@ -274,11 +303,26 @@ function WalletSignInPanelInner({ onSession }: { onSession: (sessionToken: strin
     ),
   );
 
+  // After the modal connects a wallet, sign in with it once — but only
+  // when this mount's connection came from the user's own Connect tap.
+  // A restored session renders "Sign in with this wallet" below and
+  // waits for the tap; it must never pop a signature prompt on its own.
   useEffect(() => {
-    if (!isConnected || !address) return;
-    if (attemptedFor.current === address.toLowerCase()) return;
-    attemptedFor.current = address.toLowerCase();
-    void signIn(address);
+    const addr = address;
+    if (
+      !addr ||
+      !shouldAutoSignWallet({
+        isConnected,
+        address: addr,
+        connectRequested: connectRequested.current,
+        attemptedFor: attemptedFor.current,
+      })
+    ) {
+      return;
+    }
+    attemptedFor.current = addr.toLowerCase();
+    connectRequested.current = false;
+    void signIn(addr);
   }, [isConnected, address, signIn]);
 
   if (isConnected && address) {
@@ -319,7 +363,7 @@ function WalletSignInPanelInner({ onSession }: { onSession: (sessionToken: strin
         Ledger, and more, on Robinhood Chain.
       </p>
       <p>
-        <button type="button" className="btn" onClick={() => void open()} disabled={busy}>
+        <button type="button" className="btn" onClick={() => { connectRequested.current = true; void open(); }} disabled={busy}>
           Connect Wallet
         </button>
       </p>
