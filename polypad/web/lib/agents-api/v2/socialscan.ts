@@ -33,12 +33,54 @@
  * search endpoint, and guessing would mix copycat tickers — so the tool
  * returns an unsupported result telling the caller to use the address.
  *
- * RESPONSE SHAPE CAVEAT: the shapes below follow the docs (v3 overview
- * table + the API page's worked examples: items[] with kind/id/canonical,
- * posts carrying asset/direction/entry/move-since, PnL by 24h/7d/30d) and
- * the fixtures in socialscan.test.ts. They are NOT yet verified against a
- * live key — live verification is pending SOCIALSCAN_API_KEY. If the live
- * shape differs, the views come back sparse (nulls) rather than wrong.
+ * RESPONSE SHAPES — verified Dec 4, 2026 against the published v3
+ * OpenAPI spec (https://api.socialscan.sh/v3/openapi.json, generated from
+ * the running service) + the docs (docs.socialscan.sh/v3/concepts/objects,
+ * /v3/guides/calls, /v3/guides/posts). Every v3 answer is an envelope:
+ * { kind, id, canonical, sources }. The views read the nested canonical
+ * fields FIRST and keep the old flat aliases as fallbacks:
+ * - GET /v3/calls -> CallCollection { items: QuotedCallPostEnvelope[] }.
+ *   Each item is a post envelope + canonical.analyzedAt +
+ *   canonical.calls[]: { token: { id, symbol } | null, symbol, asset,
+ *   action (buy|sell), sentiment, confidence, market, side, leverage,
+ *   entry: Amount | null, targets[]: Amount, stop: Amount | null,
+ *   price: Amount | null, priceAt, priceKind, priceNow: Amount | null,
+ *   priceNowAt, changePct (number|null), outcome }. Post fields live at
+ *   canonical.{platform, market, url, author: { trader, handle, name,
+ *   avatarUrl }, token: { id, symbol, name, imageUrl }, body, postedAt}.
+ *   Per-platform outcome multiples live at
+ *   sources.<platform>.callPerformance.{priceAtCall, multiple}.
+ * - GET /v3/tokens/{network}/{address}/posts -> PostCollection
+ *   { items: PostEnvelope[] } — same canonical block, no calls; the
+ *   position (if any) is canonical.position { side (long|short),
+ *   entryPrice: Amount, pnl: { percent } }.
+ * - GET /v3/tokens/{network}/{address}/traders ->
+ *   TokenTradersDocument { token, window, sort, from, to, items[] } with
+ *   items[]: { rank, trader: TraderEnvelope, realized: Amount,
+ *   unpricedProceeds, buyVolume, sellVolume, volume: Amount, buys,
+ *   sells, trades }. Trader identity is
+ *   trader.canonical.display.{handle, name, avatarUrl}; there is NO
+ *   pnl.{24h,7d,30d} and NO winRate on this endpoint — realized is the
+ *   PnL for the requested window. Amounts are { value: string (integer
+ *   base units), decimals, currency, priceAsOf } — value / 10^decimals.
+ * - GET /v3/traders/{id}/pnl and /v3/wallets/{family}/{address}/pnl ->
+ *   PnlDocument { trader, status (ready|pending), retryAfterSeconds,
+ *   wallets, windows: { '24h'|'7d'|'30d'|'all': { realized, unrealized,
+ *   total, volume, ...: Amount } }, unrealized, asOf, stale }. No trade
+ *   counts, no win rate.
+ * - GET /v3/wallets/{family}/{address} -> WalletEnvelope { kind, id,
+ *   canonical: { family, address, labels[]: { label, platform },
+ *   owners[]: { trader, tier, links[] } } }. Owners carry NO handle —
+ *   the handle comes from GET /v3/traders/{traderId}
+ *   (canonical.display.handle), fetched best-effort for the first owner.
+ * - GET /v3/trades -> TradeCollection { items: TradeEnvelope[] } with
+ *   canonical.{market, network, txHash, executedAt, wallet, side, token,
+ *   quantity: Amount, quoteToken, quoteQuantity: Amount, platform,
+ *   verification, owner: { trader, handle, tier } | null }.
+ * Live end-to-end verification of these views is still pending a caller
+ * Pro key (the MCP tools refuse free-tier callers before the handler, and
+ * no pp_live_ key is stored anywhere — see the Dec 4 task notes). The
+ * fixtures in socialscan.test.ts now use these real nested shapes.
  */
 import { isAddress } from 'viem';
 import { ApiError, cached, optUint, type Ctx } from './core';
@@ -132,57 +174,6 @@ async function fetchJson(path: string, key: string): Promise<unknown> {
   return body;
 }
 
-// ---- TEMPORARY DEBUG (Dec 3, 2026 — remove before the Production deploy) ----
-// debugRaw support: when a handler receives input.debugRaw === true it
-// bypasses the view and returns the raw upstream status + pruned body, so
-// the real payload shapes can be captured from a Preview deployment (the
-// published docs carry no response schemas). fetchDebug never throws on
-// HTTP status — the status IS the finding: a 401 on an endpoint is a tier
-// gate, not a code bug. Nothing here prints or stores the API key.
-async function fetchDebug(path: string, key: string): Promise<{ status: number; body: unknown }> {
-  let res: Response;
-  try {
-    res = await fetch(`${SOCIALSCAN_API}${path}`, {
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-      headers: { accept: 'application/json', authorization: `Bearer ${key}`, 'user-agent': UA },
-    });
-  } catch {
-    throw unavailable();
-  }
-  const text = await res.text();
-  let body: unknown = null;
-  if (text !== '') {
-    try {
-      body = JSON.parse(text) as unknown;
-    } catch {
-      body = text.slice(0, 500);
-    }
-  }
-  return { status: res.status, body };
-}
-
-/** Shape-preserving prune: arrays sliced to 2 items, long strings cut to 200 chars. Keys and nesting survive; bulk does not. */
-function prune(v: unknown): unknown {
-  if (Array.isArray(v)) return v.slice(0, 2).map(prune);
-  if (v !== null && typeof v === 'object') {
-    const o: Record<string, unknown> = {};
-    for (const [k, val] of Object.entries(v as Obj)) o[k] = prune(val);
-    return o;
-  }
-  if (typeof v === 'string') return v.length > 200 ? `${v.slice(0, 200)}…` : v;
-  return v;
-}
-
-function debugOut(calls: { path: string; status: number; body: unknown }[]): Record<string, unknown> {
-  return {
-    ok: true,
-    debug: true,
-    source: 'SocialScan API v3 (socialscan.sh) — RAW upstream payload, pruned to 2 items per array.',
-    calls: calls.map((c) => ({ path: c.path, upstreamStatus: c.status, raw: prune(c.body) })),
-  };
-}
-// ---- END TEMPORARY DEBUG ----
-
 // ---------------------------------------------------------------- helpers
 
 type Obj = Record<string, unknown>;
@@ -209,6 +200,38 @@ function numOf(o: Obj, keys: string[]): number | null {
     if (typeof o[k] === 'string' && (o[k] as string) !== '' && Number.isFinite(Number(o[k]))) return Number(o[k]);
   }
   return null;
+}
+
+/** v3 Amount: { value: string (integer base units), decimals, currency, priceAsOf } — value ÷ 10^decimals. */
+function amountOf(v: unknown): number | null {
+  const o = asObj(v);
+  if (typeof o.value !== 'string' || o.value === '') return null;
+  const decimals = typeof o.decimals === 'number' && Number.isFinite(o.decimals) ? (o.decimals as number) : 0;
+  const n = Number(o.value) / 10 ** decimals;
+  return Number.isFinite(n) ? n : null;
+}
+
+/** Amount as USD, or null when the amount is in another currency (a tok_ id) — never present a token quantity as dollars. */
+function amountUsdOf(v: unknown): number | null {
+  const o = asObj(v);
+  if (typeof o.currency === 'string' && o.currency !== 'USD') return null;
+  return amountOf(v);
+}
+
+/** The v3 envelope's canonical block — the one shape every object shares. */
+function canonicalOf(item: Obj): Obj {
+  return asObj(item.canonical);
+}
+
+/** canonical.author: { trader (tdr_ id), handle, name, avatarUrl } | null. */
+function authorOf(item: Obj): Obj {
+  return asObj(canonicalOf(item).author);
+}
+
+/** First (primary) call of a calls post, or {} when the post carries none. */
+function firstCall(item: Obj): Obj {
+  const calls = canonicalOf(item).calls;
+  return Array.isArray(calls) && calls.length > 0 ? asObj(calls[0]) : {};
 }
 
 function reqStr(input: Record<string, unknown>, field: string, what: string): string {
@@ -258,61 +281,206 @@ function unsupportedSymbol(symbol: string, what: string): Record<string, unknown
   };
 }
 
+/**
+ * One row per calls post (QuotedCallPostEnvelope), keyed on its FIRST
+ * call — a post can carry several calls, so the full parsed calls array
+ * rides along in `calls` and `callCount` says how many. Nested v3 paths
+ * first (canonical.author / canonical.calls[]), flat aliases as fallback.
+ */
 function callView(c: Obj): Record<string, unknown> {
+  const canonical = canonicalOf(c);
+  const author = authorOf(c);
+  const call = firstCall(c);
+  const callToken = asObj(call.token);
+  const postToken = asObj(canonical.token);
+  const position = asObj(canonical.position);
+  const positionPnl = asObj(position.pnl);
+  const callsRaw = Array.isArray(canonical.calls) ? (canonical.calls as unknown[]) : [];
+  const parsedCalls = callsRaw.map((raw) => {
+    const k = asObj(raw);
+    const kt = asObj(k.token);
+    return {
+      asset: strOf(kt, ['symbol']) || strOf(k, ['symbol', 'asset']),
+      tokenId: strOf(kt, ['id']),
+      action: strOf(k, ['action', 'side']),
+      sentiment: strOf(k, ['sentiment']),
+      confidence: numOf(k, ['confidence']),
+      market: strOf(k, ['market']),
+      side: strOf(k, ['side']),
+      leverage: numOf(k, ['leverage']),
+      entryPrice: amountOf(k.entry) ?? amountOf(k.price),
+      priceAtCall: amountOf(k.price),
+      priceNow: amountOf(k.priceNow),
+      changePct: numOf(k, ['changePct']),
+      outcome: strOf(k, ['outcome', 'status']),
+      targets: (Array.isArray(k.targets) ? (k.targets as unknown[]) : []).map(amountOf).filter((n) => n !== null),
+      stop: amountOf(k.stop),
+    };
+  });
   return {
-    trader: strOf(c, ['trader', 'handle', 'traderHandle', 'author', 'userHandle']),
-    platform: strOf(c, ['platform', 'source']),
-    asset: strOf(c, ['asset', 'symbol', 'token', 'tokenSymbol']),
+    trader: strOf(author, ['name', 'handle']) || strOf(c, ['trader', 'handle', 'traderHandle', 'author', 'userHandle']),
+    traderId: strOf(author, ['trader']) || strOf(c, ['traderId', 'userId']),
+    handle: strOf(author, ['handle']) || strOf(c, ['handle', 'traderHandle', 'userHandle']),
+    platform: strOf(canonical, ['platform']) || strOf(c, ['platform', 'source']),
+    asset:
+      strOf(callToken, ['symbol']) ||
+      strOf(call, ['symbol', 'asset']) ||
+      strOf(postToken, ['symbol']) ||
+      strOf(c, ['asset', 'symbol', 'token', 'tokenSymbol']),
+    tokenId: strOf(callToken, ['id']) || strOf(postToken, ['id']),
     tokenAddress: strOf(c, ['tokenAddress', 'address', 'token']),
-    direction: strOf(c, ['direction', 'position', 'side']),
-    entryPrice: numOf(c, ['entryPrice', 'entry', 'price']),
-    priceAtCall: numOf(c, ['priceAtCall', 'callPrice']),
-    moveSincePct: numOf(c, ['moveSince', 'moveSincePct', 'changeSince', 'pnlPct']),
-    postedAt: strOf(c, ['postedAt', 'createdAt', 'timestamp', 'time']),
-    text: strOf(c, ['text', 'content', 'summary']).slice(0, 500),
-    url: strOf(c, ['url', 'postUrl', 'link']),
+    direction:
+      strOf(call, ['action', 'side']) ||
+      strOf(position, ['side']) ||
+      strOf(c, ['direction', 'position', 'side']),
+    sentiment: strOf(call, ['sentiment']),
+    entryPrice: amountOf(call.entry) ?? amountOf(call.price) ?? amountOf(position.entryPrice) ?? numOf(c, ['entryPrice', 'entry', 'price']),
+    priceAtCall: amountOf(call.price) ?? numOf(c, ['priceAtCall', 'callPrice']),
+    priceNow: amountOf(call.priceNow),
+    moveSincePct: numOf(call, ['changePct']) ?? numOf(positionPnl, ['percent']) ?? numOf(c, ['moveSince', 'moveSincePct', 'changeSince', 'pnlPct']),
+    postedAt: strOf(canonical, ['postedAt']) || strOf(c, ['postedAt', 'createdAt', 'timestamp', 'time']),
+    analyzedAt: strOf(canonical, ['analyzedAt']),
+    text: (strOf(canonical, ['body']) || strOf(c, ['text', 'content', 'summary'])).slice(0, 500),
+    url: strOf(canonical, ['url']) || strOf(c, ['url', 'postUrl', 'link']),
+    callCount: parsedCalls.length,
+    calls: parsedCalls,
   };
 }
 
+/** One post about a token (PostEnvelope): same canonical block as a call post, minus the calls array. */
 function postView(p: Obj): Record<string, unknown> {
+  const canonical = canonicalOf(p);
+  const author = authorOf(p);
+  const token = asObj(canonical.token);
+  const position = asObj(canonical.position);
+  const positionPnl = asObj(position.pnl);
   return {
-    trader: strOf(p, ['trader', 'handle', 'traderHandle', 'author', 'userHandle']),
-    platform: strOf(p, ['platform', 'source']),
-    text: strOf(p, ['text', 'content', 'summary']).slice(0, 500),
-    asset: strOf(p, ['asset', 'symbol', 'token', 'tokenSymbol']),
-    direction: strOf(p, ['direction', 'position', 'side']),
-    entryPrice: numOf(p, ['entryPrice', 'entry', 'price']),
-    moveSincePct: numOf(p, ['moveSince', 'moveSincePct', 'changeSince', 'pnlPct']),
-    postedAt: strOf(p, ['postedAt', 'createdAt', 'timestamp', 'time']),
-    url: strOf(p, ['url', 'postUrl', 'link']),
+    trader: strOf(author, ['name', 'handle']) || strOf(p, ['trader', 'handle', 'traderHandle', 'author', 'userHandle']),
+    traderId: strOf(author, ['trader']) || strOf(p, ['traderId', 'userId']),
+    handle: strOf(author, ['handle']) || strOf(p, ['handle', 'traderHandle', 'userHandle']),
+    platform: strOf(canonical, ['platform']) || strOf(p, ['platform', 'source']),
+    text: (strOf(canonical, ['body']) || strOf(p, ['text', 'content', 'summary'])).slice(0, 500),
+    asset: strOf(token, ['symbol']) || strOf(p, ['asset', 'symbol', 'token', 'tokenSymbol']),
+    tokenId: strOf(token, ['id']),
+    direction: strOf(position, ['side']) || strOf(p, ['direction', 'position', 'side']),
+    entryPrice: amountOf(position.entryPrice) ?? numOf(p, ['entryPrice', 'entry', 'price']),
+    moveSincePct: numOf(positionPnl, ['percent']) ?? numOf(p, ['moveSince', 'moveSincePct', 'changeSince', 'pnlPct']),
+    postedAt: strOf(canonical, ['postedAt']) || strOf(p, ['postedAt', 'createdAt', 'timestamp', 'time']),
+    url: strOf(canonical, ['url']) || strOf(p, ['url', 'postUrl', 'link']),
+    market: strOf(canonical, ['market']),
+    likeCount: numOf(canonical, ['likeCount']),
   };
 }
 
-function traderView(t: Obj): Record<string, unknown> {
-  const pnl = asObj(t.pnl ?? t.statistics ?? t.stats);
+/**
+ * One top trader of a token (TokenTradersDocument items[]).
+ * Identity is trader.canonical.display.{handle, name}; PnL is the
+ * window's realized Amount — there is NO pnl.{24h,7d,30d} and NO winRate
+ * on this endpoint. `window` (default 24h) decides which pnlUsd* slot
+ * the realized figure lands in; the others stay null rather than
+ * repeating a 24h figure as a 7d one.
+ */
+function traderView(t: Obj, window = '24h'): Record<string, unknown> {
+  const trader = asObj(t.trader);
+  const display = asObj(asObj(trader.canonical).display);
+  const realized = amountOf(t.realized) ?? numOf(asObj(t.pnl), ['24h', 'pnl24h', 'day', 'daily']);
+  const flatPnl = asObj(t.pnl ?? t.statistics ?? t.stats);
   return {
-    traderId: strOf(t, ['id', 'traderId', 'userId']),
-    handle: strOf(t, ['handle', 'userHandle', 'displayName', 'name']),
-    pnlUsd24h: numOf(pnl, ['24h', 'pnl24h', 'day', 'daily']),
-    pnlUsd7d: numOf(pnl, ['7d', 'pnl7d', 'week', 'weekly']),
-    pnlUsd30d: numOf(pnl, ['30d', 'pnl30d', 'month', 'monthly']),
-    pnlUsd: numOf(t, ['pnlUsd', 'pnl', 'realizedPnl', 'totalPnl']),
+    rank: numOf(t, ['rank']),
+    traderId: strOf(trader, ['id']) || strOf(t, ['id', 'traderId', 'userId']),
+    handle: strOf(display, ['handle']) || strOf(t, ['handle', 'userHandle', 'displayName', 'name']),
+    name: strOf(display, ['name']) || strOf(t, ['name', 'displayName']),
+    walletAvailable: asObj(trader.canonical).walletAvailable === true,
+    realizedUsd: realized,
+    pnlUsd24h: window === '24h' ? realized : (numOf(flatPnl, ['24h', 'pnl24h', 'day', 'daily']) ?? null),
+    pnlUsd7d: window === '7d' ? realized : (numOf(flatPnl, ['7d', 'pnl7d', 'week', 'weekly']) ?? null),
+    pnlUsd30d: window === '30d' ? realized : (numOf(flatPnl, ['30d', 'pnl30d', 'month', 'monthly']) ?? null),
+    pnlUsd: realized ?? numOf(t, ['pnlUsd', 'pnl', 'realizedPnl', 'totalPnl']),
+    volumeUsd: amountOf(t.volume),
+    buyVolumeUsd: amountOf(t.buyVolume),
+    sellVolumeUsd: amountOf(t.sellVolume),
+    buys: numOf(t, ['buys']),
+    sells: numOf(t, ['sells']),
     trades: numOf(t, ['trades', 'tradeCount', 'totalTrades']),
     winRate: numOf(t, ['winRate', 'winrate']),
     wallets: arrOf(t, ['wallets']).map((w) => strOf(asObj(w), ['address', 'walletAddress'])).filter(Boolean),
   };
 }
 
+/**
+ * One mapped-trader trade (TradeEnvelope): everything lives under
+ * canonical, including the owner — canonical.owner.{trader, handle, tier}.
+ * quantity/quoteQuantity are Amounts; price is quote-per-token when both
+ * are present; amountUsd only when the quote amount is actually USD.
+ */
 function tradeView(t: Obj): Record<string, unknown> {
+  const canonical = canonicalOf(t);
+  const owner = asObj(canonical.owner);
+  const quantity = amountOf(canonical.quantity);
+  const quoteQuantity = amountOf(canonical.quoteQuantity);
+  const price =
+    quantity !== null && quoteQuantity !== null && quantity !== 0
+      ? quoteQuantity / quantity
+      : numOf(t, ['price', 'priceUsd']);
   return {
-    trader: strOf(t, ['trader', 'handle', 'traderHandle', 'author', 'userHandle']),
-    side: strOf(t, ['side', 'direction', 'action']),
+    trader: strOf(owner, ['handle']) || strOf(t, ['trader', 'handle', 'traderHandle', 'author', 'userHandle']),
+    traderId: strOf(owner, ['trader']) || strOf(t, ['traderId', 'userId']),
+    handle: strOf(owner, ['handle']) || strOf(t, ['handle', 'traderHandle', 'userHandle']),
+    tier: strOf(owner, ['tier']),
+    side: strOf(canonical, ['side']) || strOf(t, ['side', 'direction', 'action']),
+    market: strOf(canonical, ['market']),
+    network: strOf(canonical, ['network']),
     asset: strOf(t, ['asset', 'symbol', 'token', 'tokenSymbol']),
+    token: strOf(canonical, ['token']),
     tokenAddress: strOf(t, ['tokenAddress', 'address', 'token']),
-    amountUsd: numOf(t, ['amountUsd', 'usdValue', 'valueUsd', 'notionalUsd']),
-    price: numOf(t, ['price', 'priceUsd']),
-    at: strOf(t, ['at', 'timestamp', 'createdAt', 'time']),
-    txHash: strOf(t, ['txHash', 'hash', 'signature']),
+    quantity,
+    quoteToken: strOf(canonical, ['quoteToken']),
+    quoteQuantity,
+    amountUsd: amountUsdOf(canonical.quoteQuantity) ?? numOf(t, ['amountUsd', 'usdValue', 'valueUsd', 'notionalUsd']),
+    price,
+    at: strOf(canonical, ['executedAt']) || strOf(t, ['at', 'timestamp', 'createdAt', 'time']),
+    txHash: strOf(canonical, ['txHash']) || strOf(t, ['txHash', 'hash', 'signature']),
+    verification: strOf(canonical, ['verification']),
+  };
+}
+
+/** Shared PnlDocument reader: windows carry realized/total/volume as Amounts; status pending means every value is null. */
+function pnlWindows(doc: Obj): Record<string, unknown> {
+  const windows = asObj(doc.windows);
+  const read = (key: string, field: string): number | null => amountOf(asObj(windows[key])[field]);
+  return {
+    pnlStatus: strOf(doc, ['status']) || null,
+    retryAfterSeconds: numOf(doc, ['retryAfterSeconds']),
+    pnlAsOf: strOf(doc, ['asOf']) || null,
+    pnlStale: doc.stale === true,
+    pnlUsd24h: read('24h', 'realized'),
+    pnlUsd7d: read('7d', 'realized'),
+    pnlUsd30d: read('30d', 'realized'),
+    totalPnlUsd24h: read('24h', 'total'),
+    totalPnlUsd7d: read('7d', 'total'),
+    totalPnlUsd30d: read('30d', 'total'),
+    unrealizedPnlUsd: amountOf(doc.unrealized),
+    volumeUsd24h: read('24h', 'volume'),
+  };
+}
+
+/** WalletEnvelope reader: family/address/labels/owners all live under canonical. */
+function walletEnvelopeView(w: Obj): Record<string, unknown> {
+  const canonical = canonicalOf(w);
+  const labels = (Array.isArray(canonical.labels) ? (canonical.labels as unknown[]) : [])
+    .map((l) => strOf(asObj(l), ['label']))
+    .filter(Boolean);
+  const owners = (Array.isArray(canonical.owners) ? (canonical.owners as unknown[]) : []).map((o) => {
+    const oo = asObj(o);
+    return { traderId: strOf(oo, ['trader']), tier: strOf(oo, ['tier']) };
+  });
+  return {
+    family: strOf(canonical, ['family']) || strOf(w, ['family', 'chain']),
+    address: strOf(canonical, ['address']) || strOf(w, ['address', 'walletAddress']),
+    labels,
+    label: labels[0] ?? strOf(w, ['label', 'tag']),
+    verified: owners.length > 0 || w.verified === true,
+    owners,
   };
 }
 
@@ -321,15 +489,6 @@ function tradeView(t: Obj): Record<string, unknown> {
 export async function socialCalls(ctx: Ctx, input: Record<string, unknown>): Promise<Record<string, unknown>> {
   const limit = optUint(input.limit, 'limit', 10, 1, 50);
   const key = requireConfigured();
-  if (input.debugRaw === true) {
-    // TEMPORARY DEBUG — remove before the Production deploy.
-    const calls = await fetchDebug('/v3/calls', key);
-    const caps = await fetchDebug('/v3/capabilities', key);
-    return debugOut([
-      { path: '/v3/calls', status: calls.status, body: calls.body },
-      { path: '/v3/capabilities', status: caps.status, body: caps.body },
-    ]);
-  }
   const out = asObj(
     await cached(ctx, `socialscan:calls:${limit}`, 60_000, () => fetchJson('/v3/calls', key)),
   );
@@ -350,15 +509,6 @@ export async function socialTokenTraders(ctx: Ctx, input: Record<string, unknown
   if (ref.kind === 'symbol') return unsupportedSymbol(ref.symbol, 'see its posts and top traders');
   const key = requireConfigured();
   const address = ref.address;
-  if (input.debugRaw === true) {
-    // TEMPORARY DEBUG — remove before the Production deploy.
-    const posts = await fetchDebug(`/v3/tokens/${network}/${address}/posts`, key);
-    const traders = await fetchDebug(`/v3/tokens/${network}/${address}/traders`, key);
-    return debugOut([
-      { path: `/v3/tokens/${network}/${address}/posts`, status: posts.status, body: posts.body },
-      { path: `/v3/tokens/${network}/${address}/traders`, status: traders.status, body: traders.body },
-    ]);
-  }
   const [postsRaw, tradersRaw] = await Promise.all([
     cached(ctx, `socialscan:token-posts:${network}:${address}:${limit}`, 60_000, () =>
       fetchJson(`/v3/tokens/${network}/${address}/posts`, key),
@@ -369,38 +519,25 @@ export async function socialTokenTraders(ctx: Ctx, input: Record<string, unknown
   ]);
   const posts = arrOf(postsRaw, ['items', 'posts', 'results']).map((p) => asObj(p));
   const traders = arrOf(tradersRaw, ['items', 'traders', 'results']).map((t) => asObj(t));
+  // The document echoes the window its realized figures cover (default
+  // 24h) — pass it through so traderView lands realized in the right slot.
+  const window = strOf(asObj(tradersRaw), ['window']) || '24h';
   return {
     ok: true,
     source: 'SocialScan API v3 (socialscan.sh) — posts about this token and who made the most on it.',
     chain: network,
     token: address,
+    window,
     showingPosts: Math.min(posts.length, limit),
     posts: posts.slice(0, limit).map(postView),
-    topTraders: traders.slice(0, limit).map(traderView),
-    reading: 'Top traders are ranked by realized PnL on this token — what they actually made, not paper gains. Posts are claims; check the move-since figure against the entry price before trusting a call.',
+    topTraders: traders.slice(0, limit).map((t) => traderView(t, window)),
+    reading: 'Top traders are ranked by realized PnL on this token in the window above — what they actually made, not paper gains. Posts are claims; check the move-since figure against the entry price before trusting a call.',
   };
 }
 
 export async function socialTraderPnl(ctx: Ctx, input: Record<string, unknown>): Promise<Record<string, unknown>> {
   const handle = reqStr(input, 'handle', 'a trader handle (e.g. the X or Telegram handle, without @).');
   const key = requireConfigured();
-  if (input.debugRaw === true) {
-    // TEMPORARY DEBUG — remove before the Production deploy.
-    const lookupPath = `/v3/traders/lookup?handle=${encodeURIComponent(handle.replace(/^@/, ''))}`;
-    const lookup = await fetchDebug(lookupPath, key);
-    const out: { path: string; status: number; body: unknown }[] = [{ path: lookupPath, status: lookup.status, body: lookup.body }];
-    const items = arrOf(lookup.body, ['items', 'traders', 'results']).map((t) => asObj(t));
-    const traderId = items.length ? strOf(items[0] as Obj, ['id', 'traderId', 'userId']) : '';
-    if (traderId !== '') {
-      const pnl = await fetchDebug(`/v3/traders/${traderId}/pnl`, key);
-      const wallets = await fetchDebug(`/v3/traders/${traderId}/wallets`, key);
-      out.push(
-        { path: `/v3/traders/${traderId}/pnl`, status: pnl.status, body: pnl.body },
-        { path: `/v3/traders/${traderId}/wallets`, status: wallets.status, body: wallets.body },
-      );
-    }
-    return debugOut(out);
-  }
   const lookup = await cached(ctx, `socialscan:lookup:${handle.toLowerCase()}`, 60_000, () =>
     fetchJson(`/v3/traders/lookup?handle=${encodeURIComponent(handle.replace(/^@/, ''))}`, key),
   );
@@ -439,30 +576,27 @@ export async function socialTraderPnl(ctx: Ctx, input: Record<string, unknown>):
     cached(ctx, `socialscan:trader-wallets:${traderId}`, 60_000, () => fetchJson(`/v3/traders/${traderId}/wallets`, key)),
   ]);
   const pnl = asObj(pnlRaw);
-  const wallets = arrOf(walletsRaw, ['items', 'wallets', 'results']).map((w) => asObj(w));
+  const wallets = arrOf(walletsRaw, ['items', 'wallets', 'results']).map((w) => walletEnvelopeView(asObj(w)));
   const canonical = asObj(trader.canonical);
   const display = asObj(canonical.display);
+  const windows = pnlWindows(pnl);
   return {
     ok: true,
     source: 'SocialScan API v3 (socialscan.sh) — verified wallet links and realized PnL.',
     found: true,
     traderId,
     handle: strOf(display, ['handle']) || strOf(trader, ['handle', 'userHandle', 'displayName']) || handle,
-    wallets: wallets.map((w) => ({
-      family: strOf(w, ['family', 'chain']),
-      address: strOf(w, ['address', 'walletAddress']),
-      label: strOf(w, ['label', 'tag']),
-      verified: w.verified === true,
-    })),
+    wallets,
     pnl: {
-      pnlUsd24h: numOf(pnl, ['24h', 'pnl24h', 'day', 'daily']),
-      pnlUsd7d: numOf(pnl, ['7d', 'pnl7d', 'week', 'weekly']),
-      pnlUsd30d: numOf(pnl, ['30d', 'pnl30d', 'month', 'monthly']),
-      realizedPnlUsd: numOf(pnl, ['realizedPnl', 'realized', 'pnl', 'totalPnl', 'pnlUsd']),
-      trades: numOf(pnl, ['trades', 'tradeCount', 'totalTrades']),
-      winRate: numOf(pnl, ['winRate', 'winrate']),
+      ...windows,
+      realizedPnlUsd: windows.pnlUsd24h,
+      trades: null,
+      winRate: null,
     },
-    reading: 'PnL here is realized — what the trader actually banked, not the paper value of what they hold. A short window can be one lucky trade; the 30-day figure is the honest one.',
+    ...(windows.pnlStatus === 'pending'
+      ? { note: `SocialScan is still computing this trader's PnL — the figures are null until then. Retry after ${windows.retryAfterSeconds ?? 60} seconds.` }
+      : {}),
+    reading: 'PnL here is realized — what the trader actually banked, not the paper value of what they hold. A short window can be one lucky trade; the 30-day figure is the honest one. Trade counts and win rate are not in SocialScan\'s PnL answer, so they are null rather than guessed.',
   };
 }
 
@@ -485,15 +619,6 @@ export async function socialWalletOwner(ctx: Ctx, input: Record<string, unknown>
   }
   const key = requireConfigured();
   const address = raw.toLowerCase();
-  if (input.debugRaw === true) {
-    // TEMPORARY DEBUG — remove before the Production deploy.
-    const owner = await fetchDebug(`/v3/wallets/${family}/${address}`, key);
-    const pnl = await fetchDebug(`/v3/wallets/${family}/${address}/pnl`, key);
-    return debugOut([
-      { path: `/v3/wallets/${family}/${address}`, status: owner.status, body: owner.body },
-      { path: `/v3/wallets/${family}/${address}/pnl`, status: pnl.status, body: pnl.body },
-    ]);
-  }
   const [ownerRaw, pnlRaw] = await Promise.all([
     cached(ctx, `socialscan:wallet:${family}:${address}`, 60_000, () => fetchJson(`/v3/wallets/${family}/${address}`, key)),
     cached(ctx, `socialscan:wallet-pnl:${family}:${address}`, 60_000, () => fetchJson(`/v3/wallets/${family}/${address}/pnl`, key)),
@@ -508,38 +633,53 @@ export async function socialWalletOwner(ctx: Ctx, input: Record<string, unknown>
       note: 'No trader is verified for this wallet — SocialScan has no wallet-to-trader match for it. That does not mean the wallet is inactive, only that its owner is not a mapped trader.',
     };
   }
-  const owner = asObj(ownerRaw);
-  const trader = asObj(owner.trader ?? owner);
+  const envelope = walletEnvelopeView(asObj(ownerRaw));
   const pnl = asObj(pnlRaw);
+  const windows = pnlWindows(pnl);
+  const owners = envelope.owners as { traderId: string; tier: string }[];
+  const firstOwner = owners[0];
+  const traderId = firstOwner?.traderId ?? '';
+  const tier = firstOwner?.tier ?? '';
+  // The wallet envelope names owners by trader id only — no handle. The
+  // handle comes from the trader record (canonical.display.handle), one
+  // best-effort lookup for the first owner; a miss leaves handle null and
+  // the trader id + tier still answer the question.
+  let handle: string | null = null;
+  if (traderId !== '') {
+    try {
+      const traderRaw = await cached(ctx, `socialscan:trader:${traderId}`, 60_000, () =>
+        fetchJson(`/v3/traders/${traderId}`, key),
+      );
+      const display = asObj(asObj(asObj(traderRaw).canonical).display);
+      handle = strOf(display, ['handle']) || null;
+    } catch {
+      handle = null;
+    }
+  }
   return {
     ok: true,
     source: 'SocialScan API v3 (socialscan.sh) — who is behind this wallet, and what it made.',
     found: true,
     family,
     address,
-    traderId: strOf(trader, ['id', 'traderId', 'userId']),
-    handle: strOf(trader, ['handle', 'userHandle', 'displayName', 'name']),
-    labels: Array.isArray(trader.labels) ? (trader.labels as unknown[]).filter((l) => typeof l === 'string') : [],
+    traderId,
+    tier,
+    handle,
+    owners,
+    labels: envelope.labels,
     pnl: {
-      pnlUsd24h: numOf(pnl, ['24h', 'pnl24h', 'day', 'daily']),
-      pnlUsd7d: numOf(pnl, ['7d', 'pnl7d', 'week', 'weekly']),
-      pnlUsd30d: numOf(pnl, ['30d', 'pnl30d', 'month', 'monthly']),
-      realizedPnlUsd: numOf(pnl, ['realizedPnl', 'realized', 'pnl', 'totalPnl', 'pnlUsd']),
-      trades: numOf(pnl, ['trades', 'tradeCount', 'totalTrades']),
-      winRate: numOf(pnl, ['winRate', 'winrate']),
+      ...windows,
+      realizedPnlUsd: windows.pnlUsd24h,
+      trades: null,
+      winRate: null,
     },
-    reading: 'A verified wallet-to-trader match is SocialScan\'s core claim — the wallet really belongs to that trader. PnL is realized, not paper.',
+    reading: 'A verified wallet-to-trader match is SocialScan\'s core claim — the wallet really belongs to that trader. PnL is realized, not paper. Trade counts and win rate are not in SocialScan\'s PnL answer, so they are null rather than guessed.',
   };
 }
 
 export async function socialTrades(ctx: Ctx, input: Record<string, unknown>): Promise<Record<string, unknown>> {
   const limit = optUint(input.limit, 'limit', 10, 1, 50);
   const key = requireConfigured();
-  if (input.debugRaw === true) {
-    // TEMPORARY DEBUG — remove before the Production deploy.
-    const trades = await fetchDebug('/v3/trades', key);
-    return debugOut([{ path: '/v3/trades', status: trades.status, body: trades.body }]);
-  }
   const out = asObj(
     await cached(ctx, `socialscan:trades:${limit}`, 60_000, () => fetchJson('/v3/trades', key)),
   );

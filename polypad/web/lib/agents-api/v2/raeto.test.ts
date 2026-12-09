@@ -565,7 +565,7 @@ test('raetoRoutePreview upstream 500 becomes raeto_unavailable', async () => {
 test('registry: the three Raeto tools exist, are visible keyless reads', () => {
   process.env.WORMHOLE_VERIFY_ENABLED = 'true';
   process.env.PAY_AGENT_ENABLED = 'true';
-  assert.equal(TOOLS.length, 84);
+  assert.equal(TOOLS.length, 97); // +1 polypad_get_launch_terms (Dec 5, 2026)
   const trust = TOOLS.find((x) => x.name === 'polypad_raeto_trust_check');
   assert.ok(trust, 'polypad_raeto_trust_check must exist in TOOLS');
   assert.equal(trust?.kind, 'read');
@@ -585,7 +585,7 @@ test('registry: the three Raeto tools exist, are visible keyless reads', () => {
   for (const name of ['polypad_raeto_trust_check', 'polypad_raeto_models', 'polypad_raeto_route_preview']) {
     assert.equal(visibleTools().some((x) => x.name === name), true, `${name} must be visible (keyless, no flag)`);
   }
-  assert.equal(visibleToolCount(), 64);
+  assert.equal(visibleToolCount(), 73); // lockdown: -4 owner-only tools, +1 launch terms
 });
 
 test('runTool: polypad_raeto_trust_check answers through the registry with a stubbed upstream', async () => {

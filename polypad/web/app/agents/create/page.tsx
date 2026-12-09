@@ -7,7 +7,7 @@ import { pageMetadata } from '@/lib/seo';
 
 export const metadata: Metadata = pageMetadata({
   title: 'Make your own AI agent | Polypad',
-  description: 'Make your own AI agent: its own wallet, a credit score like a grown-up’s, and 82 tools — plus $25 free to try them. Your agent runs on your own computer — Polypad gives it a wallet and tools.',
+  description: 'Make your own AI agent: its own wallet, a credit score like a grown-up’s, and 90 tools — plus $25 free to try them. Your agent runs on your own computer — Polypad gives it a wallet and tools.',
   path: '/agents/create',
   noindex: true,
 });

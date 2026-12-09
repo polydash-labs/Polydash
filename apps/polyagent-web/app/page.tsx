@@ -1,0 +1,178 @@
+import { CONNECTORS } from "@/lib/connectors";
+import { chooseRelease, formatBytes, pickDownloads, releaseVersion, RELEASES_PAGE, type GithubRelease } from "@/lib/releases";
+
+export const revalidate = 300;
+
+async function loadRelease(): Promise<{ release: GithubRelease | null; error: string | null }> {
+  try {
+    const response = await fetch("https://api.github.com/repos/polydash-labs/Polydash/releases?per_page=40", {
+      headers: {
+        Accept: "application/vnd.github+json",
+        "User-Agent": "polyagent-web",
+      },
+      next: { revalidate: 300 },
+    });
+    if (!response.ok) return { release: null, error: `GitHub returned ${response.status}.` };
+    const body = (await response.json()) as GithubRelease[];
+    return { release: chooseRelease(body), error: null };
+  } catch (error) {
+    return { release: null, error: error instanceof Error ? error.message : "Could not reach GitHub." };
+  }
+}
+
+const FEATURES = [
+  { href: "/chat", title: "Chat", body: "Ask questions and get answers, with your conversation history kept on your machine." },
+  { href: "/connectors", title: "Polypad tools", body: "It can use Polypad tools, and you can add other tool servers too." },
+  { href: "/approvals", title: "A computer of its own", body: "It can run commands and browse the web on its own computer — but only after you approve it." },
+  { href: "/routines", title: "Memory and routines", body: "Notes stay in a file on your computer, and routines can run on a schedule while the app is open — or on the server, even when the app is closed." },
+  { href: "/approvals", title: "Approvals and a cost meter", body: "Anything that spends, sends, or posts waits for your OK, and you can see what each reply costs." },
+  { href: "/credits/pay", title: "Agent wallet, read first", body: "It can read your agent wallet. Sending money from it is turned off for now." },
+];
+
+export default async function HomePage() {
+  const { release, error } = await loadRelease();
+  const downloads = release ? pickDownloads(release.assets) : null;
+  return (
+    <main>
+      <section className="hero">
+        <img className="wordmark" src="/wordmark.webp" alt="Polyagent" width={960} height={900} />
+        <p className="tagline">Live on Arbitrum and Robinhood Chain</p>
+        <h1>An agent that asks before it spends.</h1>
+        <p className="lede">
+          Polyagent is a desktop app for one person. It chats with a model, calls tools, keeps notes on your machine, runs routines while it is open, and can read an on-chain agent wallet.
+        </p>
+        <p className="hero-cta">
+          <a className="btn btn-primary" href="/chat">Sign in / try hosted chat</a>
+          <a className="btn" href="#download">Download the app</a>
+        </p>
+      </section>
+      <section id="screenshots" aria-label="See it in action">
+        <h2>See it in action</h2>
+        <div className="shots">
+          <a className="shot" href="/chat">
+            <span className="shot-visual">
+              <span className="msg msg-user">
+                <span className="msg-role">You</span>
+                <span className="msg-text">What did my last reply cost?</span>
+              </span>
+              <span className="msg">
+                <span className="msg-role">Polyagent · GPT-5.2</span>
+                <span className="msg-text">0.4¢ — a short reply. You have 500 credits ($5.00) on your balance.</span>
+                <span className="msg-cost">0.4¢ · GPT-5.2</span>
+              </span>
+            </span>
+            <span className="shot-title">Chat</span>
+            <span className="shot-cap">Ask a question, get an answer, keep the thread.</span>
+            <span className="shot-link">Try hosted chat →</span>
+          </a>
+          <a className="shot" href="/approvals">
+            <span className="shot-visual">
+              <span className="mock-approval-title">Send 25 USDG</span>
+              <span className="mock-approval-sub">Agent wallet · $100/day limit</span>
+              <span className="mock-approval-btns">
+                <span className="mock-btn mock-btn-deny">Deny</span>
+                <span className="mock-btn">Approve</span>
+              </span>
+            </span>
+            <span className="shot-title">Approvals</span>
+            <span className="shot-cap">Spending, sending, or posting waits for your OK.</span>
+            <span className="shot-link">How approvals work →</span>
+          </a>
+          <a className="shot" href="/pricing">
+            <span className="shot-visual">
+              <span className="balance-line">Balance: <strong>500 credits ($5.00)</strong></span>
+              <span className="mock-row"><span>Last reply</span><span>0.4¢ · GPT-5.2</span></span>
+              <span className="mock-row"><span>Free trial</span><span>$5 on sign-up</span></span>
+            </span>
+            <span className="shot-title">Cost meter</span>
+            <span className="shot-cap">See what each reply costs before it adds up.</span>
+            <span className="shot-link">See pricing →</span>
+          </a>
+        </div>
+      </section>
+      <div className="downloads" id="download">
+        <Download os="macOS" asset={downloads?.mac ?? null} />
+        <Download os="Windows" asset={downloads?.windows ?? null} />
+        <Download os="Linux" asset={downloads?.linux ?? null} />
+      </div>
+      <p className="note">
+        {release ? (
+          <>
+            Latest version {releaseVersion(release.tag_name) ?? release.tag_name} · Installers from{" "}
+            <a href={release.html_url}>{release.tag_name}</a>.
+          </>
+        ) : (
+          <>
+            No Polyagent release is published yet. {error ? `${error} ` : ""}
+            Builds will appear on <a href={RELEASES_PAGE}>GitHub Releases</a> when a <span className="mono">polyagent-v</span> tag is pushed.
+          </>
+        )}
+      </p>
+      <p className="note">
+        These macOS and Windows installers are not notarized or SmartScreen-signed. On a Mac, open System Settings, Privacy &amp; Security, then Open Anyway. On Windows, choose More info, then Run anyway.
+      </p>
+
+      <section id="features">
+        <h2>What it does</h2>
+        <div className="grid">
+          {FEATURES.map((item) => (
+            <a className="card card-link" key={item.title} href={item.href}>
+              <h3>{item.title}</h3>
+              <p>{item.body}</p>
+            </a>
+          ))}
+        </div>
+      </section>
+
+      <section id="connectors">
+        <h2>Connectors</h2>
+        <p className="lede">Connect opens the browser. You approve, and the desktop app comes back signed in. Tokens stay in the OS keychain.</p>
+        <div className="grid">
+          {CONNECTORS.map((item) => (
+            <a className="card card-link" key={item.id} href={`/connectors#connector-${item.id}`}>
+              <h3>{item.name}</h3>
+              <p>{item.detail}</p>
+            </a>
+          ))}
+        </div>
+        <p><a href="/connectors">How connecting works</a></p>
+      </section>
+
+      <section>
+        <h2>Before you install</h2>
+        <div className="split">
+          <article className="card prose">
+            <h3>Privacy</h3>
+            <p>Keys stay in the operating system keychain. Memory stays in a file on this computer. Chat text goes to the model provider you choose. Tool calls go to the MCP servers you enable. There is no analytics call home.</p>
+            <p><a href="/privacy">Read the privacy notes</a></p>
+          </article>
+          <article className="card prose">
+            <h3>Approvals</h3>
+            <p>A read can run. A buy, a post, a signature, or a command that can leave the machine waits. Deny is the focused button. Wallet writes stay compiled off until you opt in on a build of your own.</p>
+            <p><a href="/approvals">Read how approval works</a></p>
+          </article>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function Download({ os, asset }: { os: string; asset: { name: string; browser_download_url: string; size: number } | null }) {
+  if (!asset) {
+    return (
+      <a className="download" href={RELEASES_PAGE}>
+        <strong>{os}</strong>
+        <span>No installer in the latest Polyagent release. See GitHub Releases.</span>
+      </a>
+    );
+  }
+  return (
+    <a className="download" href={asset.browser_download_url}>
+      <strong>Download for {os}</strong>
+      <span>
+        {asset.name}
+        {formatBytes(asset.size) ? ` · ${formatBytes(asset.size)}` : ""}
+      </span>
+    </a>
+  );
+}

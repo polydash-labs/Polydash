@@ -35,6 +35,8 @@ const KNOWN_POOLS: { address: string }[] = [
   { address: '0xadf34a657cf2dcd3703a5478d9fae4a325dba8ad' },
   { address: '0xe798d753ba2d9584e86e490b48d8c572e726cf33' },
   { address: '0x0f50043e172b8652bb786c4f14f30c415e5760ab' },
+  { address: '0x52F39a9c65868Ff868436972caD303F99200f56E' },
+  { address: '0xB2BBc1752FAa5BCfC67571819af30CE2AaF58518' },
 ];
 
 const factoryAbi = parseAbi([

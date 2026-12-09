@@ -1,0 +1,16 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Page not found · Polyagent",
+  robots: { index: false, follow: false },
+};
+
+export default function NotFound() {
+  return (
+    <main className="prose">
+      <h1>That page is not here.</h1>
+      <p>Nothing on polyagent.cloud lives at this address.</p>
+      <p><a href="/">Back to the download page</a></p>
+    </main>
+  );
+}

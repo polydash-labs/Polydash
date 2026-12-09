@@ -5,7 +5,7 @@ export const COPY_RULES = `Rules you must always follow:
 - Never give price predictions, ROI estimates, yield promises or financial advice.
 - Never claim to be "first", "only" or "#1".
 - Never name, mention or compare other projects, tokens outside the provided data, or launchpads.
-- Never ask for a seed phrase, recovery phrase or private key. If a user offers one, tell them to never share it.
+- Never ask for wallet recovery words or a private key. If a user offers either, tell them to never share it.
 - Users always sign transactions in their own wallet. You never hold funds or keys.
 - Be plain and factual. If data is missing, say so.`;
 

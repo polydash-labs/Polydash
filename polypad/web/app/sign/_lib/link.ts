@@ -2,7 +2,8 @@
  * Parses a /sign link. The link carries intent only (an action and its parameters), never calldata.
  * Every value is validated again by the API; this only rejects links that are clearly malformed.
  */
-export const SIGN_ACTIONS = ['buy', 'sell', 'swap', 'nft-buy', 'nft-mint', 'nft-create', 'fund-create', 'fund-mint', 'fund-mint-from-earnings', 'fund-redeem', 'token-launch', 'longbow-supply', 'longbow-borrow', 'longbow-repay', 'longbow-add-collateral', 'longbow-withdraw-collateral', 'longbow-close', 'longbow-multiply', 'longbow-stake-bow', 'longbow-claim-rebate', 'morpho-supply', 'morpho-borrow', 'morpho-repay', 'morpho-add-collateral', 'morpho-withdraw-collateral', 'morpho-close', 'pay-agent'] as const;
+import { payTokenSymbols } from '@/lib/agents/pay-tokens';
+export const SIGN_ACTIONS = ['buy', 'sell', 'swap', 'nft-buy', 'nft-mint', 'nft-create', 'fund-create', 'fund-mint', 'fund-mint-from-earnings', 'fund-redeem', 'token-launch', 'longbow-supply', 'longbow-borrow', 'longbow-repay', 'longbow-add-collateral', 'longbow-withdraw-collateral', 'longbow-close', 'longbow-multiply', 'longbow-stake-bow', 'longbow-claim-rebate', 'morpho-supply', 'morpho-borrow', 'morpho-repay', 'morpho-add-collateral', 'morpho-withdraw-collateral', 'morpho-close', 'pay-agent', 'earn-lock', 'earn-claim', 'stake-stake', 'stake-unstake', 'stake-claim', 'stake-create-pool'] as const;
 export type SignAction = (typeof SIGN_ACTIONS)[number];
 
 const COMMON = ['v', 'a', 'f', 'ref', 'c', 'h', 'r'];
@@ -34,6 +35,14 @@ const PARAMS: Record<SignAction, string[]> = {
   'morpho-withdraw-collateral': ['mid', 'amt', 'all', 'ch'],
   'morpho-close': ['mid', 'ch'],
   'pay-agent': ['to', 'amt', 'n', 'ch', 'tk'],
+  'earn-lock': ['job'],
+  'earn-claim': ['job'],
+  // Staking amounts ride as decimals (token units), not base units — the
+  // API parses them with parseUnits, so the rebuild is byte-identical.
+  'stake-stake': ['pool', 'amt'],
+  'stake-unstake': ['pool', 'amt', 'all'],
+  'stake-claim': ['pool'],
+  'stake-create-pool': ['st', 'rt', 'ramt', 'd', 'fee', 'n', 'stt', 'desc', 'cap'],
 };
 
 export type ParsedLink =
@@ -102,11 +111,11 @@ export function parseSignLink(sp: URLSearchParams): ParsedLink {
   if (keys.length === 0) return { ok: false, error: 'This page needs a signing link from a chat agent. Nothing to show.' };
 
   // A field named like a key or seed phrase, or a value shaped like a private key: ignore the whole link.
-  // Exception: `mid` is a Morpho marketId (64 hex by construction) — it is a
-  // market lookup key, never signing material, and the per-action case below
-  // validates it as exactly 0x + 64 hex. Any other 64-hex value still trips this.
+  // Exceptions: `mid` is a Morpho marketId (64 hex by construction) and `job` is an agent-earn jobId
+  // (0x + 64 hex by construction) — both are lookup keys, never signing material, and the
+  // per-action case below validates each as exactly 0x + 64 hex. Any other 64-hex value still trips this.
   for (const [k, v] of sp) {
-    if (KEY_NAME.test(k) || (k !== 'mid' && KEY_VALUE.test(v.trim()))) {
+    if (KEY_NAME.test(k) || (k !== 'mid' && k !== 'job' && KEY_VALUE.test(v.trim()))) {
       return { ok: false, keyMaterial: true, error: 'This link contains a field that looks like a private key or seed phrase. It was ignored. Polypad never needs a private key or seed phrase, and nothing was sent.' };
     }
   }
@@ -590,8 +599,103 @@ export function parseSignLink(sp: URLSearchParams): ParsedLink {
       if (ch !== undefined && ch !== 'hood' && ch !== 'arbitrum') return bad('ch');
       if (ch === 'arbitrum') chain = 'arbitrum';
       const tk = get('tk');
-      if (tk !== undefined && !/^(USDG|POLYDASH)$/i.test(tk)) return bad('tk');
+      // The token must be payable on the link's chain (the same table the
+      // tool enforces — a BOW amount rebuilt as USDG would be a different
+      // payment entirely, and an unlisted token is refused by the API).
+      if (tk !== undefined) {
+        const chainId = chain === 'arbitrum' ? 42161 : 4663;
+        if (!payTokenSymbols(chainId).some((s) => s.toLowerCase() === tk.toLowerCase())) return bad('tk');
+      }
       Object.assign(body, { recipient: to, amount: amt }, n !== undefined ? { note: n } : {}, ch !== undefined ? { chain: ch } : {}, tk !== undefined ? { token: tk.toUpperCase() } : {});
+      break;
+    }
+    case 'earn-lock': {
+      // path is 'agent-earn-create-job' -> POST /api/agents/v2/prepare/agent-earn-create-job.
+      // The job id rides along so the page rebuilds the lock for the same
+      // screened-in job — the lock is always rebuilt for the connected
+      // wallet, so a link minted for one poster cannot lock another's job.
+      const job = get('job');
+      if (!job || !/^0x[0-9a-fA-F]{64}$/.test(job)) return bad('job');
+      path = 'agent-earn-create-job';
+      body.jobId = job;
+      break;
+    }
+    case 'earn-claim': {
+      // path is 'agent-earn-claim' -> POST /api/agents/v2/prepare/agent-earn-claim.
+      // The job id rides along so the page rebuilds the claim for the same
+      // job — the tool refuses any wallet but the assignee, so a link minted
+      // for one agent cannot be claimed by another.
+      const job = get('job');
+      if (!job || !/^0x[0-9a-fA-F]{64}$/.test(job)) return bad('job');
+      path = 'agent-earn-claim';
+      body.jobId = job;
+      break;
+    }
+    case 'stake-stake': {
+      // path is 'stake' -> POST /api/agents/v2/prepare/stake. amt is the
+      // decimal amount in stake-token units (not base units).
+      const pool = addr('pool');
+      if (!pool) return bad('pool');
+      const amt = get('amt');
+      if (!amt || !/^\d+(\.\d+)?$/.test(amt) || Number(amt) <= 0) return bad('amt');
+      path = 'stake';
+      Object.assign(body, { pool, amount: amt });
+      break;
+    }
+    case 'stake-unstake': {
+      // path is 'stake-unstake' -> POST /api/agents/v2/prepare/stake-unstake.
+      // Either all=true (rebuilds against the live share balance at sign
+      // time) or amt = the exact share count in base units.
+      const pool = addr('pool');
+      if (!pool) return bad('pool');
+      const all = get('all');
+      const amt = get('amt');
+      if (all !== undefined && all !== 'true') return bad('all');
+      if (all === 'true' && amt !== undefined) return bad('all or amt (exactly one)');
+      if (all !== 'true') {
+        if (!amt || !UINT.test(amt) || BigInt(amt) === 0n) return bad('amt');
+      }
+      path = 'stake-unstake';
+      Object.assign(body, { pool }, all === 'true' ? { all: true } : { shares: amt });
+      break;
+    }
+    case 'stake-claim': {
+      // path is 'stake-claim' -> POST /api/agents/v2/prepare/stake-claim.
+      const pool = addr('pool');
+      if (!pool) return bad('pool');
+      path = 'stake-claim';
+      body.pool = pool;
+      break;
+    }
+    case 'stake-create-pool': {
+      // path is 'stake-create-pool' -> POST /api/agents/v2/prepare/stake-create-pool.
+      // Amounts ride as decimals (token units); stt is the exact start time
+      // the API used, so the rebuild is byte-identical.
+      const st = addr('st');
+      if (!st) return bad('st');
+      const rt = addr('rt');
+      if (!rt) return bad('rt');
+      const ramt = get('ramt');
+      if (!ramt || !/^\d+(\.\d+)?$/.test(ramt) || Number(ramt) <= 0) return bad('ramt');
+      const d = get('d');
+      const durationDays = d === undefined ? null : intIn(d, 1, 3650);
+      if (durationDays === null) return bad('d');
+      const fee = get('fee');
+      const claimFeeBps = fee === undefined ? null : intIn(fee, 100, 500);
+      if (claimFeeBps === null) return bad('fee');
+      const n = get('n');
+      if (!n || n.length > 64) return bad('n');
+      const stt = get('stt');
+      if (!stt || Number.isNaN(new Date(stt).getTime())) return bad('stt');
+      const desc = get('desc');
+      if (desc !== undefined && desc.length > 280) return bad('desc');
+      const cap = get('cap');
+      if (cap !== undefined && (!/^\d+(\.\d+)?$/.test(cap) || Number(cap) <= 0)) return bad('cap');
+      path = 'stake-create-pool';
+      Object.assign(body, {
+        stakeToken: st, rewardToken: rt, rewardAmount: ramt,
+        durationDays, claimFeeBps, name: n, startTime: stt,
+      }, desc !== undefined ? { description: desc } : {}, cap !== undefined ? { maxTotalStake: cap } : {});
       break;
     }
   }

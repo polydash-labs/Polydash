@@ -119,7 +119,11 @@ contract Phase2LiveForkTest is Test {
                     tokenIn: WETH, tokenOut: USDG, amountIn: 0.5 ether, fee: 500, sqrtPriceLimitX96: 0
                 })
             );
-        assertGt(quoted, 800e6);
+        // 0.5 ETH buys a moving amount of USDG. Require a real quote, then
+        // accept 5% under it. A fixed 800 USDG floor fails once the pool
+        // quotes less than that.
+        assertGt(quoted, 100e6);
+        uint256 minOut = quoted - quoted / 20;
         uint256 execPrice = (0.5 ether * 1e18) / quoted;
         MockFeed usdgFeed = new MockFeed();
         usdgFeed.setPrice(execPrice);
@@ -251,9 +255,9 @@ contract Phase2LiveForkTest is Test {
 
         uint256 navBefore = vault.nav();
         vm.prank(manager);
-        vault.swap(ADAPTER, address(0), USDG, 0.5 ether, 800e6, abi.encode(uint24(500)));
+        vault.swap(ADAPTER, address(0), USDG, 0.5 ether, minOut, abi.encode(uint24(500)));
         uint256 usdgHeld = IERC20(USDG).balanceOf(address(vault));
-        assertGt(usdgHeld, 800e6);
+        assertGt(usdgHeld, minOut);
         assertLt(usdgHeld, quoted + (quoted / 20) + 1);
         assertGt(vault.nav(), (navBefore * 90) / 100);
         assertLt(vault.nav(), (navBefore * 110) / 100);
@@ -358,6 +362,10 @@ contract ExitHolder {
         uint256[] memory ids = new uint256[](1);
         ids[0] = id;
         nft.exit(ids);
+    }
+
+    function onERC721Received(address, address, uint256, bytes calldata) external pure returns (bytes4) {
+        return this.onERC721Received.selector;
     }
 
     receive() external payable {

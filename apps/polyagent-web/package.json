@@ -1,0 +1,33 @@
+{
+  "name": "polyagent-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Download site for Polyagent.",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "test": "node --experimental-strip-types --experimental-test-module-mocks --test lib/releases.test.ts lib/connectors.test.ts lib/oauth-broker.test.ts lib/account.test.ts lib/account-store.test.ts lib/credits/credits.test.ts lib/credits/privy.test.ts lib/credits/stream.test.ts lib/credits/search.test.ts lib/credits/voice-image.test.ts lib/credits/usage.test.ts lib/credits/agent-wallet.test.ts lib/credits/wallet-signin.test.ts lib/wallet-display.test.ts lib/qr.test.ts lib/google-tools.test.ts lib/routines.test.ts lib/routines/runner.test.ts lib/polypad-actions.test.ts lib/polypad-tools.test.ts components/wallet/featured-wallets.test.ts components/wallet/wallet-auto-sign.test.ts"
+  },
+  "dependencies": {
+    "@fontsource/inter": "^5.3.1",
+    "@fontsource/jetbrains-mono": "^5.3.1",
+    "@privy-io/react-auth": "^3.52.0",
+    "@reown/appkit": "^2.0.0",
+    "@reown/appkit-adapter-wagmi": "^2.0.0",
+    "@tanstack/react-query": "^5.108.6",
+    "next": "^15.5.6",
+    "postgres": "^4.2.0",
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1",
+    "viem": "^2.58.10",
+    "wagmi": "^3.7.12"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.1",
+    "@types/react": "^19.1.12",
+    "@types/react-dom": "^19.1.9",
+    "typescript": "^5.9.2"
+  }
+}

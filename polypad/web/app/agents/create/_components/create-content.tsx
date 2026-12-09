@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ConnectButton } from '@rainbow-me/rainbowkit';
 import { useAccount, usePublicClient, useSignMessage } from 'wagmi';
@@ -154,6 +154,14 @@ function useProofStrip() {
 export function CreateContent({ mcpToolCount }: { mcpToolCount: number }) {
   const { address, chainId } = useAccount();
   const [step, setStep] = useState<Step>(1);
+  const stepsRef = useRef<HTMLDivElement>(null);
+  // Tapping "Start" swaps the step content far below the hero, and the hero
+  // button never changed — so the tap looked dead: nothing in the viewport
+  // moved. Scroll the steps into view whenever the step changes (skips the
+  // first render, when step is still 1).
+  useEffect(() => {
+    if (step > 1) stepsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [step]);
 
   // Step 2 state. The agent key lives in page state ONLY — never sent to the
   // server, never stored in localStorage, never logged (same rule as the wizard).
@@ -616,7 +624,14 @@ export function CreateContent({ mcpToolCount }: { mcpToolCount: number }) {
           </p>
           <div className="mt-4">
             {address ? (
-              <Button onClick={() => setStep(2)}>Start — make your agent</Button>
+              <Button
+                onClick={() => {
+                  if (step === 1) setStep(2);
+                  stepsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }}
+              >
+                {step === 1 ? 'Start — make your agent' : `Continue — step ${step} of 5`}
+              </Button>
             ) : (
               <ConnectButton />
             )}
@@ -679,7 +694,9 @@ export function CreateContent({ mcpToolCount }: { mcpToolCount: number }) {
         </p>
       </section>
 
-      <Stepper step={step} />
+      <div ref={stepsRef} className="scroll-mt-20">
+        <Stepper step={step} />
+      </div>
 
       {!isFactoryLive && (
         <p className="rounded-2xl border border-amber-400/20 bg-amber-400/[0.05] p-4 text-[13px] leading-relaxed text-amber-100/90">

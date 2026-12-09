@@ -15,8 +15,8 @@
  *
  * The env flags must match Production: Longbow prepares, Wormhole verify,
  * pay-agent, and stock-token tools are live; Morpho prepares are NOT
- * (MORPHO_PREPARE_ENABLED stays unset). The script asserts 88 tools
- * in-tree and 82 visible, and fails loudly if either moves — update the
+ * (MORPHO_PREPARE_ENABLED stays unset). The script asserts 96 tools
+ * in-tree and 90 visible, and fails loudly if either moves — update the
  * numbers here deliberately when the registry changes, never silently.
  *
  * This is NOT scripts/generate-tool-reference.ts: do not re-run that
@@ -35,8 +35,8 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(ROOT, 'public/openapi.json');
 const OUT_ALIAS = join(ROOT, 'public/api/openapi.json');
 
-const EXPECTED_TOTAL = 88;
-const EXPECTED_VISIBLE = 82;
+const EXPECTED_TOTAL = 96;
+const EXPECTED_VISIBLE = 90;
 
 if (TOOLS.length !== EXPECTED_TOTAL) {
   throw new Error(`tool registry has ${TOOLS.length} tools, expected ${EXPECTED_TOTAL} — update EXPECTED_TOTAL deliberately`);

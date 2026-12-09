@@ -74,7 +74,7 @@
  * into the calldata.
  */
 import { encodeFunctionData, formatUnits, getAddress, isAddress, parseAbiItem, type Address } from 'viem';
-import { ARBITRUM_AGENT_WALLET_DEPLOY, ARBITRUM_CHAIN_ID, CHAIN_ADDRESSES, CHAIN_ID, ADDR } from './config';
+import { ARBITRUM_AGENT_WALLET_DEPLOY, ARBITRUM_CHAIN_ID, CHAIN_ID } from './config';
 import { HOOD, ctxForChain, resolveChain, type ChainRecord } from './chains';
 import {
   ApiError, assertNotFeeWallet, bodyGuard, cached, parseUnits10, reqAddress, unitsDisplay,
@@ -85,6 +85,16 @@ import { AgentRegistryABI, AgentScoreABI } from '@/lib/contracts/agent-credit-sc
 import { getAgentRegistryAddress, getAgentScoreAddress } from '@/lib/contracts/addresses';
 import { AgentWalletModuleV2ABI } from '@/lib/agent-wallet/abi-v2';
 import { erc20Abi } from './abis';
+import { getTokenUsdPrice } from './dexscreener';
+import {
+  PAY_TOKENS, PAY_AGENT_USDG_CONFIRM, PAY_AGENT_USDG_DECIMALS, PAY_AGENT_USDG_MAX,
+  PAY_AGENT_USD_MAX_PER_PAYMENT, PAY_AGENT_USD_CONFIRM_LARGE,
+  type PayTokenDef,
+} from '@/lib/agents/pay-tokens';
+
+export { PAY_AGENT_USDG_CONFIRM, PAY_AGENT_USDG_DECIMALS, PAY_AGENT_USDG_MAX };
+export { PAY_AGENT_USD_MAX_PER_PAYMENT, PAY_AGENT_USD_CONFIRM_LARGE };
+export { PAY_TOKENS };
 
 /** Flag. Default false; Jon flips it when the page + tool are ready. */
 export function payAgentEnabled(): boolean {
@@ -96,45 +106,17 @@ export function isPayAgentTool(name: string): boolean {
   return name === PAY_AGENT_TOOL_NAME;
 }
 
-/** USDG cap per payment (6 decimals), and the confirmLarge threshold — the USDG analogue of the 25 ETH / 1 ETH rules. Kept as named exports: the USDG row of PAY_TOKENS below. */
-export const PAY_AGENT_USDG_MAX = 25_000n * 10n ** 6n;
-export const PAY_AGENT_USDG_CONFIRM = 1_000n * 10n ** 6n;
-export const PAY_AGENT_USDG_DECIMALS = 6;
 /** A note is a receipt label, not on-chain data. */
 export const PAY_AGENT_NOTE_MAX = 140;
 
-export type PayToken = {
-  symbol: string;
-  address: Addr;
-  decimals: number;
-  /** Max per payment, in base units. */
-  maxPerPayment: bigint;
-  /** Above this (base units) the caller must pass confirmLarge: true. */
-  confirmLarge: bigint;
-};
-
 /**
- * Payable tokens, per payment chain — the allowlist for agent pay
- * (build #2, Dec 2, 2026). A token is payable ONLY when it is in this
- * table for the chain: an arbitrary contract address is never accepted,
- * so a lookalike or copycat token cannot be smuggled in by address.
- * POLYDASH is Hood-only — there is no bridge and no Arbitrum pool
- * (Jon's call), so it is not in the Arbitrum list. Adding a token = one
- * row here + a per-token cap on the sender's session key (setTokenCaps);
- * no code path may move a token the sender's key has no cap for.
- * The POLYDASH max (1,000,000/day) matches the pilot's live daily cap
- * (set Dec 2, tx 0x5f61a6f8…), so one payment can be at most a full
- * day's cap.
+ * A payable token — one row of the shared allowlist
+ * (lib/agents/pay-tokens.ts): USDG + POLYDASH with static caps, plus the
+ * fund-allowlist tokens with USD-denominated caps resolved live at
+ * prepare time. The table itself lives in the shared module so the pay
+ * page and the signing-link parser read the same rows the tool enforces.
  */
-export const PAY_TOKENS: Record<number, PayToken[]> = {
-  [CHAIN_ID]: [
-    { symbol: 'USDG', address: ADDR.usdg, decimals: 6, maxPerPayment: PAY_AGENT_USDG_MAX, confirmLarge: PAY_AGENT_USDG_CONFIRM },
-    { symbol: 'POLYDASH', address: ADDR.polydashToken, decimals: 18, maxPerPayment: 1_000_000n * 10n ** 18n, confirmLarge: 100_000n * 10n ** 18n },
-  ],
-  [ARBITRUM_CHAIN_ID]: [
-    { symbol: 'USDG', address: CHAIN_ADDRESSES[ARBITRUM_CHAIN_ID].usdg, decimals: 6, maxPerPayment: PAY_AGENT_USDG_MAX, confirmLarge: PAY_AGENT_USDG_CONFIRM },
-  ],
-};
+export type PayToken = PayTokenDef;
 
 /**
  * Resolve the payment token: `token` is a symbol ("USDG", "POLYDASH",
@@ -273,8 +255,32 @@ async function readErc8004ForWallet(ctx: Ctx, wallet: Addr): Promise<{ agentId: 
   }
 }
 
+/**
+ * Enrich a resolved recipient with its live on-chain credit score.
+ * The score read is FAIL-CLOSED for a registered agent: when the
+ * recipient is a registered agent (agentId !== null) and the AgentScore
+ * read fails, the payment is refused with score_unavailable instead of
+ * proceeding with no score — the score shown before sending must be the
+ * live on-chain value, never a silent gap. A registered agent that has
+ * simply never been scored (exists: false) is different: that is an
+ * honest "not scored yet", and the payment still prepares with the
+ * score shown as missing. A plain wallet (agentId null) has no score
+ * at all, and pays as before.
+ */
 async function enrichRecipient(ctx: Ctx, address: Addr, agentId: number | null, name: string | null): Promise<PayRecipient> {
-  const score = agentId !== null ? await readScore(ctx, agentId).catch(() => ({ scored: false, score: null, scoreBand: null })) : { scored: false, score: null, scoreBand: null };
+  let score = { scored: false, score: null as number | null, scoreBand: null as string | null };
+  if (agentId !== null) {
+    try {
+      score = await readScore(ctx, agentId);
+    } catch {
+      throw new ApiError(
+        503,
+        'score_unavailable',
+        `The credit score for Agent #${agentId} could not be read from the chain right now, so this payment is blocked until the score can be read. Try again shortly.`,
+        { field: 'recipient' },
+      );
+    }
+  }
   const erc8004 = await readErc8004ForWallet(ctx, address);
   return { address, agentId, name, scored: score.scored, score: score.score, scoreBand: score.scoreBand, erc8004 };
 }
@@ -491,7 +497,7 @@ function parseTokenAmount(input: Record<string, unknown>, token: PayToken): bigi
   const usd = input.amountUsd;
   if (usd !== undefined && usd !== '') {
     if (token.symbol !== 'USDG') {
-      throw new ApiError(400, 'invalid_params', 'amountUsd is USDG only — for POLYDASH send amountToken (a decimal, e.g. 50000) or amount (POLYDASH base units, 18 decimals).', { field: 'amountUsd' });
+      throw new ApiError(400, 'invalid_params', `amountUsd is USDG only — for ${token.symbol} send amountToken (a decimal in ${token.symbol}, e.g. ${token.symbol === 'POLYDASH' ? '50000' : '100'}) or amount (${token.symbol} base units, ${token.decimals} decimals).`, { field: 'amountUsd' });
     }
     return parseDecimalAmount(usd, 6, 'amountUsd', 'USDG');
   }
@@ -500,13 +506,70 @@ function parseTokenAmount(input: Record<string, unknown>, token: PayToken): bigi
   throw new ApiError(400, 'invalid_params', `Provide the amount as amountToken (a decimal in ${token.symbol}, e.g. ${token.symbol === 'USDG' ? '10' : '50000'}) or amount (${token.symbol} base units, ${token.decimals} decimals).`, { field: 'amountToken' });
 }
 
-function guardTokenAmount(amount: bigint, token: PayToken, input: Record<string, unknown>): void {
-  if (amount <= 0n) throw new ApiError(400, 'invalid_params', 'amount must be above zero.');
-  if (amount > token.maxPerPayment) {
-    throw new ApiError(400, 'amount_too_large', `amount is above the ${unitsDisplay(token.maxPerPayment, token.decimals)} ${token.symbol} cap for one payment. Split it into smaller payments.`);
+export type ResolvedTokenCaps = {
+  /** Per-payment cap, in base units. */
+  maxPerPayment: bigint;
+  /** ConfirmLarge threshold, in base units. */
+  confirmLarge: bigint;
+  /** The live USD price the USD caps were resolved at (null for static-cap tokens). */
+  priceUsd: number | null;
+};
+
+/**
+ * A USD amount converted to token base units at a live price, in exact
+ * integer math: the price is scaled to 1e12 (a price below $1e-12 rounds
+ * to zero and is treated as no price). Doubles never carry the base-unit
+ * value — a $25,000 cap at a $1e-6 price is 2.5e28 base units, far past
+ * double precision, so the division runs on bigints throughout.
+ */
+export function usdCapToBase(usd: number, priceUsd: number, decimals: number): bigint {
+  const scaled = BigInt(Math.round(priceUsd * 1e12));
+  if (scaled <= 0n) throw new ApiError(503, 'price_unavailable', 'The token price is too small to price reliably right now. Try again shortly.');
+  return (BigInt(Math.round(usd)) * 10n ** BigInt(decimals) * 1_000_000_000_000n) / scaled;
+}
+
+/**
+ * Resolve a token's per-payment cap + confirmLarge threshold to base
+ * units. Static-cap tokens (USDG, POLYDASH) keep their fixed caps.
+ * USD-capped tokens (the fund tokens) resolve $25,000 / $1,000 at the
+ * token's LIVE DexScreener price, read here at prepare time — and fail
+ * closed when no price can be read: a token whose price is unavailable
+ * is not payable, never guessed. The price is returned alongside so the
+ * caller can show the USD value of the payment.
+ */
+export async function resolveTokenCaps(ctx: Ctx, token: PayToken): Promise<ResolvedTokenCaps> {
+  if (token.maxPerPayment !== undefined && token.confirmLarge !== undefined) {
+    return { maxPerPayment: token.maxPerPayment, confirmLarge: token.confirmLarge, priceUsd: null };
   }
-  if (amount > token.confirmLarge && input.confirmLarge !== true) {
-    throw new ApiError(400, 'confirm_large_required', `amount is above ${unitsDisplay(token.confirmLarge, token.decimals)} ${token.symbol}. Ask the user to confirm the amount, then resend with "confirmLarge": true.`);
+  const priceUsd = await getTokenUsdPrice(ctx, token.address);
+  if (priceUsd === null || !(priceUsd > 0)) {
+    throw new ApiError(
+      503,
+      'price_unavailable',
+      `No live price is available for ${token.symbol} right now, so the $${PAY_AGENT_USD_MAX_PER_PAYMENT.toLocaleString()} per-payment cap cannot be checked. The payment is refused until the price can be read again — try again shortly.`,
+      { field: 'token', token: token.symbol },
+    );
+  }
+  return {
+    maxPerPayment: usdCapToBase(PAY_AGENT_USD_MAX_PER_PAYMENT, priceUsd, token.decimals),
+    confirmLarge: usdCapToBase(PAY_AGENT_USD_CONFIRM_LARGE, priceUsd, token.decimals),
+    priceUsd,
+  };
+}
+
+function guardTokenAmount(amount: bigint, token: PayToken, caps: ResolvedTokenCaps, input: Record<string, unknown>): void {
+  if (amount <= 0n) throw new ApiError(400, 'invalid_params', 'amount must be above zero.');
+  if (amount > caps.maxPerPayment) {
+    const capText = caps.priceUsd !== null
+      ? `$${PAY_AGENT_USD_MAX_PER_PAYMENT.toLocaleString()} worth of ${token.symbol} at the live price ($${caps.priceUsd})`
+      : `${unitsDisplay(caps.maxPerPayment, token.decimals)} ${token.symbol}`;
+    throw new ApiError(400, 'amount_too_large', `amount is above the ${capText} cap for one payment. Split it into smaller payments.`);
+  }
+  if (amount > caps.confirmLarge && input.confirmLarge !== true) {
+    const thresholdText = caps.priceUsd !== null
+      ? `$${PAY_AGENT_USD_CONFIRM_LARGE.toLocaleString()} worth of ${token.symbol} at the live price ($${caps.priceUsd})`
+      : `${unitsDisplay(caps.confirmLarge, token.decimals)} ${token.symbol}`;
+    throw new ApiError(400, 'confirm_large_required', `amount is above ${thresholdText}. Ask the user to confirm the amount, then resend with "confirmLarge": true.`);
   }
 }
 
@@ -557,7 +620,16 @@ export async function preparePayAgent(ctx: Ctx, rawInput: unknown, meta: Meta): 
   const registryCtx = ctxForChain(ctx, HOOD);
   const token = resolvePayToken(chain.id, input);
   const amount = parseTokenAmount(input, token);
-  guardTokenAmount(amount, token, input);
+  // USD-capped tokens resolve their caps at the live price here, and
+  // refuse when no price can be read — before any balance or simulation
+  // work, so a priced token is never prepared on a guessed cap.
+  const caps = await resolveTokenCaps(payCtx, token);
+  guardTokenAmount(amount, token, caps, input);
+  // The USD value of this payment at the live price (priced tokens
+  // only) — shown on the confirmation screen next to the amount.
+  const amountUsdValue = caps.priceUsd !== null
+    ? (Number(formatUnits(amount, token.decimals)) * caps.priceUsd).toFixed(2)
+    : null;
 
   const [recipient, sender] = await Promise.all([
     resolvePayRecipient(registryCtx, input.recipient),
@@ -614,6 +686,7 @@ export async function preparePayAgent(ctx: Ctx, rawInput: unknown, meta: Meta): 
     `To: ${who}`,
     ...(senderLine ? [senderLine] : []),
     `You send: ${unitsDisplay(amount, token.decimals)} ${token.symbol} on ${chain.name}`,
+    ...(amountUsdValue !== null ? [`Worth about $${amountUsdValue} at the live ${token.symbol} price ($${caps.priceUsd}).`] : []),
     'Polypad fee: none. You pay gas only.',
     gasLine,
     ...(note ? [`Note (shown on the receipt, not stored on-chain): ${note}`] : []),
@@ -651,6 +724,28 @@ export async function preparePayAgent(ctx: Ctx, rawInput: unknown, meta: Meta): 
       },
       sender,
       token: { address: token.address, symbol: token.symbol, decimals: token.decimals },
+      /** Live USD price the USD caps were resolved at (null for USDG / POLYDASH). */
+      tokenPriceUsd: caps.priceUsd,
+      /** USD value of this payment at the live price (null for USDG / POLYDASH). */
+      amountUsdValue,
+      /** Every token payable on this chain, with its per-payment cap — so
+       * the caller can list the enabled tokens and their caps without a
+       * second call. USD-capped tokens show the USD cap; the live price
+       * for each is read at prepare time, not listed here. */
+      payableTokens: (PAY_TOKENS[chain.id] ?? []).map((t) => ({
+        symbol: t.symbol,
+        name: t.name,
+        address: t.address,
+        decimals: t.decimals,
+        maxPerPayment:
+          t.maxPerPayment !== undefined
+            ? `${unitsDisplay(t.maxPerPayment, t.decimals)} ${t.symbol}`
+            : `$${(t.maxPerPaymentUsd ?? PAY_AGENT_USD_MAX_PER_PAYMENT).toLocaleString()} worth at the live price`,
+        confirmLarge:
+          t.confirmLarge !== undefined
+            ? `${unitsDisplay(t.confirmLarge, t.decimals)} ${t.symbol}`
+            : `$${(t.confirmLargeUsd ?? PAY_AGENT_USD_CONFIRM_LARGE).toLocaleString()} worth at the live price`,
+      })),
       amount: amount.toString(),
       amountToken: unitsDisplay(amount, token.decimals),
       ...(token.symbol === 'USDG' ? { amountUsd: unitsDisplay(amount, token.decimals) } : {}),

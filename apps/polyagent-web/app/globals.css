@@ -1,0 +1,339 @@
+:root {
+  color-scheme: dark;
+  /* Same tokens as polypad/web: #0a0a0a background, #00E676 accent, Inter. */
+  --bg: #0a0a0a;
+  --ink: #ffffff;
+  --muted: #a3a3a3;
+  --faint: #8c8c8c;
+  --line: rgba(0, 230, 118, 0.22);
+  --accent: #00e676;
+  --accent-ink: #04140c;
+  --font: "Inter", "Segoe UI", sans-serif;
+  --sans: "Inter", "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); overflow-x: clip; }
+body {
+  font-family: var(--sans);
+  line-height: 1.5;
+  background:
+    radial-gradient(800px 360px at 80% -10%, rgba(0, 230, 118, 0.16), transparent 50%),
+    var(--bg);
+}
+a { color: inherit; }
+.wrap { width: min(1080px, calc(100% - 40px)); margin: 0 auto; }
+header.site, footer.site {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 22px 0;
+}
+.brand { display: flex; gap: 10px; align-items: center; text-decoration: none; }
+.mark {
+  width: 34px; height: 34px; border-radius: 9px;
+  background: var(--accent); color: var(--accent-ink);
+  display: grid; place-items: center; font-weight: 700;
+}
+nav { display: flex; gap: 16px; color: var(--muted); font-size: 14px; flex-wrap: wrap; }
+nav a { text-decoration: none; }
+nav a:hover { color: var(--ink); }
+.hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: 28px;
+  padding: 48px 36px 32px;
+  background:
+    linear-gradient(180deg, rgba(10, 10, 10, 0.15), rgba(10, 10, 10, 0.88) 78%),
+    url("/hero.webp") center/cover no-repeat;
+  border: 1px solid rgba(0, 230, 118, 0.28);
+  box-shadow: 0 0 40px rgba(0, 230, 118, 0.12);
+}
+.wordmark { width: min(320px, 100%); height: auto; display: block; }
+.downloads { margin-top: 16px; }
+.tagline {
+  margin: 8px 0 18px;
+  color: var(--accent);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  font-size: 13px;
+  font-weight: 600;
+}
+h1 {
+  font-family: var(--font);
+  font-weight: 600;
+  font-size: clamp(40px, 6vw, 72px);
+  letter-spacing: -0.04em;
+  line-height: 0.98;
+  margin: 0 0 16px;
+}
+.lede { font-size: 20px; color: var(--muted); max-width: 640px; margin: 0 0 28px; }
+.downloads { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.download, .card {
+  border: 1px solid var(--line);
+  background: rgba(18, 20, 16, 0.72);
+  border-radius: 16px;
+  padding: 16px;
+  text-decoration: none;
+}
+.download strong { display: block; font-size: 18px; }
+.download span, .card p { color: var(--muted); font-size: 14px; }
+.download:hover { border-color: rgba(0, 230, 118, 0.7); }
+.note { color: var(--faint); font-size: 13px; margin-top: 12px; }
+.note a { color: var(--accent); }
+section { padding: 28px 0 8px; }
+h2 { font-family: var(--font); font-weight: 600; font-size: 36px; letter-spacing: -0.03em; margin: 0 0 8px; }
+.brand img { width: 40px; height: 40px; filter: drop-shadow(0 0 10px rgba(0, 230, 118, 0.55)); }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.card h3 { margin: 0 0 6px; font-size: 18px; }
+.split { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin: 12px 0 36px; }
+.prose { color: var(--muted); }
+.prose a { color: var(--accent); }
+footer.site { border-top: 1px solid var(--line); color: var(--faint); font-size: 13px; margin-top: 24px; }
+code, .mono { font-family: var(--mono); font-size: 0.92em; }
+@media (max-width: 800px) {
+  .downloads, .grid, .split { grid-template-columns: 1fr; }
+  footer.site { flex-direction: column; align-items: flex-start; }
+}
+
+/* Mobile menu: below 800px the desktop nav row is hidden and a hamburger
+   opens a slide-in panel instead. The row is ~510px wide on a phone and
+   must never render there — it expanded the layout viewport and clipped
+   the brand, hero, and headline. */
+.menu-button { display: none; }
+@media (max-width: 800px) {
+  .nav-desktop { display: none; }
+  .menu-button {
+    display: inline-flex; flex-direction: column; justify-content: center; align-items: center; gap: 5px;
+    width: 44px; height: 44px; flex: 0 0 44px; padding: 0; cursor: pointer;
+    background: transparent; border: 1px solid var(--line); border-radius: 10px;
+  }
+  .menu-button span { display: block; width: 20px; height: 2px; background: var(--ink); border-radius: 1px; }
+}
+.menu-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6); z-index: 40; }
+.menu-panel {
+  position: fixed; top: 0; right: 0; bottom: 0; z-index: 50;
+  width: min(320px, 85vw); padding: 20px;
+  background: #101210; border-left: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 8px;
+  transform: translateX(102%); visibility: hidden;
+  transition: transform 0.2s ease, visibility 0.2s;
+}
+.menu-panel-open { transform: none; visibility: visible; }
+.menu-close {
+  align-self: flex-end; background: transparent; border: 1px solid var(--line); border-radius: 10px;
+  color: var(--ink); font-size: 22px; line-height: 1; width: 40px; height: 40px; cursor: pointer;
+}
+.menu-nav { display: flex; flex-direction: column; }
+.menu-nav a { padding: 12px 4px; font-size: 17px; text-decoration: none; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+.menu-nav a:hover { color: var(--ink); }
+.menu-signin { margin-top: 16px; }
+.menu-signin .btn { padding: 10px 18px; }
+
+/* Tighter hero on small phones so the headline fits the viewport. */
+@media (max-width: 480px) {
+  .hero { padding: 32px 20px 24px; }
+  h1 { font-size: clamp(34px, 9vw, 40px); }
+  .lede { font-size: 17px; }
+  .tagline { font-size: 12px; }
+}
+
+/* Hero call to action */
+.hero-cta { display: flex; gap: 12px; flex-wrap: wrap; margin: 4px 0 8px; }
+.btn {
+  display: inline-block; padding: 12px 20px; border-radius: 12px;
+  border: 1px solid var(--line); color: var(--ink); text-decoration: none;
+  font-weight: 600; background: rgba(18, 20, 16, 0.72);
+}
+.btn-primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+.btn:hover { border-color: rgba(0, 230, 118, 0.7); }
+
+/* Link cards: a whole card that navigates (homepage features + connectors).
+   Every card that looks tappable must do something on tap. */
+.card-link { display: block; text-decoration: none; color: inherit; }
+.card-link:hover { border-color: rgba(0, 230, 118, 0.7); }
+
+/* Interactive connector cards on /connectors. Tapping the header opens a
+   panel with the live status and the exact step to connect. */
+[id^="connector-"] { scroll-margin-top: 16px; }
+.conn-card { padding: 0; overflow: hidden; }
+.conn-head {
+  display: block; width: 100%; padding: 16px; cursor: pointer;
+  background: none; border: 0; font: inherit; color: inherit; text-align: left;
+}
+.conn-head-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.conn-name { font-weight: 600; font-size: 18px; }
+.conn-status {
+  flex: 0 0 auto; font-size: 12px; font-weight: 600; white-space: nowrap;
+  border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; color: var(--muted);
+}
+.conn-status-ok { color: var(--accent); border-color: rgba(0, 230, 118, 0.7); }
+.conn-status-off { color: var(--faint); }
+.conn-hint { display: block; margin-top: 6px; font-size: 13px; color: var(--faint); }
+.conn-chevron { flex: 0 0 auto; font-size: 20px; color: var(--muted); line-height: 1; transition: transform 0.15s ease; }
+.conn-chevron-open { transform: rotate(90deg); }
+.conn-body-wrap { border-top: 1px solid rgba(255, 255, 255, 0.06); padding: 0 16px 16px; }
+.conn-body p { margin: 12px 0 0; }
+.conn-body a { color: var(--accent); }
+
+/* "See it in action" cards: finished designed cards that link into the
+   live feature. Each visual is a small mock of the real UI (same
+   .msg/.balance-line styles as the chat and pay pages), not a screenshot
+   — no dashed placeholder boxes anywhere. */
+.shots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.shot {
+  display: block; margin: 0; padding: 16px; text-decoration: none; color: inherit;
+  border: 1px solid var(--line); background: rgba(18, 20, 16, 0.72); border-radius: 16px;
+}
+.shot:hover { border-color: rgba(0, 230, 118, 0.7); }
+.shot-visual {
+  display: flex; flex-direction: column; justify-content: center; gap: 8px;
+  min-height: 168px; margin-bottom: 12px; padding: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; background: rgba(0, 0, 0, 0.35);
+}
+.shot-visual .msg { display: block; padding: 8px 10px; font-size: 13px; }
+.shot-visual .msg-role, .shot-visual .msg-text, .shot-visual .msg-cost { display: block; }
+.shot-visual .msg-role { font-size: 12px; }
+.shot-visual .msg-cost { font-size: 12px; }
+.shot-title { display: block; font-weight: 600; font-size: 18px; margin-bottom: 4px; }
+.shot-cap { display: block; color: var(--muted); font-size: 14px; }
+.shot-link { display: block; margin-top: 10px; color: var(--accent); font-size: 14px; font-weight: 600; }
+.mock-approval-title { display: block; font-weight: 600; font-size: 16px; }
+.mock-approval-sub { display: block; color: var(--muted); font-size: 13px; margin: 2px 0 10px; }
+.mock-approval-btns { display: flex; gap: 8px; }
+.mock-btn {
+  display: inline-block; padding: 8px 16px; border-radius: 10px; font-size: 13px; font-weight: 600;
+  border: 1px solid var(--line); color: var(--ink); background: rgba(18, 20, 16, 0.72);
+}
+.mock-btn-deny { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.mock-row { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--muted); border-top: 1px solid rgba(255, 255, 255, 0.06); padding-top: 8px; }
+.mock-row span:last-child { color: var(--ink); }
+
+/* Header wallet sign-in (Privy). */
+header.site nav .btn { padding: 6px 14px; border-radius: 999px; font-size: 14px; }
+.header-privy { display: inline-flex; gap: 8px; align-items: center; }
+.header-privy button { background: none; border: none; color: var(--muted); font: inherit; font-size: 14px; cursor: pointer; padding: 0; }
+.header-privy button:hover { color: var(--ink); }
+.header-privy-off { color: var(--faint); font-size: 13px; }
+
+/* Header wallet sign-in (Reown AppKit). */
+.header-wallet { position: relative; display: inline-flex; gap: 8px; align-items: center; }
+.wallet-note { position: absolute; top: calc(100% + 8px); right: 0; width: 280px; z-index: 50; border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: #141414; color: var(--ink); font-size: 14px; line-height: 1.5; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }
+.wallet-note button { background: none; border: none; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; padding: 0; margin-left: 8px; }
+.wallet-note button:hover { color: var(--ink); }
+.muted { color: var(--muted); }
+
+/* Top-up flow */
+.prose h1, .prose h2, .prose h3 { color: var(--ink); }
+.pay-panel { border: 1px solid var(--line); border-radius: 16px; padding: 24px; background: rgba(18, 20, 16, 0.72); }
+.pay-panel h2 { font-size: 24px; }
+.balance-line { font-size: 18px; color: var(--ink); }
+.pay-flow button, .pay-panel button {
+  font: inherit; cursor: pointer; border-radius: 10px;
+  border: 1px solid var(--line); background: transparent; color: var(--ink); padding: 8px 14px;
+}
+.pay-flow button:disabled, .pay-panel button:disabled { opacity: 0.5; cursor: default; }
+.pay-flow input, .pay-flow select {
+  background: rgba(0, 0, 0, 0.4); border: 1px solid var(--line); color: var(--ink);
+  border-radius: 8px; padding: 8px 10px; font: inherit;
+}
+.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.step {
+  display: flex; gap: 14px; border: 1px solid var(--line); border-radius: 16px;
+  padding: 18px; background: rgba(18, 20, 16, 0.72);
+}
+.step-locked { opacity: 0.55; }
+.step h2 { font-size: 22px; margin: 0 0 6px; }
+.step p { margin: 0 0 10px; font-size: 15px; }
+.step p:last-child { margin-bottom: 0; }
+.step strong { color: var(--ink); }
+.step-num {
+  flex: 0 0 32px; width: 32px; height: 32px; border-radius: 50%;
+  background: var(--accent); color: var(--accent-ink);
+  display: grid; place-items: center; font-weight: 700;
+}
+.step-locked .step-num { background: transparent; border: 1px solid var(--line); color: var(--muted); }
+.amounts { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 12px; }
+.amount { padding: 10px 18px; border-radius: 12px; font-weight: 600; }
+.amount-on { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+.amount-custom { display: flex; align-items: center; gap: 4px; padding: 0 12px; border: 1px solid var(--line); border-radius: 12px; font-weight: 600; }
+.amount-custom input { width: 76px; background: transparent; border: 0; padding: 10px 0; outline: none; }
+.asset-toggle { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.asset { padding: 10px 14px; border-radius: 12px; color: var(--muted); }
+.asset-on { color: var(--ink); border-color: rgba(0, 230, 118, 0.7); background: rgba(0, 230, 118, 0.08); }
+.send-box {
+  display: flex; gap: 16px; align-items: flex-start;
+  border: 1px solid var(--line); border-radius: 16px; padding: 16px; background: rgba(0, 0, 0, 0.25);
+}
+.qr { width: 160px; height: 160px; flex: 0 0 160px; border-radius: 8px; }
+/* Top-up overflow (Dec 8, 2026): the step content and the send-box text
+ * must shrink below their longest unbreakable line — the 42-char treasury
+ * address. Flex/grid items default to min-width: auto, so without this the
+ * address forced the whole page wider than a phone viewport and
+ * html/body overflow-x: clip cut every paragraph off at the right edge. */
+.step, .step > div, .send-box > div { min-width: 0; }
+.send-box .mono { overflow-wrap: anywhere; word-break: break-all; }
+.send-amount { font-size: 20px; color: var(--ink); }
+.waiting { color: var(--accent); }
+.notice { color: var(--ink); border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: rgba(0, 230, 118, 0.06); }
+.fallback { margin-top: 16px; border: 1px solid var(--line); border-radius: 16px; padding: 16px; }
+.fallback summary { cursor: pointer; font-weight: 600; color: var(--ink); }
+.fallback form { margin-top: 12px; }
+@media (max-width: 800px) {
+  .shots { grid-template-columns: 1fr; }
+  .send-box { flex-direction: column; }
+  .step { padding: 14px; }
+}
+
+/* --- Hosted chat (/chat) --- */
+.chat-top { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 0 0 16px; }
+.chat-top .balance-line { margin-right: auto; }
+.wallet-card { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 0 0 16px; font-size: 14px; color: var(--muted); }
+.wallet-card strong { color: var(--ink); font-weight: 600; }
+.wallet-pill { border: 1px solid var(--line); border-radius: 999px; padding: 4px 8px; }
+.chat-model { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 14px; }
+.chat-model select { background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 8px; font: inherit; }
+.chat-layout { display: grid; grid-template-columns: 220px 1fr; gap: 16px; align-items: start; }
+.chat-list { border: 1px solid var(--line); border-radius: 16px; padding: 12px; }
+.chat-list h2 { font-size: 16px; margin: 0 0 8px; color: var(--ink); }
+.chat-conv { display: flex; gap: 4px; align-items: center; }
+.chat-conv button { background: none; border: none; color: var(--muted); font: inherit; font-size: 14px; cursor: pointer; padding: 6px 4px; text-align: left; }
+.chat-conv button:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-conv button:hover { color: var(--ink); }
+.chat-conv-on button:first-child { color: var(--accent); }
+.chat-main { border: 1px solid var(--line); border-radius: 16px; padding: 16px; min-height: 320px; }
+.chat-messages { display: grid; gap: 16px; margin-bottom: 16px; }
+.msg { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.msg-user { background: rgba(0, 230, 118, 0.05); }
+.msg-role { margin: 0 0 4px; font-size: 13px; color: var(--faint); font-weight: 600; }
+.msg-text { margin: 0; white-space: pre-wrap; }
+.msg-thinking { margin: 0; color: var(--muted); font-style: italic; animation: msg-thinking-pulse 1.6s ease-in-out infinite; }
+@keyframes msg-thinking-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+.msg-cost { margin: 8px 0 0; font-size: 13px; color: var(--faint); }
+.msg-image { display: block; max-width: 100%; height: auto; border-radius: 12px; margin: 4px 0 10px; }
+.msg-sources { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+.msg-sources summary { cursor: pointer; }
+.msg-sources ul { margin: 6px 0 0; padding-left: 18px; }
+.msg-sources li { margin-bottom: 2px; overflow-wrap: anywhere; }
+.msg-sources a { color: var(--accent); }
+.chat-composer { display: flex; gap: 12px; align-items: flex-end; margin-top: 12px; }
+.chat-quick { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; }
+.chat-quick .btn { border-radius: 999px; padding: 4px 12px; font-size: 13px; }
+.chat-composer label { flex: 1; color: var(--muted); font-size: 14px; }
+.chat-composer textarea { width: 100%; margin-top: 4px; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; padding: 10px; font: inherit; resize: vertical; }
+.chat-composer button { flex: 0 0 auto; }
+.md-body p { margin: 0 0 10px; }
+.md-body p:last-child { margin-bottom: 0; }
+.md-body h1, .md-body h2, .md-body h3, .md-body h4 { color: var(--ink); margin: 14px 0 6px; }
+.md-body ul, .md-body ol { margin: 0 0 10px; padding-left: 22px; }
+.md-body li { margin-bottom: 2px; }
+.md-body blockquote { margin: 0 0 10px; padding-left: 12px; border-left: 2px solid var(--line); color: var(--muted); }
+.md-body a { color: var(--accent); }
+.md-body .codeblock { background: rgba(0, 0, 0, 0.4); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; overflow-x: auto; margin: 0 0 10px; }
+.md-body .codeblock code { font-family: var(--mono); font-size: 13px; }
+@media (max-width: 800px) {
+  .chat-layout { grid-template-columns: 1fr; }
+  .chat-list { order: 2; }
+}

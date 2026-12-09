@@ -31,7 +31,10 @@ contract Phase4BidHandler is Test {
         uint256 amount = bound(raw, phase4.MIN_BID(), nav);
         uint256 window = bound(dur, 1, 7 days);
         address payer = address(uint160(bound(uint256(uint160(msg.sender)), 1, type(uint160).max - 1)));
-        if (payer == holder || payer == address(phase4) || payer == address(nft)) return;
+        // vm.deal replaces the whole balance. The fuzzer can call this as the vault.
+        if (payer == holder || payer == address(phase4) || payer == address(nft) || payer == address(nft.vault())) {
+            return;
+        }
         vm.deal(payer, amount);
         vm.prank(payer);
         try phase4.placeBid{value: amount}(address(nft), 2, uint64(block.timestamp + window)) {} catch {}

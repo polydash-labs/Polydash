@@ -1,0 +1,14 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "crons": [
+    {
+      "path": "/api/routines/run",
+      "schedule": "0 * * * *"
+    },
+    {
+      "path": "/api/credits/watch",
+      "schedule": "* * * * *"
+    }
+  ]
+}

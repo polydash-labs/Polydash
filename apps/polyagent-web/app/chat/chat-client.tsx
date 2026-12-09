@@ -1,0 +1,1122 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Markdown } from "@/components/markdown";
+import { POLYPAD_QUICK_ACTIONS, POLYPAD_READONLY_TOOL_DEFS, polypadActionPrompt } from "@/lib/polypad-actions";
+import { privyEnabled } from "@/lib/privy-config";
+import { PrivySignInPanel } from "@/components/privy/privy-auth";
+import { WalletSignInPanel } from "@/components/wallet/wallet-auth";
+import type { AgentWalletRead } from "@/lib/credits/agent-wallet";
+import { capSummary, formatEthBalance, formatUsd, topUpHref, truncateAddress } from "@/lib/wallet-display";
+
+const SESSION_KEY = "polyagent:session";
+const CONVERSATIONS_KEY = "polyagent:chat:conversations:v1";
+
+interface SearchCounts {
+  webCalls: number;
+}
+
+interface ChatMessage {
+  role: "user" | "assistant";
+  content: string;
+  /** True while the reply is still thinking (no text yet) — renders "Thinking…" instead of a blank bubble. */
+  thinking?: boolean;
+  costCents?: number;
+  usage?: { inputTokens: number; outputTokens: number; cachedTokens?: number };
+  /** True when cached input was billed at the full input rate (cached rate not configured). */
+  cachedInputBilledAtFullRate?: boolean;
+  /** Sources OpenAI cited for this reply (OpenAI live search). */
+  citations?: { url: string; title: string }[];
+  /** What the reply's searches cost, in cents, when search was on. */
+  searchCents?: number;
+  search?: SearchCounts;
+  /** A generated image on this reply (hosted image generation). */
+  image?: { mediaType: string; dataUrl: string };
+  /** What the generated image cost, in cents, when one was generated. */
+  imageCents?: number;
+}
+
+interface Conversation {
+  id: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  messages: ChatMessage[];
+}
+
+interface Balance {
+  balanceCents: number;
+  email: string | null;
+  trialGrantedAt: number | null;
+}
+
+function dollars(cents: number): string {
+  return `$${(cents / 100).toFixed(2)}`;
+}
+
+/**
+ * "draw me X" in plain chat — the same rule as the server
+ * (lib/credits/voice-image.ts) and the desktop
+ * (apps/polyagent-desktop/src/lib/hosted-voice.ts): a draw verb up
+ * front, or a generate/create/make verb with an image noun.
+ */
+function isDrawRequest(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  if (/^\s*(draw|paint|sketch)\s+(me|a|an|the|us|my)\b/i.test(trimmed)) {
+    if (/\b(conclusion|line|attention|breath|blood|comparison|distinction|map|diagram of (a|the) process)\b/i.test(trimmed)) return false;
+    return true;
+  }
+  return /^\s*(generate|create|make)\b.*\b(image|picture|photo|drawing|painting|portrait|illustration|artwork|poster|logo)\b/i.test(trimmed);
+}
+
+/** "2 web searches ($0.02)" for the cost line. */
+function searchLabel(search: SearchCounts, searchCents: number): string {
+  if (search.webCalls === 0) return "";
+  return `${search.webCalls} web search${search.webCalls === 1 ? "" : "es"} (${dollars(searchCents)})`;
+}
+
+type SearchChoice = "off" | "web";
+
+/** The metered search on a done / tool_calls event, if the server sent one. */
+function parseSearchEvent(event: Record<string, unknown>): { searchCents: number; search: SearchCounts } | null {
+  const search = event.search as Record<string, unknown> | undefined;
+  if (!search || typeof search !== "object") return null;
+  const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.trunc(v) : 0);
+  return {
+    searchCents: typeof event.searchCents === "number" ? Math.trunc(event.searchCents) : 0,
+    search: { webCalls: num(search.webCalls) },
+  };
+}
+
+function newConversation(): Conversation {
+  return {
+    id: `conv_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+    title: "New chat",
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+    messages: [],
+  };
+}
+
+function loadConversations(): Conversation[] {
+  try {
+    const raw = localStorage.getItem(CONVERSATIONS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as Conversation[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export default function ChatClient() {
+  const [sessionChecked, setSessionChecked] = useState(false);
+  const [token, setToken] = useState("");
+  const [balance, setBalance] = useState<Balance | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [models, setModels] = useState<string[]>(["gpt-5.2", "gpt-4o-mini"]);
+  const [model, setModel] = useState("gpt-5.2");
+  // Live search rides on the hosted OpenAI key and is billed per search
+  // on top of the reply (see lib/credits/hosted.ts). Web is on by
+  // default, matching the desktop's default; turn it off to keep a
+  // reply to token cost only.
+  const [search, setSearch] = useState<SearchChoice>("web");
+  const [conversations, setConversations] = useState<Conversation[]>(() =>
+    typeof window === "undefined" ? [] : loadConversations(),
+  );
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [input, setInput] = useState("");
+  const [streaming, setStreaming] = useState(false);
+  const [streamError, setStreamError] = useState("");
+  const [needsTopup, setNeedsTopup] = useState(false);
+  const [claimingTrial, setClaimingTrial] = useState(false);
+  const [trialHidden, setTrialHidden] = useState(false);
+  const [trialError, setTrialError] = useState("");
+  const [trialNotice, setTrialNotice] = useState("");
+  const [lastFailed, setLastFailed] = useState("");
+  const [recording, setRecording] = useState(false);
+  const [speakingIndex, setSpeakingIndex] = useState<number | null>(null);
+  // The agent wallet, shown in chat itself — read-only, from the
+  // wallets linked to this account plus the public on-chain read.
+  const [agentWallets, setAgentWallets] = useState<string[]>([]);
+  const [agentWallet, setAgentWallet] = useState<AgentWalletRead | null>(null);
+  const [agentWalletStatus, setAgentWalletStatus] = useState<"idle" | "loading" | "ready" | "error" | "none">("idle");
+  const [agentWalletError, setAgentWalletError] = useState("");
+  const abortRef = useRef<AbortController | null>(null);
+  const micRef = useRef<{ recorder: MediaRecorder; startedAt: number } | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  const active = conversations.find((c) => c.id === activeId) ?? null;
+  const signedIn = token !== "" && balance !== null;
+
+  const loadBalance = useCallback(async (sessionToken: string) => {
+    let res: Response;
+    try {
+      res = await fetch("/api/credits/balance", {
+        headers: { authorization: `Bearer ${sessionToken}` },
+      });
+    } catch {
+      setLoadError("Couldn't reach the server. Check your connection and try again.");
+      return;
+    }
+    const body = (await res.json()) as Balance & { error?: string };
+    if (!res.ok) {
+      if (res.status === 401) {
+        localStorage.removeItem(SESSION_KEY);
+        setToken("");
+        setBalance(null);
+        setLoadError("Your session expired. Sign in again below to keep chatting.");
+        return;
+      }
+      setLoadError(body.error ?? "Could not load your balance.");
+      setBalance(null);
+      return;
+    }
+    setLoadError("");
+    setBalance({ balanceCents: body.balanceCents, email: body.email, trialGrantedAt: body.trialGrantedAt ?? null });
+  }, []);
+
+  /**
+   * Read the agent wallet for chat: the wallets linked to this account
+   * (one signature each, on the top-up page), then the public on-chain
+   * read for the first one. No wallet linked yet is an honest empty
+   * state, not an error — and no balance is ever invented.
+   */
+  const loadAgentWallet = useCallback(async (sessionToken: string) => {
+    setAgentWalletStatus("loading");
+    setAgentWalletError("");
+    let wallets: string[] = [];
+    try {
+      const res = await fetch("/api/credits/wallets", {
+        headers: { authorization: `Bearer ${sessionToken}` },
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        wallets?: Array<{ address?: string }>;
+      };
+      wallets = Array.isArray(body.wallets)
+        ? body.wallets.flatMap((w) => (typeof w.address === "string" && w.address ? [w.address] : []))
+        : [];
+    } catch {
+      setAgentWalletStatus("error");
+      setAgentWalletError("Couldn't reach the server.");
+      return;
+    }
+    setAgentWallets(wallets);
+    if (wallets.length === 0) {
+      setAgentWallet(null);
+      setAgentWalletStatus("none");
+      return;
+    }
+    try {
+      const res = await fetch(`/api/credits/agent-wallet?address=${encodeURIComponent(wallets[0])}`);
+      const body = (await res.json().catch(() => ({}))) as AgentWalletRead & { error?: string };
+      if (!res.ok) {
+        setAgentWallet(null);
+        setAgentWalletStatus("error");
+        setAgentWalletError(body.error ?? "Couldn't read the wallet right now.");
+        return;
+      }
+      setAgentWallet(body);
+      setAgentWalletStatus("ready");
+    } catch {
+      setAgentWallet(null);
+      setAgentWalletStatus("error");
+      setAgentWalletError("Couldn't reach the server.");
+    }
+  }, []);
+
+  // The $5 trial grant is one claim per account (POST /api/credits/trial).
+  // Shown next to the balance while the balance is zero AND the trial was
+  // never granted (the balance endpoint returns trialGrantedAt). Every
+  // outcome shows a message: a silent tap is a bug (Jon, Dec 8 — he
+  // tapped, the button vanished, no credit, no error). A 409 means it was
+  // already claimed (e.g. granted at sign-in and spent), so say so
+  // instead of hiding the button with no feedback; other errors show
+  // the server's message, not the generic retry line.
+  const claimTrial = async () => {
+    setTrialError("");
+    setTrialNotice("");
+    setClaimingTrial(true);
+    try {
+      const res = await fetch("/api/credits/trial", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}` },
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        grantedCents?: number;
+        balanceCents?: number;
+      };
+      if (res.status === 409) {
+        setTrialError(body.error ?? "This account already claimed the free $5.");
+        setTrialHidden(true);
+        return;
+      }
+      if (!res.ok) {
+        setTrialError(body.error ?? "The free $5 could not be claimed right now — try again in a moment.");
+        return;
+      }
+      setTrialHidden(true);
+      setTrialNotice(
+        `Your free $${((body.grantedCents ?? 500) / 100).toFixed(2)} is in — balance $${((body.balanceCents ?? 500) / 100).toFixed(2)}.`,
+      );
+      await loadBalance(token);
+    } catch {
+      setTrialError("The free $5 could not be claimed right now — try again in a moment.");
+    } finally {
+      setClaimingTrial(false);
+    }
+  };
+
+  const loadModels = useCallback(async () => {
+    try {
+      const res = await fetch("/api/credits/models");
+      const body = (await res.json()) as { models?: string[]; default?: string };
+      if (res.ok && Array.isArray(body.models) && body.models.length > 0) {
+        setModels(body.models);
+        setModel(body.default ?? body.models[0]);
+      }
+    } catch {
+      // The picker keeps its gpt-5.2 fallback; the server still enforces
+      // the allowlist and will 400 anything it does not serve.
+    }
+  }, []);
+
+  useEffect(() => {
+    const saved = localStorage.getItem(SESSION_KEY) ?? "";
+    if (saved) {
+      setToken(saved);
+      void loadBalance(saved);
+      void loadAgentWallet(saved);
+    }
+    void loadModels();
+    setSessionChecked(true);
+  }, [loadBalance, loadAgentWallet, loadModels]);
+
+  // Keep the wallet card fresh while chatting — same 30-second cadence
+  // as the desktop strip. Silent when signed out or wallet-less.
+  useEffect(() => {
+    if (!token) return;
+    const timer = window.setInterval(() => {
+      void loadAgentWallet(token);
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [token, loadAgentWallet]);
+
+  // Conversations live in this browser only — there is no server history
+  // yet, and the page says so above.
+  useEffect(() => {
+    try {
+      localStorage.setItem(CONVERSATIONS_KEY, JSON.stringify(conversations));
+    } catch {
+      // Storage full or unavailable: chatting still works this session.
+    }
+  }, [conversations]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [active?.messages.length, streaming]);
+
+  async function handlePrivySession(sessionToken: string) {
+    localStorage.setItem(SESSION_KEY, sessionToken);
+    setToken(sessionToken);
+    setSessionChecked(true);
+    await loadBalance(sessionToken);
+    await loadAgentWallet(sessionToken);
+  }
+
+  function updateConversation(id: string, updater: (conv: Conversation) => Conversation) {
+    setConversations((prev) => prev.map((conv) => (conv.id === id ? updater(conv) : conv)));
+  }
+
+  /** One hosted image for a "draw me X" message, billed per image. */
+  async function sendImage(convId: string, prompt: string) {
+    const assistantMessage: ChatMessage = { role: "assistant", content: "" };
+    updateConversation(convId, (conv) => ({ ...conv, messages: [...conv.messages, assistantMessage] }));
+    setStreaming(true);
+    try {
+      const res = await fetch("/api/credits/image/generate", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ prompt }),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        image?: { mediaType: string; dataUrl: string };
+        costCents?: number;
+        balanceCents?: number;
+        error?: string;
+      };
+      if (!res.ok) {
+        updateConversation(convId, (conv) => ({ ...conv, messages: conv.messages.slice(0, -1) }));
+        if (res.status === 402) {
+          setNeedsTopup(true);
+          setLastFailed(prompt);
+        } else {
+          setStreamError(body.error ?? "Image generation did not answer. Nothing was charged.");
+        }
+        return;
+      }
+      if (!body.image) {
+        updateConversation(convId, (conv) => ({ ...conv, messages: conv.messages.slice(0, -1) }));
+        setStreamError("Image generation returned no image. Nothing was charged.");
+        return;
+      }
+      if (typeof body.balanceCents === "number") {
+        setBalance((prev) => (prev ? { ...prev, balanceCents: body.balanceCents as number } : prev));
+      }
+      const imageCents = typeof body.costCents === "number" ? body.costCents : undefined;
+      updateConversation(convId, (conv) => ({
+        ...conv,
+        updatedAt: Date.now(),
+        messages: conv.messages.map((m, i) =>
+          i === conv.messages.length - 1
+            ? {
+                ...m,
+                image: body.image,
+                imageCents,
+                content:
+                  imageCents !== undefined
+                    ? `Here's your image — ${dollars(imageCents)} in Poly credits.`
+                    : "Here's your image.",
+              }
+            : m,
+        ),
+      }));
+    } catch {
+      updateConversation(convId, (conv) => ({ ...conv, messages: conv.messages.slice(0, -1) }));
+      setStreamError("Couldn't reach the server. Check your connection and try again.");
+    } finally {
+      setStreaming(false);
+    }
+  }
+
+  function blobToBase64(blob: Blob): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = String(reader.result ?? "");
+        resolve(result.split(",")[1] ?? "");
+      };
+      reader.onerror = () => reject(new Error("Could not read the recording."));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  /** Send a recorded clip to hosted transcription; the transcript lands in the composer. */
+  async function transcribeBlob(blob: Blob, durationSeconds: number) {
+    setStreamError("");
+    try {
+      const audioBase64 = await blobToBase64(blob);
+      const res = await fetch("/api/credits/voice/transcribe", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ audioBase64, mimeType: blob.type || "audio/webm", durationSeconds }),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        text?: string;
+        balanceCents?: number;
+        error?: string;
+      };
+      if (!res.ok) {
+        if (res.status === 402) {
+          setNeedsTopup(true);
+        } else {
+          setStreamError(body.error ?? "Transcription did not answer. Nothing was charged.");
+        }
+        return;
+      }
+      if (typeof body.balanceCents === "number") {
+        setBalance((prev) => (prev ? { ...prev, balanceCents: body.balanceCents as number } : prev));
+      }
+      if (body.text) {
+        setInput((prev) => (prev ? `${prev} ${body.text as string}` : (body.text as string)));
+      } else {
+        setStreamError("No speech was heard.");
+      }
+    } catch {
+      setStreamError("Couldn't reach the server. Check your connection and try again.");
+    }
+  }
+
+  /** Hold-to-talk: record while held, transcribe on release. */
+  async function toggleMic() {
+    if (recording) {
+      micRef.current?.recorder.stop();
+      return;
+    }
+    if (streaming || !token) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      const chunks: Blob[] = [];
+      recorder.ondataavailable = (event) => {
+        if (event.data.size) chunks.push(event.data);
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((track) => track.stop());
+        setRecording(false);
+        const startedAt = micRef.current?.startedAt ?? Date.now();
+        micRef.current = null;
+        const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+        void transcribeBlob(blob, Math.max(1, (Date.now() - startedAt) / 1000));
+      };
+      recorder.start();
+      micRef.current = { recorder, startedAt: Date.now() };
+      setRecording(true);
+      setStreamError("");
+    } catch {
+      setStreamError("The microphone is unavailable. Check the browser permission and try again.");
+    }
+  }
+
+  /** Read an assistant reply aloud, billed per character. Tap again to stop. */
+  async function speakMessage(index: number, text: string) {
+    if (speakingIndex === index) {
+      audioRef.current?.pause();
+      audioRef.current = null;
+      setSpeakingIndex(null);
+      return;
+    }
+    audioRef.current?.pause();
+    audioRef.current = null;
+    try {
+      const res = await fetch("/api/credits/voice/speak", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        audioBase64?: string;
+        mimeType?: string;
+        balanceCents?: number;
+        error?: string;
+      };
+      if (!res.ok) {
+        setStreamError(body.error ?? "Read-aloud did not answer. Nothing was charged.");
+        return;
+      }
+      if (!body.audioBase64) {
+        setStreamError("Read-aloud returned no audio. Nothing was charged.");
+        return;
+      }
+      if (typeof body.balanceCents === "number") {
+        setBalance((prev) => (prev ? { ...prev, balanceCents: body.balanceCents as number } : prev));
+      }
+      const bytes = Uint8Array.from(atob(body.audioBase64), (char) => char.charCodeAt(0));
+      const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: body.mimeType || "audio/mpeg" }));
+      const audio = new Audio(url);
+      audioRef.current = audio;
+      setSpeakingIndex(index);
+      audio.onended = () => {
+        URL.revokeObjectURL(url);
+        if (audioRef.current === audio) {
+          audioRef.current = null;
+          setSpeakingIndex(null);
+        }
+      };
+      await audio.play();
+    } catch {
+      setStreamError("Couldn't play that reply.");
+    }
+  }
+
+  /**
+   * One read-only Polypad tool call, through the server route. The
+   * server only runs read-only tools and clips the result; a failure
+   * becomes a plain-language output the model can report, never a
+   * crash. The plain summary (amount, fee, Verified status, fund
+   * value, job id, balances) rides along so the reply shows the
+   * numbers that matter.
+   */
+  async function runPolypadToolCall(call: { id: string; name: string; arguments: Record<string, unknown> }): Promise<{ id: string; output: string }> {
+    try {
+      const res = await fetch("/api/polypad/tools", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ tool: call.name, arguments: call.arguments }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { result?: string; summary?: string; error?: string };
+      if (!res.ok) {
+        return { id: call.id, output: typeof body.error === "string" && body.error ? body.error : "That Polypad lookup failed." };
+      }
+      const text = typeof body.result === "string" ? body.result : "";
+      const summary = typeof body.summary === "string" && body.summary ? `\n\nPlain summary: ${body.summary}` : "";
+      return { id: call.id, output: text + summary };
+    } catch {
+      return { id: call.id, output: "That Polypad lookup did not answer. Try again in a moment." };
+    }
+  }
+
+  async function send(userText: string) {    const text = userText.trim();
+    if (!text || streaming || !token) return;
+    setStreamError("");
+    setNeedsTopup(false);
+    setLastFailed("");
+    const convId = active?.id ?? newConversation().id;
+    const userMessage: ChatMessage = { role: "user", content: text };
+    if (!active) {
+      const conv = newConversation();
+      conv.id = convId;
+      conv.title = text.length > 40 ? `${text.slice(0, 40)}…` : text;
+      conv.messages = [userMessage];
+      setConversations((prev) => [conv, ...prev]);
+      setActiveId(convId);
+    } else {
+      updateConversation(convId, (conv) => ({
+        ...conv,
+        title: conv.messages.length === 0 ? userMessage.content.slice(0, 40) : conv.title,
+        updatedAt: Date.now(),
+        messages: [...conv.messages, userMessage],
+      }));
+    }
+    setInput("");
+    // "draw me X" goes to hosted image generation (one flat price per
+    // image) instead of the chat stream.
+    if (isDrawRequest(text)) {
+      void sendImage(convId, text);
+      return;
+    }
+    const history: ChatMessage[] = [...(active?.messages ?? []), userMessage];
+    // The assistant's reply streams in as one message that grows.
+    // It starts thinking: the model can reason silently for tens of
+    // seconds before the first token, and a blank bubble reads as a
+    // dead chat. The server's thinking heartbeat keeps this state
+    // alive; the first delta clears it.
+    const assistantMessage: ChatMessage = { role: "assistant", content: "", thinking: true };
+    updateConversation(convId, (conv) => ({ ...conv, messages: [...conv.messages, assistantMessage] }));
+    setStreaming(true);
+    const controller = new AbortController();
+    abortRef.current = controller;
+    // Polypad actions are first-class here: the system prompt names
+    // them in plain words, and the read-only Polypad tools ride along
+    // on the turn so the model can look up a fund, a token, an agent,
+    // or the paid-jobs board. Approval-class tools are never sent, so
+    // they can never run from hosted chat — the model drafts them
+    // instead (amount, fee, total) for approval on desktop.
+    const wireMessages = [
+      { role: "system", content: polypadActionPrompt(true) },
+      ...history.map((m) => ({ role: m.role, content: m.content })),
+    ];
+    const baseBody = {
+      messages: wireMessages,
+      model,
+      ...(search !== "off" ? { search } : {}),
+      tools: POLYPAD_READONLY_TOOL_DEFS,
+    };
+    // Hosted tool rounds: when the model asks for read-only Polypad
+    // tools, the page runs each call through POST /api/polypad/tools
+    // and posts the results back for a follow-up turn — up to 3 rounds.
+    // Each follow-up turn is metered separately, like on desktop.
+    let toolResults: Array<{ id: string; output: string }> | undefined;
+    let replyText = "";
+    let settled = false;
+    try {
+      for (let round = 0; round < 4; round += 1) {
+        const res = await fetch("/api/credits/chat/stream", {
+          method: "POST",
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          body: JSON.stringify(toolResults ? { ...baseBody, toolResults } : baseBody),
+          signal: controller.signal,
+        });
+        if (!res.ok) {
+          const body = (await res.json().catch(() => ({}))) as { error?: string };
+          if (round === 0) {
+            updateConversation(convId, (conv) => ({ ...conv, messages: conv.messages.slice(0, -1) }));
+            if (res.status === 401) {
+              localStorage.removeItem(SESSION_KEY);
+              setToken("");
+              setBalance(null);
+              setLoadError("Your session expired. Sign in again below to keep chatting.");
+            } else if (res.status === 402) {
+              setNeedsTopup(true);
+              setLastFailed(text);
+            } else {
+              setStreamError(body.error ?? "Hosted chat did not answer. Nothing was charged.");
+            }
+            return;
+          }
+          setStreamError(body.error ?? "The follow-up reply did not answer. The part already shown still stands.");
+          break;
+        }
+        if (!res.body) {
+          if (round === 0) {
+            updateConversation(convId, (conv) => ({ ...conv, messages: conv.messages.slice(0, -1) }));
+            setStreamError("The server sent no reply stream. Nothing was charged.");
+            return;
+          }
+          setStreamError("The server sent no follow-up stream. The part already shown still stands.");
+          break;
+        }
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let pendingCalls: Array<{ id: string; name: string; arguments: Record<string, unknown> }> = [];
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let boundary = buffer.indexOf("\n\n");
+          while (boundary !== -1) {
+            const block = buffer.slice(0, boundary);
+            buffer = buffer.slice(boundary + 2);
+            for (const line of block.split("\n")) {
+              if (!line.startsWith("data:")) continue;
+              let event: Record<string, unknown>;
+              try {
+                event = JSON.parse(line.slice(5).trim()) as Record<string, unknown>;
+              } catch {
+                continue;
+              }
+              if (event.type === "delta" && typeof event.text === "string") {
+                replyText += event.text;
+                const snapshot = replyText;
+                updateConversation(convId, (conv) => ({
+                  ...conv,
+                  messages: conv.messages.map((m, i) => (i === conv.messages.length - 1 ? { ...m, content: snapshot, thinking: false } : m)),
+                }));
+              } else if (event.type === "thinking") {
+                // The server's heartbeat: the model is still reasoning.
+                // Keep the "Thinking…" state on the empty reply.
+                updateConversation(convId, (conv) => ({
+                  ...conv,
+                  messages: conv.messages.map((m, i) => (i === conv.messages.length - 1 ? { ...m, thinking: true } : m)),
+                }));
+              } else if (event.type === "citations" && Array.isArray(event.citations)) {
+                // Sources OpenAI cited, with their links — rendered under the
+                // reply so every searched fact can be checked.
+                const citations = (event.citations as Array<Record<string, unknown>>)
+                  .filter((c) => typeof c.url === "string" && /^https?:\/\//.test(c.url))
+                  .map((c) => ({ url: c.url as string, title: typeof c.title === "string" ? c.title : "" }));
+                if (citations.length > 0) {
+                  const snapshot = citations;
+                  updateConversation(convId, (conv) => ({
+                    ...conv,
+                    messages: conv.messages.map((m, i) => (i === conv.messages.length - 1 ? { ...m, citations: snapshot } : m)),
+                  }));
+                }
+              } else if (event.type === "tool_calls") {
+                // The model wants read-only Polypad tools. Collect them;
+                // the round ends here and the page runs them below.
+                const calls = Array.isArray(event.calls) ? event.calls : [];
+                pendingCalls = calls.flatMap((call) => {
+                  const entry = call as { id?: string; name?: string; arguments?: unknown };
+                  if (typeof entry.name !== "string" || !entry.name) return [];
+                  const args = entry.arguments && typeof entry.arguments === "object" && !Array.isArray(entry.arguments)
+                    ? (entry.arguments as Record<string, unknown>)
+                    : {};
+                  return [{ id: typeof entry.id === "string" && entry.id ? entry.id : `call_${entry.name}`, name: entry.name, arguments: args }];
+                });
+                const search = parseSearchEvent(event);
+                if (search) {
+                  updateConversation(convId, (conv) => ({
+                    ...conv,
+                    messages: conv.messages.map((m, i) =>
+                      i === conv.messages.length - 1 ? { ...m, ...(search ?? {}) } : m,
+                    ),
+                  }));
+                }
+                // The round ends with tool calls, not text: the reply
+                // is still thinking while the tools run and the
+                // follow-up streams.
+                if (replyText === "") {
+                  updateConversation(convId, (conv) => ({
+                    ...conv,
+                    messages: conv.messages.map((m, i) => (i === conv.messages.length - 1 ? { ...m, thinking: true } : m)),
+                  }));
+                }
+              } else if (event.type === "done") {
+                settled = true;
+                const usage = event.usage as { inputTokens?: number; outputTokens?: number; cachedTokens?: number } | undefined;
+                const cachedInputBilledAtFullRate = event.cachedInputBilledAtFullRate === true ? true : undefined;
+                const costCents = typeof event.costCents === "number" ? event.costCents : undefined;
+                if (typeof event.balanceCents === "number") {
+                  setBalance((prev) => (prev ? { ...prev, balanceCents: event.balanceCents as number } : prev));
+                }
+                const snapshot = replyText;
+                const search = parseSearchEvent(event);
+                updateConversation(convId, (conv) => ({
+                  ...conv,
+                  updatedAt: Date.now(),
+                  messages: conv.messages.map((m, i) =>
+                    i === conv.messages.length - 1
+                      ? { ...m, content: snapshot, thinking: false, costCents, usage: usage ? { inputTokens: usage.inputTokens ?? 0, outputTokens: usage.outputTokens ?? 0, cachedTokens: usage.cachedTokens } : undefined, cachedInputBilledAtFullRate, ...(search ?? {}) }
+                      : m,
+                  ),
+                }));
+              } else if (event.type === "error") {
+                setStreamError(typeof event.message === "string" ? event.message : "The reply failed. Nothing was charged.");
+                updateConversation(convId, (conv) => ({
+                  ...conv,
+                  messages: conv.messages.map((m, i) => (i === conv.messages.length - 1 ? { ...m, thinking: false } : m)),
+                }));
+              }
+            }
+            boundary = buffer.indexOf("\n\n");
+          }
+          if (pendingCalls.length > 0) break;
+        }
+        if (pendingCalls.length === 0) break;
+        if (round === 3) {
+          replyText += "\n\nThat needed more lookups than one reply allows — ask again and I'll pick up where this left off.";
+          const snapshot = replyText;
+          updateConversation(convId, (conv) => ({
+            ...conv,
+            messages: conv.messages.map((m, i) => (i === conv.messages.length - 1 ? { ...m, content: snapshot } : m)),
+          }));
+          break;
+        }
+        toolResults = [];
+        for (const call of pendingCalls) {
+          toolResults.push(await runPolypadToolCall(call));
+        }
+      }
+      if (!settled && replyText === "") {
+        // Stream ended with no done event and no text: drop the empty reply.
+        updateConversation(convId, (conv) => ({ ...conv, messages: conv.messages.slice(0, -1) }));
+        setStreamError((prev) => prev || "The reply ended before it finished. Nothing was charged.");
+      }
+    } catch (err) {
+      if ((err as Error).name === "AbortError") {
+        // Stopping is a choice, not an error: keep the partial reply.
+      } else {
+        setStreamError("Couldn't reach the server. Check your connection and try again.");
+      }
+    } finally {
+      setStreaming(false);
+      abortRef.current = null;
+    }
+  }
+
+  function startNewChat() {
+    const conv = newConversation();
+    setConversations((prev) => [conv, ...prev]);
+    setActiveId(conv.id);
+    setStreamError("");
+    setNeedsTopup(false);
+  }
+
+  function deleteConversation(id: string) {
+    setConversations((prev) => prev.filter((c) => c.id !== id));
+    if (activeId === id) setActiveId(null);
+  }
+
+  if (!sessionChecked) {
+    return <p>Loading…</p>;
+  }
+
+  if (!signedIn) {
+    return (
+      <div className="pay-panel">
+        <h2>Sign in to chat</h2>
+        {privyEnabled ? (
+          <PrivySignInPanel onSession={(sessionToken) => void handlePrivySession(sessionToken)} />
+        ) : (
+          <p>
+            Hosted chat needs a Polyagent session, and email sign-in on this
+            page isn&rsquo;t set up yet — the Polyagent team still needs to
+            finish it. Open this page from the Polyagent app instead.
+          </p>
+        )}
+        <WalletSignInPanel onSession={(sessionToken) => void handlePrivySession(sessionToken)} />
+        {loadError && <p className="notice">{loadError}</p>}
+        <p>
+          <a className="btn" href="/">Back to the homepage</a>
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="chat">
+      <div className="chat-top">
+        <span className="balance-line">
+          Balance: <strong>{dollars(balance.balanceCents)}</strong>
+          {balance.email ? ` · ${balance.email}` : ""}
+        </span>
+        {balance.balanceCents === 0 && balance.trialGrantedAt == null && balance.email != null && !trialHidden && (
+          <button type="button" className="btn" onClick={claimTrial} disabled={claimingTrial}>
+            {claimingTrial ? "Claiming…" : "Get your free $5"}
+          </button>
+        )}
+        {trialError && <span className="notice">{trialError}</span>}
+        {trialNotice && <span className="notice">{trialNotice}</span>}
+        <a className="btn" href={topUpHref(token)}>Top up</a>
+        <label className="chat-model">
+          Model
+          <select value={model} onChange={(event) => setModel(event.target.value)} disabled={streaming}>
+            {models.map((m) => (
+              <option key={m} value={m}>{m}</option>
+            ))}
+          </select>
+        </label>
+        <label className="chat-model">
+          Search
+          <select value={search} onChange={(event) => setSearch(event.target.value as SearchChoice)} disabled={streaming}>
+            <option value="off">Off</option>
+            <option value="web">Web</option>
+          </select>
+        </label>
+        <button type="button" className="btn" onClick={startNewChat} disabled={streaming}>
+          New chat
+        </button>
+      </div>
+      {loadError && <p className="notice">{loadError}</p>}
+
+      {/* The agent wallet, in chat — not buried in settings. Read-only:
+          balances and the daily limit come from the public on-chain read
+          of the wallet linked to this account. Sending stays off. */}
+      <div className="wallet-card" aria-label="Agent wallet">
+        {agentWalletStatus === "none" && (
+          <>
+            <span>
+              <strong>Agent wallet</strong> — No agent wallet linked here yet. Link one and its balance
+              and daily limit will show here.
+            </span>
+            <a className="btn" href={topUpHref(token)}>Link a wallet to top up</a>
+          </>
+        )}
+        {agentWalletStatus === "loading" && !agentWallet && (
+          <span><strong>Agent wallet</strong> — Reading your wallet…</span>
+        )}
+        {agentWalletStatus === "error" && (
+          <>
+            <span>
+              <strong>Agent wallet</strong> — Couldn&apos;t read the wallet right now — try again.
+              {agentWalletError ? ` ${agentWalletError}` : ""}
+            </span>
+            <button type="button" className="btn" onClick={() => void loadAgentWallet(token)}>
+              Try again
+            </button>
+          </>
+        )}
+        {agentWalletStatus === "ready" && agentWallet && (
+          <>
+            <span>
+              <strong>Agent wallet</strong> {truncateAddress(agentWallet.address)}
+            </span>
+            <span className="wallet-pill">
+              Balance: <strong>{formatEthBalance(agentWallet.ethBalance)}</strong>
+              {agentWallet.capTokenBalance != null
+                ? ` · $${Number(agentWallet.capTokenBalance).toFixed(2)} USDG`
+                : ""}
+            </span>
+            {(() => {
+              const cap = capSummary(agentWallet.dailyCap, agentWallet.dailySpent);
+              return (
+                <>
+                  {cap.cap != null && (
+                    <span className="wallet-pill">Daily limit: <strong>{formatUsd(cap.cap)}</strong></span>
+                  )}
+                  {cap.spent != null && (
+                    <span className="wallet-pill">Spent today: <strong>{formatUsd(cap.spent)}</strong></span>
+                  )}
+                  {cap.left != null && (
+                    <span className="wallet-pill">Left today: <strong>{formatUsd(cap.left)}</strong></span>
+                  )}
+                </>
+              );
+            })()}
+            {agentWallet.frozen === true && <span className="wallet-pill">Frozen — this wallet can&apos;t spend right now.</span>}
+            {!agentWallet.isPolypadWallet && (
+              <span>This is not a Polypad agent wallet, so it has no daily limit here.</span>
+            )}
+            {agentWallet.isPolypadWallet && agentWallet.dailyCap == null && (
+              <span>No daily limit is set for this wallet yet.</span>
+            )}
+            {agentWallets.length > 1 && <span>+ {agentWallets.length - 1} more linked</span>}
+            <span>Sending is off for now.</span>
+            <button type="button" className="btn" onClick={() => void loadAgentWallet(token)}>
+              Refresh
+            </button>
+            <a className="btn" href={topUpHref(token)}>Top up</a>
+          </>
+        )}
+      </div>
+
+      <div className="chat-layout">
+        <aside className="chat-list" aria-label="Conversations">
+          <h2>Chats</h2>
+          {conversations.length === 0 && <p className="note">No chats yet — they&rsquo;re saved in this browser only.</p>}
+          {conversations.map((conv) => (
+            <div key={conv.id} className={conv.id === activeId ? "chat-conv chat-conv-on" : "chat-conv"}>
+              <button type="button" onClick={() => { setActiveId(conv.id); setStreamError(""); setNeedsTopup(false); }}>
+                {conv.title}
+              </button>
+              <button
+                type="button"
+                aria-label={`Delete ${conv.title}`}
+                onClick={() => deleteConversation(conv.id)}
+              >
+                ×
+              </button>
+            </div>
+          ))}
+        </aside>
+
+        <section className="chat-main" aria-label="Chat">
+          {!active || active.messages.length === 0 ? (
+            <p className="note">Ask anything. Replies stream in and show what each one costs.</p>
+          ) : (
+            <div className="chat-messages">
+              {active.messages.map((message, i) => (
+                <article key={i} className={message.role === "user" ? "msg msg-user" : "msg msg-assistant"}>
+                  <p className="msg-role">{message.role === "user" ? "You" : "Polyagent"}</p>
+                  {message.role === "user" ? (
+                    <p className="msg-text">{message.content}</p>
+                  ) : (
+                    <>
+                      {message.image && (
+                        <img src={message.image.dataUrl} alt="Generated image" className="msg-image" />
+                      )}
+                      {message.thinking && !message.content.trim() && (
+                        <p className="msg-thinking">Thinking…</p>
+                      )}
+                      <Markdown text={message.content} />
+                      {message.content.trim() && (
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => void speakMessage(i, message.content)}
+                          disabled={streaming}
+                        >
+                          {speakingIndex === i ? "Stop" : "Listen"}
+                        </button>
+                      )}
+                    </>
+                  )}
+                  {message.role === "assistant" && message.citations && message.citations.length > 0 && (
+                    <details className="msg-sources">
+                      <summary>
+                        {message.citations.length === 1 ? "1 source" : `${message.citations.length} sources`} (OpenAI live search)
+                      </summary>
+                      <ul>
+                        {message.citations.map((citation) => (
+                          <li key={citation.url}>
+                            <a href={citation.url} target="_blank" rel="noreferrer">
+                              {citation.title || citation.url.replace(/^https?:\/\//, "").split("/")[0]}
+                            </a>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+                  {(message.role === "assistant" && (message.costCents !== undefined || message.imageCents !== undefined)) && (
+                    <p className="msg-cost">
+                      {message.costCents !== undefined && (
+                        <>
+                          Cost {dollars(message.costCents)}
+                          {message.search && message.searchCents !== undefined && searchLabel(message.search, message.searchCents)
+                            ? ` · ${searchLabel(message.search, message.searchCents)}`
+                            : ""}
+                          {message.usage ? ` · ${message.usage.inputTokens + message.usage.outputTokens} tokens${message.usage.cachedTokens ? ` (${message.usage.cachedTokens} cached)` : ""}${message.cachedInputBilledAtFullRate ? " · cached input billed at full rate" : ""}` : ""}
+                        </>
+                      )}
+                      {message.imageCents !== undefined && (
+                        <>
+                          {message.costCents !== undefined ? " · " : ""}
+                          Image {dollars(message.imageCents)}
+                        </>
+                      )}
+                    </p>
+                  )}
+                </article>
+              ))}
+              <div ref={messagesEndRef} />
+            </div>
+          )}
+
+          {needsTopup && (
+            <p className="notice">
+              Not enough Poly credits for this reply — nothing was charged and
+              your message is still here.{" "}
+              <a href={topUpHref(token)}>Top up your balance</a> and then{" "}
+              <button type="button" onClick={() => void send(lastFailed)} disabled={!lastFailed || streaming}>
+                try again
+              </button>
+              .
+            </p>
+          )}
+          {streamError && <p className="notice">{streamError}</p>}
+
+          {/* Polypad actions in plain words: one tap fills the composer
+              with an example request — pay an agent, check an agent, find
+              a fund, look up a token, see the paid jobs. Nothing runs
+              until the user sends it; payments and paid jobs are only
+              ever drafted here, never sent. */}
+          <div className="chat-quick" aria-label="Polypad actions">
+            {POLYPAD_QUICK_ACTIONS.map((chip) => (
+              <button
+                key={chip.label}
+                type="button"
+                className="btn"
+                disabled={streaming}
+                title={chip.example}
+                onClick={() => setInput(chip.example)}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+
+          <form
+            className="chat-composer"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void send(input);
+            }}
+          >
+            <label>
+              Message
+              <textarea
+                value={input}
+                onChange={(event) => setInput(event.target.value)}
+                placeholder="Ask Polyagent…"
+                rows={3}
+                disabled={streaming}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.shiftKey) {
+                    event.preventDefault();
+                    void send(input);
+                  }
+                }}
+              />
+            </label>
+            {streaming ? (
+              <button type="button" className="btn" onClick={() => abortRef.current?.abort()}>
+                Stop
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => void toggleMic()}
+                  aria-label={recording ? "Stop recording" : "Record a voice message"}
+                >
+                  {recording ? "Stop recording" : "Mic"}
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={!input.trim()}>
+                  Send
+                </button>
+              </>
+            )}
+          </form>
+          <p className="note">
+            Hosted chat is billed per reply from your Poly credit balance.
+            Web search, when on, is billed per search on top of the
+            reply — the cost line under each reply shows it. Voice input
+            is billed per minute of audio, read-aloud per character, and
+            each generated image (“draw me…”) at one flat price per
+            image. Polypad lookups (funds, tokens, agents, jobs) are free
+            reads — only the chat reply costs Poly credits. Payments and
+            paid jobs are drafted here with the exact amount and fee, and
+            need your approval on desktop with your wallet. Your chats are
+            stored in this browser only — clearing browser data loses them.
+          </p>
+        </section>
+      </div>
+    </div>
+  );
+}

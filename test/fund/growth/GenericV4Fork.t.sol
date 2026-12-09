@@ -421,7 +421,8 @@ contract GenericV4ForkTest is Test {
         // In production the reference uses a 30-minute window and stays fresh
         // because the USDG/WETH pool trades continuously.
         UniswapV3TwapFeed ref = new UniswapV3TwapFeed(USDG_WETH_V3_POOL, USDG, WETH, 21_600, 21_600);
-        (uint256 refPx,) = ref.latestPrice(USDG);
+        (bool refLive, uint256 refPx) = _priceOrSkipLive(address(ref), USDG);
+        if (!refLive) return;
         emit log_named_uint("USDG/WETH reference priceX18 (wei per 1e18 raw USDG)", refPx);
         assertGt(refPx, 0);
 
@@ -430,7 +431,8 @@ contract GenericV4ForkTest is Test {
             POOL_MANAGER, ORBIO, USDG, address(0), 8000, 80, TWAP_WINDOW, MAX_OBS_AGE, WETH, address(ref)
         );
         _pokeThrice(feed);
-        (uint256 px,) = feed.latestPrice(ORBIO);
+        (bool orbioLive, uint256 px) = _priceOrSkipLive(address(feed), ORBIO);
+        if (!orbioLive) return;
         emit log_named_uint("ORBIO TWAP priceX18 (WETH wei per 1e18 ORBIO)", px);
         // ~0.03 USDG per ORBIO at ~$2,000/WETH => ~1.4e13 wei per 1e18 ORBIO.
         // The conversion is proven here, while the reference is fresh.
@@ -472,4 +474,36 @@ contract GenericV4ForkTest is Test {
         (px,) = feed.latestPrice(TIBBIR);
         assertGt(px, 0);
     }
+
+    /// Live Robinhood Chain sometimes has no fresh USDG/WETH observation, so the
+    /// reference (and then the ORBIO conversion) reverts PriceUnavailable before
+    /// this test can check the conversion. That is feed downtime, not a contract
+    /// regression. Skip only this test in that case. Any other revert still fails.
+    function _priceOrSkipLive(address feed, address asset) internal returns (bool live, uint256 priceX18) {
+        try ILiveTwap(feed).latestPrice(asset) returns (uint256 px, uint64) {
+            return (true, px);
+        } catch (bytes memory reason) {
+            if (_isPriceUnavailable(reason)) {
+                emit log("skip test_orbio_usdg_feed: live fork returned PriceUnavailable");
+                vm.skip(true);
+                return (false, 0);
+            }
+            assembly {
+                revert(add(reason, 0x20), mload(reason))
+            }
+        }
+    }
+
+    function _isPriceUnavailable(bytes memory reason) internal pure returns (bool) {
+        if (reason.length < 4) return false;
+        bytes4 selector;
+        assembly {
+            selector := mload(add(reason, 32))
+        }
+        return selector == GenericV4TwapFeed.PriceUnavailable.selector;
+    }
+}
+
+interface ILiveTwap {
+    function latestPrice(address asset) external view returns (uint256 priceX18, uint64 updatedAt);
 }

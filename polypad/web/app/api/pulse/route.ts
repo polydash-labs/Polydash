@@ -10,7 +10,7 @@ import { createPublicClient, http, type Address, type PublicClient } from 'viem'
 import { robinhoodChain } from '@/lib/chain';
 import { defaultCtx } from '@/lib/agents-api/v2/core';
 import { allFunds } from '@/lib/agents-api/v2/funds';
-import { TOOLS } from '@/lib/agents-api/v2/tools';
+import { toolCounts } from '@/lib/agents-api/v2/tools';
 import { X402_PRODUCTS } from '@/lib/x402/constants';
 import { getTotalTvl } from '@/lib/total-tvl';
 import { getUsageTotals, type UsageTotals } from '@/lib/usage-totals';
@@ -224,7 +224,7 @@ type PulsePayload = {
   funds: { status: 'ok' | 'error'; count: number | null; funds: { name: string; symbol: string; address: string }[] | null; note: string | null };
   tvl: { status: 'ok' | 'error'; totalUsd: number | null; stakingUsd: number | null; vaultsUsd: number | null; note: string | null };
   usage: UsageTotals;
-  tools: { count: number };
+  tools: { count: number; registryTotal: number; countSource: string };
   x402: { id: string; name: string; priceUsd: number }[];
 };
 
@@ -249,7 +249,8 @@ async function compute(): Promise<PulsePayload> {
     funds,
     tvl: tvlResult,
     usage,
-    tools: { count: TOOLS.length },
+    // One source for every tool count (tools.ts toolCounts): count = what an anonymous tools/list returns.
+    tools: { count: toolCounts().public, registryTotal: toolCounts().registry, countSource: 'anonymous MCP tools/list' },
     x402: X402_PRODUCTS.map((p) => ({ id: p.id, name: p.name, priceUsd: p.priceUsd })),
   };
 }

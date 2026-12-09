@@ -245,6 +245,32 @@ function pairView(p: Obj): Record<string, unknown> {
   };
 }
 
+/**
+ * One token's live USD price on Robinhood Chain, for callers that need a
+ * price without the full pools view (agent pay resolves its USD caps
+ * from this). Returns null when no live price can be read — no pairs,
+ * no price in the pairs, or the upstream call failed — so the caller can
+ * fail closed instead of pricing on a guess. Cached 15 s per ctx, the
+ * same window as the pools tool. POLYDASH is the known blind spot
+ * (DexScreener indexes no pairs for it) and always returns null here.
+ */
+export async function getTokenUsdPrice(ctx: Ctx, address: string): Promise<number | null> {
+  const addr = address.toLowerCase();
+  return cached(ctx, `dexscreener:price:${addr}`, 15_000, async () => {
+    let out: unknown;
+    try {
+      out = await fetchJson(`${DEX_API}/tokens/${addr}`);
+    } catch {
+      return null;
+    }
+    const hood = arrOf(out, ['pairs'])
+      .map((p) => asObj(p))
+      .filter((p) => strOf(p, ['chainId']) === HOOD_CHAIN && pairHasToken(p, { kind: 'address', address: addr }))
+      .sort((a, b) => (volumeH24(b) ?? -1) - (volumeH24(a) ?? -1));
+    return tokenPriceUsd(hood, { kind: 'address', address: addr });
+  });
+}
+
 // ---------------------------------------------------------------- tool
 
 export async function dexscreenerPools(ctx: Ctx, input: Record<string, unknown>): Promise<Record<string, unknown>> {

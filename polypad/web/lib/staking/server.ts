@@ -182,8 +182,9 @@ async function priceBook() {
 // POLYDASH (unindexed — verified live Dec 3, 2026), so the price fell back
 // to a frozen cache or 0 after restart and /stake showed "Value
 // unavailable for some pools — total shown in POLYDASH" instead of dollar
-// totals. DexScreener survives only as the fallback inside
-// getPolydashUsdForTopup, for if the StateView read fails.
+// totals. There is no aggregator fallback any more: when the StateView
+// read fails, getPolydashUsdForTopup returns the last good cached pool
+// price, and 0 (unavailable) when there is none.
 let polyPrice: { price: number; at: number } | null = null;
 async function getPolydashUsd(): Promise<number> {
   try {

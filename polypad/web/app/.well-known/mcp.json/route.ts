@@ -1,11 +1,17 @@
-import { buildMcpCard } from '@/lib/agents-api/v2/discovery';
+import { NextResponse } from 'next/server';
+import { MCP_CARD_TEMPLATE } from '@/lib/discovery/static-docs';
+import { toolCounts } from '@/lib/agents-api/v2/tools';
 
-export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-/** GET /.well-known/mcp.json — MCP server card. Version from SERVER_INFO and tool count from publicTools(), at request time. */
-export function GET() {
-  return Response.json(buildMcpCard(), {
-    headers: { 'access-control-allow-origin': '*', 'cache-control': 'public, max-age=300, s-maxage=300' },
+export async function GET() {
+  const count = toolCounts().public;
+  const card = {
+    ...MCP_CARD_TEMPLATE,
+    description: String(MCP_CARD_TEMPLATE.description).split('__TOOL_COUNT__').join(String(count)),
+    tools: { ...MCP_CARD_TEMPLATE.tools, count },
+  };
+  return NextResponse.json(card, {
+    headers: { 'cache-control': 'public, max-age=300, s-maxage=300', 'access-control-allow-origin': '*' },
   });
 }

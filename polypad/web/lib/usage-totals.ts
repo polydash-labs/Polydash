@@ -29,6 +29,18 @@ export type UsageTotals = {
   rateLimited: number | null;
   last24h: number | null;
   keysActive: number | null;
+  /** Added Dec 5, 2026 (additive): calls refused for their input or state (4xx), kept apart from server errors. */
+  clientErrors?: number | null;
+  /** Empty-argument MCP calls answered with a usage card (required fields + example). */
+  needsInput?: number | null;
+  /** Last 24 h breakdown. Tool calls only (site agent chats are in agentChats24h). */
+  last24hByStatus?: Record<string, number> | null;
+  /** Last 24 h: tools with failed calls (status error or client_error, plus rate_limited), most failures first. */
+  errorsByTool24h?: { tool: string; error: number; clientError: number; rateLimited: number }[] | null;
+  /** Last 24 h: share of all calls made by the single busiest caller (free tier counts as one caller). No key ids are shown. */
+  topCallerShare24h?: { share: number; calls: number; isFreeTier: boolean } | null;
+  /** Last 24 h: the site's agent chats (/api/agents/{name}), ok vs failed. */
+  agentChats24h?: { ok: number; error: number; byAgent: Record<string, { ok: number; error: number }> } | null;
   checkedAt: string;
   note: string | null;
 };
@@ -59,14 +71,57 @@ function errorTotals(note: string): UsageTotals {
   };
 }
 
+type GroupRow = { _count: { _all: number } };
+
+/** The additive last-24h fields: status totals, failures by tool, busiest-caller share, agent chats. */
+export function breakdown24h(
+  byToolStatus: (GroupRow & { tool: string; status: string })[],
+  byKey: (GroupRow & { keyId: string })[],
+  total24h: number,
+  chats: (GroupRow & { tool: string; status: string })[],
+): Pick<UsageTotals, 'last24hByStatus' | 'errorsByTool24h' | 'topCallerShare24h' | 'agentChats24h'> {
+  const last24hByStatus: Record<string, number> = {};
+  const perTool = new Map<string, { tool: string; error: number; clientError: number; rateLimited: number }>();
+  for (const r of byToolStatus) {
+    last24hByStatus[r.status] = (last24hByStatus[r.status] ?? 0) + r._count._all;
+    if (r.status === 'ok' || r.status === 'needs_input') continue;
+    const t = perTool.get(r.tool) ?? { tool: r.tool, error: 0, clientError: 0, rateLimited: 0 };
+    if (r.status === 'error') t.error += r._count._all;
+    else if (r.status === 'client_error') t.clientError += r._count._all;
+    else if (r.status === 'rate_limited') t.rateLimited += r._count._all;
+    perTool.set(r.tool, t);
+  }
+  const errorsByTool24h = [...perTool.values()]
+    .sort((a, b) => (b.error + b.clientError + b.rateLimited) - (a.error + a.clientError + a.rateLimited) || a.tool.localeCompare(b.tool))
+    .slice(0, 25);
+  const top = [...byKey].sort((a, b) => b._count._all - a._count._all)[0];
+  const topCallerShare24h = top && total24h > 0
+    ? { share: Math.round((top._count._all / total24h) * 1000) / 1000, calls: top._count._all, isFreeTier: top.keyId === FREE_KEY_ID }
+    : null;
+  const byAgent: Record<string, { ok: number; error: number }> = {};
+  let ok = 0; let error = 0;
+  for (const r of chats) {
+    const id = r.tool.replace(/^site_agent_chat:/, '');
+    const a = byAgent[id] ?? { ok: 0, error: 0 };
+    if (r.status === 'ok') { a.ok += r._count._all; ok += r._count._all; } else { a.error += r._count._all; error += r._count._all; }
+    byAgent[id] = a;
+  }
+  return { last24hByStatus, errorsByTool24h, topCallerShare24h, agentChats24h: { ok, error, byAgent } };
+}
+
 async function compute(): Promise<UsageTotals> {
   const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
-  const [byKindStatus, last24h, distinctKeys, byKey, mloCalls] = await Promise.all([
-    prisma.apiKeyUsage.groupBy({ by: ['kind', 'status'], _count: { _all: true } }),
-    prisma.apiKeyUsage.count({ where: { createdAt: { gte: since24h } } }),
-    prisma.apiKeyUsage.findMany({ select: { keyId: true }, distinct: ['keyId'] }),
-    prisma.apiKeyUsage.groupBy({ by: ['keyId'], _count: { _all: true } }),
+  // Site agent-chat rows (kind 'chat') are kept out of every tool-call number.
+  const notChat = { kind: { not: 'chat' } };
+  const [byKindStatus, last24h, distinctKeys, byKey, mloCalls, byToolStatus24h, byKey24h, chats24h] = await Promise.all([
+    prisma.apiKeyUsage.groupBy({ by: ['kind', 'status'], where: notChat, _count: { _all: true } }),
+    prisma.apiKeyUsage.count({ where: { createdAt: { gte: since24h }, ...notChat } }),
+    prisma.apiKeyUsage.findMany({ select: { keyId: true }, where: notChat, distinct: ['keyId'] }),
+    prisma.apiKeyUsage.groupBy({ by: ['keyId'], where: notChat, _count: { _all: true } }),
     prisma.apiKeyUsage.count({ where: { tool: 'polypad_agent_chat' } }),
+    prisma.apiKeyUsage.groupBy({ by: ['tool', 'status'], where: { createdAt: { gte: since24h }, ...notChat }, _count: { _all: true } }),
+    prisma.apiKeyUsage.groupBy({ by: ['keyId'], where: { createdAt: { gte: since24h }, ...notChat }, _count: { _all: true } }),
+    prisma.apiKeyUsage.groupBy({ by: ['tool', 'status'], where: { createdAt: { gte: since24h }, kind: 'chat' }, _count: { _all: true } }),
   ]);
 
   const sum = (kind?: string, status?: string): number =>
@@ -91,6 +146,9 @@ async function compute(): Promise<UsageTotals> {
     rateLimited: sum(undefined, 'rate_limited'),
     last24h,
     keysActive: distinctKeys.filter((r) => r.keyId !== FREE_KEY_ID).length,
+    clientErrors: sum(undefined, 'client_error'),
+    needsInput: sum(undefined, 'needs_input'),
+    ...breakdown24h(byToolStatus24h, byKey24h, last24h, chats24h),
     checkedAt: new Date().toISOString(),
     note: null,
   };

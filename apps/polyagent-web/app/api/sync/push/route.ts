@@ -1,0 +1,16 @@
+import { cors, emptyCors, pushBlobs, storeUnavailable} from "@/lib/account";
+import { getAccountStore } from "@/lib/account-store";
+
+export const runtime = "nodejs";
+
+export function OPTIONS() {
+  return emptyCors();
+}
+
+export async function POST(request: Request) {
+  try {
+    return cors(await pushBlobs(await getAccountStore(), request));
+  } catch (error) {
+    return storeUnavailable(error);
+  }
+}

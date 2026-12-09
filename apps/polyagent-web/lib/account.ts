@@ -1,0 +1,289 @@
+import { randomBytes } from "node:crypto";
+import type { AccountStore, CipherRow } from "./account-store";
+
+export const CODE_TTL_MS = 15 * 60 * 1000;
+export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+export const MAX_BLOBS = 100;
+export const MAX_CIPHERTEXT = 400_000;
+const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const COLLECTIONS = new Set(["conversations", "messages", "memories", "projects", "project_files", "tasks", "secrets"]);
+
+type Env = Record<string, string | undefined>;
+
+export function cors(response: Response): Response {
+  const headers = new Headers(response.headers);
+  headers.set("access-control-allow-origin", "*");
+  headers.set("access-control-allow-headers", "authorization, content-type");
+  headers.set("access-control-allow-methods", "GET, POST, DELETE, OPTIONS");
+  return new Response(response.body, { status: response.status, headers });
+}
+
+export function emptyCors(): Response {
+  return cors(new Response(null, { status: 204 }));
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+  });
+}
+
+function normalizeEmail(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const email = value.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) return null;
+  return email;
+}
+
+function token(): string {
+  return randomBytes(32).toString("base64url");
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function code(): string {
+  const bytes = randomBytes(8);
+  let raw = "";
+  for (const byte of bytes) raw += CODE_ALPHABET[byte % CODE_ALPHABET.length];
+  return `${raw.slice(0, 4)}-${raw.slice(4)}`;
+}
+
+function normalizeCode(value: unknown): string {
+  return String(value ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
+export function jsonError(message: string, status: number): Response {
+  return json({ error: message }, status);
+}
+
+/** A store failure (e.g. no DATABASE_URL in production) is a 503, never a
+ *  silent fall back to memory. Callers wrap getAccountStore() with this. */
+export function storeUnavailable(error: unknown): Response {
+  return jsonError(
+    error instanceof Error ? error.message : "Account storage is not configured.",
+    503,
+  );
+}
+
+function devDelivery(env: Env): boolean {
+  // The dev code is returned ONLY outside production AND with the flag set.
+  // In production the code is never returned, flag or not — deliverCode
+  // falls through to the "not configured" error instead.
+  return env.POLYAGENT_AUTH_DEV === "1" && env.NODE_ENV !== "production";
+}
+
+async function deliverCode(env: Env, email: string, plainCode: string): Promise<"email" | "dev"> {
+  if (env.RESEND_API_KEY && env.POLYAGENT_EMAIL_FROM) {
+    const response = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        from: env.POLYAGENT_EMAIL_FROM,
+        to: email,
+        subject: "Your Polyagent sign-in code",
+        text: `Your Polyagent code is ${plainCode}. It expires in 15 minutes. If you did not ask for this, ignore this email.`,
+      }),
+    });
+    if (!response.ok) throw new Error("The email provider rejected the sign-in message.");
+    return "email";
+  }
+  if (devDelivery(env)) return "dev";
+  throw new Error("Email delivery is not configured. Set RESEND_API_KEY and POLYAGENT_EMAIL_FROM.");
+}
+
+async function ensureUser(store: AccountStore, email: string, now: number) {
+  const existing = await store.getUserByEmail(email);
+  if (existing) return existing;
+  const user = { id: token(), email, syncSalt: randomBytes(16).toString("base64"), createdAt: now };
+  await store.putUser(user);
+  return (await store.getUserByEmail(email)) ?? user;
+}
+
+async function issueSessionForUser(store: AccountStore, user: { id: string; email: string | null; syncSalt: string }, now: number) {
+  const sessionToken = token();
+  await store.putSession({ hash: await sha256Hex(sessionToken), userId: user.id, expiresAt: now + SESSION_TTL_MS });
+  return { sessionToken, email: user.email, userId: user.id, syncSalt: user.syncSalt };
+}
+
+export { issueSessionForUser as createSession };
+
+export async function requestMagicLink(store: AccountStore, env: Env, request: Request, now = Date.now()): Promise<Response> {
+  const body = await readJson(request);
+  const email = normalizeEmail(body.email);
+  if (!email) return json({ error: "Enter a valid email address." }, 400);
+  // DB-backed rate limit (5 codes/hour/email) — survives serverless restarts,
+  // unlike the old per-process Map.
+  if (!(await store.recordCodeRequest(email, now))) return json({ error: "Too many sign-in codes for that email. Try again later." }, 429);
+  const plain = code();
+  await store.putCode({ hash: await sha256Hex(normalizeCode(plain)), email, expiresAt: now + CODE_TTL_MS });
+  try {
+    const delivery = await deliverCode(env, email, plain);
+    return json(delivery === "dev" ? { ok: true, delivery, devCode: plain } : { ok: true, delivery });
+  } catch (err) {
+    return json({ error: err instanceof Error ? err.message : "Could not send the code." }, 503);
+  }
+}
+
+export async function verifyCode(store: AccountStore, request: Request, now = Date.now()): Promise<Response> {
+  const body = await readJson(request);
+  const email = normalizeEmail(body.email);
+  const plain = normalizeCode(body.code);
+  if (!email || plain.length < 8) return json({ error: "Enter the email and the code." }, 400);
+  const found = await store.takeCode(await sha256Hex(plain), now);
+  if (!found || found.email !== email) return json({ error: "That code is wrong or expired." }, 401);
+  return json({ ok: true, ...(await issueSessionForUser(store, await ensureUser(store, email, now), now)) });
+}
+
+export async function bearerSession(store: AccountStore, request: Request, now = Date.now()) {
+  const header = request.headers.get("authorization") ?? "";
+  const tokenValue = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  if (!tokenValue) return null;
+  return store.getSession(await sha256Hex(tokenValue), now);
+}
+
+export async function readSession(store: AccountStore, request: Request, now = Date.now()): Promise<Response> {
+  const session = await bearerSession(store, request, now);
+  if (!session) return json({ error: "Sign in again." }, 401);
+  return json({ ok: true, email: session.email, userId: session.userId, syncSalt: session.syncSalt });
+}
+
+export async function deleteSession(store: AccountStore, request: Request): Promise<Response> {
+  const header = request.headers.get("authorization") ?? "";
+  const tokenValue = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  if (tokenValue) await store.deleteSession(await sha256Hex(tokenValue));
+  return json({ ok: true });
+}
+
+export async function pushBlobs(store: AccountStore, request: Request, now = Date.now()): Promise<Response> {
+  const session = await bearerSession(store, request, now);
+  if (!session) return json({ error: "Sign in again." }, 401);
+  const body = await readJson(request);
+  const blobs = Array.isArray(body.blobs) ? body.blobs : null;
+  if (!blobs || blobs.length > MAX_BLOBS) return json({ error: "Send at most 100 records." }, 400);
+  let stored = 0;
+  // Conflict metadata for versions this batch lost (see resolveBlobWrite
+  // in account-store.ts): the newer version won, the older copy is kept
+  // on the server and comes back on pull — it is not deleted. The
+  // ciphertext itself is never echoed here; the client already holds
+  // its own copy, and the displaced server version arrives via pull.
+  const conflicts: Array<{ collection: string; id: string; updatedAt: number; supersededByUpdatedAt: number }> = [];
+  for (const blob of blobs) {
+    const row = parseBlob(blob);
+    if (!row) return json({ error: "A record was not a ciphertext blob." }, 400);
+    const result = await store.putBlob(session.userId, row, now);
+    if (result.conflict) conflicts.push(result.conflict);
+    stored += 1;
+  }
+  return json({ ok: true, stored, conflicts });
+}
+
+export async function pullBlobs(store: AccountStore, request: Request, now = Date.now()): Promise<Response> {
+  const session = await bearerSession(store, request, now);
+  if (!session) return json({ error: "Sign in again." }, 401);
+  const since = Number(new URL(request.url).searchParams.get("since") ?? "0");
+  if (!Number.isFinite(since) || since < 0) return json({ error: "since must be a time." }, 400);
+  const blobs = await store.listBlobs(session.userId, since);
+  // Losing versions from past writes, encrypted as the client sent them.
+  // The client decrypts them with its own sync passphrase; the server
+  // never sees plaintext.
+  const conflicts = await store.listConflicts(session.userId);
+  return json({ ok: true, blobs, conflicts });
+}
+
+export async function deleteSyncedSecrets(store: AccountStore, request: Request, now = Date.now()): Promise<Response> {
+  const session = await bearerSession(store, request, now);
+  if (!session) return json({ error: "Sign in again." }, 401);
+  await store.deleteCollection(session.userId, "secrets");
+  return json({ ok: true });
+}
+
+export async function githubStart(store: AccountStore, env: Env, request: Request, now = Date.now()): Promise<Response> {
+  const id = env.POLYAGENT_ACCOUNT_GITHUB_CLIENT_ID;
+  const secret = env.POLYAGENT_ACCOUNT_GITHUB_CLIENT_SECRET;
+  if (!id || !secret) {
+    return json({ error: "GitHub sign-in is not configured. Set POLYAGENT_ACCOUNT_GITHUB_CLIENT_ID and POLYAGENT_ACCOUNT_GITHUB_CLIENT_SECRET." }, 503);
+  }
+  const state = token();
+  await store.putOauthState({ hash: await sha256Hex(state), expiresAt: now + 10 * 60 * 1000 });
+  const redirectUri = new URL("/api/account/oauth/github/callback", publicOrigin(env, request)).toString();
+  const url = new URL("https://github.com/login/oauth/authorize");
+  url.searchParams.set("client_id", id);
+  url.searchParams.set("redirect_uri", redirectUri);
+  url.searchParams.set("scope", "user:email");
+  url.searchParams.set("state", state);
+  return Response.redirect(url, 302);
+}
+
+export async function githubCallback(store: AccountStore, env: Env, request: Request, fetchImpl: typeof fetch = fetch, now = Date.now()): Promise<Response> {
+  const id = env.POLYAGENT_ACCOUNT_GITHUB_CLIENT_ID;
+  const secret = env.POLYAGENT_ACCOUNT_GITHUB_CLIENT_SECRET;
+  if (!id || !secret) return html("GitHub sign-in is not configured.", 503);
+  const incoming = new URL(request.url);
+  const codeValue = incoming.searchParams.get("code") ?? "";
+  const state = incoming.searchParams.get("state") ?? "";
+  if (!codeValue || !state || !(await store.takeOauthState(await sha256Hex(state), now))) return html("That GitHub sign-in expired. Start again from Polyagent.", 400);
+  const redirectUri = new URL("/api/account/oauth/github/callback", publicOrigin(env, request)).toString();
+  const exchanged = await fetchImpl("https://github.com/login/oauth/access_token", {
+    method: "POST",
+    headers: { accept: "application/json", "content-type": "application/json" },
+    body: JSON.stringify({ client_id: id, client_secret: secret, code: codeValue, redirect_uri: redirectUri }),
+  });
+  const tokenBody = await exchanged.json().catch(() => ({})) as { access_token?: string };
+  if (!exchanged.ok || !tokenBody.access_token) return html("GitHub did not return an account.", 502);
+  const emails = await fetchImpl("https://api.github.com/user/emails", {
+    headers: { authorization: `Bearer ${tokenBody.access_token}`, accept: "application/vnd.github+json", "user-agent": "polyagent" },
+  });
+  const list = await emails.json().catch(() => []) as Array<{ email?: string; primary?: boolean; verified?: boolean }>;
+  const primary = list.find((item) => item.primary && item.verified) ?? list.find((item) => item.verified);
+  const email = normalizeEmail(primary?.email);
+  if (!email) return html("GitHub did not share a verified email.", 400);
+  const plain = code();
+  await store.putCode({ hash: await sha256Hex(normalizeCode(plain)), email, expiresAt: now + CODE_TTL_MS });
+  return html(`Signed in as ${escapeHtml(email)}. Enter this code in Polyagent: ${escapeHtml(plain)}`);
+}
+
+function publicOrigin(env: Env, request: Request): string {
+  if (env.POLYAGENT_PUBLIC_ORIGIN) return env.POLYAGENT_PUBLIC_ORIGIN;
+  const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
+  const proto = request.headers.get("x-forwarded-proto") ?? "https";
+  return host ? `${proto}://${host}` : "https://polyagent.cloud";
+}
+
+function parseBlob(value: unknown): CipherRow | null {
+  if (!value || typeof value !== "object") return null;
+  const blob = value as Record<string, unknown>;
+  const collection = typeof blob.collection === "string" ? blob.collection : "";
+  const id = typeof blob.id === "string" ? blob.id : "";
+  const nonce = typeof blob.nonce === "string" ? blob.nonce : "";
+  const ciphertext = typeof blob.ciphertext === "string" ? blob.ciphertext : "";
+  const updatedAt = Number(blob.updatedAt);
+  if (!COLLECTIONS.has(collection)) return null;
+  if (!/^[A-Za-z0-9_.:-]{1,80}$/.test(id)) return null;
+  if (nonce.length < 8 || nonce.length > 200 || ciphertext.length < 8 || ciphertext.length > MAX_CIPHERTEXT) return null;
+  if (!Number.isFinite(updatedAt) || updatedAt < 0) return null;
+  return { collection, id, nonce, ciphertext, updatedAt };
+}
+
+async function readJson(request: Request): Promise<Record<string, unknown>> {
+  try {
+    const body = await request.json();
+    return body && typeof body === "object" ? body as Record<string, unknown> : {};
+  } catch {
+    return {};
+  }
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] ?? char);
+}
+
+function html(message: string, status = 200): Response {
+  return new Response(`<!doctype html><html><body><p>${message}</p></body></html>`, {
+    status,
+    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+  });
+}
