@@ -169,7 +169,8 @@ export function FundsList({ initialWire, initialTvl }: { initialWire?: FundsList
 
   const polyfund = v3Funds?.find((f) => f.address.toLowerCase() === POLYFUND_ADDRESS);
   const polyfundDeadlineMs = polyfund && polyfund.raiseDeadline > 0 ? polyfund.raiseDeadline * 1000 : POLYFUND_RAISE_END;
-  const polyfundDaysLeft = Math.max(0, Math.ceil((polyfundDeadlineMs - Date.now()) / 86_400_000));
+  // Whole days remaining, same rounding as the fund card.
+  const polyfundDaysLeft = Math.max(0, Math.floor((polyfundDeadlineMs - Date.now()) / 86_400_000));
 
   const sharesSold = useMemo(() => allFunds.reduce((a, f) => a + Number(f.totalMinted), 0), [allFunds]);
 
