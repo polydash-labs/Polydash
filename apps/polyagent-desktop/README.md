@@ -186,9 +186,11 @@ Writes are off. [PR #66](https://github.com/polydash-labs/Polydash/pull/66) fixe
 
 ## Updater
 
-`tauri.conf.json` has `createUpdaterArtifacts: true` and a minisign public key. **That key is a placeholder.** The matching private key was not committed. Update checks will reject signatures until you replace the public key with one you generated.
+`tauri.conf.json` has `createUpdaterArtifacts: true` and a real minisign public key (key id `1082CEA8A8D67491`, committed Dec 8, 2026). The matching private key is in the GitHub secret `TAURI_SIGNING_PRIVATE_KEY` with its password in `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the key material itself lives nowhere in the repo or on disk. The release workflow signs updater artifacts whenever both secrets are non-empty, and the manifest job publishes `latest.json` to the `polyagent-stable` release.
 
-On a machine you control:
+One catch: releases up to 0.1.3 shipped the old placeholder public key, so those installs reject signatures from the new key. The first release carrying this key must be installed from its installer; auto-update starts working from that release onward. The app checks on demand from Settings → Updates ("Check for updates"); it reports availability but does not download or install yet — download-and-install on user confirmation is a follow-up.
+
+If the key is ever rotated, generate a new pair and replace both the public key here and the two secrets together — a public key without its matching private-key secret (or the reverse) silently disables updates:
 
 ```bash
 pnpm tauri signer generate -w ~/.tauri/polyagent.key
@@ -197,7 +199,7 @@ pnpm tauri signer generate -w ~/.tauri/polyagent.key
 1. Put the contents of `~/.tauri/polyagent.key.pub` into `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`.
 2. Put the contents of the private key file in the GitHub secret `TAURI_SIGNING_PRIVATE_KEY`.
 3. If you set a password, put it in `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
-4. Commit only the public key.
+4. Commit only the public key. Delete the private key file when the secrets are set.
 
 The updater endpoint is:
 
@@ -228,8 +230,8 @@ Names only. Create them under the repository's Actions secrets. None of these va
 
 | Secret | Used for |
 | --- | --- |
-| `TAURI_SIGNING_PRIVATE_KEY` | Minisign private key. Required. Updater artifacts are not produced without it. |
-| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Password for that key. Leave the secret empty if the key has none. |
+| `TAURI_SIGNING_PRIVATE_KEY` | Minisign private key. Required. Updater artifacts are not produced without it. **Set Dec 8, 2026** (matches the public key in `tauri.conf.json`, key id `1082CEA8A8D67491`). |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Password for that key. **Set Dec 8, 2026.** |
 | `APPLE_CERTIFICATE` | Base64 of the Developer ID Application `.p12`. |
 | `APPLE_CERTIFICATE_PASSWORD` | Password for the `.p12`. |
 | `APPLE_SIGNING_IDENTITY` | Certificate common name, for example `Developer ID Application: Your Name (TEAMID)`. |
@@ -245,7 +247,7 @@ Names only. Create them under the repository's Actions secrets. None of these va
 | `AZURE_SIGNING_PROFILE` | Certificate profile name. |
 | `AZURE_SIGNING_ENDPOINT` | Optional. Defaults to `https://wus2.codesigning.azure.net`. |
 
-`GITHUB_TOKEN` is provided by Actions. The release workflow forwards Apple, Windows certificate, and Azure Trusted Signing variables only when those secrets are non-empty. An empty secret is not the same as an unset one: Tauri would try to import it and fail. Without the Apple secrets the macOS job builds an unsigned universal `.dmg`. Without the Azure secrets (or a Windows certificate) the Windows job builds an unsigned `.msi` and NSIS `.exe`. Linux is unchanged. Updater artifacts are signed only when both `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` are non-empty. If either is missing, the build sets `bundle.createUpdaterArtifacts` to false and does not publish `latest.json`. The public key stays in the app so a later signed release can still update these installs. Nothing in the workflow file contains a certificate or a key.
+`GITHUB_TOKEN` is provided by Actions. The release workflow forwards Apple, Windows certificate, and Azure Trusted Signing variables only when those secrets are non-empty. An empty secret is not the same as an unset one: Tauri would try to import it and fail. Without the Apple secrets the macOS job builds an unsigned universal `.dmg`. Without the Azure secrets (or a Windows certificate) the Windows job builds an unsigned `.msi` and NSIS `.exe`. Linux is unchanged. Updater artifacts are signed only when both `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` are non-empty — both are set as of Dec 8, 2026, so the next release will produce a signed `latest.json` and the `polyagent-stable` manifest. If either is missing, the build sets `bundle.createUpdaterArtifacts` to false and does not publish `latest.json`. The public key stays in the app so a later signed release can still update these installs. Nothing in the workflow file contains a certificate or a key.
 
 ## Tests and a local release build
 

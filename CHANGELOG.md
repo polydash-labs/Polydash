@@ -3,6 +3,8 @@
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · [SemVer](https://semver.org/).
 
 ## [Unreleased]
+### Added
+- Polyagent desktop auto-update is wired for real: a new minisign keypair (key id `1082CEA8A8D67491`) with the public key in `apps/polyagent-desktop/src-tauri/tauri.conf.json` and the private key plus password in the repo secrets `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, so the next release signs updater artifacts and publishes `latest.json` to the `polyagent-stable` release. Releases up to 0.1.3 shipped the placeholder public key, so those installs cannot auto-update to a signed build — the first release carrying the new key must be installed from its installer. Startup logging gains a `setup complete` line, so a `polyagent.log` that ends before it means startup died before the main window was created.
 ### Fixed
 - Polyagent desktop 0.1.1. Release builds hide the console and abort on panic, so a startup error on Windows closed the window with no message. The global shortcut is Ctrl+Shift+P on Windows and Linux and Command+Shift+P on macOS. A registration failure is written to `polyagent.log` in the app data directory and the app stays open. A second launch shows and focuses the existing window instead of crashing with "HotKey already registered" (closing the window hides it to the tray). Saved API keys use the native OS store (Windows Credential Manager, macOS Keychain, Linux keyutils) instead of keyring's mock store. The Windows installer embeds the WebView2 bootstrapper.
 ### Added
