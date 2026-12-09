@@ -5,6 +5,10 @@ export const CODE_TTL_MS = 15 * 60 * 1000;
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const MAX_BLOBS = 100;
 export const MAX_CIPHERTEXT = 400_000;
+/** At most this many per-conflict resolutions in one cleanup call. */
+export const MAX_CONFLICT_RESOLUTIONS = 100;
+/** Stale-clean age window: 0 disables the age rule, 365 days is the cap. */
+export const MAX_STALE_MS = 365 * 24 * 60 * 60 * 1000;
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const COLLECTIONS = new Set(["conversations", "messages", "memories", "projects", "project_files", "tasks", "secrets"]);
 
@@ -199,6 +203,86 @@ export async function deleteSyncedSecrets(store: AccountStore, request: Request,
   if (!session) return json({ error: "Sign in again." }, 401);
   await store.deleteCollection(session.userId, "secrets");
   return json({ ok: true });
+}
+
+export interface ConflictResolution {
+  collection: string;
+  id: string;
+  updatedAt: number;
+  action: "keep-live" | "restore";
+}
+
+function parseResolution(value: unknown): ConflictResolution | null {
+  if (!value || typeof value !== "object") return null;
+  const item = value as Record<string, unknown>;
+  const collection = typeof item.collection === "string" ? item.collection : "";
+  const id = typeof item.id === "string" ? item.id : "";
+  const updatedAt = Number(item.updatedAt);
+  const action = item.action;
+  if (!COLLECTIONS.has(collection)) return null;
+  if (!/^[A-Za-z0-9_.:-]{1,80}$/.test(id)) return null;
+  if (!Number.isFinite(updatedAt) || updatedAt < 0) return null;
+  if (action !== "keep-live" && action !== "restore") return null;
+  return { collection, id, updatedAt, action };
+}
+
+/**
+ * Resolve or stale-clean kept sync conflicts (POST
+ * /api/sync/conflicts/cleanup). The server keeps losing versions
+ * instead of discarding them (see resolveBlobWrite), so this is the
+ * owner's explicit way to clear them:
+ *
+ * - resolutions: per-conflict choices. "keep-live" discards the losing
+ *   version (the live blob stands); "restore" promotes the losing
+ *   version to live — the displaced live version is itself kept as a
+ *   conflict row, so a restore never silently drops a version either.
+ * - staleOlderThanMs: also delete conflicts that are stale — recorded
+ *   before now - staleOlderThanMs (0 disables the age rule), or
+ *   superseded, where the live row has since moved past the version
+ *   that beat them. The live blob is never touched by a stale clean.
+ *
+ * The request names ciphertext rows only (collection/id/updatedAt);
+ * the server never decrypts, and the response carries no ciphertext.
+ */
+export async function cleanupConflicts(store: AccountStore, request: Request, now = Date.now()): Promise<Response> {
+  const session = await bearerSession(store, request, now);
+  if (!session) return json({ error: "Sign in again." }, 401);
+  const body = await readJson(request);
+  const rawResolutions = Array.isArray(body.resolutions) ? body.resolutions : null;
+  const staleOlderThanMs = body.staleOlderThanMs === undefined ? null : Number(body.staleOlderThanMs);
+  if (rawResolutions === null && staleOlderThanMs === null) {
+    return json({ error: "Send resolutions or staleOlderThanMs." }, 400);
+  }
+  if (rawResolutions !== null && rawResolutions.length > MAX_CONFLICT_RESOLUTIONS) {
+    return json({ error: "Send at most 100 resolutions." }, 400);
+  }
+  if (staleOlderThanMs !== null && (!Number.isFinite(staleOlderThanMs) || staleOlderThanMs < 0 || staleOlderThanMs > MAX_STALE_MS)) {
+    return json({ error: "staleOlderThanMs must be between 0 and 365 days." }, 400);
+  }
+  const resolutions: ConflictResolution[] = [];
+  if (rawResolutions !== null) {
+    for (const raw of rawResolutions) {
+      const parsed = parseResolution(raw);
+      if (!parsed) return json({ error: "A resolution was not a kept conflict (collection, id, updatedAt, keep-live or restore)." }, 400);
+      resolutions.push(parsed);
+    }
+  }
+  let keptLive = 0;
+  let restored = 0;
+  const notFound: Array<{ collection: string; id: string; updatedAt: number }> = [];
+  for (const resolution of resolutions) {
+    const done = resolution.action === "keep-live"
+      ? await store.deleteConflict(session.userId, resolution.collection, resolution.id, resolution.updatedAt)
+      : await store.restoreConflict(session.userId, resolution.collection, resolution.id, resolution.updatedAt, now);
+    if (done) {
+      if (resolution.action === "keep-live") keptLive += 1;
+      else restored += 1;
+    } else {
+      notFound.push({ collection: resolution.collection, id: resolution.id, updatedAt: resolution.updatedAt });
+    }
+  }
+  const staleRemoved = staleOlderThanMs === null ? 0 : await store.cleanupStaleConflicts(session.userId, staleOlderThanMs, now);
+  return json({ ok: true, keptLive, restored, staleRemoved, notFound });
 }
 
 export async function githubStart(store: AccountStore, env: Env, request: Request, now = Date.now()): Promise<Response> {
