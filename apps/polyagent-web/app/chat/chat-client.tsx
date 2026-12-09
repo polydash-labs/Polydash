@@ -17,6 +17,7 @@ import {
   savePkceState,
   type GoogleConnection,
 } from "@/lib/google-connect";
+import { researchSystemPrompt, type ResearchMode } from "@/lib/credits/research";
 import { privyEnabled } from "@/lib/privy-config";
 import { PrivySignInPanel } from "@/components/privy/privy-auth";
 import { WalletSignInPanel } from "@/components/wallet/wallet-auth";
@@ -136,6 +137,11 @@ export default function ChatClient() {
   // default, matching the desktop's default; turn it off to keep a
   // reply to token cost only.
   const [search, setSearch] = useState<SearchChoice>("web");
+  // Research mode: web search forced on, read-only Polypad tools on,
+  // and the research instructions in the system prompt — the same
+  // metered hosted turn, with sources cited under the reply. It never
+  // executes an approval-class action: those are drafted, as in chat.
+  const [mode, setMode] = useState<ResearchMode>("chat");
   const [conversations, setConversations] = useState<Conversation[]>(() =>
     typeof window === "undefined" ? [] : loadConversations(),
   );
@@ -767,19 +773,24 @@ export default function ChatClient() {
     // on the turn so the model can look up a fund, a token, an agent,
     // or the paid-jobs board. Approval-class tools are never sent, so
     // they can never run from hosted chat — the model drafts them
-    // instead (amount, fee, total) for approval on desktop.
+    // instead (amount, fee, total) for approval on desktop. Research
+    // mode adds the research instructions and forces web search on.
     // Google tools ride along only while the user holds a Google
     // connection in this tab: the defs and the prompt block are both
     // left out when disconnected, so the model is never told about
     // tools it cannot run.
+    const basePrompt = polypadActionPrompt(true);
+    const systemPrompt = mode === "research"
+      ? `${basePrompt}\n\n${researchSystemPrompt()}${google ? `\n\n${googleHostedPrompt()}` : ""}`
+      : basePrompt + (google ? `\n\n${googleHostedPrompt()}` : "");
     const wireMessages = [
-      { role: "system", content: polypadActionPrompt(true) + (google ? `\n\n${googleHostedPrompt()}` : "") },
+      { role: "system", content: systemPrompt },
       ...history.map((m) => ({ role: m.role, content: m.content })),
     ];
     const baseBody = {
       messages: wireMessages,
       model,
-      ...(search !== "off" ? { search } : {}),
+      ...(mode === "research" ? { search: "web" } : search !== "off" ? { search } : {}),
       tools: [...POLYPAD_READONLY_TOOL_DEFS, ...(google ? GOOGLE_HOSTED_TOOL_DEFS : [])],
     };
     // Hosted tool rounds: when the model asks for read-only Polypad
@@ -1042,8 +1053,15 @@ export default function ChatClient() {
           </select>
         </label>
         <label className="chat-model">
+          Mode
+          <select value={mode} onChange={(event) => setMode(event.target.value as ResearchMode)} disabled={streaming}>
+            <option value="chat">Chat</option>
+            <option value="research">Research</option>
+          </select>
+        </label>
+        <label className="chat-model">
           Search
-          <select value={search} onChange={(event) => setSearch(event.target.value as SearchChoice)} disabled={streaming}>
+          <select value={mode === "research" ? "web" : search} onChange={(event) => setSearch(event.target.value as SearchChoice)} disabled={streaming || mode === "research"}>
             <option value="off">Off</option>
             <option value="web">Web</option>
           </select>
@@ -1183,7 +1201,11 @@ export default function ChatClient() {
 
         <section className="chat-main" aria-label="Chat">
           {!active || active.messages.length === 0 ? (
-            <p className="note">Ask anything. Replies stream in and show what each one costs.</p>
+            <p className="note">
+              {mode === "research"
+                ? "Research mode: every reply searches the web and can look up funds, tokens, agents, and the paid-jobs board, and cites its sources. Approval-class actions are drafted, never run."
+                : "Ask anything. Replies stream in and show what each one costs."}
+            </p>
           ) : (
             <div className="chat-messages">
               {active.messages.map((message, i) => (
@@ -1344,8 +1366,9 @@ export default function ChatClient() {
           <p className="note">
             Hosted chat is billed per reply from your Poly credit balance.
             Web search, when on, is billed per search on top of the
-            reply — the cost line under each reply shows it. Voice input
-            is billed per minute of audio, read-aloud per character, and
+            reply — the cost line under each reply shows it. Research
+            mode keeps web search on and asks for sources under every
+            reply. Voice input is billed per minute of audio, read-aloud per character, and
             each generated image (“draw me…”) at one flat price per
             image. Polypad lookups (funds, tokens, agents, jobs) are free
             reads — only the chat reply costs Poly credits. Payments and

@@ -76,19 +76,41 @@ function devDelivery(env: Env): boolean {
   return env.POLYAGENT_AUTH_DEV === "1" && env.NODE_ENV !== "production";
 }
 
+/**
+ * Send one plain-text email through Resend — the same provider and
+ * sender the magic-link codes use (deliverCode below). Throws a plain
+ * Error when delivery is not configured or the provider rejects the
+ * message; the caller decides whether that failure matters. Only ever
+ * called with the account's own verified email address as `to`.
+ */
+export async function sendEmail(
+  env: Env,
+  message: { to: string; subject: string; text: string },
+  fetchImpl: typeof fetch = fetch,
+): Promise<void> {
+  if (!env.RESEND_API_KEY || !env.POLYAGENT_EMAIL_FROM) {
+    throw new Error("Email delivery is not configured. Set RESEND_API_KEY and POLYAGENT_EMAIL_FROM.");
+  }
+  const response = await fetchImpl("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, "content-type": "application/json" },
+    body: JSON.stringify({
+      from: env.POLYAGENT_EMAIL_FROM,
+      to: message.to,
+      subject: message.subject,
+      text: message.text,
+    }),
+  });
+  if (!response.ok) throw new Error("The email provider rejected the message.");
+}
+
 async function deliverCode(env: Env, email: string, plainCode: string): Promise<"email" | "dev"> {
   if (env.RESEND_API_KEY && env.POLYAGENT_EMAIL_FROM) {
-    const response = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        from: env.POLYAGENT_EMAIL_FROM,
-        to: email,
-        subject: "Your Polyagent sign-in code",
-        text: `Your Polyagent code is ${plainCode}. It expires in 15 minutes. If you did not ask for this, ignore this email.`,
-      }),
+    await sendEmail(env, {
+      to: email,
+      subject: "Your Polyagent sign-in code",
+      text: `Your Polyagent code is ${plainCode}. It expires in 15 minutes. If you did not ask for this, ignore this email.`,
     });
-    if (!response.ok) throw new Error("The email provider rejected the sign-in message.");
     return "email";
   }
   if (devDelivery(env)) return "dev";
