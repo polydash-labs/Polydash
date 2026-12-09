@@ -615,9 +615,9 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
 
   const transcribe = useCallback(async (audio: Blob, durationSeconds?: number) => {
     // Hosted transcription: metered per minute of audio through Poly
-    // credits. durationSeconds comes from the recording session (the
-    // server bills ceiled minutes of the reported length — see the
-    // metering-gap note in lib/credits/voice-image.ts).
+    // credits. durationSeconds comes from the recording session; the
+    // server measures the audio itself and bills the verified length
+    // (see lib/credits/voice-image.ts).
     const hostedToken = await useHostedVoice();
     if (hostedToken) {
       const result = await transcribeHostedAudio({
