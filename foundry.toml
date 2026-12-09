@@ -61,12 +61,17 @@ compilation_restrictions = [
     # matter here, so the lib compiles without IR. Our agent-wallet contracts
     # (src/agent-wallet/**) keep the default via_ir build.
     {paths = "lib/safe-contracts/**", via_ir = false},
-    # PolypadSessionKeyModuleV3 migration (PR #66, review round 2, item P1): pin the compiler for the two
-    # contracts that get deployed and the script that deploys them, so the runtime code hashes hard-coded in
-    # script/agent-wallet/session_key_v3_migration.py do not depend on which solc happens to be installed.
+    # PolypadSessionKeyModuleV3 migration (PR #66, review round 2, item P1): pin the compiler AND the
+    # pipeline for the two contracts that get deployed, so the runtime code hashes hard-coded in
+    # script/agent-wallet/session_key_v3_migration.py do not depend on which solc happens to be
+    # installed or which profile builds them. The pinned hashes are the no-IR build (forge 1.9.0,
+    # solc 0.8.38, optimizer 200 runs, evm cancun); without via_ir = false the default profile
+    # (via_ir = true) builds different bytecode and the PolypadV3PinnedHashes CI guard fails
+    # (0x53b40a04… vs pinned 0x4856b0fc…). This restriction makes every context — forge test, forge
+    # script deploy, pre-sign rebuild — produce the reviewed bytecode.
     # The rest of the repo keeps following each file's pragma (several files use exact older pragmas).
-    {paths = "src/agent-wallet/PolypadSessionKeyModuleV3.sol", version = "=0.8.38"},
-    {paths = "src/agent-wallet/PolypadAgent4337ModuleV3.sol", version = "=0.8.38"},
+    {paths = "src/agent-wallet/PolypadSessionKeyModuleV3.sol", version = "=0.8.38", via_ir = false},
+    {paths = "src/agent-wallet/PolypadAgent4337ModuleV3.sol", version = "=0.8.38", via_ir = false},
     {paths = "script/agent-wallet/DeploySessionKeyV3.s.sol", version = "=0.8.38"},
 ]
 
