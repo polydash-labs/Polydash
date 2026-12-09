@@ -3,6 +3,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Markdown } from "@/components/markdown";
 import { POLYPAD_QUICK_ACTIONS, POLYPAD_READONLY_TOOL_DEFS, polypadActionPrompt } from "@/lib/polypad-actions";
+import { GOOGLE_HOSTED_QUICK_ACTIONS, GOOGLE_HOSTED_TOOL_DEFS, googleHostedPrompt, isGoogleTool } from "@/lib/google-tools";
+import {
+  buildGoogleStartUrl,
+  clearPkceState,
+  createOAuthState,
+  createPkcePair,
+  parseGoogleCallbackParams,
+  readPkceState,
+  redeemGoogleCode,
+  refreshGoogleToken,
+  revokeGoogleToken,
+  savePkceState,
+  type GoogleConnection,
+} from "@/lib/google-connect";
 import { privyEnabled } from "@/lib/privy-config";
 import { PrivySignInPanel } from "@/components/privy/privy-auth";
 import { WalletSignInPanel } from "@/components/wallet/wallet-auth";
@@ -143,6 +157,17 @@ export default function ChatClient() {
   const [agentWallet, setAgentWallet] = useState<AgentWalletRead | null>(null);
   const [agentWalletStatus, setAgentWalletStatus] = useState<"idle" | "loading" | "ready" | "error" | "none">("idle");
   const [agentWalletError, setAgentWalletError] = useState("");
+  // Google in hosted chat — Gmail, Drive, and Calendar, read-only.
+  // The connection (tokens) lives in this tab's memory ONLY: it is
+  // never written to localStorage, a cookie, or the server, so a
+  // reload or a closed tab drops it and the user reconnects. The
+  // ref mirrors the state for the tool-round loop, which awaits
+  // across re-renders; update both through updateGoogle below.
+  const [googleStatus, setGoogleStatus] = useState<{ hostedEnabled: boolean; configured: boolean } | null>(null);
+  const [google, setGoogle] = useState<GoogleConnection | null>(null);
+  const googleRef = useRef<GoogleConnection | null>(null);
+  const [googleError, setGoogleError] = useState("");
+  const [googleBusy, setGoogleBusy] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const micRef = useRef<{ recorder: MediaRecorder; startedAt: number } | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -283,6 +308,96 @@ export default function ChatClient() {
       // the allowlist and will 400 anything it does not serve.
     }
   }, []);
+
+  function updateGoogle(connection: GoogleConnection | null) {
+    googleRef.current = connection;
+    setGoogle(connection);
+  }
+
+  /** Finish a Google sign-in that came back to /chat from the broker. */
+  const completeGoogleReturn = useCallback(async () => {
+    const params = new URLSearchParams(window.location.search);
+    const returned = parseGoogleCallbackParams(window.location.search);
+    const denied = params.get("error");
+    if (!returned && !denied) return;
+    // Strip the OAuth params from the URL either way — the code is
+    // single-use and must not sit in the address bar or history.
+    window.history.replaceState(null, "", "/chat");
+    if (!returned) {
+      setGoogleError(denied === "access_denied" ? "Google sign-in was declined — nothing was connected." : "Google sign-in did not finish. Try connecting again.");
+      return;
+    }
+    const saved = readPkceState();
+    clearPkceState();
+    if (!saved || saved.state !== returned.state) {
+      setGoogleError("That Google sign-in expired before it finished. Connect again.");
+      return;
+    }
+    setGoogleBusy(true);
+    const redeemed = await redeemGoogleCode({ code: returned.code, verifier: saved.verifier, ticket: returned.ticket });
+    setGoogleBusy(false);
+    if ("error" in redeemed) {
+      setGoogleError(redeemed.error);
+      return;
+    }
+    setGoogleError("");
+    updateGoogle(redeemed.connection);
+  }, []);
+
+  const loadGoogleStatus = useCallback(async (): Promise<{ hostedEnabled: boolean; configured: boolean } | null> => {
+    try {
+      const res = await fetch("/api/oauth/google/status");
+      const body = (await res.json().catch(() => ({}))) as { configured?: boolean; hostedEnabled?: boolean };
+      if (!res.ok) return null;
+      const status = { hostedEnabled: body.hostedEnabled === true, configured: body.configured === true };
+      setGoogleStatus(status);
+      return status;
+    } catch {
+      // No Google panel until the status answers; chat still works.
+      return null;
+    }
+  }, []);
+
+  // Google status first, then the OAuth return — the return is only
+  // completed while hosted Google is enabled. A stale return on a
+  // disabled page still gets its params stripped from the URL.
+  useEffect(() => {
+    void (async () => {
+      const status = await loadGoogleStatus();
+      if (status?.hostedEnabled) {
+        await completeGoogleReturn();
+      } else {
+        const params = new URLSearchParams(window.location.search);
+        if (params.get("code") || params.get("error")) window.history.replaceState(null, "", "/chat");
+      }
+    })();
+  }, [loadGoogleStatus, completeGoogleReturn]);
+
+  /** Start the Google sign-in: PKCE pair + state, verifier kept in
+   *  sessionStorage across the redirect, then off to Google. */
+  async function connectGoogle() {
+    if (googleBusy) return;
+    setGoogleError("");
+    setGoogleBusy(true);
+    try {
+      const { verifier, challenge } = await createPkcePair();
+      const state = createOAuthState();
+      savePkceState({ state, verifier });
+      window.location.href = buildGoogleStartUrl(window.location.origin, state, challenge);
+    } catch {
+      setGoogleBusy(false);
+      setGoogleError("Google sign-in could not start. Try again.");
+    }
+  }
+
+  /** Disconnect: revoke at Google (best-effort) and drop the memory copy. */
+  function disconnectGoogle() {
+    const current = googleRef.current;
+    if (current?.refreshToken) void revokeGoogleToken(current.refreshToken);
+    else if (current?.accessToken) void revokeGoogleToken(current.accessToken);
+    updateGoogle(null);
+    setGoogleError("");
+  }
 
   useEffect(() => {
     const saved = localStorage.getItem(SESSION_KEY) ?? "";
@@ -549,6 +664,64 @@ export default function ChatClient() {
     }
   }
 
+  /**
+   * One read-only Google tool call, through the server route, with
+   * the tab's in-memory access token. The server only runs read-only
+   * tools and clips the result; a failure becomes a plain-language
+   * output the model can report, never a crash. An expired sign-in
+   * refreshes once from the in-memory refresh token and retries;
+   * a second expiry disconnects and says so plainly instead of
+   * retrying a dead token forever.
+   */
+  async function runGoogleToolCall(call: { id: string; name: string; arguments: Record<string, unknown> }, connection: GoogleConnection): Promise<{ id: string; output: string }> {
+    const attempt = async (accessToken: string) => {
+      const res = await fetch("/api/google/tools", {
+        method: "POST",
+        headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" },
+        body: JSON.stringify({ tool: call.name, arguments: call.arguments }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { result?: unknown; error?: string; authExpired?: boolean };
+      return { res, body };
+    };
+    const failed = (body: { error?: string }): string =>
+      typeof body.error === "string" && body.error ? body.error : "That Google lookup failed.";
+    const expiredOutput = "Your Google sign-in expired. Connect Google again above and ask once more.";
+    try {
+      let { res, body } = await attempt(connection.accessToken);
+      if (!res.ok) return { id: call.id, output: failed(body) };
+      if (body.authExpired === true) {
+        if (!connection.refreshToken) {
+          updateGoogle(null);
+          setGoogleError("Your Google sign-in expired — connect Google again above.");
+          return { id: call.id, output: expiredOutput };
+        }
+        const refreshed = await refreshGoogleToken(connection.refreshToken);
+        if ("error" in refreshed) {
+          updateGoogle(null);
+          setGoogleError("Your Google sign-in expired — connect Google again above.");
+          return { id: call.id, output: expiredOutput };
+        }
+        const next: GoogleConnection = {
+          accessToken: refreshed.accessToken,
+          refreshToken: refreshed.refreshToken ?? connection.refreshToken,
+          account: connection.account,
+        };
+        updateGoogle(next);
+        ({ res, body } = await attempt(next.accessToken));
+        if (!res.ok) return { id: call.id, output: failed(body) };
+        if (body.authExpired === true) {
+          updateGoogle(null);
+          setGoogleError("Your Google sign-in expired — connect Google again above.");
+          return { id: call.id, output: expiredOutput };
+        }
+      }
+      const text = typeof body.result === "string" ? body.result : JSON.stringify(body.result ?? "");
+      return { id: call.id, output: text };
+    } catch {
+      return { id: call.id, output: "That Google lookup did not answer. Try again in a moment." };
+    }
+  }
+
   async function send(userText: string) {    const text = userText.trim();
     if (!text || streaming || !token) return;
     setStreamError("");
@@ -595,15 +768,19 @@ export default function ChatClient() {
     // or the paid-jobs board. Approval-class tools are never sent, so
     // they can never run from hosted chat — the model drafts them
     // instead (amount, fee, total) for approval on desktop.
+    // Google tools ride along only while the user holds a Google
+    // connection in this tab: the defs and the prompt block are both
+    // left out when disconnected, so the model is never told about
+    // tools it cannot run.
     const wireMessages = [
-      { role: "system", content: polypadActionPrompt(true) },
+      { role: "system", content: polypadActionPrompt(true) + (google ? `\n\n${googleHostedPrompt()}` : "") },
       ...history.map((m) => ({ role: m.role, content: m.content })),
     ];
     const baseBody = {
       messages: wireMessages,
       model,
       ...(search !== "off" ? { search } : {}),
-      tools: POLYPAD_READONLY_TOOL_DEFS,
+      tools: [...POLYPAD_READONLY_TOOL_DEFS, ...(google ? GOOGLE_HOSTED_TOOL_DEFS : [])],
     };
     // Hosted tool rounds: when the model asks for read-only Polypad
     // tools, the page runs each call through POST /api/polypad/tools
@@ -769,7 +946,20 @@ export default function ChatClient() {
         }
         toolResults = [];
         for (const call of pendingCalls) {
-          toolResults.push(await runPolypadToolCall(call));
+          if (isGoogleTool(call.name)) {
+            const connection = googleRef.current;
+            toolResults.push(
+              connection
+                ? await runGoogleToolCall(call, connection)
+                : { id: call.id, output: "Google isn't connected in this chat — connect Google above first." },
+            );
+          } else if (call.name.startsWith("polypad_")) {
+            toolResults.push(await runPolypadToolCall(call));
+          } else {
+            // The model asked for a tool that was never offered: refuse
+            // it in plain words rather than executing anything unknown.
+            toolResults.push({ id: call.id, output: `Unknown tool ${call.name}. Hosted chat only runs read-only Polypad and Google tools.` });
+          }
         }
       }
       if (!settled && replyText === "") {
@@ -935,6 +1125,42 @@ export default function ChatClient() {
         )}
       </div>
 
+      {/* Google in hosted chat — Gmail, Drive, and Calendar, read-only.
+          Shown only while the hosted-Google flag is on (the status
+          call says so); with the flag off the panel does not exist.
+          The connection lives in this tab's memory only — reload or
+          close the tab and it is gone. */}
+      {googleStatus?.hostedEnabled === true && (
+        <div className="wallet-card" aria-label="Google">
+          {!googleStatus.configured && (
+            <span>
+              <strong>Google</strong> — Google in chat isn&rsquo;t set up yet — the Polyagent team still needs to finish the Google sign-in.
+            </span>
+          )}
+          {googleStatus.configured && !google && (
+            <>
+              <span>
+                <strong>Google</strong> — Connect Google to search Gmail, list Drive files, and read your calendar from chat. Read-only: it never sends, deletes, shares, or changes anything. Your sign-in lives in this tab only and is gone when you close it.
+              </span>
+              <button type="button" className="btn" onClick={() => void connectGoogle()} disabled={googleBusy || streaming}>
+                {googleBusy ? "Connecting…" : "Connect Google"}
+              </button>
+            </>
+          )}
+          {googleStatus.configured && google && (
+            <>
+              <span>
+                <strong>Google</strong> — Connected{google.account ? ` as ${google.account}` : ""}. Gmail, Drive, and Calendar are read-only here.
+              </span>
+              <button type="button" className="btn" onClick={disconnectGoogle} disabled={streaming}>
+                Disconnect Google
+              </button>
+            </>
+          )}
+          {googleError && <span className="notice">{googleError}</span>}
+        </div>
+      )}
+
       <div className="chat-layout">
         <aside className="chat-list" aria-label="Conversations">
           <h2>Chats</h2>
@@ -1058,6 +1284,18 @@ export default function ChatClient() {
                 {chip.label}
               </button>
             ))}
+            {google && GOOGLE_HOSTED_QUICK_ACTIONS.map((chip) => (
+              <button
+                key={chip.label}
+                type="button"
+                className="btn"
+                disabled={streaming}
+                title={chip.example}
+                onClick={() => setInput(chip.example)}
+              >
+                {chip.label}
+              </button>
+            ))}
           </div>
 
           <form
@@ -1112,7 +1350,10 @@ export default function ChatClient() {
             image. Polypad lookups (funds, tokens, agents, jobs) are free
             reads — only the chat reply costs Poly credits. Payments and
             paid jobs are drafted here with the exact amount and fee, and
-            need your approval on desktop with your wallet. Your chats are
+            need your approval on desktop with your wallet. Google
+            lookups (Gmail, Drive, Calendar) are free reads too, and
+            read-only — the sign-in lives in this tab only and is gone
+            when you close or reload it. Your chats are
             stored in this browser only — clearing browser data loses them.
           </p>
         </section>

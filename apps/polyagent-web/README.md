@@ -60,6 +60,16 @@ Scopes the broker requests:
 
 Google's consent screen needs both the Gmail and Drive scopes above, plus `openid` and `email`. The broker sends `access_type=offline` and `prompt=consent` so Google returns a refresh token.
 
+### Hosted Google tools in web chat (flag-gated)
+
+`/chat` can offer Gmail, Drive, and Calendar in a hosted turn — the same eight read-only tools the desktop offers (`lib/google-tools.ts`), sent on the turn only while the user holds a Google connection in that tab, and executed one call at a time through `POST /api/google/tools` with the caller's own token, the way hosted Polypad tools already work. Read-only scopes only; no write tool exists.
+
+The whole feature is behind `POLYAGENT_HOSTED_GOOGLE_ENABLED`, which must be exactly `1`. It defaults OFF: with the flag off, the chat page hides the Google panel entirely, the broker refuses a web sign-in with 503, and `POST /api/google/tools` refuses with 503. Set it to `1` on the `polyagent-web` Vercel project (Production + Preview) to turn it on.
+
+Token posture, unchanged by the flag: the server never stores a Google token. The web sign-in goes through the broker with `connector=google` (one grant, all three read-only scopes) and `web_redirect` back to the browser's own `/chat` page — the broker only accepts a same-host `/chat` redirect, and the ticket is HMAC-signed, so the code cannot come back to another site. The tab redeems the code with its PKCE verifier and keeps the tokens in that tab's memory only (React state): never localStorage, never a cookie, never the server. Close or reload the tab and they are gone; reconnecting is one click. The access token lasts about an hour; the in-memory refresh token buys a fresh one while the tab is open, and Disconnect revokes it at Google.
+
+What enabling needs from Jon (the decision this flag holds): browser-held Google tokens, even memory-only, are a step past the desktop-keychain-only posture — the tokens sit in the browser while the tab is open and cross the server as Bearer headers on each tool call (the existing one-call pattern). No new Google Cloud step is needed: the broker callback (`https://polyagent.cloud/api/oauth/google/callback`) is the same redirect URI the desktop flow already uses, and `POLYAGENT_OAUTH_GOOGLE_CLIENT_ID` / `POLYAGENT_OAUTH_GOOGLE_CLIENT_SECRET` are already set. The alternative, if browser-held tokens are not acceptable, is a server-side encrypted token store — a separate build, not this flag. Until Jon decides, the flag stays off and Google stays desktop-only.
+
 ### Custom domain
 
 1. In the Vercel project, open **Settings → Domains** and add the domain.

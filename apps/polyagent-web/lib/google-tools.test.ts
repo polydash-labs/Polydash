@@ -1,13 +1,20 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  GOOGLE_HOSTED_QUICK_ACTIONS,
+  GOOGLE_HOSTED_TOOL_DEFS,
   GOOGLE_TOOLS,
   executeGoogleTool,
   gmailBodyText,
   googleErrorText,
+  googleHostedPrompt,
   handleGoogleTool,
+  hostedGoogleEnabled,
+  isGoogleAuthExpiredText,
   isGoogleTool,
 } from "./google-tools.ts";
+
+const ENABLED = { POLYAGENT_HOSTED_GOOGLE_ENABLED: "1" };
 
 function b64(text: string): string {
   return Buffer.from(text, "utf-8").toString("base64url");
@@ -35,6 +42,107 @@ describe("google tool catalog", () => {
     assert.equal(isGoogleTool("gmail_search"), true);
     assert.equal(isGoogleTool("calendar_list_events"), true);
     assert.equal(isGoogleTool("gmail_send"), false);
+  });
+});
+
+describe("hosted google flag", () => {
+  it("is on only when the flag is exactly 1", () => {
+    assert.equal(hostedGoogleEnabled({ POLYAGENT_HOSTED_GOOGLE_ENABLED: "1" }), true);
+    assert.equal(hostedGoogleEnabled({}), false);
+    assert.equal(hostedGoogleEnabled({ POLYAGENT_HOSTED_GOOGLE_ENABLED: "0" }), false);
+    assert.equal(hostedGoogleEnabled({ POLYAGENT_HOSTED_GOOGLE_ENABLED: "on" }), false);
+    assert.equal(hostedGoogleEnabled({ POLYAGENT_HOSTED_GOOGLE_ENABLED: "true" }), false);
+  });
+
+  it("refuses with 503 when the flag is off and runs nothing", async () => {
+    const calls: string[] = [];
+    const fetchImpl = (async (url: string | URL) => {
+      calls.push(String(url));
+      return jsonResponse({ items: [] });
+    }) as typeof fetch;
+    const off = await handleGoogleTool(
+      new Request("https://polyagent.cloud/api/google/tools", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` },
+        body: JSON.stringify({ tool: "calendar_list_events", arguments: {} }),
+      }),
+      fetchImpl,
+      {},
+    );
+    assert.equal(off.status, 503);
+    assert.match(await off.text(), /POLYAGENT_HOSTED_GOOGLE_ENABLED/);
+    assert.equal(calls.length, 0);
+    const on = await handleGoogleTool(
+      new Request("https://polyagent.cloud/api/google/tools", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` },
+        body: JSON.stringify({ tool: "calendar_list_events", arguments: {} }),
+      }),
+      fetchImpl,
+      ENABLED,
+    );
+    assert.equal(on.status, 200);
+    assert.equal(calls.length, 1);
+  });
+
+  it("marks a 401 tool result as authExpired so the page can refresh once", async () => {
+    const expired = await handleGoogleTool(
+      new Request("https://polyagent.cloud/api/google/tools", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` },
+        body: JSON.stringify({ tool: "gmail_search", arguments: { query: "x" } }),
+      }),
+      (async () => jsonResponse({ error: { message: "Invalid Credentials" } }, 401)) as typeof fetch,
+      ENABLED,
+    );
+    assert.equal(expired.status, 200);
+    const expiredBody = (await expired.json()) as { authExpired?: boolean; result: string };
+    assert.equal(expiredBody.authExpired, true);
+    assert.match(expiredBody.result, /Sign in again/);
+    assert.equal(isGoogleAuthExpiredText(expiredBody.result), true);
+    assert.equal(isGoogleAuthExpiredText("No messages matched."), false);
+
+    const good = await handleGoogleTool(
+      new Request("https://polyagent.cloud/api/google/tools", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` },
+        body: JSON.stringify({ tool: "gmail_list_labels", arguments: {} }),
+      }),
+      (async () => jsonResponse({ labels: [] })) as typeof fetch,
+      ENABLED,
+    );
+    const goodBody = (await good.json()) as { authExpired?: boolean };
+    assert.equal(goodBody.authExpired, undefined);
+  });
+});
+
+describe("hosted chat defs", () => {
+  it("offers the same eight read-only tools in the stream function shape", () => {
+    assert.deepEqual(
+      GOOGLE_HOSTED_TOOL_DEFS.map((tool) => tool.name),
+      GOOGLE_TOOLS.map((tool) => tool.name),
+    );
+    for (const def of GOOGLE_HOSTED_TOOL_DEFS) {
+      assert.equal(typeof def.description, "string");
+      assert.ok(def.description.length > 0);
+      assert.equal(typeof def.input_schema, "object");
+    }
+    assert.doesNotMatch(GOOGLE_HOSTED_TOOL_DEFS.map((tool) => tool.name).join(" "), /send|delete|modify|share|upload|create|trash/);
+  });
+
+  it("prompts read-only and quick actions cover email, calendar, and Drive", () => {
+    const prompt = googleHostedPrompt();
+    assert.match(prompt, /read-only/i);
+    assert.match(prompt, /cannot send, delete, share, upload, create, or change/);
+    assert.match(prompt, /gmail_search/);
+    assert.match(prompt, /drive_list_files/);
+    assert.match(prompt, /calendar_list_events/);
+    assert.match(prompt, /sign-in expired/);
+    assert.deepEqual(
+      GOOGLE_HOSTED_QUICK_ACTIONS.map((action) => action.label),
+      ["Check my email", "What's on my calendar?", "Find a file in Drive"],
+    );
+    for (const action of GOOGLE_HOSTED_QUICK_ACTIONS) assert.ok(action.example.length > 0);
   });
 });
 
@@ -204,6 +312,7 @@ describe("calendar tools", () => {
         body: JSON.stringify({ tool: "calendar_list_events", arguments: {} }),
       }),
       fetchImpl,
+      ENABLED,
     );
     assert.equal(response.status, 200);
     const body = (await response.json()) as { ok: boolean; tool: string; result: { events: Array<{ title: string }> } };
@@ -229,6 +338,8 @@ describe("handleGoogleTool", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ tool: "gmail_list_labels", arguments: {} }),
       }),
+      fetch,
+      ENABLED,
     );
     assert.equal(noToken.status, 401);
     const badTool = await handleGoogleTool(
@@ -237,6 +348,8 @@ describe("handleGoogleTool", () => {
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` },
         body: JSON.stringify({ tool: "gmail_send", arguments: {} }),
       }),
+      fetch,
+      ENABLED,
     );
     assert.equal(badTool.status, 400);
     assert.match(await badTool.text(), /Read-only tools/);
@@ -251,6 +364,7 @@ describe("handleGoogleTool", () => {
         body: JSON.stringify({ tool: "gmail_list_labels", arguments: {} }),
       }),
       fetchImpl,
+      ENABLED,
     );
     assert.equal(response.status, 200);
     const body = (await response.json()) as { ok: boolean; tool: string; result: { labels: Array<{ name: string }> } };
@@ -268,6 +382,7 @@ describe("handleGoogleTool", () => {
         body: JSON.stringify({ tool: "gmail_search", arguments: { query: "x" } }),
       }),
       fetchImpl,
+      ENABLED,
     );
     assert.equal(response.status, 200);
     const body = (await response.json()) as { result: string };

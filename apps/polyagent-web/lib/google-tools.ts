@@ -2,16 +2,27 @@
  * Gmail + Google Drive + Google Calendar read-only tools, server side.
  *
  * The web app never stores a Google token: the broker returns tokens to
- * the desktop only. This module executes one read-only Google call with a
- * token the caller supplies per request (Authorization: Bearer), and the
- * token is never written to a log, a cookie, or a database.
+ * the desktop only, and to a web-chat tab only in that tab's memory
+ * (see lib/google-connect.ts — never localStorage, a cookie, or a
+ * database). This module executes one read-only Google call with a
+ * token the caller supplies per request (Authorization: Bearer), and
+ * the token is never written to a log, a cookie, or a database.
  *
- * POST /api/google/tools calls handleGoogleTool below. Hosted chat does
- * NOT call this yet — the web /chat page has no tool execution at all, so
- * wiring Gmail/Drive/Calendar into hosted turns is a separate next step
- * (see the route file). The desktop app calls the same Google APIs
- * directly from its own copy of these tools
- * (apps/polyagent-desktop/src/lib/google.ts).
+ * POST /api/google/tools calls handleGoogleTool below. Hosted chat
+ * (/chat) offers these tools on a turn only while the user holds a
+ * Google connection in that tab (see chat-client.tsx) — the defs ride
+ * along with the Polypad defs and the page routes each call here.
+ * The desktop app calls the same Google APIs directly from its own
+ * copy of these tools (apps/polyagent-desktop/src/lib/google.ts).
+ *
+ * Hosted Google in web chat is flag-gated: POLYAGENT_HOSTED_GOOGLE_
+ * ENABLED must be exactly "1" or the route refuses with 503 and the
+ * chat page hides the Google panel entirely. The flag defaults OFF:
+ * browser-held Google tokens (even memory-only) are a posture
+ * decision for Jon — see README "Hosted Google tools in web chat".
+ * Enabling the flag does NOT store a token on the server: it only
+ * lets a tab that already holds the user's own token use this route.
+ * A server-side token store would be a separate build, not this flag.
  */
 export const GMAIL_API = "https://gmail.googleapis.com/gmail/v1";
 export const DRIVE_API = "https://www.googleapis.com/drive/v3";
@@ -130,6 +141,73 @@ export const GOOGLE_TOOL_NAMES = new Set(GOOGLE_TOOLS.map((tool) => tool.name));
 
 export function isGoogleTool(name: string): boolean {
   return GOOGLE_TOOL_NAMES.has(name);
+}
+
+/**
+ * Flag gate for hosted Google tools in web chat. The env var must be
+ * exactly "1"; anything else (including unset) means OFF. See the
+ * module header: OFF hides the whole feature, ON still stores no
+ * token on the server.
+ */
+export const HOSTED_GOOGLE_FLAG = "POLYAGENT_HOSTED_GOOGLE_ENABLED";
+
+export function hostedGoogleEnabled(env: Record<string, string | undefined>): boolean {
+  return env[HOSTED_GOOGLE_FLAG] === "1";
+}
+
+/** True when a tool-result string is the 401 "sign in again" failure
+ *  (googleErrorText's 401 text). The chat page uses it — via the
+ *  route's authExpired field — to refresh once, then ask the user to
+ *  reconnect instead of retrying a dead token forever. */
+export function isGoogleAuthExpiredText(text: string): boolean {
+  return text.includes("rejected the sign-in (401)");
+}
+
+export interface GoogleHostedToolDef {
+  name: string;
+  description: string;
+  input_schema: Record<string, unknown>;
+}
+
+/**
+ * The read-only Google tools web chat offers the model on a hosted
+ * turn — the same eight the desktop offers, in the stream route's
+ * function-tool shape. The chat page sends these only while the user
+ * holds a Google connection in that tab; the route only executes the
+ * tools listed here, so the client must never send anything else.
+ * No write tool exists anywhere in the catalogue.
+ */
+export const GOOGLE_HOSTED_TOOL_DEFS: GoogleHostedToolDef[] = GOOGLE_TOOLS.map((tool) => ({
+  name: tool.name,
+  description: tool.description,
+  input_schema: tool.inputSchema,
+}));
+
+/** The quick-action chips above the composer, shown only while Google is connected. */
+export const GOOGLE_HOSTED_QUICK_ACTIONS: Array<{ label: string; example: string }> = [
+  { label: "Check my email", example: "What emails came in today?" },
+  { label: "What's on my calendar?", example: "What's on my calendar this week?" },
+  { label: "Find a file in Drive", example: "Find my budget spreadsheet in Drive." },
+];
+
+/**
+ * The system-prompt block that makes the Google tools first-class in
+ * chat, in plain words. Only appended while the user is connected:
+ * the model must never be told about tools it cannot run. Read-only
+ * is stated twice — once for the model, once for the user reading
+ * the reply — because a chat that can read email must never imply
+ * it can send it.
+ */
+export function googleHostedPrompt(): string {
+  return [
+    "Google tools — read-only Gmail, Drive, and Calendar for this user. Offer them by name when the user asks in plain words:",
+    "- Check email (gmail_search, gmail_read_message, gmail_list_labels): search their inbox and read one message, with subject, sender, and date. Use Gmail search syntax, e.g. 'from:boss@example.com subject:invoice'.",
+    "- Find files (drive_list_files, drive_read_file): list Drive files newest first and read the text of a text file or a Google Doc, Sheet, or Slide. Binary files return details only.",
+    "- Calendar (calendar_list_events, calendar_search_events, calendar_read_event): list upcoming events soonest first, search events by text, or read one event in full with attendees.",
+    "These tools only read. They cannot send, delete, share, upload, create, or change anything in Gmail, Drive, or Calendar — never say they did, and when the user asks for a write, say plainly that hosted chat can only read Google and the change waits for them to make it in Gmail, Drive, or Calendar themselves.",
+    "After a Google tool runs, show what matters in your reply — the subject and sender for email, the file name for Drive, the time and place for events — and only numbers and facts the tool result actually gave you. Never invent a message, a file, or an event.",
+    "If a Google tool says the sign-in expired, tell the user to reconnect Google above and stop — do not retry the same call.",
+  ].join("\n");
 }
 
 export class GoogleApiError extends Error {
@@ -561,8 +639,22 @@ async function readBody(request: Request): Promise<Record<string, unknown>> {
  * is used for that one call only — it is never stored or logged.
  * The tool name is checked against the read-only allowlist first, so no
  * other Google endpoint is reachable through this route.
+ *
+ * Flag-gated: env must have POLYAGENT_HOSTED_GOOGLE_ENABLED=1, or the
+ * route refuses with 503 and runs nothing. The route is the execution
+ * path for hosted web chat, so OFF means the whole feature is off.
+ * The reply carries authExpired: true when the tool result is the
+ * 401 sign-in-again failure, so the chat page can refresh once and
+ * then ask the user to reconnect instead of retrying a dead token.
  */
-export async function handleGoogleTool(request: Request, fetchImpl: FetchImpl = fetch): Promise<Response> {
+export async function handleGoogleTool(
+  request: Request,
+  fetchImpl: FetchImpl = fetch,
+  env: Record<string, string | undefined> = {},
+): Promise<Response> {
+  if (!hostedGoogleEnabled(env)) {
+    return json({ error: "Hosted Google tools are not enabled. Set POLYAGENT_HOSTED_GOOGLE_ENABLED=1 to turn them on." }, 503);
+  }
   const auth = request.headers.get("authorization") ?? "";
   const accessToken = /^Bearer\s+(.+)$/.exec(auth)?.[1]?.trim() ?? "";
   if (!accessToken) return json({ error: "Send your Google access token as Authorization: Bearer. It is used for this one call only." }, 401);
@@ -583,5 +675,6 @@ export async function handleGoogleTool(request: Request, fetchImpl: FetchImpl = 
   } catch {
     parsed = result;
   }
-  return json({ ok: true, tool, result: parsed });
+  const authExpired = isGoogleAuthExpiredText(result);
+  return json({ ok: true, tool, result: parsed, ...(authExpired ? { authExpired: true } : {}) });
 }
