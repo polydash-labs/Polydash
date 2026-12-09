@@ -221,6 +221,28 @@ export interface AccountStore {
   listBlobs(userId: string, since: number): Promise<CipherRow[]>;
   /** Losing versions kept by resolveBlobWrite, most recent first (cap 100). */
   listConflicts(userId: string): Promise<ConflictRow[]>;
+  /**
+   * Delete one kept conflict row — the owner chose the live version
+   * (see POST /api/sync/conflicts/cleanup, action "keep-live").
+   * Returns false when no such row exists.
+   */
+  deleteConflict(userId: string, collection: string, id: string, updatedAt: number): Promise<boolean>;
+  /**
+   * Promote a kept conflict row to the live blob — the owner chose the
+   * losing version (action "restore"). The displaced live version, if
+   * any and different, is kept as a new conflict row, so a restore
+   * never silently drops a version either. Returns false when no such
+   * conflict row exists.
+   */
+  restoreConflict(userId: string, collection: string, id: string, updatedAt: number, now?: number): Promise<boolean>;
+  /**
+   * Delete stale conflict rows: recorded before `now - olderThanMs`
+   * (only when olderThanMs > 0), or superseded — the live row has
+   * since moved past the version that beat them
+   * (live.updatedAt > supersededByUpdatedAt), so the loser is doubly
+   * stale. Returns how many rows were removed.
+   */
+  cleanupStaleConflicts(userId: string, olderThanMs: number, now?: number): Promise<number>;
   deleteCollection(userId: string, collection: string): Promise<void>;
 
   // --- Hosted routines (lib/routines.ts) ---
@@ -429,6 +451,52 @@ export class MemoryAccountStore implements AccountStore {
       .slice(-100)
       .reverse()
       .map(({ userId: _userId, ...row }) => row);
+  }
+
+  async deleteConflict(userId: string, collection: string, id: string, updatedAt: number): Promise<boolean> {
+    const before = this.conflicts.length;
+    this.conflicts = this.conflicts.filter(
+      (row) => !(row.userId === userId && row.collection === collection && row.id === id && row.updatedAt === updatedAt),
+    );
+    return this.conflicts.length < before;
+  }
+
+  async restoreConflict(userId: string, collection: string, id: string, updatedAt: number, now = Date.now()): Promise<boolean> {
+    const conflict = this.conflicts.find(
+      (row) => row.userId === userId && row.collection === collection && row.id === id && row.updatedAt === updatedAt,
+    );
+    if (!conflict) return false;
+    const key = `${userId}\n${collection}\n${id}`;
+    const live = this.blobs.get(key);
+    if (live && !(live.nonce === conflict.nonce && live.ciphertext === conflict.ciphertext)) {
+      // The restore displaces the live version — keep it as a conflict
+      // row, superseded by the restored version, like any other loss.
+      const displaced: ConflictRow & { userId: string } = {
+        collection, id, nonce: live.nonce, ciphertext: live.ciphertext,
+        updatedAt: live.updatedAt, supersededByUpdatedAt: conflict.updatedAt, recordedAt: now, userId,
+      };
+      const already = this.conflicts.some(
+        (item) => item.userId === userId && item.collection === collection && item.id === id
+          && item.updatedAt === displaced.updatedAt && item.nonce === displaced.nonce,
+      );
+      if (!already) this.conflicts.push(displaced);
+    }
+    this.blobs.set(key, { collection, id, nonce: conflict.nonce, ciphertext: conflict.ciphertext, updatedAt: conflict.updatedAt, userId });
+    this.conflicts = this.conflicts.filter((row) => row !== conflict);
+    return true;
+  }
+
+  async cleanupStaleConflicts(userId: string, olderThanMs: number, now = Date.now()): Promise<number> {
+    const cutoff = now - olderThanMs;
+    const before = this.conflicts.length;
+    this.conflicts = this.conflicts.filter((row) => {
+      if (row.userId !== userId) return true;
+      if (olderThanMs > 0 && row.recordedAt < cutoff) return false;
+      const live = this.blobs.get(`${userId}\n${row.collection}\n${row.id}`);
+      if (live && live.updatedAt > row.supersededByUpdatedAt) return false;
+      return true;
+    });
+    return before - this.conflicts.length;
   }
 
   async deleteCollection(userId: string, collection: string): Promise<void> {
@@ -1195,6 +1263,70 @@ export async function createPostgresStore(
         supersededByUpdatedAt: Number(row.supersededByUpdatedAt),
         recordedAt: Number(row.recordedAt),
       }));
+    },
+    async deleteConflict(userId, collection, id, updatedAt) {
+      const rows = await sql<Array<{ n: number }>>`
+        DELETE FROM polyagent_blob_conflicts
+        WHERE user_id = ${userId} AND collection = ${collection} AND id = ${id} AND updated_at = ${updatedAt}
+        RETURNING 1 AS n
+      `;
+      return rows.length > 0;
+    },
+    async restoreConflict(userId, collection, id, updatedAt, now = Date.now()) {
+      return sql.begin(async (tx) => {
+        const found = await tx<Array<{ nonce: string; ciphertext: string }>>`
+          SELECT nonce, ciphertext FROM polyagent_blob_conflicts
+          WHERE user_id = ${userId} AND collection = ${collection} AND id = ${id} AND updated_at = ${updatedAt}
+          FOR UPDATE
+        `;
+        const conflict = found[0];
+        if (!conflict) return false;
+        const live = await tx<Array<{ nonce: string; ciphertext: string; updatedAt: number | string }>>`
+          SELECT nonce, ciphertext, updated_at AS "updatedAt" FROM polyagent_blobs
+          WHERE user_id = ${userId} AND collection = ${collection} AND id = ${id}
+          FOR UPDATE
+        `;
+        const current = live[0];
+        if (current && !(current.nonce === conflict.nonce && current.ciphertext === conflict.ciphertext)) {
+          // Keep the displaced live version as a conflict row, like any
+          // other loss — a restore never silently drops a version.
+          await tx`
+            INSERT INTO polyagent_blob_conflicts (user_id, collection, id, nonce, ciphertext, updated_at, superseded_by_updated_at, recorded_at)
+            VALUES (${userId}, ${collection}, ${id}, ${current.nonce}, ${current.ciphertext}, ${Number(current.updatedAt)}, ${updatedAt}, ${now})
+            ON CONFLICT (user_id, collection, id, updated_at) DO NOTHING
+          `;
+        }
+        await tx`
+          INSERT INTO polyagent_blobs (user_id, collection, id, nonce, ciphertext, updated_at)
+          VALUES (${userId}, ${collection}, ${id}, ${conflict.nonce}, ${conflict.ciphertext}, ${updatedAt})
+          ON CONFLICT (user_id, collection, id) DO UPDATE
+            SET nonce = EXCLUDED.nonce, ciphertext = EXCLUDED.ciphertext, updated_at = EXCLUDED.updated_at
+        `;
+        await tx`
+          DELETE FROM polyagent_blob_conflicts
+          WHERE user_id = ${userId} AND collection = ${collection} AND id = ${id} AND updated_at = ${updatedAt}
+        `;
+        return true;
+      });
+    },
+    async cleanupStaleConflicts(userId, olderThanMs, now = Date.now()) {
+      // One statement, so the age rule and the superseded rule apply
+      // atomically. olderThanMs 0 disables the age rule (only the
+      // superseded rule runs); the handler validates the range.
+      const rows = await sql<Array<{ n: number }>>`
+        DELETE FROM polyagent_blob_conflicts c
+        WHERE c.user_id = ${userId}
+          AND (
+            (${olderThanMs} > 0 AND c.recorded_at < ${now - olderThanMs})
+            OR EXISTS (
+              SELECT 1 FROM polyagent_blobs b
+              WHERE b.user_id = c.user_id AND b.collection = c.collection AND b.id = c.id
+                AND b.updated_at > c.superseded_by_updated_at
+            )
+          )
+        RETURNING 1 AS n
+      `;
+      return rows.length;
     },
     async deleteCollection(userId, collection) {
       await sql`DELETE FROM polyagent_blobs WHERE user_id = ${userId} AND collection = ${collection}`;
