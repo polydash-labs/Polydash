@@ -21,6 +21,7 @@ import { researchSystemPrompt, type ResearchMode } from "@/lib/credits/research"
 import { privyEnabled } from "@/lib/privy-config";
 import { PrivySignInPanel } from "@/components/privy/privy-auth";
 import { WalletSignInPanel } from "@/components/wallet/wallet-auth";
+import RealtimeVoicePanel, { type RealtimeInfo, type VoiceTurn } from "@/components/realtime-voice";
 import type { AgentWalletRead } from "@/lib/credits/agent-wallet";
 import { capSummary, formatEthBalance, formatUsd, topUpHref, truncateAddress } from "@/lib/wallet-display";
 import {
@@ -275,6 +276,11 @@ export default function ChatClient() {
   const [lastFailed, setLastFailed] = useState("");
   const [recording, setRecording] = useState(false);
   const [speakingIndex, setSpeakingIndex] = useState<number | null>(null);
+  // Hands-free realtime voice (OpenAI Realtime API): null until the
+  // models endpoint says whether it is enabled and at what per-minute
+  // rate. The panel hides itself when it is off.
+  const [realtime, setRealtime] = useState<RealtimeInfo | null>(null);
+  const [voiceLive, setVoiceLive] = useState(false);
   // Chat history sync: encrypted on this device (PBKDF2 → AES-256-GCM,
   // same scheme as the desktop app) before upload; the server only
   // stores ciphertext. The derived key lives in a ref — never in
@@ -650,11 +656,12 @@ export default function ChatClient() {
   const loadModels = useCallback(async () => {
     try {
       const res = await fetch("/api/credits/models");
-      const body = (await res.json()) as { models?: string[]; default?: string };
+      const body = (await res.json()) as { models?: string[]; default?: string; realtime?: RealtimeInfo };
       if (res.ok && Array.isArray(body.models) && body.models.length > 0) {
         setModels(body.models);
         setModel(body.default ?? body.models[0]);
       }
+      if (body.realtime && typeof body.realtime === "object") setRealtime(body.realtime);
     } catch {
       // The picker keeps its gpt-5.2 fallback; the server still enforces
       // the allowlist and will 400 anything it does not serve.
@@ -876,6 +883,33 @@ export default function ChatClient() {
       setStreamError("Couldn't reach the server. Check your connection and try again.");
     } finally {
       setStreaming(false);
+    }
+  }
+
+  /**
+   * A finished voice session lands in the chat history as plain turns,
+   * so the conversation continues in text — where the read-only Polypad
+   * tools run and approval-class actions are drafted for desktop.
+   */
+  function appendVoiceTranscript(turns: VoiceTurn[]) {
+    if (turns.length === 0) return;
+    const firstUser = turns.find((t) => t.role === "user");
+    const titleText = firstUser?.content ?? turns[0].content;
+    const convId = active?.id ?? newConversation().id;
+    const messages: ChatMessage[] = turns.map((t) => ({ role: t.role, content: t.content }));
+    if (!active) {
+      const conv = newConversation();
+      conv.id = convId;
+      conv.title = titleText.length > 40 ? `${titleText.slice(0, 40)}…` : titleText;
+      conv.messages = messages;
+      setConversations((prev) => [conv, ...prev]);
+      setActiveId(convId);
+    } else {
+      updateConversation(convId, (conv) => ({
+        ...conv,
+        updatedAt: Date.now(),
+        messages: [...conv.messages, ...messages],
+      }));
     }
   }
 
@@ -1786,6 +1820,15 @@ export default function ChatClient() {
             ))}
           </div>
 
+          <RealtimeVoicePanel
+            token={token}
+            disabled={streaming || recording}
+            realtime={realtime}
+            onTranscript={appendVoiceTranscript}
+            onBalance={(balanceCents) => setBalance((prev) => (prev ? { ...prev, balanceCents } : prev))}
+            onLiveChange={setVoiceLive}
+          />
+
           <form
             className="chat-composer"
             onSubmit={(event) => {
@@ -1800,7 +1843,7 @@ export default function ChatClient() {
                 onChange={(event) => setInput(event.target.value)}
                 placeholder="Ask Polyagent…"
                 rows={3}
-                disabled={streaming}
+                disabled={streaming || voiceLive}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" && !event.shiftKey) {
                     event.preventDefault();
@@ -1820,10 +1863,11 @@ export default function ChatClient() {
                   className="btn"
                   onClick={() => void toggleMic()}
                   aria-label={recording ? "Stop recording" : "Record a voice message"}
+                  disabled={voiceLive}
                 >
                   {recording ? "Stop recording" : "Mic"}
                 </button>
-                <button type="submit" className="btn btn-primary" disabled={!input.trim()}>
+                <button type="submit" className="btn btn-primary" disabled={!input.trim() || voiceLive}>
                   Send
                 </button>
               </>
@@ -1836,7 +1880,10 @@ export default function ChatClient() {
             mode keeps web search on and asks for sources under every
             reply. Voice input is billed per minute of audio, read-aloud per character, and
             each generated image (“draw me…”) at one flat price per
-            image. Polypad lookups (funds, tokens, agents, jobs) are free
+            image. Hands-free voice chat, when it is on, is billed per
+            started minute at the rate shown on its panel, in 5-minute
+            blocks — the transcript lands in this chat when you stop.
+            Polypad lookups (funds, tokens, agents, jobs) are free
             reads — only the chat reply costs Poly credits. Payments and
             paid jobs are drafted here with the exact amount and fee, and
             need your approval on desktop with your wallet. Google

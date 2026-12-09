@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { PrivySignInPanel } from "@/components/privy/privy-auth";
 import { WalletSignInPanel } from "@/components/wallet/wallet-auth";
 
-type HostedCallKind = "chat" | "transcribe" | "speak" | "image" | "tool";
+type HostedCallKind = "chat" | "transcribe" | "speak" | "image" | "tool" | "realtime";
 
 interface HostedCallRow {
   requestId: string;
@@ -38,6 +38,7 @@ const KIND_LABELS: Record<HostedCallKind, string> = {
   speak: "Read aloud",
   image: "Image",
   tool: "Tool",
+  realtime: "Voice chat",
 };
 
 function dollars(cents: number): string {
