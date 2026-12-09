@@ -50,7 +50,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhCOTM0MDExOEFDNjA1NDMKUldSREJjYUtFVUNUaTRZZUpObDRTUmlBK0Y5YU5wbFhDSWEyTDZIam9MS2tTbGRWaUpQYjVRaUoK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDEwODJDRUE4QThENjc0OTEKUldTUmROYW9xTTZDRUdKUlJSc2hYd2hSajBFbHVjQ09Wc0NWY1JXRVlCbHQvNWZWWnhzYzh0czEK",
       "endpoints": [
         "https://github.com/polydash-labs/Polydash/releases/download/polyagent-stable/latest.json"
       ]
