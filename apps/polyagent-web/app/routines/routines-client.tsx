@@ -14,6 +14,8 @@ interface Routine {
   prompt: string;
   schedule: { kind: ScheduleKind; time?: string; minute?: number; weekday?: number; timezone?: string };
   scheduleDescription: string;
+  research: boolean;
+  emailResults: boolean;
   enabled: boolean;
   paused: boolean;
   consecutiveFailures: number;
@@ -84,6 +86,8 @@ export default function RoutinesClient() {
   const [time, setTime] = useState("08:00");
   const [minute, setMinute] = useState("0");
   const [weekday, setWeekday] = useState("1");
+  const [research, setResearch] = useState(false);
+  const [emailResults, setEmailResults] = useState(false);
 
   const load = useCallback(async (sessionToken: string) => {
     setError("");
@@ -151,7 +155,7 @@ export default function RoutinesClient() {
     setBusy(true);
     const { ok, body } = await call("/api/routines", {
       method: "POST",
-      body: JSON.stringify({ name, prompt, schedule }),
+      body: JSON.stringify({ name, prompt, schedule, research, emailResults }),
     });
     setBusy(false);
     if (!ok) {
@@ -160,6 +164,8 @@ export default function RoutinesClient() {
     }
     setName("");
     setPrompt("");
+    setResearch(false);
+    setEmailResults(false);
     setNotice("Routine saved. It will run on its schedule and report back here.");
     await load(token);
   }
@@ -283,6 +289,14 @@ export default function RoutinesClient() {
           </label>
         )}
         <p>Times are in your time zone ({Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"}).</p>
+        <label>
+          <input type="checkbox" checked={research} onChange={(e) => setResearch(e.target.checked)} />
+          Research — use web search and read-only Polypad lookups, and cite sources. Costs a little more per run; it still never spends, signs, posts, or sends anything.
+        </label>
+        <label>
+          <input type="checkbox" checked={emailResults} onChange={(e) => setEmailResults(e.target.checked)} />
+          Email me the result — sent to your account&apos;s verified email address after each run, as well as here.
+        </label>
         <button type="button" disabled={busy || !name.trim() || !prompt.trim()} onClick={() => void createRoutine()}>
           Save routine
         </button>
@@ -300,6 +314,8 @@ export default function RoutinesClient() {
             <strong>{routine.name}</strong>
             <div>
               {routine.scheduleDescription} · {routine.paused ? "Paused after repeated failures" : routine.enabled ? "On" : "Off"}
+              {routine.research ? " · Research" : ""}
+              {routine.emailResults ? " · Emailed" : ""}
             </div>
             <div>{routine.prompt}</div>
             <div>Next run: {routine.enabled && !routine.paused ? when(routine.nextRunAt) : "Not scheduled"}</div>
@@ -307,6 +323,12 @@ export default function RoutinesClient() {
             {routine.lastRun?.note && <div>{routine.lastRun.note}</div>}
             <button type="button" onClick={() => void patchRoutine(routine.id, { enabled: !routine.enabled }, routine.enabled ? "Routine turned off." : "Routine turned on.")}>
               {routine.enabled ? "Turn off" : "Turn on"}
+            </button>{" "}
+            <button type="button" onClick={() => void patchRoutine(routine.id, { research: !routine.research }, routine.research ? "Research turned off — runs go back to text-only." : "Research turned on — runs will search the web and use read-only Polypad lookups.")}>
+              {routine.research ? "Research off" : "Research on"}
+            </button>{" "}
+            <button type="button" onClick={() => void patchRoutine(routine.id, { emailResults: !routine.emailResults }, routine.emailResults ? "Email delivery turned off." : "Email delivery turned on — results go to your verified email as well as here.")}>
+              {routine.emailResults ? "Stop emailing" : "Email results"}
             </button>{" "}
             {routine.paused && (
               <>

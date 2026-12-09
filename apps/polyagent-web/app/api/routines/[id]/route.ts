@@ -32,8 +32,9 @@ export async function GET(request: Request, ctx: Ctx) {
 
 /**
  * PATCH /api/routines/[id] — rename, reword, reschedule, turn on/off,
- * or resume a paused routine. Resuming clears the failure count; a new
- * schedule recomputes the next run from now.
+ * turn research or email delivery on/off, or resume a paused routine.
+ * Resuming clears the failure count; a new schedule recomputes the
+ * next run from now.
  */
 export async function PATCH(request: Request, ctx: Ctx) {
   try {
@@ -63,6 +64,8 @@ export async function PATCH(request: Request, ctx: Ctx) {
       patch.nextRunAt = nextRunAt(parsed.schedule, now);
     }
     if (typeof body.enabled === "boolean") patch.enabled = body.enabled;
+    if (typeof body.research === "boolean") patch.research = body.research;
+    if (typeof body.emailResults === "boolean") patch.emailResults = body.emailResults;
     if (body.paused === false) {
       // Resume: clear the failure count so the routine gets a fresh start.
       patch.paused = false;
