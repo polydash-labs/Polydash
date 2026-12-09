@@ -39,6 +39,7 @@ const agentsSections: NavSection[] = [
       { href: '/agents', label: 'Agents overview', exact: true },
       { href: '/agents/accounts', label: 'Agent Accounts' },
       { href: '/agents/wallets', label: 'Agent Wallets' },
+      { href: '/spending-card', label: 'Spending Card' },
       { href: '/agents/create', label: 'Create an agent' },
       { href: '/agents/launch', label: 'Launch an agent' },
     ],
