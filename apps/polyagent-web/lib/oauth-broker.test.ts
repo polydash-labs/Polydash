@@ -11,6 +11,8 @@ import {
   handleStart,
   handleStatus,
   isAllowedDesktopRedirect,
+  isAllowedWebRedirect,
+  isWebRedirectShape,
   pkceMatches,
   redirectUri,
   signTicket,
@@ -567,5 +569,154 @@ describe("linear and spotify broker", () => {
     }
     // No provider call was made: there is no revoke endpoint to call.
     assert.equal(calls, 0);
+  });
+});
+
+describe("hosted google web sign-in", () => {
+  const envEnabled = { ...env, POLYAGENT_HOSTED_GOOGLE_ENABLED: "1" };
+  const webRedirect = encodeURIComponent("https://polyagent.cloud/chat");
+
+  it("requests all three Google read-only scopes in one grant, and no write scope", () => {
+    assert.deepEqual(CONNECTOR_SCOPES.google, [
+      "openid",
+      "email",
+      "https://www.googleapis.com/auth/gmail.readonly",
+      "https://www.googleapis.com/auth/drive.readonly",
+      "https://www.googleapis.com/auth/calendar.readonly",
+    ]);
+    assert.doesNotMatch(CONNECTOR_SCOPES.google.join(" "), /send|delete|modify|create|upload|drive\.file|gmail\.compose/);
+  });
+
+  it("only allows a same-host /chat web redirect", () => {
+    assert.equal(isAllowedWebRedirect("https://polyagent.cloud/chat", "polyagent.cloud"), true);
+    assert.equal(isAllowedWebRedirect("http://localhost:3000/chat", "localhost:3000"), true);
+    assert.equal(isAllowedWebRedirect("https://evil.example/chat", "polyagent.cloud"), false);
+    assert.equal(isAllowedWebRedirect("https://polyagent.cloud/connectors", "polyagent.cloud"), false);
+    assert.equal(isAllowedWebRedirect("https://polyagent.cloud/chat?x=1", "polyagent.cloud"), false);
+    assert.equal(isAllowedWebRedirect("http://polyagent.cloud/chat", "polyagent.cloud"), false);
+    assert.equal(isWebRedirectShape("https://polyagent.cloud/chat"), true);
+    assert.equal(isWebRedirectShape("https://polyagent.cloud/other"), false);
+    const webTicket = signTicket({ p: "google", s: "state-value", c: challenge, n: "google", e: 5_000, r: "https://polyagent.cloud/chat" }, "google-secret-value");
+    assert.ok(verifyTicket(webTicket, "google-secret-value", 1_000));
+    assert.equal(verifyTicket(webTicket, "other-secret", 1_000), null);
+  });
+
+  it("refuses web sign-in while the flag is off, and the desktop flow is untouched", async () => {
+    const off = await handleStart(
+      new Request(`https://polyagent.cloud/api/oauth/google/start?state=state-value-1&code_challenge=${challenge}&connector=google&web_redirect=${webRedirect}`),
+      "google",
+      env,
+      1_000,
+    );
+    assert.equal(off.status, 503);
+    assert.match(await off.text(), /POLYAGENT_HOSTED_GOOGLE_ENABLED/);
+    const desktop = await handleStart(
+      new Request(`https://polyagent.cloud/api/oauth/google/start?state=state-value-1&code_challenge=${challenge}&connector=gmail&desktop_redirect=http://127.0.0.1:43123/callback`),
+      "google",
+      env,
+      1_000,
+    );
+    assert.equal(desktop.status, 302);
+  });
+
+  it("rejects two redirects, a per-service web connector, and a foreign web host", async () => {
+    const both = await handleStart(
+      new Request(`https://polyagent.cloud/api/oauth/google/start?state=state-value-1&code_challenge=${challenge}&connector=google&web_redirect=${webRedirect}&desktop_redirect=http://127.0.0.1:43123/callback`),
+      "google",
+      envEnabled,
+      1_000,
+    );
+    assert.equal(both.status, 400);
+    const perService = await handleStart(
+      new Request(`https://polyagent.cloud/api/oauth/google/start?state=state-value-1&code_challenge=${challenge}&connector=gmail&web_redirect=${webRedirect}`),
+      "google",
+      envEnabled,
+      1_000,
+    );
+    assert.equal(perService.status, 400);
+    const foreign = await handleStart(
+      new Request(`https://polyagent.cloud/api/oauth/google/start?state=state-value-1&code_challenge=${challenge}&connector=google&web_redirect=${encodeURIComponent("https://evil.example/chat")}`),
+      "google",
+      envEnabled,
+      1_000,
+    );
+    assert.equal(foreign.status, 400);
+  });
+
+  it("runs the web round trip: start, callback to /chat, redeem", async () => {
+    const start = await handleStart(
+      new Request(`https://polyagent.cloud/api/oauth/google/start?state=state-value-1&code_challenge=${challenge}&connector=google&web_redirect=${webRedirect}`),
+      "google",
+      envEnabled,
+      1_000,
+    );
+    assert.equal(start.status, 302);
+    const location = new URL(start.headers.get("location") ?? "");
+    assert.equal(location.origin + location.pathname, "https://accounts.google.com/o/oauth2/v2/auth");
+    assert.equal(location.searchParams.get("scope"), CONNECTOR_SCOPES.google.join(" "));
+    assert.equal(location.searchParams.get("redirect_uri"), "https://polyagent.cloud/api/oauth/google/callback");
+    const ticket = location.searchParams.get("state") ?? "";
+    assert.ok(ticket.length > 0);
+    const callback = await handleCallback(
+      new Request(`https://polyagent.cloud/api/oauth/google/callback?code=auth-code&state=${encodeURIComponent(ticket)}`),
+      "google",
+      envEnabled,
+      1_000,
+    );
+    const back = new URL(callback.headers.get("location") ?? "");
+    assert.equal(back.origin + back.pathname, "https://polyagent.cloud/chat");
+    assert.equal(back.searchParams.get("code"), "auth-code");
+    assert.equal(back.searchParams.get("state"), "state-value-1");
+    assert.equal(back.searchParams.get("ticket"), ticket);
+    const fetchImpl = (async (url: string) => {
+      if (String(url).includes("oauth2.googleapis.com/token")) {
+        return Response.json({ access_token: "web-access", refresh_token: "web-refresh", expires_in: 3600 });
+      }
+      if (String(url).includes("userinfo")) return Response.json({ email: "ada@example.com" });
+      return new Response("no", { status: 404 });
+    }) as typeof fetch;
+    const redeemed = await handleRedeem(
+      new Request("https://polyagent.cloud/api/oauth/google/redeem", { method: "POST", body: JSON.stringify({ code: "auth-code", code_verifier: verifier, ticket }) }),
+      "google",
+      envEnabled,
+      fetchImpl,
+      1_000,
+    );
+    const body = await redeemed.json();
+    assert.equal(body.accessToken, "web-access");
+    assert.equal(body.refreshToken, "web-refresh");
+    assert.equal(body.account, "ada@example.com");
+    assert.equal(JSON.stringify(body).includes("google-secret-value"), false);
+  });
+
+  it("accepts a preview host's own /chat as its web redirect", async () => {
+    const preview = "https://polyagent-web-git-stream-abc123-polydash.vercel.app";
+    const start = await handleStart(
+      new Request(`${preview}/api/oauth/google/start?state=state-value-1&code_challenge=${challenge}&connector=google&web_redirect=${encodeURIComponent(`${preview}/chat`)}`),
+      "google",
+      envEnabled,
+      1_000,
+    );
+    assert.equal(start.status, 302);
+    const ticket = new URL(start.headers.get("location") ?? "").searchParams.get("state") ?? "";
+    const callback = await handleCallback(
+      new Request(`https://polyagent.cloud/api/oauth/google/callback?code=auth-code&state=${encodeURIComponent(ticket)}`),
+      "google",
+      envEnabled,
+      1_000,
+    );
+    assert.equal(new URL(callback.headers.get("location") ?? "").origin + new URL(callback.headers.get("location") ?? "").pathname, `${preview}/chat`);
+  });
+
+  it("reports hostedEnabled for google only", async () => {
+    const on = (await (await handleStatus("google", envEnabled)).json()) as { configured?: boolean; hostedEnabled?: boolean };
+    assert.equal(on.configured, true);
+    assert.equal(on.hostedEnabled, true);
+    const off = (await (await handleStatus("google", env)).json()) as { configured?: boolean; hostedEnabled?: boolean };
+    assert.equal(off.configured, true);
+    assert.equal(off.hostedEnabled, false);
+    const github = (await (await handleStatus("github", envEnabled)).json()) as { configured?: boolean; hostedEnabled?: unknown };
+    assert.equal(github.configured, true);
+    assert.equal(github.hostedEnabled, undefined);
   });
 });
