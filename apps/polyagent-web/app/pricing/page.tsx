@@ -44,6 +44,7 @@ export default function PricingPage() {
         <li><strong>Web search</strong> — $0.01 per search, plus the search content tokens at the model&apos;s input rate.</li>
         <li><strong>Voice in (transcription, gpt-4o-transcribe)</strong> — $0.006 per minute, billed per started minute.</li>
         <li><strong>Read aloud (tts-1)</strong> — $15.00 per 1M characters.</li>
+        <li><strong>Hands-free voice chat (gpt-realtime-2.1-mini)</strong> — billed per started minute at the rate shown in chat, in 5-minute blocks. Off until it is enabled.</li>
         <li><strong>Image (gpt-image-1, 1024×1024)</strong> — $0.042 per image.</li>
       </ul>
 

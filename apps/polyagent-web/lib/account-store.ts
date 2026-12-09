@@ -163,8 +163,9 @@ export interface AdminStats {
 
 /** What kind of hosted API call a usage row is. "chat" covers the JSON
  *  and streaming chat turns (search rides inside the chat row);
- *  "tool" is one read-only Polypad tool call from a hosted turn. */
-export type HostedCallKind = "chat" | "transcribe" | "speak" | "image" | "tool";
+ *  "tool" is one read-only Polypad tool call from a hosted turn;
+ *  "realtime" is one hands-free voice session (billed per minute). */
+export type HostedCallKind = "chat" | "transcribe" | "speak" | "image" | "tool" | "realtime";
 
 /** Per-call usage detail, recorded at settle time. Token counts are
  *  null where the call is not token-metered (voice and image bill a
