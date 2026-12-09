@@ -416,8 +416,10 @@ function Chat() {
       recorder.onstop = () => {
         stream.getTracks().forEach((track) => track.stop());
         const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
-        // How long the person spoke — the hosted proxy bills ceiled
-        // minutes of the reported length (see lib/credits/voice-image.ts).
+        // How long the person spoke — the server measures the audio
+        // itself and bills ceiled minutes of the verified length
+        // (see lib/credits/voice-image.ts); this is only the claim
+        // it checks against.
         const startedAt = micStartRef.current;
         micStartRef.current = null;
         const durationSeconds = startedAt == null ? undefined : Math.max(1, (Date.now() - startedAt) / 1000);
