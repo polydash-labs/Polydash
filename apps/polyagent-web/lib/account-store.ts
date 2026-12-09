@@ -224,11 +224,11 @@ export interface AccountStore {
   deleteCollection(userId: string, collection: string): Promise<void>;
 
   // --- Hosted routines (lib/routines.ts) ---
-  createRoutine(input: { userId: string; name: string; prompt: string; schedule: RoutineSchedule; now: number }): Promise<RoutineRecord>;
+  createRoutine(input: { userId: string; name: string; prompt: string; schedule: RoutineSchedule; research?: boolean; emailResults?: boolean; now: number }): Promise<RoutineRecord>;
   listRoutines(userId: string): Promise<RoutineRecord[]>;
   getRoutine(userId: string, id: string): Promise<RoutineRecord | null>;
   /** Patch any subset; returns null when the routine does not exist. */
-  updateRoutine(userId: string, id: string, patch: Partial<Pick<RoutineRecord, "name" | "prompt" | "schedule" | "enabled" | "paused" | "consecutiveFailures" | "lastRunAt" | "nextRunAt">> & { updatedAt?: number }): Promise<RoutineRecord | null>;
+  updateRoutine(userId: string, id: string, patch: Partial<Pick<RoutineRecord, "name" | "prompt" | "schedule" | "research" | "emailResults" | "enabled" | "paused" | "consecutiveFailures" | "lastRunAt" | "nextRunAt">> & { updatedAt?: number }): Promise<RoutineRecord | null>;
   /** Deletes the routine and its run history. */
   deleteRoutine(userId: string, id: string): Promise<void>;
   createRoutineRun(input: { routineId: string; userId: string; status: RoutineRunStatus; needsApproval: boolean; resultText: string | null; note: string | null; costCents: number; balanceAfterCents: number | null; startedAt: number; finishedAt: number }): Promise<RoutineRunRecord>;
@@ -439,13 +439,15 @@ export class MemoryAccountStore implements AccountStore {
 
   // --- Hosted routines (memory) ---
 
-  async createRoutine(input: { userId: string; name: string; prompt: string; schedule: RoutineSchedule; now: number }): Promise<RoutineRecord> {
+  async createRoutine(input: { userId: string; name: string; prompt: string; schedule: RoutineSchedule; research?: boolean; emailResults?: boolean; now: number }): Promise<RoutineRecord> {
     const record: RoutineRecord = {
       id: `rtn_${randomUUID().replace(/-/g, "").slice(0, 16)}`,
       userId: input.userId,
       name: input.name,
       prompt: input.prompt,
       schedule: { ...input.schedule },
+      research: input.research === true,
+      emailResults: input.emailResults === true,
       enabled: true,
       paused: false,
       consecutiveFailures: 0,
@@ -988,6 +990,8 @@ CREATE TABLE IF NOT EXISTS polyagent_routines (
   updated_at BIGINT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS polyagent_routines_due_idx ON polyagent_routines (next_run_at) WHERE enabled AND NOT paused;
+ALTER TABLE polyagent_routines ADD COLUMN IF NOT EXISTS research BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE polyagent_routines ADD COLUMN IF NOT EXISTS email_results BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE TABLE IF NOT EXISTS polyagent_routine_runs (
   id TEXT PRIMARY KEY,
   routine_id TEXT NOT NULL,
@@ -1608,8 +1612,8 @@ export async function createPostgresStore(
       const id = `rtn_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
       const next = nextRunAt(input.schedule, input.now);
       await sql`
-        INSERT INTO polyagent_routines (id, user_id, name, prompt, schedule, enabled, paused, consecutive_failures, last_run_at, next_run_at, created_at, updated_at)
-        VALUES (${id}, ${input.userId}, ${input.name}, ${input.prompt}, ${JSON.stringify(input.schedule)}, TRUE, FALSE, 0, NULL, ${next}, ${input.now}, ${input.now})
+        INSERT INTO polyagent_routines (id, user_id, name, prompt, schedule, research, email_results, enabled, paused, consecutive_failures, last_run_at, next_run_at, created_at, updated_at)
+        VALUES (${id}, ${input.userId}, ${input.name}, ${input.prompt}, ${JSON.stringify(input.schedule)}, ${input.research === true}, ${input.emailResults === true}, TRUE, FALSE, 0, NULL, ${next}, ${input.now}, ${input.now})
       `;
       const created = await store.getRoutine(input.userId, id);
       if (!created) throw new Error("Could not create the routine.");
@@ -1617,7 +1621,8 @@ export async function createPostgresStore(
     },
     async listRoutines(userId) {
       const rows = await sql<Array<Record<string, unknown>>>`
-        SELECT id, user_id AS "userId", name, prompt, schedule, enabled, paused,
+        SELECT id, user_id AS "userId", name, prompt, schedule, research,
+          email_results AS "emailResults", enabled, paused,
           consecutive_failures AS "consecutiveFailures", last_run_at AS "lastRunAt",
           next_run_at AS "nextRunAt", created_at AS "createdAt", updated_at AS "updatedAt"
         FROM polyagent_routines WHERE user_id = ${userId} ORDER BY created_at ASC
@@ -1626,7 +1631,8 @@ export async function createPostgresStore(
     },
     async getRoutine(userId, id) {
       const rows = await sql<Array<Record<string, unknown>>>`
-        SELECT id, user_id AS "userId", name, prompt, schedule, enabled, paused,
+        SELECT id, user_id AS "userId", name, prompt, schedule, research,
+          email_results AS "emailResults", enabled, paused,
           consecutive_failures AS "consecutiveFailures", last_run_at AS "lastRunAt",
           next_run_at AS "nextRunAt", created_at AS "createdAt", updated_at AS "updatedAt"
         FROM polyagent_routines WHERE id = ${id} AND user_id = ${userId}
@@ -1644,6 +1650,7 @@ export async function createPostgresStore(
       };
       await sql`
         UPDATE polyagent_routines SET name = ${next.name}, prompt = ${next.prompt}, schedule = ${JSON.stringify(next.schedule)},
+          research = ${next.research}, email_results = ${next.emailResults},
           enabled = ${next.enabled}, paused = ${next.paused}, consecutive_failures = ${next.consecutiveFailures},
           last_run_at = ${next.lastRunAt}, next_run_at = ${next.nextRunAt}, updated_at = ${next.updatedAt}
         WHERE id = ${id} AND user_id = ${userId}
@@ -1689,7 +1696,8 @@ export async function createPostgresStore(
       // routine; each claim advances nextRunAt past this tick.
       return sql.begin(async (tx) => {
         const rows = await tx<Array<Record<string, unknown>>>`
-          SELECT id, user_id AS "userId", name, prompt, schedule, enabled, paused,
+          SELECT id, user_id AS "userId", name, prompt, schedule, research,
+            email_results AS "emailResults", enabled, paused,
             consecutive_failures AS "consecutiveFailures", last_run_at AS "lastRunAt",
             next_run_at AS "nextRunAt", created_at AS "createdAt", updated_at AS "updatedAt"
           FROM polyagent_routines
@@ -1730,6 +1738,8 @@ function rowToRoutine(row: Record<string, unknown>): RoutineRecord {
     name: String(row.name),
     prompt: String(row.prompt),
     schedule: parsed,
+    research: Boolean(row.research ?? false),
+    emailResults: Boolean(row.emailResults ?? false),
     enabled: Boolean(row.enabled),
     paused: Boolean(row.paused),
     consecutiveFailures: Number(row.consecutiveFailures ?? 0),

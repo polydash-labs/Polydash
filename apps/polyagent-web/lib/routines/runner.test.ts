@@ -37,21 +37,83 @@ function openaiFailing() {
   return fetchImpl;
 }
 
-async function storeWithRoutine(prompt: string, balanceCents: number, nextRunAt = NOW - 1000) {
+async function storeWithRoutine(
+  prompt: string,
+  balanceCents: number,
+  nextRunAt = NOW - 1000,
+  opts: { research?: boolean; emailResults?: boolean; userId?: string; email?: string | null } = {},
+) {
   const store = new MemoryAccountStore();
-  await store.putUser({ id: "user-1", email: "ada@example.com", syncSalt: "salt", createdAt: NOW });
-  const account = await store.ensureCreditAccount("user-1");
+  const userId = opts.userId ?? "user-1";
+  // null email is a real case (wallet-only account): only default when
+  // the option was not passed at all.
+  const email = opts.email === undefined ? "ada@example.com" : opts.email;
+  await store.putUser({ id: userId, email, syncSalt: "salt", createdAt: NOW });
+  const account = await store.ensureCreditAccount(userId);
   account.balanceCents = balanceCents;
   const routine = await store.createRoutine({
-    userId: "user-1",
+    userId,
     name: "Briefing",
     prompt,
     schedule: { kind: "daily", time: "08:00", timezone: "America/Los_Angeles" },
+    research: opts.research,
+    emailResults: opts.emailResults,
     now: NOW,
   });
   // createRoutine sets nextRunAt from the schedule; force it due for the test.
-  await store.updateRoutine("user-1", routine.id, { nextRunAt, updatedAt: NOW });
+  await store.updateRoutine(userId, routine.id, { nextRunAt, updatedAt: NOW });
   return { store, routine };
+}
+
+const RESEARCH_ENV: Record<string, string | undefined> = {
+  ...ENV,
+  POLYAGENT_CREDITS_SEARCH_USD_PER_CALL: "0.01",
+  POLYAGENT_CREDITS_SEARCH_MAX_CALLS: "10",
+  RESEND_API_KEY: "test-resend-key",
+  POLYAGENT_EMAIL_FROM: "Polyagent <noreply@polyagent.cloud>",
+};
+
+/**
+ * A fetch mock that routes by host: scripted OpenAI Responses payloads
+ * (one per call), a canned Polypad MCP result, and a recording Resend
+ * endpoint. Lets a research run be driven end to end in one mock.
+ */
+function routedFetch(openaiPayloads: Array<Record<string, unknown>>) {
+  const openaiCalls: Array<{ url: string; body: string }> = [];
+  const polypadCalls: Array<{ url: string; body: string }> = [];
+  const resendCalls: Array<{ to: unknown; subject: unknown; text: unknown }> = [];
+  let index = 0;
+  const fetchImpl = (async (url: string, init: { body?: string }) => {
+    const body = String(init.body ?? "");
+    if (url.includes("api.openai.com")) {
+      openaiCalls.push({ url, body });
+      const payload = openaiPayloads[Math.min(index, openaiPayloads.length - 1)];
+      index += 1;
+      return new Response(JSON.stringify(payload), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (url.includes("polypad.family")) {
+      polypadCalls.push({ url, body });
+      return new Response(
+        JSON.stringify({ result: { content: [{ text: "Polypad is the agentic marketplace on Robinhood Chain." }] } }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (url.includes("api.resend.com")) {
+      const parsed = JSON.parse(body) as { to: unknown; subject: unknown; text: unknown };
+      resendCalls.push(parsed);
+      return new Response(JSON.stringify({ id: "msg_test" }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    throw new Error(`unexpected fetch to ${url}`);
+  }) as unknown as typeof fetch;
+  return { fetchImpl, openaiCalls, polypadCalls, resendCalls };
+}
+
+function responsesPayload(output: unknown[], usage = { input_tokens: 10, output_tokens: 20 }) {
+  return { model: "gpt-5.2", output, usage, completed: { usage } };
+}
+
+function messageItem(text: string) {
+  return { type: "message", content: [{ type: "output_text", text }] };
 }
 
 describe("hosted routine runner", () => {
@@ -188,5 +250,134 @@ describe("hosted routine runner", () => {
     assert.equal(result.run.status, "done");
     const after = await store.getRoutine("user-1", routine.id);
     assert.equal(after?.nextRunAt, before?.nextRunAt);
+  });
+});
+
+describe("research routine runs", () => {
+  it("searches, runs a read-only Polypad lookup, and stores the cited sources", async () => {
+    const { store, routine } = await storeWithRoutine("What can Polypad do today?", 500, NOW - 1000, { research: true });
+    const { fetchImpl, openaiCalls, polypadCalls, resendCalls } = routedFetch([
+      responsesPayload(
+        [{ type: "function_call", call_id: "call_1", id: "id_call_1", name: "polypad_what_can_i_do", arguments: "{}" }],
+        { input_tokens: 10, output_tokens: 5 },
+      ),
+      {
+        ...responsesPayload(
+          [{ type: "web_search_call" }, messageItem("Polypad lets agents trade, launch, and earn.")],
+          { input_tokens: 10, output_tokens: 20 },
+        ),
+        citations: [{ url: "https://example.com/polypad", title: "Polypad" }],
+      },
+    ]);
+    const summary = await runDueRoutines(store, RESEARCH_ENV, fetchImpl, NOW);
+    assert.equal(summary.done, 1);
+    assert.equal(openaiCalls.length, 2);
+    assert.equal(polypadCalls.length, 1);
+    assert.match(polypadCalls[0].body, /polypad_what_can_i_do/);
+    // Both rounds asked for web search.
+    for (const call of openaiCalls) assert.match(call.body, /"type":"web_search"/);
+    assert.equal(resendCalls.length, 0);
+    const runs = await store.listRoutineRuns("user-1", routine.id, 5);
+    assert.equal(runs[0].status, "done");
+    assert.match(runs[0].resultText ?? "", /Polypad lets agents trade/);
+    assert.match(runs[0].resultText ?? "", /Sources:\n- https:\/\/example\.com\/polypad/);
+    assert.match(runs[0].note ?? "", /Researched with 1 web search and 1 Polypad lookup/);
+    assert.ok(runs[0].costCents > 0, "research rounds settle their cost");
+    const account = await store.getCreditAccount("user-1");
+    assert.equal(account?.balanceCents, 500 - runs[0].costCents);
+  });
+
+  it("a research routine never executes an approval-class tool — the refusal feeds back and the run is a draft", async () => {
+    const { store, routine } = await storeWithRoutine("Buy 0.01 ETH of POLYDASH every morning.", 500, NOW - 1000, { research: true });
+    const { fetchImpl, polypadCalls } = routedFetch([
+      responsesPayload(
+        [{ type: "function_call", call_id: "call_1", id: "id_call_1", name: "polypad_prepare_pay", arguments: "{}" }],
+        { input_tokens: 10, output_tokens: 5 },
+      ),
+      responsesPayload([messageItem("Draft: pay 0.01 ETH of POLYDASH — approve in chat to proceed.")]),
+    ]);
+    // A later tick than the earlier tests: the hosted per-minute cap
+    // is keyed on the clock, and every test in this file shares NOW.
+    const summary = await runDueRoutines(store, RESEARCH_ENV, fetchImpl, NOW + 180_000);
+    assert.equal(summary.drafts, 1);
+    assert.equal(polypadCalls.length, 0, "the approval-class call never reached Polypad");
+    const runs = await store.listRoutineRuns("user-1", routine.id, 5);
+    assert.equal(runs[0].status, "draft");
+    assert.equal(runs[0].needsApproval, true);
+  });
+
+  it("a research routine with no balance skips without calling OpenAI", async () => {
+    const { store } = await storeWithRoutine("What is new today?", 0, NOW - 1000, { research: true });
+    const { fetchImpl, openaiCalls } = routedFetch([responsesPayload([messageItem("unused")])]);
+    const summary = await runDueRoutines(store, RESEARCH_ENV, fetchImpl, NOW + 360_000);
+    assert.equal(summary.skippedNoBalance, 1);
+    assert.equal(openaiCalls.length, 0);
+  });
+});
+
+describe("routine email delivery", () => {
+  it("emails a done result to the account's verified email and says so in the note", async () => {
+    const { store, routine } = await storeWithRoutine("Summarize the news.", 500, NOW - 1000, { emailResults: true });
+    const { fetchImpl } = openaiOk("Morning news: quiet.");
+    // openaiOk only mocks OpenAI; route Resend through the same mock by
+    // wrapping it: any non-OpenAI URL gets a Resend-shaped ok.
+    const resendCalls: Array<Record<string, unknown>> = [];
+    const wrapped = (async (url: string, init: { body?: string }) => {
+      if (String(url).includes("api.resend.com")) {
+        resendCalls.push(JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>);
+        return new Response(JSON.stringify({ id: "msg_test" }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return fetchImpl(url, init);
+    }) as unknown as typeof fetch;
+    const summary = await runDueRoutines(store, RESEARCH_ENV, wrapped, NOW + 540_000);
+    assert.equal(summary.done, 1);
+    assert.equal(resendCalls.length, 1);
+    assert.equal(resendCalls[0].to, "ada@example.com");
+    assert.match(String(resendCalls[0].subject), /Polyagent routine: Briefing/);
+    assert.match(String(resendCalls[0].text), /Morning news: quiet\./);
+    const runs = await store.listRoutineRuns("user-1", routine.id, 5);
+    assert.equal(runs[0].status, "done");
+    assert.match(runs[0].note ?? "", /Emailed to ada@example\.com/);
+  });
+
+  it("with email delivery off, nothing is sent", async () => {
+    const { store } = await storeWithRoutine("Summarize the news.", 500);
+    const { fetchImpl, resendCalls } = routedFetch([responsesPayload([messageItem("Morning news: quiet.")])]);
+    const summary = await runDueRoutines(store, RESEARCH_ENV, fetchImpl, NOW + 720_000);
+    assert.equal(summary.done, 1);
+    assert.equal(resendCalls.length, 0);
+  });
+
+  it("with no verified email on the account, the run still succeeds and the note says so", async () => {
+    const { store, routine } = await storeWithRoutine("Summarize the news.", 500, NOW - 1000, {
+      emailResults: true,
+      userId: "user-2",
+      email: null,
+    });
+    const { fetchImpl, resendCalls } = routedFetch([responsesPayload([messageItem("Morning news: quiet.")])]);
+    const summary = await runDueRoutines(store, RESEARCH_ENV, fetchImpl, NOW + 900_000);
+    assert.equal(summary.done, 1);
+    assert.equal(resendCalls.length, 0);
+    const runs = await store.listRoutineRuns("user-2", routine.id, 5);
+    assert.match(runs[0].note ?? "", /no verified email address/);
+  });
+
+  it("with email not configured, the run still succeeds and the note says the email could not be sent", async () => {
+    const { store, routine } = await storeWithRoutine("Summarize the news.", 500, NOW - 1000, { emailResults: true });
+    const noMail = { ...RESEARCH_ENV, RESEND_API_KEY: undefined, POLYAGENT_EMAIL_FROM: undefined };
+    const { fetchImpl, resendCalls } = routedFetch([responsesPayload([messageItem("Morning news: quiet.")])]);
+    const summary = await runDueRoutines(store, noMail, fetchImpl, NOW + 1_080_000);
+    assert.equal(summary.done, 1);
+    assert.equal(resendCalls.length, 0);
+    const runs = await store.listRoutineRuns("user-1", routine.id, 5);
+    assert.match(runs[0].note ?? "", /could not be sent/);
+  });
+
+  it("a skipped run (no balance) is never emailed", async () => {
+    const { store } = await storeWithRoutine("Summarize the news.", 0, NOW - 1000, { emailResults: true });
+    const { fetchImpl, resendCalls } = routedFetch([responsesPayload([messageItem("unused")])]);
+    const summary = await runDueRoutines(store, RESEARCH_ENV, fetchImpl, NOW + 1_260_000);
+    assert.equal(summary.skippedNoBalance, 1);
+    assert.equal(resendCalls.length, 0);
   });
 });
