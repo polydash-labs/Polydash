@@ -109,8 +109,9 @@ export default function App() {
 
   // Hosted chat: no BYO key in the secure store, signed in. Chat is
   // paid with Poly credits; web/X search and voice stay off the hosted
-  // path because the server does not meter them. Image attachments are
-  // chat tokens and stay allowed.
+  // path on the phone — search bills are not in the usage the server
+  // meters, and Talk is still wired to BYO xAI only (see toggleMic).
+  // Image attachments are chat tokens and stay allowed.
   const hostedMode = !apiKey.trim() && session != null;
 
   // Poll the hosted balance when the person comes back to the app —

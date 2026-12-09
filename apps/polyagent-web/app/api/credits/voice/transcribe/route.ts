@@ -13,9 +13,12 @@ export function OPTIONS() {
  * Hosted speech-to-text: POST /api/credits/voice/transcribe.
  * Body: { audioBase64, mimeType, durationSeconds }. Reserve-then-settle
  * against the Poly credit balance at POLYAGENT_CREDITS_STT_USD_PER_MINUTE
- * (default 0 = voice input off, 503 naming the var). The audio is
- * forwarded to OpenAI for this one call only and never stored. BYO mode
- * is untouched — apps with their own OpenAI key never call this.
+ * (default 0 = voice input off, 503 naming the var). Billing uses the
+ * audio's own length, measured server-side from the uploaded bytes —
+ * the reported duration is verified before anything is reserved and a
+ * mismatch fails closed with a 400. The audio is forwarded to OpenAI
+ * for this one call only and never stored. BYO mode is untouched —
+ * apps with their own OpenAI key never call this.
  */
 export async function POST(request: Request) {
   try {
