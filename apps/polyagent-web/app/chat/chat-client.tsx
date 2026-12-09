@@ -9,15 +9,32 @@ import { PrivySignInPanel } from "@/components/privy/privy-auth";
 import { WalletSignInPanel } from "@/components/wallet/wallet-auth";
 import type { AgentWalletRead } from "@/lib/credits/agent-wallet";
 import { capSummary, formatEthBalance, formatUsd, topUpHref, truncateAddress } from "@/lib/wallet-display";
+import {
+  decryptChatRecord,
+  deriveChatSyncKey,
+  describeConflict,
+  syncChatHistory,
+  validateSyncPassphrase,
+  type ChatSyncConversation,
+  type ChatTombstone,
+  type RestoredAtMap,
+  type SyncConflict,
+} from "@/lib/chat-sync";
 
 const SESSION_KEY = "polyagent:session";
 const CONVERSATIONS_KEY = "polyagent:chat:conversations:v1";
+const SYNC_STATE_KEY = "polyagent:chat:sync:state:v1";
+const STALE_CONFLICTS_MS = 30 * 24 * 60 * 60 * 1000;
 
 interface SearchCounts {
   webCalls: number;
 }
 
 interface ChatMessage {
+  /** Stable id for sync (one blob per message, shared with desktop). */
+  id?: string;
+  /** Creation time, for sync ordering within a conversation. */
+  createdAt?: number;
   role: "user" | "assistant";
   content: string;
   /** True while the reply is still thinking (no text yet) — renders "Thinking…" instead of a blank bubble. */
@@ -100,15 +117,116 @@ function newConversation(): Conversation {
   };
 }
 
+function newMessageId(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return `msg_${crypto.randomUUID()}`;
+  return `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
 function loadConversations(): Conversation[] {
   try {
     const raw = localStorage.getItem(CONVERSATIONS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as Conversation[];
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    // One-time migration: chats saved before sync have messages with
+    // no id or timestamp. Index-based ids are stable — this app only
+    // ever appends messages — and createdAt keeps their order.
+    for (const conv of parsed) {
+      if (!Array.isArray(conv.messages)) conv.messages = [];
+      conv.messages.forEach((message, index) => {
+        if (!message.id) message.id = `msg_${conv.id}_${index}`;
+        if (typeof message.createdAt !== "number") message.createdAt = conv.createdAt + index;
+      });
+    }
+    return parsed;
   } catch {
     return [];
   }
+}
+
+interface SyncState {
+  lastPushAt: number;
+  lastPullAt: number;
+  tombstones: ChatTombstone[];
+  restoredAt: RestoredAtMap;
+}
+
+function loadSyncState(): SyncState {
+  try {
+    const raw = localStorage.getItem(SYNC_STATE_KEY);
+    if (!raw) return { lastPushAt: 0, lastPullAt: 0, tombstones: [], restoredAt: {} };
+    const parsed = JSON.parse(raw) as Partial<SyncState>;
+    return {
+      lastPushAt: typeof parsed.lastPushAt === "number" ? parsed.lastPushAt : 0,
+      lastPullAt: typeof parsed.lastPullAt === "number" ? parsed.lastPullAt : 0,
+      tombstones: Array.isArray(parsed.tombstones) ? parsed.tombstones : [],
+      restoredAt: parsed.restoredAt && typeof parsed.restoredAt === "object" ? parsed.restoredAt : {},
+    };
+  } catch {
+    return { lastPushAt: 0, lastPullAt: 0, tombstones: [], restoredAt: {} };
+  }
+}
+
+function saveSyncState(state: SyncState): void {
+  try {
+    localStorage.setItem(SYNC_STATE_KEY, JSON.stringify(state));
+  } catch {
+    // Storage full or unavailable: sync watermarks reset next visit.
+  }
+}
+
+/** Shape a local conversation for the sync module. Transient
+ *  "Thinking…" placeholders never sync; a message without an id gets
+ *  an index-based one, as in the load migration. */
+function toSyncConversation(conv: Conversation): ChatSyncConversation {
+  return {
+    id: conv.id,
+    title: conv.title,
+    createdAt: conv.createdAt,
+    updatedAt: conv.updatedAt,
+    messages: conv.messages
+      .filter((message) => !(message.thinking && !message.content.trim()))
+      .map((message, index) => ({
+        id: message.id ?? `msg_${conv.id}_${index}`,
+        role: message.role,
+        content: message.content,
+        createdAt: typeof message.createdAt === "number" ? message.createdAt : conv.createdAt + index,
+        ...(message.costCents !== undefined ? { costCents: message.costCents } : {}),
+        ...(message.usage ? { usage: message.usage } : {}),
+        ...(message.citations ? { citations: message.citations } : {}),
+        ...(message.search ? { search: message.search } : {}),
+        ...(message.searchCents !== undefined ? { searchCents: message.searchCents } : {}),
+        ...(message.imageCents !== undefined ? { imageCents: message.imageCents } : {}),
+      })),
+  };
+}
+
+/** Shape a synced conversation back into the local form. */
+function fromSyncConversation(conv: ChatSyncConversation): Conversation {
+  return {
+    id: conv.id,
+    title: conv.title,
+    createdAt: conv.createdAt,
+    updatedAt: conv.updatedAt,
+    messages: conv.messages.map((message) => ({
+      id: message.id,
+      createdAt: message.createdAt,
+      role: message.role,
+      content: message.content,
+      ...(message.costCents !== undefined ? { costCents: message.costCents } : {}),
+      ...(message.usage ? { usage: message.usage } : {}),
+      ...(message.citations ? { citations: message.citations } : {}),
+      ...(message.search ? { search: message.search } : {}),
+      ...(message.searchCents !== undefined ? { searchCents: message.searchCents } : {}),
+      ...(message.imageCents !== undefined ? { imageCents: message.imageCents } : {}),
+    })),
+  };
+}
+
+/** Cheap change signature for the auto-sync effect: ids, update times,
+ *  and message counts. Content edits always bump updatedAt on done. */
+function syncSignature(convs: Conversation[]): string {
+  return convs.map((conv) => `${conv.id}:${conv.updatedAt}:${conv.messages.length}`).join(",");
 }
 
 export default function ChatClient() {
@@ -143,6 +261,24 @@ export default function ChatClient() {
   const [lastFailed, setLastFailed] = useState("");
   const [recording, setRecording] = useState(false);
   const [speakingIndex, setSpeakingIndex] = useState<number | null>(null);
+  // Chat history sync: encrypted on this device (PBKDF2 → AES-256-GCM,
+  // same scheme as the desktop app) before upload; the server only
+  // stores ciphertext. The derived key lives in a ref — never in
+  // localStorage, never sent anywhere. Watermarks and tombstones live
+  // in localStorage under SYNC_STATE_KEY.
+  const [syncSalt, setSyncSalt] = useState("");
+  const [syncPassphrase, setSyncPassphrase] = useState("");
+  const [syncOn, setSyncOn] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [syncNote, setSyncNote] = useState("");
+  const [syncError, setSyncError] = useState("");
+  const [syncConflicts, setSyncConflicts] = useState<Array<{ conflict: SyncConflict; title: string; snippet: string; unreadable: boolean }>>([]);
+  const [syncSkipped, setSyncSkipped] = useState(0);
+  const syncKeyRef = useRef<CryptoKey | null>(null);
+  const syncStateRef = useRef<SyncState>(typeof window === "undefined" ? { lastPushAt: 0, lastPullAt: 0, tombstones: [], restoredAt: {} } : loadSyncState());
+  const conversationsRef = useRef<Conversation[]>([]);
+  const lastAutoSyncSigRef = useRef("");
+  const syncInFlightRef = useRef(false);
   // The agent wallet, shown in chat itself — read-only, from the
   // wallets linked to this account plus the public on-chain read.
   const [agentWallets, setAgentWallets] = useState<string[]>([]);
@@ -233,6 +369,216 @@ export default function ChatClient() {
     }
   }, []);
 
+  const loadSessionInfo = useCallback(async (sessionToken: string) => {
+    // The sync salt is public (the passphrase never leaves the device);
+    // it is only needed to derive the sync key. A failure here just
+    // leaves sync off — chatting still works.
+    try {
+      const res = await fetch("/api/account/session", {
+        headers: { authorization: `Bearer ${sessionToken}` },
+      });
+      const body = (await res.json().catch(() => ({}))) as { syncSalt?: string };
+      if (res.ok && typeof body.syncSalt === "string") setSyncSalt(body.syncSalt);
+    } catch {
+      // Sync stays off.
+    }
+  }, []);
+
+  /**
+   * One sync round (push newer records, pull newer ones, merge). Reads
+   * conversations and sync state from refs so conflict actions can
+   * update them first and then sync deterministically.
+   */
+  const runSync = useCallback(async (options?: { fullPull?: boolean }) => {
+    const key = syncKeyRef.current;
+    if (!key || !token || syncInFlightRef.current) return;
+    syncInFlightRef.current = true;
+    setSyncing(true);
+    setSyncError("");
+    try {
+      const state = syncStateRef.current;
+      const result = await syncChatHistory({
+        token,
+        key,
+        conversations: conversationsRef.current.map(toSyncConversation),
+        tombstones: state.tombstones,
+        restoredAt: state.restoredAt,
+        lastPushAt: state.lastPushAt,
+        lastPullAt: state.lastPullAt,
+        fullPull: options?.fullPull ?? false,
+      });
+      const next: SyncState = {
+        lastPushAt: result.lastPushAt,
+        lastPullAt: result.lastPullAt,
+        tombstones: result.tombstones,
+        restoredAt: state.restoredAt,
+      };
+      syncStateRef.current = next;
+      saveSyncState(next);
+      const merged = result.conversations.map(fromSyncConversation);
+      conversationsRef.current = merged;
+      setConversations(merged);
+      lastAutoSyncSigRef.current = syncSignature(merged);
+      setSyncSkipped(result.skipped);
+      const views: Array<{ conflict: SyncConflict; title: string; snippet: string; unreadable: boolean }> = [];
+      for (const conflict of result.conflicts) {
+        const described = await describeConflict(key, conflict);
+        views.push({
+          conflict,
+          title: described?.title ?? "A synced record",
+          snippet: described?.snippet ?? "",
+          unreadable: described === null,
+        });
+      }
+      setSyncConflicts(views);
+      const parts: string[] = [];
+      if (result.pushed > 0) parts.push(`pushed ${result.pushed}`);
+      if (result.pulled > 0) parts.push(`pulled ${result.pulled}`);
+      setSyncNote(
+        `Synced just now${parts.length ? ` — ${parts.join(", ")}` : ""}` +
+          `${result.conflicts.length ? ` · ${result.conflicts.length} conflict${result.conflicts.length === 1 ? "" : "s"} need${result.conflicts.length === 1 ? "s" : ""} a look below` : ""}` +
+          `${result.skipped ? ` · ${result.skipped} record${result.skipped === 1 ? "" : "s"} too large to sync` : ""}.`,
+      );
+    } catch (err) {
+      setSyncError(err instanceof Error ? err.message : "Sync failed.");
+    } finally {
+      syncInFlightRef.current = false;
+      setSyncing(false);
+    }
+  }, [token]);
+
+  const enableSync = async () => {
+    const problem = validateSyncPassphrase(syncPassphrase);
+    if (problem) {
+      setSyncError(problem);
+      return;
+    }
+    if (!syncSalt) {
+      setSyncError("Sign in again to sync — the account salt is missing.");
+      return;
+    }
+    setSyncError("");
+    try {
+      const key = await deriveChatSyncKey(syncPassphrase, syncSalt);
+      syncKeyRef.current = key;
+      setSyncPassphrase("");
+      setSyncOn(true);
+      setSyncNote("Sync is on — your chats are encrypted on this device before upload.");
+      await runSync({ fullPull: true });
+    } catch (err) {
+      syncKeyRef.current = null;
+      setSyncError(err instanceof Error ? err.message : "Could not start sync.");
+    }
+  };
+
+  function stopSync() {
+    syncKeyRef.current = null;
+    setSyncOn(false);
+    setSyncConflicts([]);
+    setSyncNote("Sync is off — your chats stay in this browser only.");
+  }
+
+  /**
+   * Resolve one kept conflict. "keep-live" discards the losing version
+   * and the next pull converges on the live one. "restore" adopts the
+   * losing version locally first (decrypting it with the sync key),
+   * then re-pushes it as the newest envelope so every device converges
+   * on it — a restore of an unreadable version is refused.
+   */
+  const resolveConflict = async (
+    view: { conflict: SyncConflict; title: string; snippet: string; unreadable: boolean },
+    action: "keep-live" | "restore",
+  ) => {
+    const key = syncKeyRef.current;
+    if (!key || !token) return;
+    setSyncError("");
+    let adopted: Conversation[] | null = null;
+    let restoredAt: RestoredAtMap | null = null;
+    if (action === "restore") {
+      let decoded: unknown;
+      try {
+        decoded = await decryptChatRecord(key, view.conflict.nonce, view.conflict.ciphertext);
+      } catch {
+        setSyncError("That version couldn't be read with this passphrase — keep the current one or remove it.");
+        return;
+      }
+      if (!decoded || typeof decoded !== "object") {
+        setSyncError("That version couldn't be read — keep the current one or remove it.");
+        return;
+      }
+      const body = decoded as Record<string, unknown>;
+      const now = Date.now();
+      const current = conversationsRef.current;
+      restoredAt = { ...syncStateRef.current.restoredAt };
+      if (view.conflict.collection === "conversations" && typeof body.title === "string") {
+        restoredAt[`conversations:${view.conflict.id}`] = now;
+        adopted = current.map((conv) =>
+          conv.id === view.conflict.id ? { ...conv, title: body.title as string, updatedAt: now } : conv,
+        );
+      } else if (view.conflict.collection === "messages" && typeof body.content === "string") {
+        restoredAt[`messages:${view.conflict.id}`] = now;
+        adopted = current.map((conv) => ({
+          ...conv,
+          messages: conv.messages.map((message) =>
+            message.id === view.conflict.id
+              ? { ...message, content: body.content as string, createdAt: typeof body.createdAt === "number" ? (body.createdAt as number) : message.createdAt }
+              : message,
+          ),
+        }));
+      } else {
+        setSyncError("That version couldn't be read — keep the current one or remove it.");
+        return;
+      }
+    }
+    try {
+      const res = await fetch("/api/sync/conflicts/cleanup", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          resolutions: [{ collection: view.conflict.collection, id: view.conflict.id, updatedAt: view.conflict.updatedAt, action }],
+        }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setSyncError(body.error ?? "Could not resolve that conflict.");
+        return;
+      }
+    } catch {
+      setSyncError("Couldn't reach the server.");
+      return;
+    }
+    if (adopted && restoredAt) {
+      const state: SyncState = { ...syncStateRef.current, restoredAt };
+      syncStateRef.current = state;
+      saveSyncState(state);
+      conversationsRef.current = adopted;
+      setConversations(adopted);
+    }
+    await runSync({ fullPull: true });
+  };
+
+  const cleanupStaleConflicts = async () => {
+    if (!token) return;
+    setSyncError("");
+    try {
+      const res = await fetch("/api/sync/conflicts/cleanup", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ staleOlderThanMs: STALE_CONFLICTS_MS }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { error?: string; staleRemoved?: number };
+      if (!res.ok) {
+        setSyncError(body.error ?? "Could not clean up old conflicts.");
+        return;
+      }
+      const removed = body.staleRemoved ?? 0;
+      setSyncNote(`Removed ${removed} old conflict${removed === 1 ? "" : "s"}.`);
+      await runSync({ fullPull: true });
+    } catch {
+      setSyncError("Couldn't reach the server.");
+    }
+  };
+
   // The $5 trial grant is one claim per account (POST /api/credits/trial).
   // Shown next to the balance while the balance is zero AND the trial was
   // never granted (the balance endpoint returns trialGrantedAt). Every
@@ -296,10 +642,29 @@ export default function ChatClient() {
       setToken(saved);
       void loadBalance(saved);
       void loadAgentWallet(saved);
+      void loadSessionInfo(saved);
     }
     void loadModels();
     setSessionChecked(true);
-  }, [loadBalance, loadAgentWallet, loadModels]);
+  }, [loadBalance, loadAgentWallet, loadModels, loadSessionInfo]);
+
+  // Keep the ref mirror current for runSync and conflict actions.
+  useEffect(() => {
+    conversationsRef.current = conversations;
+  }, [conversations]);
+
+  // Auto-sync: a couple of seconds after a chat changes (and never
+  // mid-stream — a half-written reply must not sync). The signature
+  // guard stops the merge result re-triggering another round.
+  useEffect(() => {
+    if (!syncOn || streaming) return;
+    const sig = syncSignature(conversations);
+    if (sig === lastAutoSyncSigRef.current) return;
+    const timer = window.setTimeout(() => {
+      void runSync();
+    }, 2000);
+    return () => window.clearTimeout(timer);
+  }, [conversations, streaming, syncOn, runSync]);
 
   // Keep the wallet card fresh while chatting — same 30-second cadence
   // as the desktop strip. Silent when signed out or wallet-less.
@@ -311,8 +676,8 @@ export default function ChatClient() {
     return () => window.clearInterval(timer);
   }, [token, loadAgentWallet]);
 
-  // Conversations live in this browser only — there is no server history
-  // yet, and the page says so above.
+  // Conversations live in localStorage; when sync is on, the debounced
+  // auto-sync effect below pushes them (encrypted) to the server.
   useEffect(() => {
     try {
       localStorage.setItem(CONVERSATIONS_KEY, JSON.stringify(conversations));
@@ -331,6 +696,7 @@ export default function ChatClient() {
     setSessionChecked(true);
     await loadBalance(sessionToken);
     await loadAgentWallet(sessionToken);
+    await loadSessionInfo(sessionToken);
   }
 
   function updateConversation(id: string, updater: (conv: Conversation) => Conversation) {
@@ -339,7 +705,7 @@ export default function ChatClient() {
 
   /** One hosted image for a "draw me X" message, billed per image. */
   async function sendImage(convId: string, prompt: string) {
-    const assistantMessage: ChatMessage = { role: "assistant", content: "" };
+    const assistantMessage: ChatMessage = { id: newMessageId(), createdAt: Date.now(), role: "assistant", content: "" };
     updateConversation(convId, (conv) => ({ ...conv, messages: [...conv.messages, assistantMessage] }));
     setStreaming(true);
     try {
@@ -561,7 +927,7 @@ export default function ChatClient() {
     setNeedsTopup(false);
     setLastFailed("");
     const convId = active?.id ?? newConversation().id;
-    const userMessage: ChatMessage = { role: "user", content: text };
+    const userMessage: ChatMessage = { id: newMessageId(), createdAt: Date.now(), role: "user", content: text };
     if (!active) {
       const conv = newConversation();
       conv.id = convId;
@@ -590,7 +956,7 @@ export default function ChatClient() {
     // seconds before the first token, and a blank bubble reads as a
     // dead chat. The server's thinking heartbeat keeps this state
     // alive; the first delta clears it.
-    const assistantMessage: ChatMessage = { role: "assistant", content: "", thinking: true };
+    const assistantMessage: ChatMessage = { id: newMessageId(), createdAt: Date.now(), role: "assistant", content: "", thinking: true };
     updateConversation(convId, (conv) => ({ ...conv, messages: [...conv.messages, assistantMessage] }));
     setStreaming(true);
     const controller = new AbortController();
@@ -808,6 +1174,25 @@ export default function ChatClient() {
   }
 
   function deleteConversation(id: string) {
+    // A delete syncs as tombstones (conversation + its messages), so
+    // another device does not resurrect the chat on its next pull.
+    // Tombstones are recorded even with sync off, so turning sync on
+    // later still propagates the delete.
+    const conv = conversations.find((c) => c.id === id);
+    if (conv) {
+      const now = Date.now();
+      const state = syncStateRef.current;
+      const tombstones: ChatTombstone[] = [
+        ...state.tombstones.filter((t) => t.id !== id && !conv.messages.some((m) => m.id === t.id)),
+        { collection: "conversations" as const, id, updatedAt: now },
+        ...conv.messages
+          .filter((m) => m.id)
+          .map((m) => ({ collection: "messages" as const, id: m.id as string, updatedAt: now })),
+      ].slice(-500);
+      const next: SyncState = { ...state, tombstones };
+      syncStateRef.current = next;
+      saveSyncState(next);
+    }
     setConversations((prev) => prev.filter((c) => c.id !== id));
     if (activeId === id) setActiveId(null);
   }
@@ -955,7 +1340,7 @@ export default function ChatClient() {
       <div className="chat-layout">
         <aside className="chat-list" aria-label="Conversations">
           <h2>Chats</h2>
-          {conversations.length === 0 && <p className="note">No chats yet — they&rsquo;re saved in this browser only.</p>}
+          {conversations.length === 0 && <p className="note">{syncOn ? "No chats yet." : "No chats yet — they\u2019re saved in this browser only."}</p>}
           {conversations.map((conv) => (
             <div key={conv.id} className={conv.id === activeId ? "chat-conv chat-conv-on" : "chat-conv"}>
               <button type="button" onClick={() => { setActiveId(conv.id); setStreamError(""); setNeedsTopup(false); }}>
@@ -970,6 +1355,87 @@ export default function ChatClient() {
               </button>
             </div>
           ))}
+
+          {/* Chat history sync: encrypted on this device (PBKDF2 →
+              AES-256-GCM, the same scheme as the desktop app) before
+              upload; the server only stores ciphertext. The passphrase
+              is asked once per visit and never stored. */}
+          <div className="chat-sync" aria-label="Chat sync">
+            <h2>Sync</h2>
+            {!syncOn ? (
+              <>
+                <p className="note">
+                  Sync your chats to your account, encrypted on this device
+                  before upload — the server only stores ciphertext it
+                  can&rsquo;t read. Use the same passphrase on every device
+                  (the desktop app uses the same one). If you forget it,
+                  synced chats can&rsquo;t be read back.
+                </p>
+                <label>
+                  Sync passphrase
+                  <input
+                    type="password"
+                    value={syncPassphrase}
+                    autoComplete="off"
+                    placeholder="At least 8 characters"
+                    onChange={(event) => setSyncPassphrase(event.target.value)}
+                  />
+                </label>
+                <button type="button" className="btn" onClick={() => void enableSync()} disabled={!syncSalt || syncing}>
+                  Enable sync
+                </button>
+                {!syncSalt && <p className="note">Sign in to sync.</p>}
+              </>
+            ) : (
+              <>
+                <p className="note">{syncNote || "Sync is on."}</p>
+                {syncSkipped > 0 && (
+                  <p className="note">
+                    {syncSkipped} record{syncSkipped === 1 ? "" : "s"} too large to sync — split a very long chat to sync it.
+                  </p>
+                )}
+                <button type="button" className="btn" onClick={() => void runSync({ fullPull: true })} disabled={syncing || streaming}>
+                  {syncing ? "Syncing…" : "Sync now"}
+                </button>{" "}
+                <button type="button" className="btn" onClick={stopSync} disabled={syncing}>
+                  Stop syncing
+                </button>
+                {syncConflicts.length > 0 && (
+                  <div className="chat-conflicts">
+                    <p className="note">
+                      {syncConflicts.length} record{syncConflicts.length === 1 ? "" : "s"} changed on two devices at once.
+                      The version that lost is kept here — pick which one stands.
+                    </p>
+                    {syncConflicts.map((view) => (
+                      <div key={`${view.conflict.collection}:${view.conflict.id}:${view.conflict.updatedAt}`} className="chat-conflict">
+                        <p>
+                          <strong>{view.title}</strong>
+                          {view.snippet ? ` — “${view.snippet}”` : ""}
+                        </p>
+                        <p className="note">
+                          {view.unreadable
+                            ? "This version can't be read with this passphrase."
+                            : `Edited ${new Date(view.conflict.updatedAt).toLocaleString()} — the version from ${new Date(view.conflict.supersededByUpdatedAt).toLocaleString()} is the one showing now.`}
+                        </p>
+                        <button type="button" className="btn" onClick={() => void resolveConflict(view, "keep-live")} disabled={syncing}>
+                          Keep current
+                        </button>{" "}
+                        {!view.unreadable && (
+                          <button type="button" className="btn" onClick={() => void resolveConflict(view, "restore")} disabled={syncing}>
+                            Restore this version
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                    <button type="button" className="btn" onClick={() => void cleanupStaleConflicts()} disabled={syncing}>
+                      Remove conflicts older than 30 days
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+            {syncError && <p className="notice">{syncError}</p>}
+          </div>
         </aside>
 
         <section className="chat-main" aria-label="Chat">
@@ -1134,8 +1600,10 @@ export default function ChatClient() {
             image. Polypad lookups (funds, tokens, agents, jobs) are free
             reads — only the chat reply costs Poly credits. Payments and
             paid jobs are drafted here with the exact amount and fee, and
-            need your approval on desktop with your wallet. Your chats are
-            stored in this browser only — clearing browser data loses them.
+            need your approval on desktop with your wallet.{" "}
+            {syncOn
+              ? "Your chats sync to your account — encrypted on this device before upload, so the server can't read them. Generated images stay on the device that made them."
+              : "Your chats are stored in this browser only — clearing browser data loses them. Turn on sync in the sidebar to keep them across devices."}
           </p>
         </section>
       </div>
