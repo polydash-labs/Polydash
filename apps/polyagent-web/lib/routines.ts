@@ -15,18 +15,24 @@
  * GET /api/routines/run, which claims due routines, runs each prompt
  * through the hosted chat path (same engine + metering — a routine run
  * costs Poly credits like a chat turn), and stores the result. The user
- * reads results in the in-app routines inbox (/routines). Email/push is
- * out of scope for this slice: the codebase has a mail path only for
- * magic-link codes (Resend, lib/account.ts) and no routine-notification
- * mailer.
+ * reads results in the in-app routines inbox (/routines), and a
+ * routine with email delivery on also gets its result emailed to the
+ * account's verified email address (lib/routines/email.ts) — never to
+ * any other address, and never when the account has no verified email
+ * (wallet-only accounts). A routine with research on runs as a hosted
+ * research turn instead of a text-only turn: web search plus read-only
+ * Polypad tools, with the same reserve-then-settle metering and the
+ * same draft rule for approval-class prompts (lib/credits/research.ts).
  *
  * Safety, by construction:
- * - A routine run is a TEXT-ONLY chat turn: no tools are offered to the
- *   model, so a routine can never spend, sign, post, or send anything
- *   unattended. If the routine's prompt itself asks for an approval-class
- *   action (same word lists as the desktop approval classifier), the run
- *   still happens but its result is stored as a DRAFT the user approves
- *   in chat — the action is never executed.
+ * - A routine run offers NO approval-class tools: the text-only path
+ *   offers no tools at all, and the research path offers only the
+ *   read-only Polypad tools, so a routine can never spend, sign, post,
+ *   or send anything unattended. If the routine's prompt itself asks
+ *   for an approval-class action (same word lists as the desktop
+ *   approval classifier), the run still happens but its result is
+ *   stored as a DRAFT the user approves in chat — the action is never
+ *   executed.
  * - A routine with no balance simply does not run (status
  *   "skipped_no_balance") and says so in the inbox; it does not count
  *   as a failure.
@@ -66,6 +72,14 @@ export interface RoutineRecord {
   name: string;
   prompt: string;
   schedule: RoutineSchedule;
+  /** Research run: web search + read-only Polypad tools instead of a
+   *  text-only turn. Off by default; the run still never executes an
+   *  approval-class action (see the header). */
+  research: boolean;
+  /** Email the run's result to the account's verified email address
+   *  (done/draft runs only). Off by default; never sent when the
+   *  account has no verified email. */
+  emailResults: boolean;
   enabled: boolean;
   /** Auto-paused after too many consecutive failures. Resume clears it. */
   paused: boolean;
@@ -170,7 +184,7 @@ export function parseSchedule(value: unknown): { schedule: RoutineSchedule } | {
 
 /** Validate a routine create/update body. Returns the cleaned fields. */
 export function parseRoutineInput(body: Record<string, unknown>): {
-  input: { name: string; prompt: string; schedule: RoutineSchedule };
+  input: { name: string; prompt: string; schedule: RoutineSchedule; research: boolean; emailResults: boolean };
 } | { error: string } {
   const name = typeof body.name === "string" ? body.name.trim() : "";
   if (name.length < 1 || name.length > 80) return { error: "Give the routine a name, up to 80 characters." };
@@ -180,7 +194,17 @@ export function parseRoutineInput(body: Record<string, unknown>): {
   }
   const parsed = parseSchedule(body.schedule);
   if ("error" in parsed) return { error: parsed.error };
-  return { input: { name, prompt, schedule: parsed.schedule } };
+  // Both flags are opt-in booleans; anything else (including a
+  // client-sent string) means off, never on.
+  return {
+    input: {
+      name,
+      prompt,
+      schedule: parsed.schedule,
+      research: body.research === true,
+      emailResults: body.emailResults === true,
+    },
+  };
 }
 
 // --- Timezone-aware next-run math (no cron syntax, no dependencies) ---

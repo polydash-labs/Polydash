@@ -240,6 +240,65 @@ export function searchServerTools(kind: SearchKind): Array<{ type: "web_search" 
   return kind === "web" ? [{ type: "web_search" }] : [];
 }
 
+/** One function call the model asked for (Responses API `function_call`
+ *  output item). `arguments` is the parsed object; unparseable
+ *  arguments become {} so a bad call is reported, never crashed on. */
+export interface HostedFunctionCall {
+  /** The call id the follow-up turn echoes back as function_call_output. */
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+}
+
+/** OpenAI function-style tool defs, mapped to the Responses API's
+ *  function-tool shape. The caller supplies the defs; invalid entries
+ *  are dropped. Used by the JSON route (routines / research turns) and
+ *  the stream route (hosted chat). */
+export function parseFunctionTools(value: unknown): Array<{ type: "function"; name: string; description?: string; parameters?: unknown }> {
+  if (!Array.isArray(value)) return [];
+  const tools: Array<{ type: "function"; name: string; description?: string; parameters?: unknown }> = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const { name, description, input_schema } = item as Record<string, unknown>;
+    if (typeof name !== "string" || name === "") continue;
+    const tool: { type: "function"; name: string; description?: string; parameters?: unknown } = { type: "function", name };
+    if (typeof description === "string") tool.description = description;
+    if (input_schema && typeof input_schema === "object") tool.parameters = input_schema;
+    tools.push(tool);
+  }
+  return tools;
+}
+
+/** The function calls in a completed Responses payload, in order.
+ *  Message items and anything without a name are ignored. */
+export function extractFunctionCalls(payload: Record<string, unknown>): HostedFunctionCall[] {
+  const output = payload.output;
+  if (!Array.isArray(output)) return [];
+  const calls: HostedFunctionCall[] = [];
+  for (const item of output) {
+    if (!item || typeof item !== "object") continue;
+    const record = item as Record<string, unknown>;
+    if (record.type !== "function_call") continue;
+    const name = typeof record.name === "string" ? record.name : "";
+    if (!name) continue;
+    const id = typeof record.call_id === "string" && record.call_id
+      ? record.call_id
+      : typeof record.id === "string" ? record.id : "";
+    if (!id) continue;
+    let args: Record<string, unknown> = {};
+    if (typeof record.arguments === "string" && record.arguments) {
+      try {
+        const parsed: unknown = JSON.parse(record.arguments);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) args = parsed as Record<string, unknown>;
+      } catch {
+        args = {};
+      }
+    }
+    calls.push({ id, name, arguments: args });
+  }
+  return calls;
+}
+
 /** Marked-up search cost in whole cents (ceiled, like token cost). */
 export function searchCostCents(usage: SearchUsage, pricing: SearchPricing, markupBps: number): number {
   const raw =
@@ -435,7 +494,7 @@ export async function runHostedChat(
   store: AccountStore,
   env: Env,
   userId: string,
-  body: { input?: unknown; model?: string; search?: unknown; maxOutputTokens?: number; requestId?: string },
+  body: { input?: unknown; model?: string; search?: unknown; tools?: unknown; toolResults?: unknown; maxOutputTokens?: number; requestId?: string },
   fetchImpl: typeof fetch = fetch,
   now = Date.now(),
 ): Promise<HostedResult> {
@@ -478,6 +537,29 @@ export async function runHostedChat(
 
   const reserveCents = reserveCentsFor(inputText, maxOutputTokens, pricing)
     + (searchKind ? searchReserveCents(searchKind, searchPricing, pricing.markupBps) : 0);
+  // Function tools ride on this turn (research turns / routine
+  // research runs): the caller supplies the defs — only read-only
+  // tools are ever offered here, and the caller's executor enforces
+  // that again before any call runs. Tool results arrive as
+  // function_call_output items appended to the input; the base input
+  // is the conversation so far (an array the caller built, or the
+  // plain prompt on the first round).
+  const functionTools = parseFunctionTools(body.tools);
+  const toolResults = parseToolResults(body.toolResults);
+  let requestInput: unknown = body.input ?? inputText;
+  if (toolResults.length > 0) {
+    const baseItems: unknown[] = Array.isArray(body.input)
+      ? [...body.input]
+      : [{ role: "user", content: inputText }];
+    requestInput = [
+      ...baseItems,
+      ...toolResults.map((result) => ({
+        type: "function_call_output",
+        call_id: result.id,
+        output: typeof result.output === "string" ? result.output : JSON.stringify(result.output),
+      })),
+    ];
+  }
   try {
     const reserved = await store.reserveCredits(userId, requestId, reserveCents, now);
     if (!reserved.ok) {
@@ -495,11 +577,15 @@ export async function runHostedChat(
           model,
           // Pass the client's input through as-is (string or Responses
           // item array). inputText above is only the reserve/cap estimate.
-          input: body.input ?? inputText,
+          input: requestInput,
           max_output_tokens: maxOutputTokens,
           // Server-side search tools are added by the proxy, never by
           // the client — only web_search exists on the hosted provider.
-          ...(searchKind ? { tools: searchServerTools(searchKind) } : {}),
+          // Function tools come from the caller (research turns /
+          // routine research runs) and ride alongside them.
+          ...((searchKind || functionTools.length > 0)
+            ? { tools: [...(searchKind ? searchServerTools(searchKind) : []), ...functionTools] }
+            : {}),
         }),
       });
     } catch {
@@ -553,6 +639,11 @@ export async function runHostedChat(
     });
     const text = extractOutputText(payload);
     const citations = citationsFromResponsesPayload(payload);
+    // Function calls the model asked for: the caller runs them (read-only
+    // only) and posts the results back for another round. A turn that
+    // asked for tools still settles its usage above — the reply is
+    // metered per round, like the chat stream's tool rounds.
+    const toolCalls = extractFunctionCalls(payload);
     return {
       ok: true, status: 200,
       body: {
@@ -566,6 +657,7 @@ export async function runHostedChat(
         costCents: actualCents, balanceCents: settled.balanceAfterCents, requestId,
         ...(searchKind ? { search: { ...searchUsage, searchCents } } : {}),
         ...(citations.length > 0 ? { citations } : {}),
+        ...(toolCalls.length > 0 ? { toolCalls } : {}),
       },
     };
   } finally {
@@ -685,21 +777,10 @@ function parseToolResults(value: unknown): StreamToolResult[] {
   return results;
 }
 
-/** OpenAI function-style tool defs supplied by the client, mapped to the
- *  Responses API's function-tool shape. Invalid entries are dropped. */
+/** Function-tool defs for the stream route — see the shared
+ *  parseFunctionTools above (the JSON route uses the same shape). */
 function parseTools(value: unknown): Array<{ type: "function"; name: string; description?: string; parameters?: unknown }> {
-  if (!Array.isArray(value)) return [];
-  const tools: Array<{ type: "function"; name: string; description?: string; parameters?: unknown }> = [];
-  for (const item of value) {
-    if (!item || typeof item !== "object") continue;
-    const { name, description, input_schema } = item as Record<string, unknown>;
-    if (typeof name !== "string" || name === "") continue;
-    const tool: { type: "function"; name: string; description?: string; parameters?: unknown } = { type: "function", name };
-    if (typeof description === "string") tool.description = description;
-    if (input_schema && typeof input_schema === "object") tool.parameters = input_schema;
-    tools.push(tool);
-  }
-  return tools;
+  return parseFunctionTools(value);
 }
 
 /**

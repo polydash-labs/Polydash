@@ -8,7 +8,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "node --experimental-strip-types --experimental-test-module-mocks --test lib/releases.test.ts lib/connectors.test.ts lib/oauth-broker.test.ts lib/account.test.ts lib/account-store.test.ts lib/chat-sync.test.ts lib/credits/credits.test.ts lib/credits/privy.test.ts lib/credits/stream.test.ts lib/credits/search.test.ts lib/credits/voice-image.test.ts lib/credits/audio-duration.test.ts lib/credits/usage.test.ts lib/credits/agent-wallet.test.ts lib/credits/wallet-signin.test.ts lib/wallet-display.test.ts lib/qr.test.ts lib/google-tools.test.ts lib/routines.test.ts lib/routines/runner.test.ts lib/polypad-actions.test.ts lib/polypad-tools.test.ts components/wallet/featured-wallets.test.ts components/wallet/wallet-auto-sign.test.ts"
+    "test": "node --experimental-strip-types --experimental-test-module-mocks --test lib/releases.test.ts lib/connectors.test.ts lib/oauth-broker.test.ts lib/account.test.ts lib/account-store.test.ts lib/chat-sync.test.ts lib/credits/credits.test.ts lib/credits/privy.test.ts lib/credits/stream.test.ts lib/credits/search.test.ts lib/credits/research.test.ts lib/credits/voice-image.test.ts lib/credits/audio-duration.test.ts lib/credits/usage.test.ts lib/credits/agent-wallet.test.ts lib/credits/wallet-signin.test.ts lib/wallet-display.test.ts lib/qr.test.ts lib/google-tools.test.ts lib/routines.test.ts lib/routines/runner.test.ts lib/polypad-actions.test.ts lib/polypad-tools.test.ts components/wallet/featured-wallets.test.ts components/wallet/wallet-auto-sign.test.ts"
   },
   "dependencies": {
     "@fontsource/inter": "^5.3.1",
