@@ -2,8 +2,19 @@
  * OAuth broker for providers that do not offer dynamic client registration.
  * Client secrets stay in the environment. Tokens are returned to the desktop
  * and are not written to a database, cookie, or log.
+ *
+ * Web sign-in (hosted web chat, Google only): the same start/callback/
+ * redeem flow, but the ticket's redirect is the browser's own /chat page
+ * (web_redirect, same host — see isAllowedWebRedirect) instead of the
+ * desktop callback. The tokens still go only to the caller, never to a
+ * database; the web tab keeps them in memory only (see
+ * lib/google-connect.ts). The web flow is flag-gated on
+ * POLYAGENT_HOSTED_GOOGLE_ENABLED (see hostedGoogleEnabled in
+ * lib/google-tools.ts): with the flag off, start refuses web_redirect
+ * and the desktop flow is untouched.
  */
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { hostedGoogleEnabled } from "./google-tools.ts";
 
 export const BROKER_PROVIDERS = ["github", "google", "slack", "x", "notion", "vercel", "linear", "spotify"] as const;
 export type BrokerProvider = (typeof BROKER_PROVIDERS)[number];
@@ -16,6 +27,17 @@ export const CONNECTOR_SCOPES: Record<string, readonly string[]> = {
   gmail: ["openid", "email", "https://www.googleapis.com/auth/gmail.readonly"],
   gdrive: ["openid", "email", "https://www.googleapis.com/auth/drive.readonly"],
   gcal: ["openid", "email", "https://www.googleapis.com/auth/calendar.readonly"],
+  // Hosted web chat signs in once for all three Google services: one
+  // grant, all three read-only scopes, so the chat can search Gmail,
+  // list Drive, and read the calendar from the same connection. The
+  // desktop keeps its per-connector grants (gmail / gdrive / gcal).
+  google: [
+    "openid",
+    "email",
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/drive.readonly",
+    "https://www.googleapis.com/auth/calendar.readonly",
+  ],
   slack: [
     "channels:history",
     "channels:read",
@@ -96,7 +118,11 @@ export function credentials(provider: BrokerProvider, env: Record<string, string
 }
 
 export function connectorFor(provider: BrokerProvider, connector: string | null): string | null {
-  if (provider === "google") return connector === "gmail" || connector === "gdrive" || connector === "gcal" ? connector : null;
+  if (provider === "google") {
+    // "google" is the hosted-chat connector: one grant with all three
+    // read-only Google scopes. The desktop uses gmail / gdrive / gcal.
+    return connector === "gmail" || connector === "gdrive" || connector === "gcal" || connector === "google" ? connector : null;
+  }
   if (!connector || connector === provider) return provider;
   return null;
 }
@@ -118,6 +144,47 @@ export function isAllowedDesktopRedirect(value: string): boolean {
   if (url.username || url.password || url.hash) return false;
   const port = Number(url.port);
   return Number.isInteger(port) && port > 0 && port < 65536;
+}
+
+/**
+ * Shape of a web OAuth return: exactly the /chat page, no query or
+ * hash of its own (the callback appends code/state/ticket), no
+ * credentials. https always; http only on loopback, for local dev.
+ * The host itself is NOT checked here — verifyTicket cannot know
+ * which host started the flow (a preview tab starts it, the
+ * production callback verifies it). The host is bound at start
+ * time instead (isAllowedWebRedirect) and the ticket is HMAC-signed,
+ * so a forged ticket for a foreign host cannot exist.
+ */
+export function isWebRedirectShape(value: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  if (url.pathname !== "/chat") return false;
+  if (url.username || url.password || url.search || url.hash) return false;
+  if (url.protocol === "https:") return true;
+  if (url.protocol === "http:" && (url.hostname === "localhost" || url.hostname === "127.0.0.1")) return true;
+  return false;
+}
+
+/**
+ * A web redirect is allowed only when it is the /chat page on the
+ * very host that served the start request — the browser that asked
+ * for the sign-in is the browser that gets the code back. A foreign
+ * host, a different path, or a http non-loopback URL is refused.
+ */
+export function isAllowedWebRedirect(value: string, host: string): boolean {
+  if (!isWebRedirectShape(value)) return false;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  return url.host === host;
 }
 
 interface Ticket {
@@ -154,7 +221,10 @@ export function verifyTicket(token: string, secret: string, nowSeconds: number):
   }
   if (!isProvider(ticket.p) || typeof ticket.s !== "string" || typeof ticket.c !== "string") return null;
   if (typeof ticket.e !== "number" || ticket.e < nowSeconds) return null;
-  if (!isAllowedDesktopRedirect(ticket.r)) return null;
+  // The redirect is either a desktop callback or a web /chat return
+  // (shape-checked; the host was bound at start time and the ticket
+  // is HMAC-signed, so a foreign host cannot be smuggled in here).
+  if (!isAllowedDesktopRedirect(ticket.r) && !isWebRedirectShape(ticket.r)) return null;
   return ticket;
 }
 
@@ -203,7 +273,13 @@ function json(body: unknown, status = 200): Response {
 
 export async function handleStatus(providerName: string, env: Record<string, string | undefined>): Promise<Response> {
   if (!isProvider(providerName)) return json({ error: "Unknown provider." }, 404);
-  return json({ provider: providerName, configured: credentials(providerName, env) !== null });
+  // The chat page reads hostedEnabled for google to decide whether
+  // to show the Google panel at all. Other providers never carry it.
+  return json({
+    provider: providerName,
+    configured: credentials(providerName, env) !== null,
+    ...(providerName === "google" ? { hostedEnabled: hostedGoogleEnabled(env) } : {}),
+  });
 }
 
 export async function handleStart(request: Request, providerName: string, env: Record<string, string | undefined>, nowSeconds = Math.floor(Date.now() / 1000)): Promise<Response> {
@@ -219,12 +295,30 @@ export async function handleStart(request: Request, providerName: string, env: R
   const challenge = url.searchParams.get("code_challenge") ?? "";
   const connectorName = connectorFor(providerName, url.searchParams.get("connector"));
   const desktop = url.searchParams.get("desktop_redirect") ?? "";
+  const web = url.searchParams.get("web_redirect") ?? "";
   if (!/^[A-Za-z0-9_-]{8,128}$/.test(state) || !/^[A-Za-z0-9_-]{43,128}$/.test(challenge)) {
     return json({ error: "Missing PKCE challenge or state." }, 400);
   }
   if (!connectorName) return json({ error: "Unknown connector." }, 400);
-  if (!isAllowedDesktopRedirect(desktop)) return json({ error: "Redirect not allowed." }, 400);
-  const ticket = signTicket({ p: providerName, s: state, c: challenge, n: connectorName, e: nowSeconds + TICKET_TTL_SECONDS, r: desktop }, creds.secret);
+  if (web && desktop) return json({ error: "Send one redirect: web_redirect or desktop_redirect." }, 400);
+  let redirect: string;
+  if (web) {
+    // Web sign-in is the hosted-chat flow: flag-gated, same-host
+    // /chat only, and only with the combined "google" connector —
+    // a per-service connector here would grant one scope while the
+    // chat offers all three services, and its Drive/Calendar calls
+    // would fail with 403 instead of working.
+    if (!hostedGoogleEnabled(env)) {
+      return json({ error: "Hosted Google in web chat is not enabled. Set POLYAGENT_HOSTED_GOOGLE_ENABLED=1 to turn it on." }, 503);
+    }
+    if (connectorName !== "google") return json({ error: "Web sign-in uses the combined Google connector." }, 400);
+    if (!isAllowedWebRedirect(web, url.host)) return json({ error: "Redirect not allowed." }, 400);
+    redirect = web;
+  } else {
+    if (!isAllowedDesktopRedirect(desktop)) return json({ error: "Redirect not allowed." }, 400);
+    redirect = desktop;
+  }
+  const ticket = signTicket({ p: providerName, s: state, c: challenge, n: connectorName, e: nowSeconds + TICKET_TTL_SECONDS, r: redirect }, creds.secret);
   const location = authorizeRedirect({ provider: providerName, clientId: creds.id, connector: connectorName, state: ticket, challenge });
   return Response.redirect(location, 302);
 }
