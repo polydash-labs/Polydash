@@ -21,7 +21,13 @@ import { researchSystemPrompt, type ResearchMode } from "@/lib/credits/research"
 import { privyEnabled } from "@/lib/privy-config";
 import { PrivySignInPanel } from "@/components/privy/privy-auth";
 import { WalletSignInPanel } from "@/components/wallet/wallet-auth";
-import RealtimeVoicePanel, { type RealtimeInfo, type VoiceTurn } from "@/components/realtime-voice";
+import dynamic from "next/dynamic";
+import type { RealtimeInfo, VoiceTurn } from "@/components/realtime-voice";
+
+// Voice panel loads on demand: it renders nothing until the server
+// says realtime voice is on (realtime?.enabled), so there is no reason
+// for it to sit in /chat's first-load JS.
+const RealtimeVoicePanel = dynamic(() => import("@/components/realtime-voice"));
 import type { AgentWalletRead } from "@/lib/credits/agent-wallet";
 import { capSummary, formatEthBalance, formatUsd, topUpHref, truncateAddress } from "@/lib/wallet-display";
 import {
@@ -1820,14 +1826,16 @@ export default function ChatClient() {
             ))}
           </div>
 
-          <RealtimeVoicePanel
-            token={token}
-            disabled={streaming || recording}
-            realtime={realtime}
-            onTranscript={appendVoiceTranscript}
-            onBalance={(balanceCents) => setBalance((prev) => (prev ? { ...prev, balanceCents } : prev))}
-            onLiveChange={setVoiceLive}
-          />
+          {realtime?.enabled ? (
+            <RealtimeVoicePanel
+              token={token}
+              disabled={streaming || recording}
+              realtime={realtime}
+              onTranscript={appendVoiceTranscript}
+              onBalance={(balanceCents) => setBalance((prev) => (prev ? { ...prev, balanceCents } : prev))}
+              onLiveChange={setVoiceLive}
+            />
+          ) : null}
 
           <form
             className="chat-composer"
