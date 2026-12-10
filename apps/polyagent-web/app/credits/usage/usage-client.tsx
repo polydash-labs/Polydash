@@ -133,6 +133,9 @@ export default function UsageClient() {
         {loadError ? <p className="note">{loadError}</p> : null}
         <PrivySignInPanel onSession={(sessionToken) => void handleSession(sessionToken)} />
         <WalletSignInPanel onSession={(sessionToken) => void handleSession(sessionToken)} />
+        <p>
+          <a className="btn" href="/">Back to the homepage</a>
+        </p>
       </>
     );
   }
