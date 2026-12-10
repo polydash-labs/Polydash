@@ -18,6 +18,7 @@ const LINKS = [
   { href: "/connectors", label: "Connectors" },
   { href: "/approvals", label: "Approvals" },
   { href: "/credits/pay", label: "Top up" },
+  { href: "/credits/usage", label: "Usage" },
   { href: "/pricing", label: "Pricing" },
   { href: "/privacy", label: "Privacy" },
   { href: "https://github.com/polydash-labs/Polydash/tree/main/apps/polyagent-desktop", label: "Source" },

@@ -1463,6 +1463,7 @@ export default function ChatClient() {
         {trialError && <span className="notice">{trialError}</span>}
         {trialNotice && <span className="notice">{trialNotice}</span>}
         <a className="btn" href={topUpHref(token)}>Top up</a>
+        <a className="btn" href="/credits/usage">Usage</a>
         <label className="chat-model">
           Model
           <select value={model} onChange={(event) => setModel(event.target.value)} disabled={streaming}>

@@ -232,7 +232,7 @@ header.site nav .btn { padding: 6px 14px; border-radius: 999px; font-size: 14px;
 .balance-line { font-size: 18px; color: var(--ink); }
 .pay-flow button, .pay-panel button {
   font: inherit; cursor: pointer; border-radius: 10px;
-  border: 1px solid var(--line); background: transparent; color: var(--ink); padding: 8px 14px;
+  border: 1px solid var(--line); background: transparent; color: var(--ink); padding: 12px 16px; min-height: 44px;
 }
 .pay-flow button:disabled, .pay-panel button:disabled { opacity: 0.5; cursor: default; }
 .pay-flow input, .pay-flow select {
@@ -294,12 +294,13 @@ header.site nav .btn { padding: 6px 14px; border-radius: 999px; font-size: 14px;
 .wallet-card strong { color: var(--ink); font-weight: 600; }
 .wallet-pill { border: 1px solid var(--line); border-radius: 999px; padding: 4px 8px; }
 .chat-model { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 14px; }
-.chat-model select { background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 8px; font: inherit; }
+.chat-model select { background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 12px; font: inherit; min-height: 44px; }
 .chat-layout { display: grid; grid-template-columns: 220px 1fr; gap: 16px; align-items: start; }
 .chat-list { border: 1px solid var(--line); border-radius: 16px; padding: 12px; }
 .chat-list h2 { font-size: 16px; margin: 0 0 8px; color: var(--ink); }
 .chat-conv { display: flex; gap: 4px; align-items: center; }
 .chat-conv button { background: none; border: none; color: var(--muted); font: inherit; font-size: 14px; cursor: pointer; padding: 6px 4px; text-align: left; }
+.chat-conv button:last-child { padding: 10px; min-height: 44px; }
 .chat-conv button:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-conv button:hover { color: var(--ink); }
 .chat-conv-on button:first-child { color: var(--accent); }
@@ -327,7 +328,16 @@ header.site nav .btn { padding: 6px 14px; border-radius: 999px; font-size: 14px;
 .voice-transcript p { margin: 0; }
 .voice-panel .notice { margin: 8px 0 0; }
 .chat-quick { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; }
-.chat-quick .btn { border-radius: 999px; padding: 4px 12px; font-size: 13px; }
+/* Usage table (/credits/usage): 5 columns overflow a phone, and body
+   overflow-x: clip would silently cut the right columns. The wrapper
+   scrolls instead, and the table gets readable type + row borders. */
+.table-scroll { overflow-x: auto; }
+.table-scroll table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.table-scroll th, .table-scroll td { padding: 10px 12px; text-align: left; border-bottom: 1px solid rgba(255, 255, 255, 0.08); white-space: nowrap; }
+.table-scroll th { color: var(--muted); font-weight: 600; }
+
+/* Mobile tap targets: 44px minimum so phone taps land reliably. */
+.chat-quick .btn { border-radius: 999px; padding: 12px 16px; font-size: 13px; min-height: 44px; display: inline-flex; align-items: center; }
 .chat-composer label { flex: 1; color: var(--muted); font-size: 14px; }
 .chat-composer textarea { width: 100%; margin-top: 4px; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; padding: 10px; font: inherit; resize: vertical; }
 .chat-composer button { flex: 0 0 auto; }
