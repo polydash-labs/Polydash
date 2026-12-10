@@ -26,7 +26,7 @@ export default function ChatPage() {
         are saved in this browser, and can sync to your account from the
         sidebar — encrypted on this device before upload, so the server
         can&rsquo;t read them. <a href="/routines">Routines</a> run on a schedule on
-        the server and report back in their own inbox.
+        the server and report back in their Inbox on the Routines page.
       </p>
       <ChatClient />
     </main>

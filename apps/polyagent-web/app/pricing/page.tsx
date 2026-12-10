@@ -19,32 +19,40 @@ export default function PricingPage() {
       <ul>
         <li>
           <strong>GPT-5.2 (default)</strong> — $1.75 per 1M input tokens, $14.00 per 1M output tokens.
-          Cached input (repeated context) is $0.175 per 1M tokens.
         </li>
         <li>
           <strong>gpt-4o-mini (economy)</strong> — $0.15 per 1M input tokens, $0.60 per 1M output tokens.
-          Cached input is $0.075 per 1M tokens. Pick it in the model picker in chat when you
-          want the cheapest replies.
+          Pick it in the model picker in chat when you want the cheapest replies.
         </li>
       </ul>
       <p>
         A short reply costs about a cent on either model. Long replies cost more on GPT-5.2
         because output tokens are about 23× the price of mini&apos;s — a 4,000-token reply is
-        about 1¢ on mini and about 6¢ on GPT-5.2. GPT-5.2 is a reasoning model: its hidden
-        reasoning tokens are billed as output tokens, so they count toward the reply&apos;s cost.
+        about 1¢ on mini and about 6¢ on GPT-5.2.
       </p>
-      <p>
-        Cached input is billed at the cached rate above. If the cached rate is ever not
-        configured on the server, cached input is billed at the full input rate instead — and
-        the reply says so under its cost, so it is never silent.
-      </p>
+      <details>
+        <summary>How token prices work</summary>
+        <p>
+          GPT-5.2 is a reasoning model: its hidden reasoning tokens are billed as output tokens,
+          so they count toward the reply&apos;s cost.
+        </p>
+        <p>
+          Repeated context costs less: cached input is $0.175 per 1M tokens on GPT-5.2 and
+          $0.075 per 1M tokens on gpt-4o-mini.
+        </p>
+        <p>
+          Cached input is billed at the cached rate above. If the cached rate is ever not
+          configured on the server, cached input is billed at the full input rate instead — and
+          the reply says so under its cost, so it is never silent.
+        </p>
+      </details>
 
       <h2>Search, voice, and images (hosted)</h2>
       <ul>
         <li><strong>Web search</strong> — $0.01 per search, plus the search content tokens at the model&apos;s input rate.</li>
         <li><strong>Voice in (transcription, gpt-4o-transcribe)</strong> — $0.006 per minute, billed per started minute.</li>
         <li><strong>Read aloud (tts-1)</strong> — $15.00 per 1M characters.</li>
-        <li><strong>Hands-free voice chat (gpt-realtime-2.1-mini)</strong> — billed per started minute at the rate shown in chat, in 5-minute blocks. Off until it is enabled.</li>
+        <li><strong>Hands-free voice chat</strong> — Voice chat is off for now — it will appear here when it is on.</li>
         <li><strong>Image (gpt-image-1, 1024×1024)</strong> — $0.042 per image.</li>
       </ul>
 

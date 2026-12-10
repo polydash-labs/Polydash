@@ -37,7 +37,7 @@ export function connectCta(item: Connector): { label: string; href: string } {
 
 export const CONNECTORS: Connector[] = [
   { id: "polypad", name: "Polypad", detail: "Built in. Public reads on Robinhood Chain need no token.", connect: { kind: "builtin", href: "/chat", label: "Use Polypad tools in hosted chat" } },
-  { id: "github", name: "GitHub", detail: "Connect opens GitHub. The token stays in the desktop keychain. It asks for full repository access (the repo scope, including private repos) — you approve that on GitHub.", connect: { kind: "broker", provider: "github" } },
+  { id: "github", name: "GitHub", detail: "Connect opens GitHub. The token stays in the desktop keychain. It asks for full repository access (the repo scope, including private repos) so it can read private repos you ask about — you approve that on GitHub.", connect: { kind: "broker", provider: "github" } },
   { id: "gmail", name: "Gmail", detail: "Connect opens Google and requests read-only Gmail.", connect: { kind: "broker", provider: "google" } },
   { id: "gdrive", name: "Google Drive", detail: "Connect opens Google and requests read-only Drive.", connect: { kind: "broker", provider: "google" } },
   { id: "gcal", name: "Google Calendar", detail: "Connect opens Google and requests read-only Calendar — the same Google sign-in as Gmail and Drive.", connect: { kind: "broker", provider: "google" } },
