@@ -81,6 +81,14 @@ interface Balance {
   balanceCents: number;
   email: string | null;
   trialGrantedAt: number | null;
+  trialEnabled: boolean;
+}
+
+/** Friendly model-picker labels — the underlying model ids stay unchanged. */
+function modelLabel(modelId: string): string {
+  if (modelId === "gpt-5.2") return "GPT-5.2 (default)";
+  if (modelId === "gpt-4o-mini") return "GPT-4o-mini (cheaper)";
+  return modelId;
 }
 
 function dollars(cents: number): string {
@@ -348,7 +356,7 @@ export default function ChatClient() {
       return;
     }
     setLoadError("");
-    setBalance({ balanceCents: body.balanceCents, email: body.email, trialGrantedAt: body.trialGrantedAt ?? null });
+    setBalance({ balanceCents: body.balanceCents, email: body.email, trialGrantedAt: body.trialGrantedAt ?? null, trialEnabled: body.trialEnabled === true });
   }, []);
 
   /**
@@ -1455,7 +1463,7 @@ export default function ChatClient() {
           Balance: <strong>{dollars(balance.balanceCents)}</strong>
           {balance.email ? ` · ${balance.email}` : ""}
         </span>
-        {balance.balanceCents === 0 && balance.trialGrantedAt == null && balance.email != null && !trialHidden && (
+        {balance.trialEnabled && balance.balanceCents === 0 && balance.trialGrantedAt == null && balance.email != null && !trialHidden && (
           <button type="button" className="btn" onClick={claimTrial} disabled={claimingTrial}>
             {claimingTrial ? "Claiming…" : "Get your free $5"}
           </button>
@@ -1468,7 +1476,7 @@ export default function ChatClient() {
           Model
           <select value={model} onChange={(event) => setModel(event.target.value)} disabled={streaming}>
             {models.map((m) => (
-              <option key={m} value={m}>{m}</option>
+              <option key={m} value={m}>{modelLabel(m)}</option>
             ))}
           </select>
         </label>
@@ -1480,10 +1488,10 @@ export default function ChatClient() {
           </select>
         </label>
         <label className="chat-model">
-          Search
+          Web search
           <select value={mode === "research" ? "web" : search} onChange={(event) => setSearch(event.target.value as SearchChoice)} disabled={streaming || mode === "research"}>
             <option value="off">Off</option>
-            <option value="web">Web</option>
+            <option value="web">On</option>
           </select>
         </label>
         <button type="button" className="btn" onClick={startNewChat} disabled={streaming}>
@@ -1874,27 +1882,30 @@ export default function ChatClient() {
               </>
             )}
           </form>
-          <p className="note">
-            Hosted chat is billed per reply from your Poly credit balance.
-            Web search, when on, is billed per search on top of the
-            reply — the cost line under each reply shows it. Research
-            mode keeps web search on and asks for sources under every
-            reply. Voice input is billed per minute of audio, read-aloud per character, and
-            each generated image (“draw me…”) at one flat price per
-            image. Hands-free voice chat, when it is on, is billed per
-            started minute at the rate shown on its panel, in 5-minute
-            blocks — the transcript lands in this chat when you stop.
-            Polypad lookups (funds, tokens, agents, jobs) are free
-            reads — only the chat reply costs Poly credits. Payments and
-            paid jobs are drafted here with the exact amount and fee, and
-            need your approval on desktop with your wallet. Google
-            lookups (Gmail, Drive, Calendar) are free reads too, and
-            read-only — the sign-in lives in this tab only and is gone
-            when you close or reload it.{" "}
-            {syncOn
-              ? "Your chats sync to your account — encrypted on this device before upload, so the server can't read them. Generated images stay on the device that made them."
-              : "Your chats are stored in this browser only — clearing browser data loses them. Turn on sync in the sidebar to keep them across devices."}
-          </p>
+          <details className="chat-costs">
+            <summary>What things cost</summary>
+            <p className="note">
+              Hosted chat is billed per reply from your Poly credit balance.
+              Web search, when on, is billed per search on top of the
+              reply — the cost line under each reply shows it. Research
+              mode keeps web search on and asks for sources under every
+              reply. Voice input is billed per minute of audio, read-aloud per character, and
+              each generated image (“draw me…”) at one flat price per
+              image. Hands-free voice chat, when it is on, is billed per
+              started minute at the rate shown on its panel, in 5-minute
+              blocks — the transcript lands in this chat when you stop.
+              Polypad lookups (funds, tokens, agents, jobs) are free
+              reads — only the chat reply costs Poly credits. Payments and
+              paid jobs are drafted here with the exact amount and fee, and
+              need your approval on desktop with your wallet. Google
+              lookups (Gmail, Drive, Calendar) are free reads too, and
+              read-only — the sign-in lives in this tab only and is gone
+              when you close or reload it.{" "}
+              {syncOn
+                ? "Your chats sync to your account — encrypted on this device before upload, so the server can't read them. Generated images stay on the device that made them."
+                : "Your chats are stored in this browser only — clearing browser data loses them. Turn on sync in the sidebar to keep them across devices."}
+            </p>
+          </details>
         </section>
       </div>
     </div>
