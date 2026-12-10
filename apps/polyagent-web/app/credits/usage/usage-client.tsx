@@ -153,7 +153,10 @@ export default function UsageClient() {
           Polypad tool call will show up here.
         </p>
       ) : (
-        <table>
+        <>
+          <p className="note">Showing the latest 50 calls.</p>
+          <div className="table-scroll">
+          <table>
           <thead>
             <tr>
               <th>When</th>
@@ -183,6 +186,8 @@ export default function UsageClient() {
             ))}
           </tbody>
         </table>
+          </div>
+        </>
       )}
       <p>
         <button type="button" onClick={() => void load(token)}>Refresh</button>
