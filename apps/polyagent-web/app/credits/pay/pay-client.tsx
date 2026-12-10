@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPublicClient, defineChain, http } from "viem";
 import {
@@ -144,7 +145,7 @@ export default function PayClient() {
   const [sessionChecked, setSessionChecked] = useState(false);
   const [token, setToken] = useState("");
   const [balance, setBalance] = useState<Balance | null>(null);
-  const [loadError, setLoadError] = useState("");
+  const [loadError, setLoadError] = useState<ReactNode>("");
   const [creditedCents, setCreditedCents] = useState<number | null>(null);
   const [amount, setAmount] = useState(10);
   const [customAmount, setCustomAmount] = useState("");
@@ -186,7 +187,7 @@ export default function PayClient() {
         localStorage.removeItem("polyagent:session");
         setToken("");
         setBalance(null);
-        setLoadError("Your session expired. Sign in again below — or go to /chat to sign in and keep chatting.");
+        setLoadError(<>Your session expired. Sign in again below — or go to <a href="/chat">/chat</a> to sign in and keep chatting.</>);
         return;
       }
       setLoadError(body.error ?? "Could not load your balance.");
@@ -554,7 +555,7 @@ export default function PayClient() {
                 </div>
                 {!done && (
                   <p className="waiting">
-                    Waiting for your payment — we watch the chain and credit it automatically,
+                    When you send, we watch the chain and credit it automatically,
                     usually within a few minutes of it confirming.
                   </p>
                 )}

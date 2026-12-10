@@ -26,7 +26,7 @@ const FEATURES = [
   { href: "/approvals", title: "A computer of its own", body: "It can run commands and browse the web on its own computer — but only after you approve it." },
   { href: "/routines", title: "Memory and routines", body: "Notes stay in a file on your computer, and routines can run on a schedule while the app is open — or on the server, even when the app is closed." },
   { href: "/approvals", title: "Approvals and a cost meter", body: "Anything that spends, sends, or posts waits for your OK, and you can see what each reply costs." },
-  { href: "/credits/pay", title: "Agent wallet, read first", body: "It can read your agent wallet. Sending money from it is turned off for now." },
+  { href: "/chat", title: "Agent wallet, read first", body: "It can read your agent wallet. Sending money from it is turned off for now." },
 ];
 
 export default async function HomePage() {
@@ -39,7 +39,7 @@ export default async function HomePage() {
         <p className="tagline">Live on Arbitrum and Robinhood Chain</p>
         <h1>An agent that asks before it spends.</h1>
         <p className="lede">
-          Polyagent is a desktop app for one person. It chats with a model, calls tools, keeps notes on your machine, runs routines while it is open, and can read an on-chain agent wallet.
+          Polyagent is a desktop app for one person. It chats with a model, calls tools, keeps notes on your machine, runs routines on a schedule — while the app is open, or on the server even when it is closed — and can read an on-chain agent wallet.
         </p>
         <p className="hero-cta">
           <a className="btn btn-primary" href="/chat">Sign in / try hosted chat</a>
