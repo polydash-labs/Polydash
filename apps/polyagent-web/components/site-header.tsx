@@ -6,11 +6,26 @@
 // text clipped at the left). Below 800px the row is replaced by a
 // hamburger that opens this panel instead; the desktop nav never renders
 // on mobile, so nothing can overflow.
+//
+// The sign-in buttons are dynamic-imported (ssr:false) and only render
+// on auth routes (/chat, /credits/*, /routines), where AuthShell mounts
+// the wallet/Privy providers they need. On static pages the header
+// shows a plain "Sign in" link to /chat instead, so no wallet SDK
+// (Reown AppKit, wagmi, Privy) ships in those pages' first-load JS.
 "use client";
 
 import { useEffect, useState } from "react";
-import { HeaderPrivyButton } from "@/components/privy/privy-auth";
-import { HeaderWalletButton } from "@/components/wallet/wallet-auth";
+import dynamic from "next/dynamic";
+import { useIsAuthRoute } from "@/components/auth/auth-shell";
+
+const HeaderPrivyButton = dynamic(
+  () => import("@/components/privy/privy-auth").then((m) => m.HeaderPrivyButton),
+  { ssr: false },
+);
+const HeaderWalletButton = dynamic(
+  () => import("@/components/wallet/wallet-auth").then((m) => m.HeaderWalletButton),
+  { ssr: false },
+);
 
 const LINKS = [
   { href: "/chat", label: "Chat" },
@@ -23,6 +38,27 @@ const LINKS = [
   { href: "/privacy", label: "Privacy" },
   { href: "https://github.com/polydash-labs/Polydash/tree/main/apps/polyagent-desktop", label: "Source" },
 ];
+
+/**
+ * Sign-in area: the real Privy + wallet buttons on auth routes (where
+ * the providers are mounted), a plain link to /chat everywhere else —
+ * never a dead button, never a crash.
+ */
+function HeaderSignIn() {
+  if (!useIsAuthRoute()) {
+    return (
+      <a className="btn" href="/chat">
+        Sign in
+      </a>
+    );
+  }
+  return (
+    <>
+      <HeaderPrivyButton />
+      <HeaderWalletButton />
+    </>
+  );
+}
 
 export function SiteHeader() {
   const [open, setOpen] = useState(false);
@@ -52,8 +88,7 @@ export function SiteHeader() {
             {link.label}
           </a>
         ))}
-        <HeaderPrivyButton />
-        <HeaderWalletButton />
+        <HeaderSignIn />
       </nav>
       <button
         type="button"
@@ -79,8 +114,7 @@ export function SiteHeader() {
           ))}
         </nav>
         <div className="menu-signin">
-          <HeaderPrivyButton />
-          <HeaderWalletButton />
+          <HeaderSignIn />
         </div>
       </div>
     </header>
