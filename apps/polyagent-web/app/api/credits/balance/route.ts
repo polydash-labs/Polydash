@@ -1,7 +1,7 @@
 import { cors, emptyCors, storeUnavailable } from "@/lib/account";
 import { getAccountStore } from "@/lib/account-store";
 import { json, requireSession } from "@/lib/credits/http";
-import { POLYDASH_BUY_URL, treasuryAddress } from "@/lib/credits/constants";
+import { POLYDASH_BUY_URL, treasuryAddress, trialCents } from "@/lib/credits/constants";
 
 export const runtime = "nodejs";
 
@@ -23,6 +23,7 @@ export async function GET(request: Request) {
       email: session.email,
       balanceCents: account.balanceCents,
       trialGrantedAt: account.trialGrantedAt,
+      trialEnabled: trialCents(process.env) > 0,
       wallets: wallets.map((w) => w.address),
       ledger,
       treasuryAddress: treasuryAddress(process.env),

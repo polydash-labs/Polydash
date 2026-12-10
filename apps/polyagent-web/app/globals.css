@@ -331,6 +331,25 @@ header.site nav .btn { padding: 6px 14px; border-radius: 999px; font-size: 14px;
 .chat-composer label { flex: 1; color: var(--muted); font-size: 14px; }
 .chat-composer textarea { width: 100%; margin-top: 4px; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; padding: 10px; font: inherit; resize: vertical; }
 .chat-composer button { flex: 0 0 auto; }
+
+/* Chat history sync panel (sidebar) — same card/input treatment as .pay-flow. */
+.chat-sync { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 12px; display: grid; gap: 8px; }
+.chat-sync h2 { margin-bottom: 0; }
+.chat-sync label { display: grid; gap: 4px; color: var(--muted); font-size: 14px; }
+.chat-sync input {
+  background: rgba(0, 0, 0, 0.4); border: 1px solid var(--line); color: var(--ink);
+  border-radius: 8px; padding: 8px 10px; font: inherit; width: 100%;
+}
+.chat-sync .btn { justify-self: start; }
+.chat-conflicts { display: grid; gap: 8px; }
+.chat-conflict { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: grid; gap: 6px; }
+.chat-conflict p { margin: 0; font-size: 14px; }
+.chat-conflict .btn { justify-self: start; }
+
+/* Billing footnote under the composer — collapsed by default. */
+.chat-costs { margin-top: 12px; font-size: 13px; color: var(--muted); }
+.chat-costs summary { cursor: pointer; color: var(--muted); }
+.chat-costs .note { margin-top: 6px; }
 .md-body p { margin: 0 0 10px; }
 .md-body p:last-child { margin-bottom: 0; }
 .md-body h1, .md-body h2, .md-body h3, .md-body h4 { color: var(--ink); margin: 14px 0 6px; }
