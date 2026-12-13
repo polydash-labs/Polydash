@@ -64,9 +64,9 @@ export default function HomePage() {
                 <span className="msg-text">What did my last reply cost?</span>
               </span>
               <span className="msg">
-                <span className="msg-role">Polyagent · GPT-5.2</span>
+                <span className="msg-role">Polyagent · GPT-6.2 Sol</span>
                 <span className="msg-text">0.4¢ — a short reply. You have 500 credits ($5.00) on your balance.</span>
-                <span className="msg-cost">0.4¢ · GPT-5.2</span>
+                <span className="msg-cost">0.4¢ · GPT-6.2 Sol</span>
               </span>
             </span>
             <span className="shot-title">Chat</span>
@@ -89,7 +89,7 @@ export default function HomePage() {
           <a className="shot" href="/pricing">
             <span className="shot-visual">
               <span className="balance-line">Balance: <strong>500 credits ($5.00)</strong></span>
-              <span className="mock-row"><span>Last reply</span><span>0.4¢ · GPT-5.2</span></span>
+              <span className="mock-row"><span>Last reply</span><span>0.4¢ · GPT-6.2 Sol</span></span>
               <span className="mock-row"><span>Free trial</span><span>$5 on sign-up</span></span>
             </span>
             <span className="shot-title">Cost meter</span>

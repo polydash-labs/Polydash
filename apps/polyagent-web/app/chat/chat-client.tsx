@@ -91,7 +91,8 @@ interface Balance {
 
 /** Friendly model-picker labels — the underlying model ids stay unchanged. */
 function modelLabel(modelId: string): string {
-  if (modelId === "gpt-5.2") return "GPT-5.2 (default)";
+  if (modelId === "gpt-6.2-sol") return "GPT-6.2 Sol (default · ~1¢ a reply)";
+  if (modelId === "gpt-6.3-astra") return "GPT-6.3 Astra (Max power · ~4¢ a reply)";
   if (modelId === "gpt-4o-mini") return "GPT-4o-mini (cheaper)";
   return modelId;
 }
@@ -262,8 +263,8 @@ export default function ChatClient() {
   const [token, setToken] = useState("");
   const [balance, setBalance] = useState<Balance | null>(null);
   const [loadError, setLoadError] = useState("");
-  const [models, setModels] = useState<string[]>(["gpt-5.2", "gpt-4o-mini"]);
-  const [model, setModel] = useState("gpt-5.2");
+  const [models, setModels] = useState<string[]>(["gpt-6.2-sol", "gpt-6.3-astra", "gpt-4o-mini"]);
+  const [model, setModel] = useState("gpt-6.2-sol");
   // Live search rides on the hosted OpenAI key and is billed per search
   // on top of the reply (see lib/credits/hosted.ts). Web is on by
   // default, matching the desktop's default; turn it off to keep a
@@ -688,7 +689,7 @@ export default function ChatClient() {
       }
       if (body.realtime && typeof body.realtime === "object") setRealtime(body.realtime);
     } catch {
-      // The picker keeps its gpt-5.2 fallback; the server still enforces
+      // The picker keeps its GPT-6.2 Sol fallback; the server still enforces
       // the allowlist and will 400 anything it does not serve.
     }
   }, []);
