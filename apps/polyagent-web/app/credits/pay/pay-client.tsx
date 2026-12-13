@@ -350,11 +350,9 @@ export default function PayClient() {
     ? `https://go.cb-w.com/dapp?cb_url=${encodeURIComponent(pageUrl)}`
     : "";
 
-  if (!sessionChecked) {
-    return <p>Loading…</p>;
-  }
-
-  if (!signedIn) {
+  // Signed-out panel is also the server-rendered / pre-check state:
+  // "Sign in to top up" with real buttons in the HTML, not "Loading…".
+  if (!sessionChecked || !signedIn) {
     return (
       <div className="pay-panel">
         <h2>Sign in to top up</h2>

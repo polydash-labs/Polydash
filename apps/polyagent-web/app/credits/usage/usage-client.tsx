@@ -121,11 +121,8 @@ export default function UsageClient() {
     [load],
   );
 
-  if (!sessionChecked) {
-    return <p>Checking your sign-in…</p>;
-  }
-
-  if (!token || !data) {
+  // Signed-out panel is also the server-rendered / pre-check state.
+  if (!sessionChecked || !token || !data) {
     return (
       <>
         <p>Sign in to see your API usage.</p>

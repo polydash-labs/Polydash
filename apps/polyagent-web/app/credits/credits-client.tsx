@@ -82,11 +82,8 @@ export default function CreditsClient() {
     [load],
   );
 
-  if (!sessionChecked) {
-    return <p>Checking your sign-in…</p>;
-  }
-
-  if (!token || !balance) {
+  // Signed-out panel is also the server-rendered / pre-check state.
+  if (!sessionChecked || !token || !balance) {
     return (
       <>
         <p>Sign in to see your balance.</p>
