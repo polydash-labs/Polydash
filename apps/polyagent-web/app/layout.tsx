@@ -1,11 +1,21 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import "@fontsource/inter/400.css";
 import "@fontsource/inter/600.css";
 import "@fontsource/jetbrains-mono/400.css";
 import "./globals.css";
 import { AuthShell } from "@/components/auth/auth-shell";
+import { MobileTabBar } from "@/components/mobile-tab-bar";
 import { SiteHeader } from "@/components/site-header";
+
+// viewport-fit=cover lets env(safe-area-inset-bottom) report the real
+// iPhone home-indicator inset, which the mobile tab bar and the chat
+// composer pad against. Without it the inset is always 0.
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+};
 
 const site = "https://polyagent.cloud";
 
@@ -43,6 +53,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               <a href="https://polyagent.cloud">polyagent.cloud</a>
             </footer>
           </div>
+          <MobileTabBar />
         </AuthShell>
       </body>
     </html>
