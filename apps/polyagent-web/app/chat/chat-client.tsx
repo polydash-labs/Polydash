@@ -624,9 +624,11 @@ export default function ChatClient() {
   };
 
   // The $5 trial grant is one claim per account (POST /api/credits/trial).
-  // Shown next to the balance while the balance is zero AND the trial was
-  // never granted (the balance endpoint returns trialGrantedAt) — with NO
-  // email gate: hiding it when balance.email was null made the trial
+  // Shown next to the balance while the trial was never granted (the
+  // balance endpoint returns trialGrantedAt), whatever the balance —
+  // topping up first must not forfeit the $5 (Jon topped up Dec 12 while
+  // the button was missing) — and with NO email gate: hiding it when
+  // balance.email was null made the trial
   // invisible to exactly the stranded accounts that needed it (Jon,
   // Dec 12: signed in, $0.00, no button anywhere). If the account has no
   // verified email yet, the tap answers with the sign-out/sign-in fix
@@ -1472,7 +1474,7 @@ export default function ChatClient() {
           Balance: <strong>{dollars(balance.balanceCents)}</strong>
           {balance.email ? ` · ${balance.email}` : ""}
         </span>
-        {balance.trialEnabled && balance.balanceCents === 0 && balance.trialGrantedAt == null && !trialHidden && (
+        {balance.trialEnabled && balance.trialGrantedAt == null && !trialHidden && (
           <button type="button" className="btn" onClick={claimTrial} disabled={claimingTrial}>
             {claimingTrial ? "Claiming…" : "Get your free $5"}
           </button>

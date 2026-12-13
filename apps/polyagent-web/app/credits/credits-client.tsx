@@ -89,7 +89,8 @@ export default function CreditsClient() {
   );
 
   // Same $5 trial claim as chat (POST /api/credits/trial), so a signed-in
-  // $0 account sees the button here too — not only a line telling them to
+  // account that never claimed sees the button here too, whatever its
+  // balance — not only a line telling them to
   // go find it in chat (Jon, Dec 12: no button in chat, menu, or top-up).
   // No email gate: a missing verified email answers with the fix on tap.
   const claimTrial = async () => {
@@ -145,7 +146,7 @@ export default function CreditsClient() {
         Your balance: <strong>{dollars(balance.balanceCents)}</strong>
         {balance.email ? ` · ${balance.email}` : " · wallet-only account"}
       </p>
-      {balance.trialEnabled === true && balance.balanceCents === 0 && balance.trialGrantedAt == null && !trialHidden && (
+      {balance.trialEnabled === true && balance.trialGrantedAt == null && !trialHidden && (
         <p>
           <button type="button" className="btn" onClick={claimTrial} disabled={claimingTrial}>
             {claimingTrial ? "Claiming…" : "Get your free $5"}

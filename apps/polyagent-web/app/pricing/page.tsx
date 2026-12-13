@@ -70,8 +70,9 @@ export default function PricingPage() {
       <h2>Free trial</h2>
       <p>
         New accounts get <strong>$5 in free Poly credits, once</strong>. Sign in and claim it from
-        the chat page — the &ldquo;Get your free $5&rdquo; button shows next to your balance while
-        your balance is $0. <a href="/chat">Open chat</a>
+        the chat page or your credits page — the &ldquo;Get your free $5&rdquo; button shows next
+        to your balance until you claim it, even if you topped up first.{" "}
+        <a href="/chat">Open chat</a>
       </p>
 
       <p>
