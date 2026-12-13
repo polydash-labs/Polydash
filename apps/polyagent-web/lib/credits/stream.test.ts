@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { MemoryAccountStore } from "../account-store.ts";
-import { allowedModels, runHostedChatStream } from "./hosted.ts";
+import { allowedModels, reasoningEffortFor, runHostedChatStream } from "./hosted.ts";
 
 const NOW = 1_700_000_100_000;
 const ENV = {
@@ -163,6 +163,7 @@ describe("hosted chat stream (POST /api/credits/chat/stream)", () => {
     if (!result.ok) return;
     const events = await collectEvents(result.stream);
     assert.deepEqual(events, [
+      { type: "thinking" },
       { type: "delta", text: "hel" },
       { type: "delta", text: "lo" },
       { type: "done", usage: { inputTokens: 100, outputTokens: 50 }, costCents: 1, balanceCents: 9_999 },
@@ -192,6 +193,7 @@ describe("hosted chat stream (POST /api/credits/chat/stream)", () => {
     if (!result.ok) return;
     const events = await collectEvents(result.stream);
     assert.deepEqual(events, [
+      { type: "thinking" },
       { type: "tool_calls", calls: [{ id: "call_1", name: "get_time", arguments: { city: "Paris" } }] },
     ]);
     // The turn's usage was still settled even though the reply is a tool call.
@@ -243,9 +245,10 @@ describe("hosted chat stream (POST /api/credits/chat/stream)", () => {
     assert.equal(result.ok, true);
     if (!result.ok) return;
     const events = await collectEvents(result.stream);
-    assert.equal(events[0].type, "delta");
-    assert.equal(events[1].type, "error");
-    assert.match(String(events[1].message), /model overloaded/);
+    assert.equal(events[0].type, "thinking");
+    assert.equal(events[1].type, "delta");
+    assert.equal(events[2].type, "error");
+    assert.match(String(events[2].message), /model overloaded/);
     assert.equal((await store.getCreditAccount(userId))?.balanceCents, 10_000);
   });
 
@@ -512,6 +515,7 @@ describe("hosted live search (POST /api/credits/chat/stream, search field)", () 
     if (!result.ok) return;
     const events = await collectEvents(result.stream);
     assert.deepEqual(events, [
+      { type: "thinking" },
       { type: "delta", text: "News: " },
       { type: "delta", text: "something happened." },
       {
@@ -707,6 +711,7 @@ describe("hosted live search (POST /api/credits/chat/stream, search field)", () 
     if (!result.ok) return;
     const events = await collectEvents(result.stream);
     assert.deepEqual(events, [
+      { type: "thinking" },
       {
         type: "tool_calls",
         calls: [{ id: "call_1", name: "get_time", arguments: {} }],
@@ -769,5 +774,81 @@ describe("hosted chat stream cached-input pricing", () => {
     assert.equal(done.cachedInputBilledAtFullRate, true);
     // 1000 x $2 + 500 x $10, per 1M = $0.007 -> 1 cent.
     assert.equal(done.costCents, 1);
+  });
+});
+
+describe("reasoning effort per mode (Dec 12, 2026 latency pass)", () => {
+  it("guards effort by model so a wrong field never 400s a turn", () => {
+    assert.equal(reasoningEffortFor("gpt-5.2", "none"), "none");
+    assert.equal(reasoningEffortFor("gpt-5.2", "medium"), "medium");
+    assert.equal(reasoningEffortFor("gpt-5.2", "high"), "high");
+    // xhigh is never served: unbounded token burn against a fixed reserve.
+    assert.equal(reasoningEffortFor("gpt-5.2", "xhigh"), undefined);
+    assert.equal(reasoningEffortFor("gpt-5.2", "banana"), undefined);
+    assert.equal(reasoningEffortFor("gpt-5.2", undefined), undefined);
+    // gpt-4o-mini rejects the reasoning field entirely.
+    assert.equal(reasoningEffortFor("gpt-4o-mini", "none"), undefined);
+    assert.equal(reasoningEffortFor("gpt-4o-mini", "medium"), undefined);
+    // GPT-6.2/6.3 (Jon's new default + Max power, Dec 12) reject "none"
+    // with a 400 and default to medium: fast chat maps to "low", their
+    // fastest setting — never omit (that would ride medium) or 400.
+    assert.equal(reasoningEffortFor("gpt-6.2-sol", "none"), "low");
+    assert.equal(reasoningEffortFor("gpt-6.3-astra", "none"), "low");
+    assert.equal(reasoningEffortFor("gpt-6.2-sol", "medium"), "medium");
+    assert.equal(reasoningEffortFor("gpt-6-sol", "none"), "none");
+    // -pro variants floor at medium; original gpt-5 floors at low.
+    assert.equal(reasoningEffortFor("gpt-5.2-pro", "none"), "medium");
+    assert.equal(reasoningEffortFor("gpt-5.2-pro", "low"), "medium");
+    assert.equal(reasoningEffortFor("gpt-5", "none"), "low");
+  });
+
+  it("streams ordinary chat at explicit effort none with parallel tool calls", async () => {
+    const { store, userId } = await fundedStore();
+    let sent: Record<string, unknown> = {};
+    const result = await runHostedChatStream(
+      store, ENV, userId,
+      {
+        messages: [{ role: "user", content: "hello" }],
+        tools: [{ name: "get_time", description: "Current time.", input_schema: { type: "object", properties: {} } }],
+        requestId: "req-effort-none-1",
+      },
+      sseFetch([COMPLETED], (body) => { sent = body; }),
+      NOW,
+    );
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    await collectEvents(result.stream);
+    assert.deepEqual(sent.reasoning, { effort: "none" });
+    assert.equal(sent.parallel_tool_calls, true);
+  });
+
+  it("streams research turns at medium effort when the client asks", async () => {
+    const { store, userId } = await fundedStore();
+    let sent: Record<string, unknown> = {};
+    const result = await runHostedChatStream(
+      store, ENV, userId,
+      { messages: [{ role: "user", content: "research this" }], reasoning: "medium", requestId: "req-effort-med-1" },
+      sseFetch([COMPLETED], (body) => { sent = body; }),
+      NOW,
+    );
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    await collectEvents(result.stream);
+    assert.deepEqual(sent.reasoning, { effort: "medium" });
+  });
+
+  it("omits reasoning for the economy model instead of 400ing the turn", async () => {
+    const { store, userId } = await fundedStore();
+    let sent: Record<string, unknown> = {};
+    const result = await runHostedChatStream(
+      store, ENV, userId,
+      { messages: [{ role: "user", content: "hello" }], model: "gpt-4o-mini", requestId: "req-effort-mini-1" },
+      sseFetch([COMPLETED], (body) => { sent = body; }),
+      NOW,
+    );
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    await collectEvents(result.stream);
+    assert.equal("reasoning" in sent, false);
   });
 });

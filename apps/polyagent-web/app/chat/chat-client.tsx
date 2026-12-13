@@ -1200,9 +1200,18 @@ export default function ChatClient() {
     // left out when disconnected, so the model is never told about
     // tools it cannot run.
     const basePrompt = polypadActionPrompt(true);
+    // Speed discipline (Dec 12, 2026 — "the chat response is slow"):
+    // web search is on by default and the Polypad tools always ride
+    // along, so a model that reaches for a lookup before saying
+    // anything leaves a blank bubble for the whole search. Two rules
+    // fix the wait without removing any capability: answer directly
+    // when no lookup is needed, and when one is, say one short
+    // sentence first (a preamble) so words hit the screen immediately
+    // while the search/tool round runs.
+    const speedPrompt = "Answer directly and right away when you can. Only use web search or a tool when the answer truly needs current facts or a lookup you cannot do from the conversation. Before any web search or tool call, first say one short sentence about what you are checking, so the user sees progress immediately instead of a blank wait.";
     const systemPrompt = mode === "research"
-      ? `${basePrompt}\n\n${researchSystemPrompt()}${google ? `\n\n${googleHostedPrompt()}` : ""}`
-      : basePrompt + (google ? `\n\n${googleHostedPrompt()}` : "");
+      ? `${basePrompt}\n\n${speedPrompt}\n\n${researchSystemPrompt()}${google ? `\n\n${googleHostedPrompt()}` : ""}`
+      : `${basePrompt}\n\n${speedPrompt}` + (google ? `\n\n${googleHostedPrompt()}` : "");
     const wireMessages = [
       { role: "system", content: systemPrompt },
       ...history.map((m) => ({ role: m.role, content: m.content })),
@@ -1211,6 +1220,12 @@ export default function ChatClient() {
       messages: wireMessages,
       model,
       ...(mode === "research" ? { search: "web" } : search !== "off" ? { search } : {}),
+      // Fast by default, deep when asked: ordinary chat asks for the
+      // fastest reasoning effort ("none"; the server maps it to "low"
+      // on models that reject none, like GPT-6.2 Sol), Research mode
+      // runs "medium". The server validates this and drops the field
+      // for models that reject it (gpt-4o-mini).
+      reasoning: mode === "research" ? "medium" : "none",
       tools: [...POLYPAD_READONLY_TOOL_DEFS, ...(google ? GOOGLE_HOSTED_TOOL_DEFS : [])],
     };
     // Hosted tool rounds: when the model asks for read-only Polypad
@@ -1375,23 +1390,23 @@ export default function ChatClient() {
           }));
           break;
         }
-        toolResults = [];
-        for (const call of pendingCalls) {
+        // Independent read-only lookups run in parallel, not one serial
+        // round-trip each (Dec 12, 2026 latency pass). Promise.all
+        // keeps the results in call order for the follow-up turn.
+        toolResults = await Promise.all(pendingCalls.map(async (call) => {
           if (isGoogleTool(call.name)) {
             const connection = googleRef.current;
-            toolResults.push(
-              connection
-                ? await runGoogleToolCall(call, connection)
-                : { id: call.id, output: "Google isn't connected in this chat — connect Google above first." },
-            );
-          } else if (call.name.startsWith("polypad_")) {
-            toolResults.push(await runPolypadToolCall(call));
-          } else {
-            // The model asked for a tool that was never offered: refuse
-            // it in plain words rather than executing anything unknown.
-            toolResults.push({ id: call.id, output: `Unknown tool ${call.name}. Hosted chat only runs read-only Polypad and Google tools.` });
+            return connection
+              ? runGoogleToolCall(call, connection)
+              : { id: call.id, output: "Google isn't connected in this chat — connect Google above first." };
           }
-        }
+          if (call.name.startsWith("polypad_")) {
+            return runPolypadToolCall(call);
+          }
+          // The model asked for a tool that was never offered: refuse
+          // it in plain words rather than executing anything unknown.
+          return { id: call.id, output: `Unknown tool ${call.name}. Hosted chat only runs read-only Polypad and Google tools.` };
+        }));
       }
       if (!settled && replyText === "") {
         // Stream ended with no done event and no text: drop the empty reply.
@@ -1494,8 +1509,8 @@ export default function ChatClient() {
         <label className="chat-model">
           Mode
           <select value={mode} onChange={(event) => setMode(event.target.value as ResearchMode)} disabled={streaming}>
-            <option value="chat">Chat</option>
-            <option value="research">Research</option>
+            <option value="chat">Chat (fast)</option>
+            <option value="research">Research (deep, searches the web)</option>
           </select>
         </label>
         <label className="chat-model">

@@ -30,6 +30,7 @@ export async function POST(request: Request) {
       search: body.search,
       maxOutputTokens: typeof body.maxOutputTokens === "number" ? body.maxOutputTokens : undefined,
       requestId: typeof body.requestId === "string" ? body.requestId : undefined,
+      reasoning: body.reasoning,
     });
     return cors(json(result.body, result.status));
   } catch (err) {

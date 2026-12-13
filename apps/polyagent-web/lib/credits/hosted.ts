@@ -72,6 +72,51 @@ export function allowedModels(env: Env): { models: string[]; default: string } {
 
 type Env = Record<string, string | undefined>;
 
+export type ReasoningEffort = "none" | "low" | "medium" | "high";
+
+/**
+ * Reasoning effort for one hosted turn (Dec 12, 2026 latency pass).
+ * OpenAI's GPT-5.2 guide: effort "none" is the model's own default and
+ * the low-latency setting; "medium" is the deeper setting to reach for
+ * when a turn should think harder (research mode). Nothing set the
+ * effort before, so every turn rode the API default — fast, but one
+ * silent API-default change away from slow, and research turns never
+ * got the deeper setting. Now the proxy sets it explicitly per mode:
+ * interactive chat "none", research "medium" (the client asks; the
+ * server validates and caps at "high" — "xhigh" is never served, its
+ * token burn is unbounded against a fixed reserve).
+ *
+ * Model guard, because a wrong effort 400s the whole turn:
+ *  - non-reasoning models (gpt-4o-mini economy) reject `reasoning` —
+ *    omit the field.
+ *  - "none" exists only on some models (gpt-5.1, gpt-5.2, gpt-6-sol,
+ *    gpt-6-luna, gpt-6.1-terra). The GPT-6.2/6.3 line Jon picked as
+ *    default + Max power (gpt-6.2-sol, gpt-6.3-astra, Dec 12, 2026)
+ *    REJECTS "none" with a 400 and defaults to "medium" — so a fast
+ *    ("none") request maps to "low", that line's fastest setting.
+ *    Without this mapping every ordinary chat turn on the new default
+ *    would either 400 or silently ride medium.
+ *  - -pro variants floor at "medium" (they reject none/low too).
+ *  - "medium"/"high" are accepted across the GPT-5/6 family.
+ * Returns undefined when the field must be omitted.
+ */
+const NONE_EFFORT_MODELS = new Set(["gpt-5.1", "gpt-5.2", "gpt-6-sol", "gpt-6-luna", "gpt-6.1-terra"]);
+
+export function reasoningEffortFor(model: string, requested: unknown): ReasoningEffort | undefined {
+  const effort: ReasoningEffort | undefined =
+    requested === "none" || requested === "low" || requested === "medium" || requested === "high"
+      ? requested
+      : undefined;
+  if (!effort) return undefined;
+  if (!/^gpt-[5-9]/.test(model)) return undefined;
+  if (effort === "none") {
+    if (NONE_EFFORT_MODELS.has(model)) return "none";
+    return model.includes("-pro") ? "medium" : "low";
+  }
+  if (effort === "low" && model.includes("-pro")) return "medium";
+  return effort;
+}
+
 export function hostedPricing(env: Env): {
   inputUsdPerMillion: number;
   outputUsdPerMillion: number;
@@ -494,7 +539,7 @@ export async function runHostedChat(
   store: AccountStore,
   env: Env,
   userId: string,
-  body: { input?: unknown; model?: string; search?: unknown; tools?: unknown; toolResults?: unknown; maxOutputTokens?: number; requestId?: string },
+  body: { input?: unknown; model?: string; search?: unknown; tools?: unknown; toolResults?: unknown; maxOutputTokens?: number; requestId?: string; reasoning?: unknown },
   fetchImpl: typeof fetch = fetch,
   now = Date.now(),
 ): Promise<HostedResult> {
@@ -579,12 +624,23 @@ export async function runHostedChat(
           // item array). inputText above is only the reserve/cap estimate.
           input: requestInput,
           max_output_tokens: maxOutputTokens,
+          // Explicit per-mode effort (see reasoningEffortFor): research
+          // turns ask for "medium"; background callers that ask for
+          // nothing keep the API default.
+          ...(reasoningEffortFor(model, body.reasoning)
+            ? { reasoning: { effort: reasoningEffortFor(model, body.reasoning) } }
+            : {}),
           // Server-side search tools are added by the proxy, never by
           // the client — only web_search exists on the hosted provider.
           // Function tools come from the caller (research turns /
           // routine research runs) and ride alongside them.
+          // parallel_tool_calls: independent lookups in one round, not
+          // one serial round-trip each.
           ...((searchKind || functionTools.length > 0)
-            ? { tools: [...(searchKind ? searchServerTools(searchKind) : []), ...functionTools] }
+            ? {
+                tools: [...(searchKind ? searchServerTools(searchKind) : []), ...functionTools],
+                parallel_tool_calls: true,
+              }
             : {}),
         }),
       });
@@ -802,7 +858,11 @@ function parseTools(value: unknown): Array<{ type: "function"; name: string; des
  * so the server — not the platform — ends a stalled turn cleanly.
  */
 export const HOSTED_FIRST_EVENT_TIMEOUT_MS = 45_000;
-export const HOSTED_HEARTBEAT_MS = 15_000;
+/** Thinking heartbeat cadence while no upstream event has arrived.
+ *  5 s (was 15 s): the first beat now goes out the moment the pump
+ *  starts, and a 5 s cadence keeps proxies from buffering the stream
+ *  and proves liveness sooner on a slow first token. */
+export const HOSTED_HEARTBEAT_MS = 5_000;
 export const HOSTED_FETCH_TIMEOUT_MS = 45_000;
 
 export interface HostedStreamOpts {
@@ -818,7 +878,7 @@ export async function runHostedChatStream(
   store: AccountStore,
   env: Env,
   userId: string,
-  body: { messages?: unknown; input?: unknown; model?: string; search?: unknown; tools?: unknown; toolResults?: unknown; maxOutputTokens?: number; requestId?: string },
+  body: { messages?: unknown; input?: unknown; model?: string; search?: unknown; tools?: unknown; toolResults?: unknown; maxOutputTokens?: number; requestId?: string; reasoning?: unknown },
   fetchImpl: typeof fetch = fetch,
   now = Date.now(),
   signal?: AbortSignal,
@@ -920,10 +980,22 @@ export async function runHostedChatStream(
           input,
           max_output_tokens: maxOutputTokens,
           stream: true,
+          // Interactive chat is latency-first: explicit effort "none"
+          // unless the client asked for deeper (research mode sends
+          // "medium"). See reasoningEffortFor for the model guard —
+          // gpt-4o-mini gets no reasoning field at all.
+          ...(reasoningEffortFor(model, body.reasoning ?? "none")
+            ? { reasoning: { effort: reasoningEffortFor(model, body.reasoning ?? "none") } }
+            : {}),
           // Server-side search tools first (added by the proxy, never by
           // the client), then the client's function tools.
+          // parallel_tool_calls: independent lookups in one round, not
+          // one serial round-trip each.
           ...((searchKind || tools.length > 0)
-            ? { tools: [...(searchKind ? searchServerTools(searchKind) : []), ...tools] }
+            ? {
+                tools: [...(searchKind ? searchServerTools(searchKind) : []), ...tools],
+                parallel_tool_calls: true,
+              }
             : {}),
         }),
         signal: upstreamController.signal,
@@ -1016,6 +1088,11 @@ export async function runHostedChatStream(
         if (finished || seenFirstEvent) return;
         try { controller.enqueue(sseEncode({ type: "thinking" })); } catch { /* consumer gone */ }
       }, heartbeatMs);
+      // First beat immediately, not after one interval: flushes the
+      // response headers and first bytes to the client right away, so
+      // no proxy holds the stream open-but-silent and the client knows
+      // the turn is alive before the model produces anything.
+      try { controller.enqueue(sseEncode({ type: "thinking" })); } catch { /* consumer gone */ }
       armWatchdog();
       // Count one finished server-side search call. True when the
       // per-reply cap was exceeded and the turn was failed: the caller
