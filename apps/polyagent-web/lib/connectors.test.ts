@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { CONNECTORS, connectCta } from "./connectors.ts";
+import { CONNECTOR_GROUPS, CONNECTORS, connectCta } from "./connectors.ts";
 import { BROKER_PROVIDERS } from "./oauth-broker.ts";
 
 describe("connectors page catalog", () => {
@@ -110,5 +110,24 @@ describe("connectors page catalog", () => {
       label: "Get the desktop app",
       href: "/#download",
     });
+  });
+
+  it("gives every card a tagline, group, and plain access list", () => {
+    const groupIds = new Set(CONNECTOR_GROUPS.map((g) => g.id));
+    for (const item of CONNECTORS) {
+      assert.ok(item.tagline.length > 0 && item.tagline.length <= 80, `${item.id} tagline`);
+      assert.ok(groupIds.has(item.group), `${item.id} group ${item.group}`);
+      assert.ok(item.access.length >= 2, `${item.id} access list`);
+    }
+    // Polypad first, alone in its group; the three Google cards together.
+    assert.deepEqual(CONNECTORS.filter((i) => i.group === "featured").map((i) => i.id), ["polypad"]);
+    assert.deepEqual(
+      CONNECTORS.filter((i) => i.group === "google").map((i) => i.id),
+      ["gmail", "gdrive", "gcal"],
+    );
+    // Access copy stays honest about the sharp edges.
+    assert.match(CONNECTORS.find((i) => i.id === "github")!.access.join(" "), /private repos/);
+    assert.match(CONNECTORS.find((i) => i.id === "notion")!.access.join(" "), /Not tested end to end/);
+    assert.match(CONNECTORS.find((i) => i.id === "telegram")!.access.join(" "), /create your own free bot/);
   });
 });
