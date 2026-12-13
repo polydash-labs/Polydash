@@ -1,18 +1,21 @@
-// Interactive connector cards for /connectors.
+// Connectors directory for /connectors — clean grouped cards with the
+// real brand mark, a one-line description, an honest status pill, and
+// one obvious Connect button per connector. Connect opens a step sheet
+// (what happens, what access it asks for, the one real next step).
 //
-// Every card is a real tap target: tapping it opens a panel with the
-// connector's live status (from /api/oauth/<provider>/status) and the
-// exact step to connect it. Cards used to be plain articles that did
-// nothing when tapped.
-//
-// The sign-in itself happens in the desktop app: the OAuth broker only
-// starts a flow the desktop initiates with a PKCE ticket, so a web
-// "Sign in" button would fail. The panel says so plainly and gives the
-// desktop step instead of a dead button.
+// Honesty rules kept from the Dec 12 pass: sign-in itself happens in
+// the desktop app (the OAuth broker only starts a flow the desktop
+// initiates with a PKCE ticket), so the sheet never fakes a web
+// sign-in — it says "open the desktop app" and links the download.
+// Only Polypad is connectable from the web (built in, opens /chat).
+// Linear/Spotify are not set up yet and render disabled. Notion/Vercel
+// are untested desktop logins (neutral pill, said plainly).
+// Telegram/Discord explain create-your-own-bot first.
 "use client";
 
-import { useEffect, useState } from "react";
-import { CONNECTORS, connectCta, type Connector } from "@/lib/connectors";
+import { useEffect, useRef, useState } from "react";
+import { CONNECTOR_GROUPS, CONNECTORS, connectCta, type Connector } from "@/lib/connectors";
+import { ConnectorLogo } from "@/components/connector-logos";
 
 type Status = "checking" | "configured" | "not-set-up" | "unknown";
 
@@ -30,85 +33,158 @@ function brokerProviders(): string[] {
 }
 
 function statusPill(item: Connector, status: Status): { text: string; className: string } {
-  if (item.connect.kind === "builtin") return { text: "Built in", className: "conn-status conn-status-ok" };
-  if (item.connect.kind === "token") return { text: "Desktop setup", className: "conn-status" };
+  if (item.connect.kind === "builtin") return { text: "Built in", className: "conn-pill conn-pill-ok" };
+  if (item.connect.kind === "token") return { text: "Desktop setup", className: "conn-pill" };
   // Neutral, not green: this login has not been tested end to end yet.
-  if (item.nativeFirst) return { text: "Desktop setup", className: "conn-status" };
-  if (status === "checking") return { text: "Checking…", className: "conn-status" };
-  if (status === "configured") return { text: "Ready to connect", className: "conn-status conn-status-ok" };
-  if (status === "not-set-up") return { text: "Not set up yet", className: "conn-status conn-status-off" };
-  return { text: "Status unknown", className: "conn-status" };
+  if (item.nativeFirst) return { text: "Desktop setup", className: "conn-pill" };
+  if (status === "checking") return { text: "Checking…", className: "conn-pill" };
+  if (status === "configured") return { text: "Ready to connect", className: "conn-pill conn-pill-ok" };
+  if (status === "not-set-up") return { text: "Not set up yet", className: "conn-pill conn-pill-off" };
+  return { text: "Status unknown", className: "conn-pill" };
 }
 
-function ConnectPanel({ item, status }: { item: Connector; status: Status }) {
+function isNotSetUp(item: Connector, status: Status): boolean {
+  return !item.nativeFirst && item.connect.kind === "broker" && status === "not-set-up";
+}
+
+/** The steps + CTA shown in the sheet, per connector kind. Every CTA is
+    a real existing route: /chat for Polypad, /#download for desktop. */
+function sheetBody(item: Connector, status: Status): { steps: string[]; ctaLabel: string | null; ctaHref: string } {
   const cta = connectCta(item);
   if (item.connect.kind === "builtin") {
-    return (
-      <div className="conn-body">
-        <p>{item.detail}</p>
-        <p>Built in — no sign-in needed.</p>
-        <p>
-          <a href={cta.href}>{cta.label} →</a>
-        </p>
-      </div>
-    );
+    return {
+      steps: ["No sign-in, no token — Polypad tools are already on.", "Open hosted chat and ask about tokens, pools, or funds."],
+      ctaLabel: "Continue to chat",
+      ctaHref: cta.href,
+    };
   }
-  if (item.nativeFirst) {
-    // Notion and Vercel sign in through the service's own MCP login
-    // first — the broker's "Not set up yet" state does not apply to
-    // them, and saying so would talk Jon out of a sign-in that works.
-    return (
-      <div className="conn-body">
-        <p>{item.detail}</p>
-        <p>
-          Sign in from the Polyagent desktop app: Connectors → {item.name} → Sign in. It uses{" "}
-          {item.name}&apos;s own login first — no setup needed on polyagent.cloud to try it. We
-          have not tested this sign-in end to end yet, so it may not work first try.
-        </p>
-        <p>
-          <a className="btn" href={cta.href}>
-            {cta.label} →
-          </a>
-        </p>
-      </div>
-    );
+  if (isNotSetUp(item, status)) {
+    return {
+      steps: [
+        `${item.name} is not set up yet — we still need to create its sign-in app and add its keys to polyagent.cloud.`,
+        "Until then it does not work, in the desktop app either. We would rather say so here than let you hit a dead sign-in.",
+      ],
+      ctaLabel: null,
+      ctaHref: cta.href,
+    };
   }
   if (item.connect.kind === "token") {
-    return (
-      <div className="conn-body">
-        <p>{item.detail}</p>
-        <p>
-          First create your own free bot (about 2 minutes), then in the desktop app: Connectors
-          → {item.name} → paste the bot&apos;s token. It goes straight to the operating system
-          keychain — it is never sent to polyagent.cloud.
-        </p>
-        <p>
-          <a className="btn" href={cta.href}>
-            {cta.label} →
+    const where = item.id === "telegram" ? "@BotFather on Telegram" : "the Discord developer portal";
+    return {
+      steps: [
+        `First create your own free bot — about 2 minutes in ${where}.`,
+        `Then open the Polyagent desktop app: Connectors → ${item.name} → paste the bot's token.`,
+        "The token goes straight to your operating system keychain. It is never sent to polyagent.cloud.",
+      ],
+      ctaLabel: "Get the desktop app",
+      ctaHref: cta.href,
+    };
+  }
+  if (item.nativeFirst) {
+    return {
+      steps: [
+        `Open the Polyagent desktop app: Connectors → ${item.name} → Sign in.`,
+        `It uses ${item.name}'s own login first — no setup needed on polyagent.cloud to try it.`,
+        "Honest note: we have not tested this sign-in end to end yet, so it may not work first try.",
+      ],
+      ctaLabel: "Get the desktop app",
+      ctaHref: cta.href,
+    };
+  }
+  const googleNote =
+    item.connect.kind === "broker" && item.connect.provider === "google"
+      ? " Google sign-in is set up for the desktop app; Google tools in hosted chat are not turned on yet."
+      : "";
+  return {
+    steps: [
+      `Open the Polyagent desktop app: Connectors → ${item.name} → Sign in.`,
+      `Your browser opens ${item.name} so you can approve access there. The token stays in your operating system keychain.${googleNote}`,
+    ],
+    ctaLabel: "Get the desktop app",
+    ctaHref: cta.href,
+  };
+}
+
+function ConnectSheet({
+  item,
+  status,
+  onClose,
+}: {
+  item: Connector;
+  status: Status;
+  onClose: () => void;
+}) {
+  const pill = statusPill(item, status);
+  const body = sheetBody(item, status);
+  const closeRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    closeRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = "";
+    };
+  }, [onClose]);
+
+  return (
+    <div className="conn-sheet-backdrop" onClick={onClose}>
+      <div
+        className="conn-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Connect ${item.name}`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button ref={closeRef} type="button" className="conn-sheet-close" aria-label="Close" onClick={onClose}>
+          ×
+        </button>
+        <div className="conn-sheet-head">
+          <ConnectorLogo id={item.id} name={item.name} size={56} />
+          <div>
+            <h2 className="conn-sheet-title">Connect {item.name}</h2>
+            <p className="conn-sheet-tag">{item.tagline}</p>
+          </div>
+          <span className={pill.className}>{pill.text}</span>
+        </div>
+
+        <h3 className="conn-sheet-h">What {item.name} access it asks for</h3>
+        <ul className="conn-access">
+          {item.access.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+
+        <h3 className="conn-sheet-h">How it works</h3>
+        <ol className="conn-steps">
+          {body.steps.map((step, i) => (
+            <li key={step}>
+              <span className="conn-step-num" aria-hidden="true">
+                {i + 1}
+              </span>
+              <span>{step}</span>
+            </li>
+          ))}
+        </ol>
+
+        {body.ctaLabel ? (
+          <a className="btn btn-primary conn-sheet-cta" href={body.ctaHref}>
+            {body.ctaLabel} →
           </a>
+        ) : (
+          <button type="button" className="btn conn-sheet-cta" disabled>
+            Not set up yet
+          </button>
+        )}
+        <p className="conn-sheet-foot">
+          You can turn individual tools on or off, and disconnect, any time in the desktop app.
+          Anything that sends, posts, spends, or signs asks you first.
         </p>
       </div>
-    );
-  }
-  return (
-    <div className="conn-body">
-      <p>{item.detail}</p>
-      {status === "not-set-up" ? (
-        <p>
-          Not set up yet — we still need to create the {item.name} sign-in app and add its keys to
-          polyagent.cloud. Until then, signing in from the desktop app will say so.
-        </p>
-      ) : (
-        <p>
-          Sign in from the Polyagent desktop app: Connectors → {item.name} → Sign in. The token
-          stays in the operating system keychain.
-        </p>
-      )}
-      <p>
-        <a className="btn" href={cta.href}>
-          {cta.label} →
-        </a>
-      </p>
     </div>
   );
 }
@@ -120,21 +196,15 @@ export function ConnectorCards({
   initialStatus?: Record<string, "configured" | "not-set-up">;
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
   const [statusByProvider, setStatusByProvider] = useState<Record<string, Status>>(initialStatus);
 
   // Deep links from the homepage (/connectors#connector-<id>) open that
-  // connector's panel on arrival, so the user does not have to tap the
-  // card a second time to see how to connect it.
+  // connector's sheet on arrival.
   useEffect(() => {
     const openFromHash = () => {
       const id = window.location.hash.replace(/^#connector-/, "");
-      if (id && CONNECTORS.some((item) => item.id === id)) {
-        setOpenId(id);
-        // The panel expands after state updates; scroll once it is open.
-        requestAnimationFrame(() => {
-          document.getElementById(`connector-${id}`)?.scrollIntoView({ block: "start" });
-        });
-      }
+      if (id && CONNECTORS.some((item) => item.id === id)) setOpenId(id);
     };
     openFromHash();
     window.addEventListener("hashchange", openFromHash);
@@ -163,39 +233,90 @@ export function ConnectorCards({
     };
   }, []);
 
+  const statusOf = (item: Connector): Status =>
+    item.connect.kind === "broker" ? (statusByProvider[item.connect.provider] ?? "checking") : "unknown";
+
+  const q = query.trim().toLowerCase();
+  const matches = (item: Connector) =>
+    !q || item.name.toLowerCase().includes(q) || item.tagline.toLowerCase().includes(q);
+  const visibleCount = CONNECTORS.filter(matches).length;
+  const openItem = CONNECTORS.find((item) => item.id === openId) ?? null;
+
   return (
-    <div className="grid">
-      {CONNECTORS.map((item) => {
-        const status: Status =
-          item.connect.kind === "broker" ? (statusByProvider[item.connect.provider] ?? "checking") : "unknown";
-        const pill = statusPill(item, status);
-        const open = openId === item.id;
+    <div className="conn-directory">
+      <label className="conn-search">
+        <span className="conn-search-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" />
+          </svg>
+        </span>
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search connectors…"
+          aria-label="Search connectors"
+        />
+      </label>
+
+      {visibleCount === 0 && (
+        <p className="conn-empty">
+          No connector matches “{query}”. <button type="button" onClick={() => setQuery("")}>Clear search</button>
+        </p>
+      )}
+
+      {CONNECTOR_GROUPS.map((group) => {
+        const items = CONNECTORS.filter((item) => item.group === group.id && matches(item));
+        if (items.length === 0) return null;
         return (
-          <article className="card conn-card" key={item.id} id={`connector-${item.id}`}>
-            <button
-              type="button"
-              className="conn-head"
-              aria-expanded={open}
-              aria-controls={`conn-body-${item.id}`}
-              onClick={() => setOpenId(open ? null : item.id)}
-            >
-              <span className="conn-head-top">
-                <span className="conn-name">{item.name}</span>
-                <span className={pill.className}>{pill.text}</span>
-                <span className={`conn-chevron${open ? " conn-chevron-open" : ""}`} aria-hidden="true">
-                  ›
-                </span>
-              </span>
-              <span className="conn-hint">{open ? "Tap to close" : "Tap to see how to connect"}</span>
-            </button>
-            {open && (
-              <div className="conn-body-wrap" id={`conn-body-${item.id}`}>
-                <ConnectPanel item={item} status={status} />
-              </div>
-            )}
-          </article>
+          <section className="conn-group" key={group.id} aria-label={group.title}>
+            <h2 className="conn-group-title">{group.title}</h2>
+            <div className="conn-grid">
+              {items.map((item) => {
+                const status = statusOf(item);
+                const pill = statusPill(item, status);
+                const notSetUp = isNotSetUp(item, status);
+                return (
+                  <article className="conn-card" key={item.id} id={`connector-${item.id}`}>
+                    <div className="conn-card-top">
+                      <ConnectorLogo id={item.id} name={item.name} />
+                      <span className={pill.className}>{pill.text}</span>
+                    </div>
+                    <h3 className="conn-name">{item.name}</h3>
+                    <p className="conn-tag">{item.tagline}</p>
+                    {notSetUp ? (
+                      // Muted, not a live Connect — tapping explains why
+                      // (setup pending) instead of dead-ending.
+                      <button
+                        type="button"
+                        className="conn-connect conn-connect-off"
+                        onClick={() => setOpenId(item.id)}
+                        aria-label={`${item.name} is not set up yet — see why`}
+                      >
+                        Not set up yet
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="conn-connect"
+                        onClick={() => setOpenId(item.id)}
+                        aria-label={`Connect ${item.name}`}
+                      >
+                        {item.connect.kind === "builtin" ? "Use in chat" : "Connect"}
+                      </button>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          </section>
         );
       })}
+
+      {openItem && (
+        <ConnectSheet item={openItem} status={statusOf(openItem)} onClose={() => setOpenId(null)} />
+      )}
     </div>
   );
 }
