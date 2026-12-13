@@ -1,4 +1,16 @@
-export const metadata = { title: "Pricing · Polyagent" };
+export const metadata = {
+  title: "Pricing · Polyagent",
+  description:
+    "What hosted chat costs in Poly credits — 1 Polycredit is 1 cent — plus search, voice, and image prices, and the free $5 trial for new accounts.",
+  alternates: { canonical: "https://polyagent.cloud/pricing" },
+  openGraph: {
+    type: "website",
+    title: "Pricing · Polyagent",
+    description:
+      "What hosted chat costs in Poly credits — 1 Polycredit is 1 cent — plus search, voice, and image prices, and the free $5 trial for new accounts.",
+    url: "https://polyagent.cloud/pricing",
+  },
+};
 
 // Hosted chat is metered in Poly credits: 1 cent = 1 Polycredit.
 // Prices below are OpenAI's published list prices (developers.openai.com/api/docs/pricing/,

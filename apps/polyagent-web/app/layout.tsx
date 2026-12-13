@@ -15,6 +15,7 @@ export const metadata: Metadata = {
   description: "A personal agent for your desktop: chat, Polypad tools, a cloud computer, local memory, routines, and an agent wallet. Live on Arbitrum and Robinhood Chain.",
   alternates: { canonical: site },
   openGraph: {
+    type: "website",
     title: "Polyagent",
     description: "Your own AI agent. Live on Arbitrum and Robinhood Chain.",
     url: site,

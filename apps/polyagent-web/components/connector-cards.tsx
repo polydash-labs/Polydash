@@ -32,7 +32,8 @@ function brokerProviders(): string[] {
 function statusPill(item: Connector, status: Status): { text: string; className: string } {
   if (item.connect.kind === "builtin") return { text: "Built in", className: "conn-status conn-status-ok" };
   if (item.connect.kind === "token") return { text: "Desktop setup", className: "conn-status" };
-  if (item.nativeFirst) return { text: "Desktop login", className: "conn-status conn-status-ok" };
+  // Neutral, not green: this login has not been tested end to end yet.
+  if (item.nativeFirst) return { text: "Desktop setup", className: "conn-status" };
   if (status === "checking") return { text: "Checking…", className: "conn-status" };
   if (status === "configured") return { text: "Ready to connect", className: "conn-status conn-status-ok" };
   if (status === "not-set-up") return { text: "Not set up yet", className: "conn-status conn-status-off" };
@@ -61,7 +62,8 @@ function ConnectPanel({ item, status }: { item: Connector; status: Status }) {
         <p>{item.detail}</p>
         <p>
           Sign in from the Polyagent desktop app: Connectors → {item.name} → Sign in. It uses{" "}
-          {item.name}&apos;s own login first — no setup needed on polyagent.cloud to try it.
+          {item.name}&apos;s own login first — no setup needed on polyagent.cloud to try it. We
+          have not tested this sign-in end to end yet, so it may not work first try.
         </p>
         <p>
           <a className="btn" href={cta.href}>
@@ -76,8 +78,9 @@ function ConnectPanel({ item, status }: { item: Connector; status: Status }) {
       <div className="conn-body">
         <p>{item.detail}</p>
         <p>
-          In the desktop app: Connectors → {item.name} → paste the token. It goes straight to the
-          operating system keychain — it is never sent to polyagent.cloud.
+          First create your own free bot (about 2 minutes), then in the desktop app: Connectors
+          → {item.name} → paste the bot&apos;s token. It goes straight to the operating system
+          keychain — it is never sent to polyagent.cloud.
         </p>
         <p>
           <a className="btn" href={cta.href}>
@@ -92,7 +95,7 @@ function ConnectPanel({ item, status }: { item: Connector; status: Status }) {
       <p>{item.detail}</p>
       {status === "not-set-up" ? (
         <p>
-          Not set up yet — the {item.name} OAuth app still needs to be created and its keys added to
+          Not set up yet — we still need to create the {item.name} sign-in app and add its keys to
           polyagent.cloud. Until then, signing in from the desktop app will say so.
         </p>
       ) : (
