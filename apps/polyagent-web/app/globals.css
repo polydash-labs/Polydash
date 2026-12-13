@@ -463,3 +463,273 @@ header.site nav .btn { padding: 6px 14px; border-radius: 999px; font-size: 14px;
   .chat-layout { grid-template-columns: 1fr; }
   .chat-list { order: 2; }
 }
+
+/* --- Mobile app shell + text-message chat (Dec 12, 2026) ---
+   Jon, testing on iPhone against the Muse app: "mobile show look like
+   muse has it setup here too. Where the chat looks like a text message
+   setup and the connectors section when clicked on in the tabs looks
+   commercial looking." So: user messages are right-side bubbles,
+   Polyagent replies are clean full-width text (Muse style — markdown,
+   sources, and cost lines read better unboxed), the composer is a
+   sticky dock above a bottom tab bar, and the chat list is a drawer.
+   Everything mobile is scoped to the existing 800px breakpoint; the
+   desktop nav and layout are unchanged. */
+:root {
+  --tabbar-h: 60px;
+}
+
+/* Bubbles at every size: the conversation reads like messages, not
+   stacked cards. Scoped to .chat-messages so the homepage "see it in
+   action" mock (.shot-visual .msg) keeps its own treatment. */
+.chat-messages .msg-user {
+  justify-self: end;
+  width: fit-content;
+  max-width: min(85%, 560px);
+  background: rgba(0, 230, 118, 0.13);
+  border-color: rgba(0, 230, 118, 0.35);
+  border-radius: 18px 18px 4px 18px;
+  padding: 10px 14px;
+}
+.chat-messages .msg-assistant {
+  justify-self: stretch;
+  border: 0;
+  border-radius: 0;
+  padding: 2px 2px 6px;
+  color: var(--ink);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.chat-messages .msg-user .msg-text { color: var(--ink); overflow-wrap: anywhere; }
+.chat-messages .msg-cost { color: var(--faint); }
+.chat-end { scroll-margin-bottom: 180px; }
+.chat-empty h2 { font-size: 26px; margin: 8px 0 8px; }
+.chat-empty .note { font-size: 15px; }
+.chat-empty-hint { margin-top: 12px; }
+
+/* Typing indicator: three bouncing dots next to "Thinking…". */
+.msg-thinking { display: flex; align-items: center; gap: 8px; }
+.typing-dots { display: inline-flex; gap: 4px; }
+.typing-dots span {
+  width: 7px; height: 7px; border-radius: 50%; background: var(--accent);
+  animation: typing-bounce 1.2s ease-in-out infinite;
+}
+.typing-dots span:nth-child(2) { animation-delay: 0.15s; }
+.typing-dots span:nth-child(3) { animation-delay: 0.3s; }
+@keyframes typing-bounce {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.45; }
+  30% { transform: translateY(-4px); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .typing-dots span, .msg-thinking { animation: none; }
+}
+
+/* Composer dock pieces (all sizes): pill input, round send button. */
+.chat-composer { align-items: flex-end; }
+.chat-composer textarea {
+  border-radius: 22px;
+  padding: 12px 16px;
+  min-height: 48px;
+  max-height: 140px;
+  overflow-y: auto;
+  resize: none;
+  line-height: 1.4;
+}
+.chat-send {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-width: 48px; min-height: 48px; justify-content: center;
+  border-radius: 999px; padding: 12px 18px;
+}
+.chat-send:disabled { opacity: 0.45; }
+.chat-mic, .chat-stop { min-height: 48px; border-radius: 999px; }
+.chat-drawer-button, .chat-drawer-close { display: none; }
+.chat-list-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+/* Bottom tab bar: mobile only. Above 800px it (and its sheet) never
+   renders visibly — desktop keeps the header nav row. */
+.tabbar, .tabbar-sheet, .tabbar-backdrop { display: none; }
+
+@media (max-width: 800px) {
+  /* Room for the fixed tab bar so it never covers page content. */
+  body { padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); }
+  .wrap { width: calc(100% - 32px); }
+  header.site { padding: 14px 0 10px; }
+
+  .tabbar {
+    display: flex;
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 55;
+    height: calc(var(--tabbar-h) + env(safe-area-inset-bottom));
+    padding: 6px 8px env(safe-area-inset-bottom);
+    background: rgba(13, 15, 13, 0.92);
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+    border-top: 1px solid var(--line);
+  }
+  .tabbar-tab {
+    flex: 1 1 0; min-width: 0; min-height: 48px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    background: none; border: 0; cursor: pointer;
+    color: var(--muted); font: inherit; font-size: 11px; font-weight: 600;
+    text-decoration: none; border-radius: 12px; padding: 4px 2px;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .tabbar-tab span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .tabbar-tab-on { color: var(--accent); }
+  .tabbar-tab:active { background: rgba(0, 230, 118, 0.08); }
+
+  .tabbar-backdrop {
+    display: block; position: fixed; inset: 0; z-index: 53;
+    background: rgba(0, 0, 0, 0.6);
+  }
+  .tabbar-sheet {
+    display: block;
+    position: fixed; left: 0; right: 0; z-index: 54;
+    bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom));
+    margin: 0 10px 10px; padding: 8px 10px 10px;
+    background: #141714; border: 1px solid var(--line); border-radius: 20px;
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
+    transform: translateY(calc(100% + var(--tabbar-h) + 24px));
+    visibility: hidden;
+    transition: transform 0.22s ease, visibility 0.22s;
+  }
+  .tabbar-sheet-open { transform: none; visibility: visible; }
+  .tabbar-sheet-grip {
+    width: 40px; height: 4px; border-radius: 2px;
+    background: rgba(255, 255, 255, 0.22); margin: 2px auto 8px;
+  }
+  .tabbar-sheet nav { display: flex; flex-direction: column; }
+  .tabbar-sheet-link {
+    display: flex; flex-direction: column; justify-content: center; gap: 1px;
+    min-height: 56px; padding: 8px 12px; border-radius: 14px;
+    text-decoration: none; -webkit-tap-highlight-color: transparent;
+  }
+  .tabbar-sheet-link:active { background: rgba(0, 230, 118, 0.08); }
+  .tabbar-sheet-link + .tabbar-sheet-link { border-top: 1px solid rgba(255, 255, 255, 0.06); }
+  .tabbar-sheet-label { color: var(--ink); font-size: 17px; font-weight: 600; }
+  .tabbar-sheet-hint { color: var(--faint); font-size: 13px; }
+
+  /* /chat on a phone is an app screen, not an article: the chat (or
+     the signed-out panel) comes first; the explainer copy — memory,
+     sync, routines — stays on the page below it, word for word. */
+  .chat-page { display: flex; flex-direction: column; }
+  .chat-page > h1 { order: 1; font-size: 30px; margin-bottom: 4px; }
+  .chat-page > .chat { order: 2; }
+  .chat-page > .pay-panel { order: 2; }
+  .chat-page > p { order: 3; }
+
+  /* Inside the chat: slim header, then messages, then the wallet and
+     Google cards below — they no longer push the conversation down. */
+  .chat { display: flex; flex-direction: column; }
+  .chat > .chat-top { order: 0; }
+  .chat > .notice { order: 1; }
+  .chat > .chat-layout { order: 2; }
+  .chat > .wallet-card { order: 3; }
+
+  /* Slim sticky chat header: chats button, balance, model, actions as
+     compact pills. Usage lives in the tab bar's More sheet here. */
+  .chat-top {
+    position: sticky; top: 0; z-index: 30;
+    gap: 8px; margin: 0 -4px 10px; padding: 8px 4px;
+    background: rgba(10, 10, 10, 0.9);
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+  }
+  .chat-drawer-button {
+    display: inline-flex; flex-direction: column; justify-content: center; align-items: center; gap: 4px;
+    width: 44px; height: 44px; flex: 0 0 44px; padding: 0; cursor: pointer;
+    background: transparent; border: 1px solid var(--line); border-radius: 12px;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .chat-drawer-button span { display: block; width: 18px; height: 2px; background: var(--ink); border-radius: 1px; }
+  .chat-top .balance-line {
+    font-size: 15px; min-width: 0; flex: 1 1 auto;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .chat-top .btn { padding: 10px 14px; border-radius: 999px; font-size: 14px; min-height: 44px; }
+  .chat-top-usage { display: none; }
+  .chat-model-label { display: none; }
+  .chat-model select {
+    padding: 10px 8px; border-radius: 999px; font-size: 14px;
+    min-height: 44px; max-width: 42vw;
+  }
+
+  /* Chat list becomes a left drawer; the sidebar never crowds the
+     conversation. It carries the sync panel with it. */
+  .chat-layout { display: block; }
+  .chat-drawer-backdrop {
+    position: fixed; inset: 0; z-index: 58; background: rgba(0, 0, 0, 0.6);
+  }
+  .chat-list {
+    position: fixed; top: 0; left: 0; bottom: 0; z-index: 60;
+    width: min(320px, 86vw); max-width: 86vw;
+    height: 100dvh; overflow-y: auto;
+    padding: calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));
+    background: #101210; border: 0; border-right: 1px solid var(--line);
+    border-radius: 0;
+    transform: translateX(-104%); visibility: hidden;
+    transition: transform 0.22s ease, visibility 0.22s;
+  }
+  .chat-list-open { transform: none; visibility: visible; box-shadow: 18px 0 44px rgba(0, 0, 0, 0.5); }
+  .chat-drawer-close {
+    display: grid; place-items: center;
+    width: 44px; height: 44px; flex: 0 0 44px; cursor: pointer;
+    background: transparent; border: 1px solid var(--line); border-radius: 12px;
+    color: var(--ink); font-size: 22px; line-height: 1;
+  }
+  .chat-conv button:first-child { min-height: 48px; font-size: 15px; }
+  .chat-sync input { min-height: 48px; font-size: 16px; }
+
+  /* Messages: full-bleed text thread, no card chrome. */
+  /* Flex column with a near-full-screen minimum height so the empty
+     state still parks the chips + composer at the bottom, app-style. */
+  .chat-main {
+    border: 0; padding: 4px 0 0;
+    display: flex; flex-direction: column;
+    min-height: calc(100dvh - var(--tabbar-h) - env(safe-area-inset-bottom) - 300px);
+  }
+  .chat-messages { gap: 18px; margin-bottom: 12px; }
+  .chat-messages .msg-role { display: none; }
+  .chat-messages .msg-user { max-width: 86%; font-size: 16px; }
+  .chat-messages .msg-assistant { font-size: 16px; line-height: 1.55; }
+  .chat-messages .msg .btn { padding: 8px 14px; border-radius: 999px; font-size: 13px; min-height: 44px; }
+  .chat-empty { padding: 28px 4px 8px; }
+  .chat-empty h2 { font-size: 28px; }
+  .chat-end { scroll-margin-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 120px); }
+
+  /* Suggestion chips: one swipeable row, never a wrapped block. */
+  .chat-quick {
+    flex: none;
+    /* Sticks just above the composer dock so the dock never covers
+       the chips on first paint. */
+    position: sticky; z-index: 29;
+    bottom: calc(var(--chat-dock-bottom, calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 10px)) + 68px);
+    flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
+    margin: auto -16px 10px; padding: 2px 16px 6px;
+    -webkit-overflow-scrolling: touch;
+  }
+  .chat-quick::-webkit-scrollbar { display: none; }
+  .chat-quick .btn { flex: 0 0 auto; }
+
+  /* Composer dock: sticky above the tab bar, above the keyboard when
+     it is open (--chat-dock-bottom, set from visualViewport). */
+  .chat-composer {
+    flex: none;
+    position: sticky; z-index: 30;
+    bottom: var(--chat-dock-bottom, calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 10px));
+    gap: 8px; margin: 0 -4px; padding: 8px 4px;
+    background: rgba(10, 10, 10, 0.9);
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+    border-radius: 26px;
+  }
+  .chat-composer-label { display: none; }
+  .chat-composer label { min-width: 0; }
+  .chat-composer textarea {
+    margin-top: 0; font-size: 16px; /* 16px stops iOS focus zoom */
+    background: rgba(255, 255, 255, 0.05);
+  }
+  .chat-send { width: 48px; height: 48px; padding: 0; flex: 0 0 48px; }
+  .chat-send-label { display: none; }
+  .chat-mic, .chat-stop { padding: 10px 14px; font-size: 14px; }
+  .chat-costs { margin-bottom: 8px; }
+  .wallet-card .btn { min-height: 44px; }
+}

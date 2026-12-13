@@ -279,6 +279,10 @@ export default function ChatClient() {
   );
   const [activeId, setActiveId] = useState<string | null>(null);
   const [input, setInput] = useState("");
+  // Mobile only: the chat list is a slide-in drawer (the hamburger in
+  // the slim chat header opens it). On desktop the list is the sidebar
+  // and this state is ignored by CSS.
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [streaming, setStreaming] = useState(false);
   const [streamError, setStreamError] = useState("");
   const [needsTopup, setNeedsTopup] = useState(false);
@@ -333,6 +337,7 @@ export default function ChatClient() {
   const micRef = useRef<{ recorder: MediaRecorder; startedAt: number } | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
   const active = conversations.find((c) => c.id === activeId) ?? null;
   const signedIn = token !== "" && balance !== null;
@@ -828,9 +833,76 @@ export default function ChatClient() {
     }
   }, [conversations]);
 
+  // Keep the newest message in view, text-message style. A new message
+  // (or switching chats) always scrolls; while a reply streams in we
+  // only follow if the reader is already near the bottom, so scrolling
+  // up to re-read is never yanked back down. The end marker carries a
+  // scroll-margin (globals.css) so the sticky composer + tab bar never
+  // cover the last line.
+  const activeMessageCount = active?.messages.length ?? 0;
+  const lastMessageLength = active?.messages[activeMessageCount - 1]?.content.length ?? 0;
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [active?.messages.length, streaming]);
+    const end = messagesEndRef.current;
+    if (!end) return;
+    if (streaming) {
+      const nearBottom =
+        window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 320;
+      if (!nearBottom) return;
+      end.scrollIntoView({ behavior: "auto", block: "end" });
+    } else {
+      end.scrollIntoView({ behavior: "smooth", block: "end" });
+    }
+  }, [activeId, activeMessageCount, lastMessageLength, streaming]);
+
+  // Keyboard-friendly composer on phones: when the iOS keyboard opens
+  // it covers the fixed tab bar, so the sticky composer dock must sit
+  // directly above the keyboard instead of above the (hidden) tab bar.
+  // visualViewport reports the visible height; the difference is the
+  // keyboard. The offset lands in --chat-dock-bottom for globals.css.
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const update = () => {
+      const keyboard = window.innerHeight - viewport.height - viewport.offsetTop;
+      if (keyboard > 40) {
+        document.documentElement.style.setProperty("--chat-dock-bottom", `${Math.round(keyboard) + 8}px`);
+      } else {
+        document.documentElement.style.removeProperty("--chat-dock-bottom");
+      }
+    };
+    viewport.addEventListener("resize", update);
+    viewport.addEventListener("scroll", update);
+    update();
+    return () => {
+      viewport.removeEventListener("resize", update);
+      viewport.removeEventListener("scroll", update);
+      document.documentElement.style.removeProperty("--chat-dock-bottom");
+    };
+  }, []);
+
+  // Chat-list drawer (mobile): Escape closes it, body scroll locks
+  // while it is open — same pattern as the header menu.
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setDrawerOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = "";
+    };
+  }, [drawerOpen]);
+
+  // Composer grows with the message (one line to start, like a text
+  // app), capped by the max-height in globals.css.
+  useEffect(() => {
+    const composer = composerRef.current;
+    if (!composer) return;
+    composer.style.height = "auto";
+    composer.style.height = `${composer.scrollHeight}px`;
+  }, [input]);
 
   async function handlePrivySession(sessionToken: string) {
     localStorage.setItem(SESSION_KEY, sessionToken);
@@ -1429,6 +1501,7 @@ export default function ChatClient() {
     const conv = newConversation();
     setConversations((prev) => [conv, ...prev]);
     setActiveId(conv.id);
+    setDrawerOpen(false);
     setStreamError("");
     setNeedsTopup(false);
   }
@@ -1485,6 +1558,18 @@ export default function ChatClient() {
   return (
     <div className="chat">
       <div className="chat-top">
+        {/* Mobile only (CSS): opens the chat-list drawer. */}
+        <button
+          type="button"
+          className="chat-drawer-button"
+          aria-label="Open your chats"
+          aria-expanded={drawerOpen}
+          onClick={() => setDrawerOpen(true)}
+        >
+          <span aria-hidden="true" />
+          <span aria-hidden="true" />
+          <span aria-hidden="true" />
+        </button>
         <span className="balance-line">
           Balance: <strong>{dollars(balance.balanceCents)}</strong>
           {balance.email ? ` · ${balance.email}` : ""}
@@ -1497,25 +1582,25 @@ export default function ChatClient() {
         {trialError && <span className="notice">{trialError}</span>}
         {trialNotice && <span className="notice">{trialNotice}</span>}
         <a className="btn" href={topUpHref(token)}>Top up</a>
-        <a className="btn" href="/credits/usage">Usage</a>
+        <a className="btn chat-top-usage" href="/credits/usage">Usage</a>
         <label className="chat-model">
-          Model
-          <select value={model} onChange={(event) => setModel(event.target.value)} disabled={streaming}>
+          <span className="chat-model-label">Model</span>
+          <select aria-label="Model" value={model} onChange={(event) => setModel(event.target.value)} disabled={streaming}>
             {models.map((m) => (
               <option key={m} value={m}>{modelLabel(m)}</option>
             ))}
           </select>
         </label>
         <label className="chat-model">
-          Mode
-          <select value={mode} onChange={(event) => setMode(event.target.value as ResearchMode)} disabled={streaming}>
+          <span className="chat-model-label">Mode</span>
+          <select aria-label="Mode" value={mode} onChange={(event) => setMode(event.target.value as ResearchMode)} disabled={streaming}>
             <option value="chat">Chat (fast)</option>
             <option value="research">Research (deep, searches the web)</option>
           </select>
         </label>
         <label className="chat-model">
-          Web search
-          <select value={mode === "research" ? "web" : search} onChange={(event) => setSearch(event.target.value as SearchChoice)} disabled={streaming || mode === "research"}>
+          <span className="chat-model-label">Web search</span>
+          <select aria-label="Web search" value={mode === "research" ? "web" : search} onChange={(event) => setSearch(event.target.value as SearchChoice)} disabled={streaming || mode === "research"}>
             <option value="off">Off</option>
             <option value="web">On</option>
           </select>
@@ -1634,12 +1719,28 @@ export default function ChatClient() {
       )}
 
       <div className="chat-layout">
-        <aside className="chat-list" aria-label="Conversations">
-          <h2>Chats</h2>
+        {drawerOpen && (
+          <div className="chat-drawer-backdrop" aria-hidden="true" onClick={() => setDrawerOpen(false)} />
+        )}
+        <aside
+          className={`chat-list${drawerOpen ? " chat-list-open" : ""}`}
+          aria-label="Conversations"
+        >
+          <div className="chat-list-head">
+            <h2>Chats</h2>
+            <button
+              type="button"
+              className="chat-drawer-close"
+              aria-label="Close your chats"
+              onClick={() => setDrawerOpen(false)}
+            >
+              <span aria-hidden="true">&times;</span>
+            </button>
+          </div>
           {conversations.length === 0 && <p className="note">{syncOn ? "No chats yet." : "No chats yet — they\u2019re saved in this browser only."}</p>}
           {conversations.map((conv) => (
             <div key={conv.id} className={conv.id === activeId ? "chat-conv chat-conv-on" : "chat-conv"}>
-              <button type="button" onClick={() => { setActiveId(conv.id); setStreamError(""); setNeedsTopup(false); }}>
+              <button type="button" onClick={() => { setActiveId(conv.id); setStreamError(""); setNeedsTopup(false); setDrawerOpen(false); }}>
                 {conv.title}
               </button>
               <button
@@ -1738,13 +1839,17 @@ export default function ChatClient() {
 
         <section className="chat-main" aria-label="Chat">
           {!active || active.messages.length === 0 ? (
-            <p className="note">
+            <div className="chat-empty">
+              <h2>What can I help with?</h2>
+              <p className="note">
               {mode === "research"
                 ? "Research mode: every reply searches the web and can look up funds, tokens, agents, and the paid-jobs board, and cites its sources. Approval-class actions are drafted, never run."
                 : syncOn
                   ? "Ask anything. Replies stream in and show what each one costs. Polyagent remembers your chats — sync is on, so they follow you to your other devices."
                   : "Ask anything. Replies stream in and show what each one costs. Polyagent remembers your chats in this browser — turn on sync in the sidebar to have them on your other devices too."}
-            </p>
+              </p>
+              <p className="note chat-empty-hint">Tap a suggestion below, or type your own message.</p>
+            </div>
           ) : (
             <div className="chat-messages">
               {active.messages.map((message, i) => (
@@ -1758,7 +1863,14 @@ export default function ChatClient() {
                         <img src={message.image.dataUrl} alt="Generated image" className="msg-image" />
                       )}
                       {message.thinking && !message.content.trim() && (
-                        <p className="msg-thinking">Thinking…</p>
+                        <p className="msg-thinking" role="status" aria-label="Polyagent is thinking">
+                          <span className="typing-dots" aria-hidden="true">
+                            <span />
+                            <span />
+                            <span />
+                          </span>
+                          Thinking…
+                        </p>
                       )}
                       <Markdown text={message.content} />
                       {message.content.trim() && (
@@ -1810,7 +1922,7 @@ export default function ChatClient() {
                   )}
                 </article>
               ))}
-              <div ref={messagesEndRef} />
+              <div ref={messagesEndRef} className="chat-end" aria-hidden="true" />
             </div>
           )}
 
@@ -1878,15 +1990,20 @@ export default function ChatClient() {
             }}
           >
             <label>
-              Message
+              <span className="chat-composer-label">Message</span>
               <textarea
+                ref={composerRef}
                 value={input}
                 onChange={(event) => setInput(event.target.value)}
                 placeholder="Ask Polyagent…"
-                rows={3}
+                rows={1}
                 disabled={streaming || voiceLive}
                 onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.shiftKey) {
+                  // Desktop: Enter sends. On a phone keyboard Enter is
+                  // a new line, like a text app — the round Send
+                  // button sends.
+                  const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
+                  if (event.key === "Enter" && !event.shiftKey && !coarsePointer) {
                     event.preventDefault();
                     void send(input);
                   }
@@ -1894,22 +2011,31 @@ export default function ChatClient() {
               />
             </label>
             {streaming ? (
-              <button type="button" className="btn" onClick={() => abortRef.current?.abort()}>
+              <button type="button" className="btn chat-stop" onClick={() => abortRef.current?.abort()}>
                 Stop
               </button>
             ) : (
               <>
                 <button
                   type="button"
-                  className="btn"
+                  className="btn chat-mic"
                   onClick={() => void toggleMic()}
                   aria-label={recording ? "Stop recording" : "Record a voice message"}
                   disabled={voiceLive}
                 >
                   {recording ? "Stop recording" : "Mic"}
                 </button>
-                <button type="submit" className="btn btn-primary" disabled={!input.trim() || voiceLive}>
-                  Send
+                <button
+                  type="submit"
+                  className="btn btn-primary chat-send"
+                  aria-label="Send"
+                  title="Send"
+                  disabled={!input.trim() || voiceLive}
+                >
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M12 19V5M5 12l7-7 7 7" />
+                  </svg>
+                  <span className="chat-send-label">Send</span>
                 </button>
               </>
             )}

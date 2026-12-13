@@ -18,7 +18,7 @@ export const metadata = pageMetadata(
  */
 export default function ChatPage() {
   return (
-    <main className="prose">
+    <main className="prose chat-page">
       <h1>Hosted chat</h1>
       <p>
         Chat with a hosted model, paid for with Poly credits — no AI key of
