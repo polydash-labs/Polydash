@@ -1,8 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { PrivySignInPanel } from "@/components/privy/privy-auth";
-import { WalletSignInPanel } from "@/components/wallet/wallet-auth";
+import { EmailSignInGate, WalletSignInGate } from "@/components/auth/sign-in-gate";
 
 type HostedCallKind = "chat" | "transcribe" | "speak" | "image" | "tool" | "realtime";
 
@@ -131,8 +130,8 @@ export default function UsageClient() {
       <>
         <p>Sign in to see your API usage.</p>
         {loadError ? <p className="note">{loadError}</p> : null}
-        <PrivySignInPanel onSession={(sessionToken) => void handleSession(sessionToken)} />
-        <WalletSignInPanel onSession={(sessionToken) => void handleSession(sessionToken)} />
+        <EmailSignInGate onSession={(sessionToken) => void handleSession(sessionToken)} />
+        <WalletSignInGate onSession={(sessionToken) => void handleSession(sessionToken)} />
         <p>
           <a className="btn" href="/">Back to the homepage</a>
         </p>

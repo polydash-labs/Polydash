@@ -1,8 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { PrivySignInPanel } from "@/components/privy/privy-auth";
-import { WalletSignInPanel } from "@/components/wallet/wallet-auth";
+import { EmailSignInGate, WalletSignInGate } from "@/components/auth/sign-in-gate";
 
 interface BalanceResponse {
   balanceCents: number;
@@ -92,8 +91,8 @@ export default function CreditsClient() {
       <>
         <p>Sign in to see your balance.</p>
         {loadError ? <p className="note">{loadError}</p> : null}
-        <PrivySignInPanel onSession={(sessionToken) => void handleSession(sessionToken)} />
-        <WalletSignInPanel onSession={(sessionToken) => void handleSession(sessionToken)} />
+        <EmailSignInGate onSession={(sessionToken) => void handleSession(sessionToken)} />
+        <WalletSignInGate onSession={(sessionToken) => void handleSession(sessionToken)} />
       </>
     );
   }

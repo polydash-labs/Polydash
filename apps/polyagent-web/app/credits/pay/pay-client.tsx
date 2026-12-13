@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createPublicClient, defineChain, http } from "viem";
 import {
   POLYDASH_BUY_URL,
   POLYDASH_WETH_POOL_ID,
@@ -11,8 +10,7 @@ import {
 } from "@/lib/credits/constants";
 import { cryptoAmountFor, formatUsd, getEthUsd, polydashUsdFromSqrtPrice, STATE_VIEW_ABI } from "@/lib/credits/pricing";
 import { privyEnabled } from "@/lib/privy-config";
-import { PrivySignInPanel, PrivyWalletLink } from "@/components/privy/privy-auth";
-import { WalletSignInPanel } from "@/components/wallet/wallet-auth";
+import { EmailSignInGate, PrivyWalletLinkGate, WalletSignInGate } from "@/components/auth/sign-in-gate";
 import { qrModules } from "@/lib/qr";
 
 /**
@@ -42,12 +40,10 @@ const PRESETS = [5, 10, 25, 50];
 const MAX_DOLLARS = maxTopupCents({}) / 100;
 const POLL_MS = 10_000;
 
-const hood = defineChain({
-  id: 4663,
-  name: "Robinhood Chain",
-  nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
-  rpcUrls: { default: { http: ["https://rpc.mainnet.chain.robinhood.com"] } },
-});
+// viem is loaded on demand in the price effect below (only the
+// $Polydash estimate needs a chain read), so it stays out of this
+// page's first-load JS.
+const HOOD_RPC_URL = "https://rpc.mainnet.chain.robinhood.com";
 
 interface LedgerRow {
   id: string;
@@ -260,7 +256,14 @@ export default function PayClient() {
           setEstimate(ethUsd > 0 ? { priceUsd: ethUsd } : "unavailable");
           return;
         }
-        const client = createPublicClient({ chain: hood, transport: http(hood.rpcUrls.default.http[0]) });
+        const { createPublicClient, defineChain, http } = await import("viem");
+        const hood = defineChain({
+          id: 4663,
+          name: "Robinhood Chain",
+          nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+          rpcUrls: { default: { http: [HOOD_RPC_URL] } },
+        });
+        const client = createPublicClient({ chain: hood, transport: http(HOOD_RPC_URL) });
         const [sqrtPriceX96] = await client.readContract({
           address: STATE_VIEW,
           abi: STATE_VIEW_ABI,
@@ -356,7 +359,7 @@ export default function PayClient() {
       <div className="pay-panel">
         <h2>Sign in to top up</h2>
         {privyEnabled ? (
-          <PrivySignInPanel onSession={(sessionToken) => void handlePrivySession(sessionToken)} />
+          <EmailSignInGate onSession={(sessionToken) => void handlePrivySession(sessionToken)} />
         ) : (
           <>
             <p>
@@ -369,7 +372,7 @@ export default function PayClient() {
             </p>
           </>
         )}
-        <WalletSignInPanel onSession={(sessionToken) => void handlePrivySession(sessionToken)} />
+        <WalletSignInGate onSession={(sessionToken) => void handlePrivySession(sessionToken)} />
         {loadError && <p className="notice">{loadError}</p>}
         <p>
           <a className="btn" href="/">Back to the homepage</a>
@@ -405,7 +408,7 @@ export default function PayClient() {
                   In the Polyagent app, link the wallet you will send from. It asks for one
                   signature — that only proves you own the wallet. It moves no money.
                 </p>
-                <PrivyWalletLink sessionToken={token} linked={linked} onLinked={() => void checkLinkAgain()} />
+                <PrivyWalletLinkGate sessionToken={token} linked={linked} onLinked={() => void checkLinkAgain()} />
                 <p>
                   <button type="button" className="btn" onClick={checkLinkAgain} disabled={checkingLink}>
                     {checkingLink ? "Checking…" : "I linked it — check again"}

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { privyEnabled } from "@/lib/privy-config";
-import { PrivySignInPanel } from "@/components/privy/privy-auth";
+import { EmailSignInGate } from "@/components/auth/sign-in-gate";
 
 const SESSION_KEY = "polyagent:session";
 
@@ -216,7 +216,7 @@ export default function RoutinesClient() {
         <h2>Sign in to use routines</h2>
         <p>Routines belong to your account, so they need a sign-in — the same one as hosted chat.</p>
         {privyEnabled ? (
-          <PrivySignInPanel onSession={(sessionToken) => void handleSession(sessionToken)} />
+          <EmailSignInGate onSession={(sessionToken) => void handleSession(sessionToken)} />
         ) : (
           <p>
             <a href="/chat">Sign in from hosted chat first</a>, then come back here.
