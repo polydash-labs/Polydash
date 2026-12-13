@@ -20,11 +20,37 @@ export default function RoutinesPage() {
     <main className="prose">
       <h1>Routines</h1>
       <p>
-        Routines run on a schedule, on the server — even when the desktop app
-        is closed — and report back here. Each run is a hosted chat turn
-        that costs Poly credits, like a reply in chat. A routine can never
-        spend, sign, post, or send anything by itself: if what it was asked
-        to do needs approval, you get a draft to approve in chat instead.
+        A routine is a job you give Polyagent once, in plain words, and it
+        does it again on a schedule — every day, every hour, or every
+        week. It runs on the server, even when the app is closed, and the
+        result lands in the inbox below. For example, a morning check-in:
+        “Every day at 8:00 AM, send me a short briefing on the latest
+        Polyagent news and anything I need to decide today.”
+      </p>
+      <h2>How it works</h2>
+      <p>
+        1. Sign in and write what the routine should do. 2. Pick when it
+        runs. 3. Read the result here — or tick “Email me the result” and
+        it also goes to your account&rsquo;s verified email address (only
+        that address, never any other; a wallet-only account has no
+        verified email, so nothing is emailed). The server checks once an
+        hour, so a routine runs within the hour after its set time. Press
+        “Run now” on a routine to see a result right away.
+      </p>
+      <h2>What it costs</h2>
+      <p>
+        Each run costs Poly credits, the same way a reply in chat does —
+        there is no fixed price, and the exact cost is shown with every
+        result in the inbox. A routine with Research on also searches the
+        web and looks things up, so it costs a little more. If your
+        balance is empty, the routine simply skips that run and says so —
+        it never runs up a bill.
+      </p>
+      <p>
+        A routine can never spend, sign, post, or send anything by itself:
+        if what it was asked to do needs approval, you get a draft to
+        approve in chat instead. If a routine keeps failing, it pauses
+        itself and tells you here.
       </p>
       <RoutinesClient />
     </main>

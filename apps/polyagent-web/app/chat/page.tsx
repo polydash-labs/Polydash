@@ -22,11 +22,23 @@ export default function ChatPage() {
       <h1>Hosted chat</h1>
       <p>
         Chat with a hosted model, paid for with Poly credits — no AI key of
-        your own needed. Each reply shows what it cost. Your conversations
-        are saved in this browser, and can sync to your account from the
-        sidebar — encrypted on this device before upload, so the server
-        can&rsquo;t read them. <a href="/routines">Routines</a> run on a schedule on
-        the server and report back in their own inbox.
+        your own needed. Each reply shows what it cost.
+      </p>
+      <p>
+        <strong>Polyagent remembers your chats.</strong> They are saved in
+        this browser, so they are here when you come back. If you want them
+        on your other devices too, turn on sync in the sidebar: you pick a
+        passphrase, your chats are locked with it on this device before
+        they are uploaded, and only that passphrase can unlock them — the
+        server stores the locked copy and can&rsquo;t read it. The same
+        passphrase works in the desktop app. Keep it safe: if you forget
+        it, the synced chats can&rsquo;t be read back. Pictures Polyagent
+        makes for you stay on the device that made them.
+      </p>
+      <p>
+        Want Polyagent to check in on its own — like a morning briefing?{" "}
+        <a href="/routines">Routines</a> run on a schedule on the server,
+        even when the app is closed, and report back in their own inbox.
       </p>
       <ChatClient />
     </main>

@@ -1635,18 +1635,20 @@ export default function ChatClient() {
               upload; the server only stores ciphertext. The passphrase
               is asked once per visit and never stored. */}
           <div className="chat-sync" aria-label="Chat sync">
-            <h2>Sync</h2>
+            <h2>Polyagent remembers</h2>
             {!syncOn ? (
               <>
                 <p className="note">
-                  Sync your chats to your account, encrypted on this device
-                  before upload — the server only stores ciphertext it
-                  can&rsquo;t read. Use the same passphrase on every device
-                  (the desktop app uses the same one). If you forget it,
-                  synced chats can&rsquo;t be read back.
+                  Your chats are saved in this browser. Turn on sync to
+                  have them on your other devices too: pick a passphrase,
+                  and your chats are locked with it on this device before
+                  they are uploaded — the server only stores the locked
+                  copy and can&rsquo;t read it. Use the same passphrase on
+                  every device (the desktop app uses the same one). If you
+                  forget it, synced chats can&rsquo;t be read back.
                 </p>
                 <label>
-                  Sync passphrase
+                  Passphrase (only you know it)
                   <input
                     type="password"
                     value={syncPassphrase}
@@ -1656,7 +1658,7 @@ export default function ChatClient() {
                   />
                 </label>
                 <button type="button" className="btn" onClick={() => void enableSync()} disabled={!syncSalt || syncing}>
-                  Enable sync
+                  Turn on sync
                 </button>
                 {!syncSalt && <p className="note">Sign in to sync.</p>}
               </>
@@ -1717,7 +1719,9 @@ export default function ChatClient() {
             <p className="note">
               {mode === "research"
                 ? "Research mode: every reply searches the web and can look up funds, tokens, agents, and the paid-jobs board, and cites its sources. Approval-class actions are drafted, never run."
-                : "Ask anything. Replies stream in and show what each one costs."}
+                : syncOn
+                  ? "Ask anything. Replies stream in and show what each one costs. Polyagent remembers your chats — sync is on, so they follow you to your other devices."
+                  : "Ask anything. Replies stream in and show what each one costs. Polyagent remembers your chats in this browser — turn on sync in the sidebar to have them on your other devices too."}
             </p>
           ) : (
             <div className="chat-messages">
