@@ -113,9 +113,14 @@ function ConnectPanel({ item, status }: { item: Connector; status: Status }) {
   );
 }
 
-export function ConnectorCards() {
+export function ConnectorCards({
+  initialStatus = {},
+}: {
+  /** Server-rendered status per provider, refreshed from the API below. */
+  initialStatus?: Record<string, "configured" | "not-set-up">;
+}) {
   const [openId, setOpenId] = useState<string | null>(null);
-  const [statusByProvider, setStatusByProvider] = useState<Record<string, Status>>({});
+  const [statusByProvider, setStatusByProvider] = useState<Record<string, Status>>(initialStatus);
 
   // Deep links from the homepage (/connectors#connector-<id>) open that
   // connector's panel on arrival, so the user does not have to tap the

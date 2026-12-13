@@ -1435,11 +1435,10 @@ export default function ChatClient() {
     if (activeId === id) setActiveId(null);
   }
 
-  if (!sessionChecked) {
-    return <p>Loading…</p>;
-  }
-
-  if (!signedIn) {
+  // Signed-out panel is also the server-rendered / pre-check state:
+  // "Sign in to chat" with real buttons in the HTML, not "Loading…".
+  // The client swaps to the chat once the session check lands.
+  if (!sessionChecked || !signedIn) {
     return (
       <div className="pay-panel">
         <h2>Sign in to chat</h2>

@@ -208,9 +208,8 @@ export default function RoutinesClient() {
     await load(token);
   }
 
-  if (!checked) return <p>Loading…</p>;
-
-  if (!token) {
+  // Signed-out panel is also the server-rendered / pre-check state.
+  if (!checked || !token) {
     return (
       <div>
         <h2>Sign in to use routines</h2>
