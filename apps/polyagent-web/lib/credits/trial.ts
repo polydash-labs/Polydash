@@ -27,7 +27,7 @@ export async function claimTrial(
   if (error || !session) return error ?? json({ error: "Sign in again." }, 401);
   if (!session.email) {
     return json(
-      { error: "The trial needs a verified email — wallet accounts get the free $5 automatically when they sign in." },
+      { error: "We can't see a verified email on this account yet. Sign out, sign in with email once, then tap \"Get your free $5\" again. Wallet-only accounts get the free $5 automatically when they sign in with their wallet." },
       403,
     );
   }

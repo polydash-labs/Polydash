@@ -124,7 +124,18 @@ export async function verifyPrivyToken(
     if (userRes.ok) {
       const user = (await userRes.json()) as { linked_accounts?: Array<{ type?: string; address?: string; email?: string }> };
       for (const account of user.linked_accounts ?? []) {
-        if (account.type === "email" && account.email) email = account.email.toLowerCase();
+        // Privy's EmailAccount carries the address in `address`, NOT
+        // `email` ({type:"email", address:"jon@example.com"} — Privy
+        // docs, "the user object"). Reading `account.email` here meant
+        // identity.email was always null in production: email sign-in
+        // created/backfilled no email, the balance API returned
+        // email:null, and the chat hid "Get your free $5" (Jon,
+        // Dec 8 + Dec 12). OAuth accounts (google_oauth, …) do carry
+        // an `email` field, so accept that as a fallback. The "@"
+        // check keeps a wallet address from ever posing as an email.
+        const candidate =
+          account.type === "email" ? (account.address ?? account.email) : account.email;
+        if (candidate && candidate.includes("@")) email = candidate.toLowerCase();
         if (account.type === "wallet" && account.address) wallets.push(account.address.toLowerCase());
       }
     }
