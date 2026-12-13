@@ -96,9 +96,14 @@ function mockFetch(jwks: unknown, user: unknown = null) {
   }) as typeof fetch;
 }
 
+// Privy's REAL linked-account shape (docs.privy.io, "the user object"):
+// an EmailAccount is {type:"email", address:"…"} — there is no `email`
+// field. This mock used to say {type:"email", email:"…"}, so every
+// backfill test passed while production never saw an email and the
+// "Get your free $5" button stayed hidden (Jon, Dec 8 + Dec 12, 2026).
 const LINKED_USER = {
   linked_accounts: [
-    { type: "email", email: "Jon@Example.com" },
+    { type: "email", address: "Jon@Example.com" },
     { type: "wallet", address: "0xAbCDEF1234567890abcdef1234567890ABCDEF12" },
   ],
 };
@@ -278,6 +283,19 @@ describe("privySignIn email backfill (Dec 8, 2026: trial 403 for a signed-in ema
     assert.equal(user?.email, "jon@example.com");
     assert.equal(user?.privyUserId, DID);
     assert.equal(store.users.size, 1);
+  });
+
+  it("creates a brand-new email sign-in WITH its email (address field, Dec 12 regression)", async () => {
+    // The Dec 12 bug end to end: Privy returns the email in `address`,
+    // the parser read `email`, so a fresh email account was stored with
+    // email null and chat hid the trial button. A new sign-in must land
+    // with the email on the row.
+    const store = new MemoryAccountStore();
+    const res = await privySignIn(store, ENV, sessionRequest(es256Token()), mockFetch({ keys: [ecJwk] }, LINKED_USER), NOW);
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { email?: string | null };
+    assert.equal(body.email, "jon@example.com");
+    assert.equal((await store.getUserByEmail("jon@example.com"))?.privyUserId, DID);
   });
 
   it("never overwrites an email the account already has", async () => {
