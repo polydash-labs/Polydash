@@ -21,7 +21,11 @@ export default function PayPage() {
         Poly credits pay for hosted chat — chatting without your own AI key. Three steps: link
         your wallet in the app (or sign in here with email), send ETH, USDG, or $Polydash on
         Robinhood Chain to the treasury, and we add the dollars to your balance when the transfer
-        confirms. There is no card payment in v1.
+        confirms. There is no card payment yet.
+      </p>
+      <p>
+        <strong>New here? Claim your free $5 in chat first</strong> — before you top up.{" "}
+        <a href="/chat">Open chat</a>
       </p>
       <PayClient />
       <h2>Good to know</h2>

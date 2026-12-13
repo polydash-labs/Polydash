@@ -1,4 +1,16 @@
-export const metadata = { title: "Privacy · Polyagent" };
+export const metadata = {
+  title: "Privacy · Polyagent",
+  description:
+    "What leaves your machine when you use Polyagent, the local desktop app, and what hosted mode on polyagent.cloud can see.",
+  alternates: { canonical: "https://polyagent.cloud/privacy" },
+  openGraph: {
+    type: "website",
+    title: "Privacy · Polyagent",
+    description:
+      "What leaves your machine when you use Polyagent, the local desktop app, and what hosted mode on polyagent.cloud can see.",
+    url: "https://polyagent.cloud/privacy",
+  },
+};
 
 export default function PrivacyPage() {
   return (

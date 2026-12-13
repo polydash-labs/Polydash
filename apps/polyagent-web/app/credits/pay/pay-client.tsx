@@ -456,6 +456,9 @@ export default function PayClient() {
                     />
                   </label>
                 </div>
+                <p>
+                  Top up $1 to ${MAX_DOLLARS.toLocaleString()} at a time.
+                </p>
                 <div className="asset-toggle" role="group" aria-label="Payment method">
                   <button
                     type="button"

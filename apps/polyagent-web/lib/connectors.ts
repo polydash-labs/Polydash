@@ -45,8 +45,8 @@ export const CONNECTORS: Connector[] = [
   { id: "notion", name: "Notion", detail: "Connect uses Notion's hosted MCP login.", nativeFirst: true, connect: { kind: "broker", provider: "notion" } },
   { id: "x", name: "X", detail: "Connect opens X. Read scopes plus offline access.", connect: { kind: "broker", provider: "x" } },
   { id: "vercel", name: "Vercel", detail: "Connect uses Vercel's hosted MCP login.", nativeFirst: true, connect: { kind: "broker", provider: "vercel" } },
-  { id: "telegram", name: "Telegram", detail: "Paste a bot token from @BotFather in the desktop app. Read-only, except sending a message, which always asks you first.", connect: { kind: "token" } },
-  { id: "discord", name: "Discord", detail: "Paste a bot token from the Discord developer portal in the desktop app. Read-only, except sending a message, which always asks you first.", connect: { kind: "token" } },
-  { id: "linear", name: "Linear", detail: "Connect opens Linear. Read scope only — the model can list and search issues and projects.", connect: { kind: "broker", provider: "linear" } },
-  { id: "spotify", name: "Spotify", detail: "Connect opens Spotify. Read scopes, plus playback control so play and pause can work — both always ask you first.", connect: { kind: "broker", provider: "spotify" } },
+  { id: "telegram", name: "Telegram", detail: "First create your own free bot — about 2 minutes in @BotFather on Telegram — then paste its bot token in the desktop app. Read-only, except sending a message, which always asks you first.", connect: { kind: "token" } },
+  { id: "discord", name: "Discord", detail: "First create your own free bot — about 2 minutes in the Discord developer portal — then paste its bot token in the desktop app. Read-only, except sending a message, which always asks you first.", connect: { kind: "token" } },
+  { id: "linear", name: "Linear", detail: "Not set up yet. When it is ready, Connect will open Linear. Read scope only — the model can list and search issues and projects.", connect: { kind: "broker", provider: "linear" } },
+  { id: "spotify", name: "Spotify", detail: "Not set up yet. When it is ready, Connect will open Spotify. Read scopes, plus playback control so play and pause can work — both always ask you first.", connect: { kind: "broker", provider: "spotify" } },
 ];

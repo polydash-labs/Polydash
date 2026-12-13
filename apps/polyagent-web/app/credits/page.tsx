@@ -23,6 +23,10 @@ export default function CreditsPage() {
         USDG, or $Polydash on Robinhood Chain, and every hosted reply, search, transcription,
         read-aloud, image, or Polypad tool call draws from your balance.
       </p>
+      <p>
+        <strong>New here? Claim your free $5 in chat first</strong> — before you top up.{" "}
+        <a href="/chat">Open chat</a>
+      </p>
       <CreditsClient />
       <p>
         <a href="/credits/pay">Top up Poly credits →</a>

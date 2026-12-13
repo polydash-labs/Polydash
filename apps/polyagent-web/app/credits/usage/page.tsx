@@ -23,6 +23,10 @@ export default function UsagePage() {
         how many tokens it used, and what it cost. Failed or cancelled calls cost $0 and are
         not listed.
       </p>
+      <p>
+        <strong>New here? Claim your free $5 in chat first</strong> — before you top up.{" "}
+        <a href="/chat">Open chat</a>
+      </p>
       <UsageClient />
       <p>
         <a href="/credits/pay">Top up Poly credits →</a>

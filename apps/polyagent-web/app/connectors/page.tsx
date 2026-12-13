@@ -14,7 +14,7 @@ export default function ConnectorsPage() {
       <p>
         The desktop app talks to these services through MCP, the same client it already uses for Polypad. You add a server, connect it, and turn individual tools on or off. Access tokens are stored in the operating system keychain. They are not in the download and they are not written into the notes database.
       </p>
-      <p>Notion and Vercel can sign in through the MCP server itself. GitHub, Google, Slack, X, Linear, and Spotify sign in through polyagent.cloud, which holds the OAuth app. Telegram and Discord are different: you paste a bot token in the desktop app, and it goes straight to the OS keychain — it is never sent to polyagent.cloud.</p>
+      <p>GitHub, Google, Slack, and X sign in through polyagent.cloud, which holds the sign-in app for each one. Linear and Spotify are not set up yet — their sign-in apps still need to be created, so they do not work today. Google sign-in is set up for the desktop app, but Google tools in hosted chat are not turned on yet. Notion and Vercel sign in from the desktop app using their own login; we have not tested that sign-in end to end yet, so treat it as unproven. Telegram and Discord are different: you first create your own free bot (about 2 minutes — in @BotFather for Telegram, or the Discord developer portal for Discord), then paste its token in the desktop app. The token goes straight to the OS keychain — it is never sent to polyagent.cloud.</p>
       <p>Tap a card to see whether it is ready and how to connect it.</p>
       <ConnectorCards />
       <p>Custom remote URLs and local stdio commands are allowed too. A server with no installer is still configured on your machine; nothing is sent until you connect it.</p>
