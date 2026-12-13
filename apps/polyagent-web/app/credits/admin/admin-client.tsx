@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { privyEnabled } from "@/lib/privy-config";
-import { PrivySignInPanel } from "@/components/privy/privy-auth";
+import { EmailSignInGate } from "@/components/auth/sign-in-gate";
 
 interface Payment {
   id: string;
@@ -92,7 +92,7 @@ export default function AdminClient() {
   return (
     <div>
       {!data && privyEnabled && (
-        <PrivySignInPanel onSession={(sessionToken) => void handlePrivySession(sessionToken)} />
+        <EmailSignInGate onSession={(sessionToken) => void handlePrivySession(sessionToken)} />
       )}
       {!data && !privyEnabled && (
         <form

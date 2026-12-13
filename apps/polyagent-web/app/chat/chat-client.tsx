@@ -19,8 +19,7 @@ import {
 } from "@/lib/google-connect";
 import { researchSystemPrompt, type ResearchMode } from "@/lib/credits/research";
 import { privyEnabled } from "@/lib/privy-config";
-import { PrivySignInPanel } from "@/components/privy/privy-auth";
-import { WalletSignInPanel } from "@/components/wallet/wallet-auth";
+import { EmailSignInGate, WalletSignInGate } from "@/components/auth/sign-in-gate";
 import dynamic from "next/dynamic";
 import type { RealtimeInfo, VoiceTurn } from "@/components/realtime-voice";
 
@@ -1445,7 +1444,7 @@ export default function ChatClient() {
       <div className="pay-panel">
         <h2>Sign in to chat</h2>
         {privyEnabled ? (
-          <PrivySignInPanel onSession={(sessionToken) => void handlePrivySession(sessionToken)} />
+          <EmailSignInGate onSession={(sessionToken) => void handlePrivySession(sessionToken)} />
         ) : (
           <p>
             Hosted chat needs a Polyagent session, and email sign-in on this
@@ -1453,7 +1452,7 @@ export default function ChatClient() {
             finish it. Open this page from the Polyagent app instead.
           </p>
         )}
-        <WalletSignInPanel onSession={(sessionToken) => void handlePrivySession(sessionToken)} />
+        <WalletSignInGate onSession={(sessionToken) => void handlePrivySession(sessionToken)} />
         {loadError && <p className="notice">{loadError}</p>}
         <p>
           <a className="btn" href="/">Back to the homepage</a>

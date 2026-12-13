@@ -16,7 +16,7 @@
 
 import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
-import { useIsAuthRoute } from "@/components/auth/auth-shell";
+import { prefetchAuthSdks, useAuthActivation } from "@/components/auth/auth-shell";
 
 const HeaderPrivyButton = dynamic(
   () => import("@/components/privy/privy-auth").then((m) => m.HeaderPrivyButton),
@@ -45,11 +45,39 @@ const LINKS = [
  * never a dead button, never a crash.
  */
 function HeaderSignIn() {
-  if (!useIsAuthRoute()) {
+  const { onAuthRoute, activated, activate } = useAuthActivation();
+  if (!onAuthRoute) {
     return (
       <a className="btn" href="/chat">
         Sign in
       </a>
+    );
+  }
+  if (!activated) {
+    // Plain buttons until tapped: the Privy/Reown SDKs load only when
+    // the user actually starts signing in (see auth-shell.tsx). These
+    // also server-render, so "Sign in" is in the page HTML.
+    return (
+      <>
+        <button
+          type="button"
+          className="btn"
+          onClick={activate}
+          onMouseEnter={prefetchAuthSdks}
+          onFocus={prefetchAuthSdks}
+        >
+          Sign in
+        </button>{" "}
+        <button
+          type="button"
+          className="btn"
+          onClick={activate}
+          onMouseEnter={prefetchAuthSdks}
+          onFocus={prefetchAuthSdks}
+        >
+          Connect Wallet
+        </button>
+      </>
     );
   }
   return (
