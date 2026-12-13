@@ -1,11 +1,11 @@
-import type { Metadata } from "next";
 import UsageClient from "./usage-client";
+import { pageMetadata } from "@/lib/page-metadata";
 
-export const metadata: Metadata = {
-  title: "Your API usage · Polyagent",
-  description: "Every hosted API call on your account — chat, search, voice, image, and Polypad tool calls — with the model, tokens, and cost.",
-  alternates: { canonical: "https://polyagent.cloud/credits/usage" },
-};
+export const metadata = pageMetadata(
+  "Your API usage · Polyagent",
+  "Every hosted API call on your account — chat, search, voice, image, and Polypad tool calls — with the model, tokens, and cost.",
+  "/credits/usage",
+);
 
 /**
  * Usage page. Every settled hosted API call on the signed-in account,

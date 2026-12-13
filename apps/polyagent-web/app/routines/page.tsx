@@ -1,11 +1,11 @@
-import type { Metadata } from "next";
 import RoutinesClient from "./routines-client";
+import { pageMetadata } from "@/lib/page-metadata";
 
-export const metadata: Metadata = {
-  title: "Routines · Polyagent",
-  description: "Scheduled routines that run on the server and report back here — the hosted version of the desktop app's routines.",
-  alternates: { canonical: "https://polyagent.cloud/routines" },
-};
+export const metadata = pageMetadata(
+  "Routines · Polyagent",
+  "Scheduled routines that run on the server and report back here — the hosted version of the desktop app's routines.",
+  "/routines",
+);
 
 /**
  * Hosted routines inbox. The desktop app's routines only run while the

@@ -34,7 +34,16 @@ export default function HomePage() {
   return (
     <main>
       <section className="hero">
-        <img className="wordmark" src="/wordmark.webp" alt="Polyagent" width={960} height={900} />
+        <img
+          className="wordmark"
+          src="/wordmark-640.webp"
+          srcSet="/wordmark-320.webp 320w, /wordmark-640.webp 640w, /wordmark.webp 960w"
+          sizes="320px"
+          alt="Polyagent"
+          width={960}
+          height={906}
+          fetchPriority="high"
+        />
         <p className="tagline">Live on Arbitrum and Robinhood Chain</p>
         <h1>An agent that asks before it spends.</h1>
         <p className="lede">

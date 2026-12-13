@@ -1,16 +1,10 @@
-export const metadata = {
-  title: "Approvals · Polyagent",
-  description:
-    "What Polyagent does on its own, and what waits for your approval first: anything that sends, posts, spends, or signs opens a dialog.",
-  alternates: { canonical: "https://polyagent.cloud/approvals" },
-  openGraph: {
-    type: "website",
-    title: "Approvals · Polyagent",
-    description:
-      "What Polyagent does on its own, and what waits for your approval first: anything that sends, posts, spends, or signs opens a dialog.",
-    url: "https://polyagent.cloud/approvals",
-  },
-};
+import { pageMetadata } from "@/lib/page-metadata";
+
+export const metadata = pageMetadata(
+  "Approvals · Polyagent",
+  "What Polyagent does on its own, and what waits for your approval first: anything that sends, posts, spends, or signs opens a dialog.",
+  "/approvals",
+);
 
 export default function ApprovalsPage() {
   return (
