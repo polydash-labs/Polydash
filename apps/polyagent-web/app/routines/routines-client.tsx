@@ -233,8 +233,10 @@ export default function RoutinesClient() {
 
       <h2>New routine</h2>
       <p>
-        Say what it should do in plain words. It runs as a chat turn — it can read and write you a
-        result, but it can never spend, sign, post, or send anything on its own.
+        Say what it should do in plain words — for example, a morning check-in that briefs you
+        every day at 8:00 AM. Each run costs Poly credits like a reply in chat, and the cost is
+        shown with the result. It can read and write you a result, but it can never spend, sign,
+        post, or send anything on its own.
       </p>
       <div>
         <label>
@@ -294,7 +296,7 @@ export default function RoutinesClient() {
         </label>
         <label>
           <input type="checkbox" checked={emailResults} onChange={(e) => setEmailResults(e.target.checked)} />
-          Email me the result — sent to your account&apos;s verified email address after each run, as well as here.
+          Email me the result — sent to your account&apos;s verified email address after each run, as well as here. Wallet-only accounts have no verified email, so nothing is emailed.
         </label>
         <button type="button" disabled={busy || !name.trim() || !prompt.trim()} onClick={() => void createRoutine()}>
           Save routine

@@ -29,6 +29,7 @@ const HeaderWalletButton = dynamic(
 
 const LINKS = [
   { href: "/chat", label: "Chat" },
+  { href: "/routines", label: "Routines" },
   { href: "/#features", label: "Features" },
   { href: "/connectors", label: "Connectors" },
   { href: "/approvals", label: "Approvals" },
