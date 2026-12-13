@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Markdown } from "@/components/markdown";
 import { POLYPAD_QUICK_ACTIONS, POLYPAD_READONLY_TOOL_DEFS, polypadActionPrompt } from "@/lib/polypad-actions";
+import { needsWebSearch } from "@/lib/credits/search-smart";
 import { GOOGLE_HOSTED_QUICK_ACTIONS, GOOGLE_HOSTED_TOOL_DEFS, googleHostedPrompt, isGoogleTool } from "@/lib/google-tools";
 import {
   buildGoogleStartUrl,
@@ -91,7 +92,8 @@ interface Balance {
 
 /** Friendly model-picker labels — the underlying model ids stay unchanged. */
 function modelLabel(modelId: string): string {
-  if (modelId === "gpt-5.2") return "GPT-5.2 (default)";
+  if (modelId === "gpt-6.2-sol") return "GPT-6.2 Sol (default · ~1¢ a reply)";
+  if (modelId === "gpt-6.3-astra") return "GPT-6.3 Astra (Max power · ~4¢ a reply)";
   if (modelId === "gpt-4o-mini") return "GPT-4o-mini (cheaper)";
   return modelId;
 }
@@ -262,12 +264,14 @@ export default function ChatClient() {
   const [token, setToken] = useState("");
   const [balance, setBalance] = useState<Balance | null>(null);
   const [loadError, setLoadError] = useState("");
-  const [models, setModels] = useState<string[]>(["gpt-5.2", "gpt-4o-mini"]);
-  const [model, setModel] = useState("gpt-5.2");
+  const [models, setModels] = useState<string[]>(["gpt-6.2-sol", "gpt-6.3-astra", "gpt-4o-mini"]);
+  const [model, setModel] = useState("gpt-6.2-sol");
   // Live search rides on the hosted OpenAI key and is billed per search
-  // on top of the reply (see lib/credits/hosted.ts). Web is on by
-  // default, matching the desktop's default; turn it off to keep a
-  // reply to token cost only.
+  // on top of the reply (see lib/credits/hosted.ts). Auto by default:
+  // attached only when the message needs current facts
+  // (lib/credits/search-smart.ts) — a search round is 10-30 s of blank
+  // bubble, the Dec 13 "30 seconds plus" complaint. Research mode
+  // always searches; Off keeps a reply to token cost only.
   const [search, setSearch] = useState<SearchChoice>("web");
   // Research mode: web search forced on, read-only Polypad tools on,
   // and the research instructions in the system prompt — the same
@@ -688,7 +692,7 @@ export default function ChatClient() {
       }
       if (body.realtime && typeof body.realtime === "object") setRealtime(body.realtime);
     } catch {
-      // The picker keeps its gpt-5.2 fallback; the server still enforces
+      // The picker keeps its GPT-6.2 Sol fallback; the server still enforces
       // the allowlist and will 400 anything it does not serve.
     }
   }, []);
@@ -1291,7 +1295,7 @@ export default function ChatClient() {
     const baseBody = {
       messages: wireMessages,
       model,
-      ...(mode === "research" ? { search: "web" } : search !== "off" ? { search } : {}),
+      ...(mode === "research" || (search !== "off" && needsWebSearch(text)) ? { search: "web" } : {}),
       // Fast by default, deep when asked: ordinary chat asks for the
       // fastest reasoning effort ("none"; the server maps it to "low"
       // on models that reject none, like GPT-6.2 Sol), Research mode
@@ -1602,7 +1606,7 @@ export default function ChatClient() {
           <span className="chat-model-label">Web search</span>
           <select aria-label="Web search" value={mode === "research" ? "web" : search} onChange={(event) => setSearch(event.target.value as SearchChoice)} disabled={streaming || mode === "research"}>
             <option value="off">Off</option>
-            <option value="web">On</option>
+            <option value="web">Auto (only when needed)</option>
           </select>
         </label>
         <button type="button" className="btn" onClick={startNewChat} disabled={streaming}>

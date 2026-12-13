@@ -8,7 +8,7 @@ export const metadata = pageMetadata(
 
 // Hosted chat is metered in Poly credits: 1 cent = 1 Polycredit.
 // Prices below are OpenAI's published list prices (developers.openai.com/api/docs/pricing/,
-// checked Dec 7, 2026). The server reserves an estimate before the reply
+// checked Dec 12, 2026). The server reserves an estimate before the reply
 // and settles the exact cost after, rounded up to whole cents. The cost
 // of every reply is shown under it in chat.
 export default function PricingPage() {
@@ -24,25 +24,29 @@ export default function PricingPage() {
       <h2>Chat</h2>
       <ul>
         <li>
-          <strong>GPT-5.2 (default)</strong> — $1.75 per 1M input tokens, $14.00 per 1M output tokens.
-          Cached input (repeated context) is $0.175 per 1M tokens.
+          <strong>GPT-6.2 Sol (default)</strong> — $2.00 per 1M input tokens, $10.00 per 1M output
+          tokens. Cached input (repeated context) is $0.10 per 1M tokens. A short reply costs
+          about 1¢.
         </li>
         <li>
-          <strong>gpt-4o-mini (economy)</strong> — $0.15 per 1M input tokens, $0.60 per 1M output tokens.
-          Cached input is $0.075 per 1M tokens. Pick it in the model picker in chat when you
-          want the cheapest replies.
+          <strong>GPT-6.3 Astra (Max power)</strong> — $8.00 per 1M input tokens, $40.00 per 1M
+          output tokens. Cached input is $0.40 per 1M tokens. OpenAI&apos;s flagship: a short
+          reply costs about 4¢. Pick it in the model picker in chat for the hardest questions.
+        </li>
+        <li>
+          <strong>gpt-4o-mini (economy)</strong> — $0.15 per 1M input tokens, $0.60 per 1M output
+          tokens. Cached input is $0.075 per 1M tokens. Pick it in the model picker in chat when
+          you want the cheapest replies.
         </li>
       </ul>
       <p>
-        A short reply costs about a cent on either model. Long replies cost more on GPT-5.2
-        because output tokens are about 23× the price of mini&apos;s — a 4,000-token reply is
-        about 1¢ on mini and about 6¢ on GPT-5.2. GPT-5.2 is a reasoning model: its hidden
-        reasoning tokens are billed as output tokens, so they count toward the reply&apos;s cost.
+        Long replies cost more on the bigger models because output tokens are the expensive
+        part — a 4,000-token reply is about 1¢ on mini, about 4¢ on Sol, and about 16¢ on
+        Astra. Sol and Astra are reasoning models: their hidden reasoning tokens are billed as
+        output tokens, so they count toward the reply&apos;s cost.
       </p>
       <p>
-        Cached input is billed at the cached rate above. If the cached rate is ever not
-        configured on the server, cached input is billed at the full input rate instead — and
-        the reply says so under its cost, so it is never silent.
+        Cached input is billed at the cached rate above, per model.
       </p>
 
       <h2>Search, voice, and images (hosted)</h2>
@@ -70,7 +74,7 @@ export default function PricingPage() {
       </p>
 
       <p>
-        Prices are OpenAI&apos;s published list prices as of Dec 7, 2026. If OpenAI changes a
+        Prices are OpenAI&apos;s published list prices as of Dec 12, 2026. If OpenAI changes a
         price, the server meters at the new rate and this page is updated to match.
       </p>
     </main>

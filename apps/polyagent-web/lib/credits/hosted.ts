@@ -13,17 +13,19 @@
  * does not double-reserve. On failure before usage is known, release the
  * reserve.
  *
- * Default model: GPT-5.2 (gpt-5.2; OpenAI list $1.75 input / $14.00
- * output per 1M tokens, cached input $0.175 — verified Dec 7, 2026
- * against OpenAI's own pricing page). gpt-4o-mini stays on the
- * allowlist as the economy option ($0.15 / $0.60 per 1M). The allowlist
- * is config only: POLYAGENT_CREDITS_ALLOWED_MODELS (comma-separated).
- * Adding a second model (e.g. gpt-4o) is an env change, not a code
- * change. Cached input tokens (usage.input_tokens_details.cached_tokens)
- * bill at POLYAGENT_CREDITS_CACHED_INPUT_USD_PER_MILLION when set;
- * until it is set they bill at the full input rate and the reply says
- * so (cachedInputBilledAtFullRate) instead of silently overcharging.
- * NOTE: GPT-5.2 is a reasoning model — its reasoning tokens are billed
+ * Default model: GPT-6.2 Sol (gpt-6.2-sol; OpenAI list $2.00 input /
+ * $0.10 cached / $10.00 output per 1M tokens — verified Dec 12, 2026
+ * against OpenAI's pricing docs; Jon's pick Dec 12-13, 2026).
+ * GPT-6.3 Astra (gpt-6.3-astra, $8.00 / $0.40 / $40.00) is the
+ * "Max power" picker option; gpt-4o-mini stays as the economy option
+ * ($0.15 / $0.075 / $0.60). Per-model rates live in MODEL_PRICING
+ * below (code, so metering is correct per model with no env change);
+ * the POLYAGENT_CREDITS_*_USD_PER_MILLION env vars remain the fallback
+ * for a model added via POLYAGENT_CREDITS_ALLOWED_MODELS that is not
+ * in the table. Cached input tokens bill at the model's cached rate;
+ * only an unpriced fallback model can bill them at the full input
+ * rate, and then the reply says so (cachedInputBilledAtFullRate).
+ * NOTE: Sol/Astra are reasoning models — reasoning tokens are billed
  * as output tokens even though they are never visible in the reply.
  *
  * Live search (below): a client may ask for `search: "web"`. The proxy
@@ -51,22 +53,38 @@ import type { AccountStore } from "../account-store.ts";
 import { envInt, envNum } from "./constants.ts";
 
 export const OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses";
-export const DEFAULT_MODEL = "gpt-5.2";
+export const DEFAULT_MODEL = "gpt-6.2-sol";
+/** "Max power" picker option (OpenAI $8.00 / $0.40 cached / $40.00 per 1M). */
+export const MAX_POWER_MODEL = "gpt-6.3-astra";
 /** Economy option on the hosted allowlist (OpenAI $0.15 / $0.60 per 1M). */
 export const ECONOMY_MODEL = "gpt-4o-mini";
 
 /**
+ * OpenAI list prices per 1M tokens (input / cached input / output),
+ * verified Dec 12, 2026. Metering reads this table per model, so a
+ * Sol reply, an Astra reply, and a mini reply each settle at their
+ * own rate. gpt-5.2 stays priced (retired from the picker Dec 13,
+ * 2026) so an env allowlist that still names it meters correctly.
+ */
+export const MODEL_PRICING: Record<string, { inputUsdPerMillion: number; cachedInputUsdPerMillion: number; outputUsdPerMillion: number }> = {
+  "gpt-6.2-sol": { inputUsdPerMillion: 2.0, cachedInputUsdPerMillion: 0.1, outputUsdPerMillion: 10.0 },
+  "gpt-6.3-astra": { inputUsdPerMillion: 8.0, cachedInputUsdPerMillion: 0.4, outputUsdPerMillion: 40.0 },
+  "gpt-4o-mini": { inputUsdPerMillion: 0.15, cachedInputUsdPerMillion: 0.075, outputUsdPerMillion: 0.6 },
+  "gpt-5.2": { inputUsdPerMillion: 1.75, cachedInputUsdPerMillion: 0.175, outputUsdPerMillion: 14.0 },
+};
+
+/**
  * Models the hosted proxy may serve, from
  * POLYAGENT_CREDITS_ALLOWED_MODELS (comma-separated). Default:
- * gpt-5.2 and gpt-4o-mini (economy). The default model is gpt-5.2
- * when it is on the list. Adding another model is an env change only.
+ * GPT-6.2 Sol (default), GPT-6.3 Astra (Max power), gpt-4o-mini
+ * (economy). The default model is Sol when it is on the list.
  */
 export function allowedModels(env: Env): { models: string[]; default: string } {
   const listed = (env.POLYAGENT_CREDITS_ALLOWED_MODELS ?? "")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
-  const models = listed.length > 0 ? [...new Set(listed)] : [DEFAULT_MODEL, ECONOMY_MODEL];
+  const models = listed.length > 0 ? [...new Set(listed)] : [DEFAULT_MODEL, MAX_POWER_MODEL, ECONOMY_MODEL];
   return { models, default: models.includes(DEFAULT_MODEL) ? DEFAULT_MODEL : models[0] };
 }
 
@@ -117,25 +135,26 @@ export function reasoningEffortFor(model: string, requested: unknown): Reasoning
   return effort;
 }
 
-export function hostedPricing(env: Env): {
+export function hostedPricing(env: Env, model?: string): {
   inputUsdPerMillion: number;
   outputUsdPerMillion: number;
-  /** Per-1M price for prompt-cache reads. 0 = not configured: cached
-   *  tokens bill at the full input rate and the reply says so
-   *  (cachedInputBilledAtFullRate) instead of silently overcharging.
-   *  One var for the whole proxy: set it to the default model's cached
-   *  rate ($0.175 for gpt-5.2). A second model with a different cached
-   *  rate (gpt-4o-mini: $0.075) would need a per-model table — not
-   *  built; the overcharge on its cache hits is bounded by the ceil. */
+  /** Per-1M price for prompt-cache reads, from MODEL_PRICING for the
+   *  picked model. 0 only for a fallback model with no cached rate
+   *  configured: cached tokens then bill at the full input rate and
+   *  the reply says so (cachedInputBilledAtFullRate). */
   cachedInputUsdPerMillion: number;
   markupBps: number;
   maxOutputTokens: number;
   perMinuteCap: number;
 } {
+  // Per-model table wins for known models, so reserve and settle are
+  // correct for Sol, Astra, and mini with no env change. The env
+  // rates are the fallback for an allowlisted model not in the table.
+  const table = model ? MODEL_PRICING[model] : undefined;
   return {
-    inputUsdPerMillion: envNum(env, "POLYAGENT_CREDITS_INPUT_USD_PER_MILLION", 0),
-    outputUsdPerMillion: envNum(env, "POLYAGENT_CREDITS_OUTPUT_USD_PER_MILLION", 0),
-    cachedInputUsdPerMillion: envNum(env, "POLYAGENT_CREDITS_CACHED_INPUT_USD_PER_MILLION", 0),
+    inputUsdPerMillion: table?.inputUsdPerMillion ?? envNum(env, "POLYAGENT_CREDITS_INPUT_USD_PER_MILLION", 0),
+    outputUsdPerMillion: table?.outputUsdPerMillion ?? envNum(env, "POLYAGENT_CREDITS_OUTPUT_USD_PER_MILLION", 0),
+    cachedInputUsdPerMillion: table?.cachedInputUsdPerMillion ?? envNum(env, "POLYAGENT_CREDITS_CACHED_INPUT_USD_PER_MILLION", 0),
     markupBps: envInt(env, "POLYAGENT_CREDITS_MARKUP_BPS", 0),
     maxOutputTokens: envInt(env, "POLYAGENT_CREDITS_MAX_OUTPUT_TOKENS", 4096),
     perMinuteCap: envInt(env, "POLYAGENT_CREDITS_HOSTED_RPM", 10),
@@ -146,7 +165,7 @@ export function hostedPricing(env: Env): {
  * Token usage as OpenAI reports it: input/output counts plus the
  * prompt-cache subset of the input (usage.input_tokens_details
  * .cached_tokens). Null when the counts are missing or malformed.
- * GPT-5.2 is a reasoning model: its reasoning tokens arrive inside
+ * Sol/Astra are reasoning models: reasoning tokens arrive inside
  * output_tokens and are billed as output, even though the reply never
  * shows them.
  */
@@ -547,10 +566,6 @@ export async function runHostedChat(
   if (!apiKey) {
     return { ok: false, status: 503, body: { error: "Hosted chat is not configured. Set POLYAGENT_OPENAI_API_KEY." } };
   }
-  const pricing = hostedPricing(env);
-  if (pricing.inputUsdPerMillion <= 0 || pricing.outputUsdPerMillion <= 0) {
-    return { ok: false, status: 503, body: { error: "Hosted chat pricing is not configured. Set POLYAGENT_CREDITS_INPUT_USD_PER_MILLION and POLYAGENT_CREDITS_OUTPUT_USD_PER_MILLION." } };
-  }
   const searchKind = parseSearch(body.search);
   const searchPricing = hostedSearchPricing(env);
   const searchError = searchKind ? searchConfigError(searchKind, searchPricing) : null;
@@ -565,6 +580,11 @@ export async function runHostedChat(
   const model = body.model ?? defaultModel;
   if (!models.includes(model)) {
     return { ok: false, status: 400, body: { error: `Model ${model} is not available for hosted chat. Pick one of: ${models.join(", ")}.` } };
+  }
+  // Pricing for the picked model (MODEL_PRICING table; env fallback).
+  const pricing = hostedPricing(env, model);
+  if (pricing.inputUsdPerMillion <= 0 || pricing.outputUsdPerMillion <= 0) {
+    return { ok: false, status: 503, body: { error: "Hosted chat pricing is not configured. Set POLYAGENT_CREDITS_INPUT_USD_PER_MILLION and POLYAGENT_CREDITS_OUTPUT_USD_PER_MILLION." } };
   }
   const inputText = typeof body.input === "string" ? body.input : JSON.stringify(body.input ?? "");
   if (!inputText || inputText.length > 200_000) {
@@ -840,7 +860,7 @@ function parseTools(value: unknown): Array<{ type: "function"; name: string; des
 }
 
 /**
- * First-event watchdog for the streaming proxy. GPT-5.2 is a reasoning
+ * First-event watchdog for the streaming proxy. Sol/Astra are reasoning
  * model: its reasoning tokens never surface as text, so a tool-heavy
  * turn can sit silent for tens of seconds before the first visible
  * token — and with no timeout anywhere, a stalled upstream left the
@@ -888,10 +908,11 @@ export async function runHostedChatStream(
   if (!apiKey) {
     return { ok: false, status: 503, body: { error: "Hosted chat is not configured. Set POLYAGENT_OPENAI_API_KEY." } };
   }
-  const pricing = hostedPricing(env);
-  if (pricing.inputUsdPerMillion <= 0 || pricing.outputUsdPerMillion <= 0) {
-    return { ok: false, status: 503, body: { error: "Hosted chat pricing is not configured. Set POLYAGENT_CREDITS_INPUT_USD_PER_MILLION and POLYAGENT_CREDITS_OUTPUT_USD_PER_MILLION." } };
-  }
+  // Stage timing (Dec 13, 2026 latency track): one JSON log line per
+  // turn with reserve / OpenAI-headers / first-delta ms, so a slow
+  // turn is measured in Vercel logs, not guessed. No user content.
+  const t0 = Date.now();
+  const timing: Record<string, number> = {};
   // Prefer an explicit `messages` list; fall back to the Responses-style
   // `input` the JSON route (and the mobile app) already speak, so a client
   // never has to send both shapes.
@@ -914,6 +935,11 @@ export async function runHostedChatStream(
   const model = body.model ?? defaultModel;
   if (!models.includes(model)) {
     return { ok: false, status: 400, body: { error: `Model ${model} is not available for hosted chat. Pick one of: ${models.join(", ")}.` } };
+  }
+  // Pricing for the picked model (MODEL_PRICING table; env fallback).
+  const pricing = hostedPricing(env, model);
+  if (pricing.inputUsdPerMillion <= 0 || pricing.outputUsdPerMillion <= 0) {
+    return { ok: false, status: 503, body: { error: "Hosted chat pricing is not configured. Set POLYAGENT_CREDITS_INPUT_USD_PER_MILLION and POLYAGENT_CREDITS_OUTPUT_USD_PER_MILLION." } };
   }
   const searchKind = parseSearch(body.search);
   const searchPricing = hostedSearchPricing(env);
@@ -943,6 +969,7 @@ export async function runHostedChatStream(
   const reserveCents = reserveCentsFor(JSON.stringify(input), maxOutputTokens, pricing)
     + (searchKind ? searchReserveCents(searchKind, searchPricing, pricing.markupBps) : 0);
   const reserved = await store.reserveCredits(userId, requestId, reserveCents, now);
+  timing.reserveMs = Date.now() - t0;
   if (!reserved.ok) {
     finishHosted(userId);
     return {
@@ -1022,6 +1049,7 @@ export async function runHostedChatStream(
       : `OpenAI returned ${response.status}.`;
     return { ok: false, status: response.status === 402 || response.status === 429 ? 502 : response.status, body: { error: `Hosted chat is unavailable: ${message} Your credits were not spent.` } };
   }
+  timing.openaiHeadersMs = Date.now() - t0;
   if (!response.body) {
     await store.releaseReserve(userId, requestId, reserveCents, now);
     finishHosted(userId);
@@ -1138,6 +1166,10 @@ export async function runHostedChatStream(
               armWatchdog();
               const type = event.type;
               if (type === "response.output_text.delta" && typeof event.delta === "string") {
+                if (timing.firstDeltaMs === undefined) {
+                  timing.firstDeltaMs = Date.now() - t0;
+                  console.log(JSON.stringify({ polyagentChatTiming: { model, search: searchKind ?? "off", ...timing } }));
+                }
                 controller.enqueue(sseEncode({ type: "delta", text: event.delta }));
               } else if (type === "response.output_text.annotation.added") {
                 addSearchCitation(citations, (event as Record<string, unknown>).annotation);

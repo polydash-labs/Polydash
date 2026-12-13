@@ -5,7 +5,7 @@ import { runHostedChatStream } from "@/lib/credits/hosted";
 
 export const runtime = "nodejs";
 
-// GPT-5.2 reasoning turns can sit silent for tens of seconds before
+// Sol/Astra reasoning turns can sit silent for tens of seconds before
 // the first token, and tool rounds extend a turn further — the
 // platform default would kill the function mid-turn. 120 s gives
 // multi-round turns room; the proxy's own 45 s silence watchdog

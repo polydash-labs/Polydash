@@ -549,7 +549,7 @@ describe("hosted proxy live search (JSON route)", () => {
     assert.equal((await store.getCreditAccount("user-1"))?.balanceCents, 10_000);
   });
 
-  it("bills cached input at the cached rate when configured, and flags it when not", async () => {
+  it("bills cached input at the model table cached rate, env var or not", async () => {
     const store = await linkedStore();
     await store.grantTrial("user-1", 10_000, NOW);
     const fetchImpl = (async () => new Response(JSON.stringify({
@@ -570,8 +570,9 @@ describe("hosted proxy live search (JSON route)", () => {
       store, searchEnv, "user-1", { input: "hello", requestId: "req-jcache-2" }, fetchImpl, NOW,
     );
     assert.equal(noCacheVar.status, 200);
-    assert.equal(noCacheVar.body.cachedInputBilledAtFullRate, true);
-    // 1000 x $2 + 500 x $10, per 1M = $0.007 -> 1 cent.
+    assert.equal(noCacheVar.body.cachedInputBilledAtFullRate, undefined);
+    // Default model is GPT-6.2 Sol: uncached 200 x $2 + cached 800 x $0.10
+    // + 500 x $10, per 1M = $0.00548 -> 1 cent.
     assert.equal(noCacheVar.body.costCents, 1);
   });
 });

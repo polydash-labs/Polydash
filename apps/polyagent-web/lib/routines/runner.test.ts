@@ -126,7 +126,7 @@ describe("hosted routine runner", () => {
     assert.equal(calls.length, 1);
     // The routine turn runs through the OpenAI hosted proxy.
     assert.equal(calls[0].url, "https://api.openai.com/v1/responses");
-    assert.match(calls[0].body, /"model":"gpt-5.2"/);
+    assert.match(calls[0].body, /"model":"gpt-6.2-sol"/);
     const runs = await store.listRoutineRuns("user-1", routine.id, 5);
     assert.equal(runs.length, 1);
     assert.equal(runs[0].status, "done");
