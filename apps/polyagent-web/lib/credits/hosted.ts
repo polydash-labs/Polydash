@@ -908,6 +908,11 @@ export async function runHostedChatStream(
   if (!apiKey) {
     return { ok: false, status: 503, body: { error: "Hosted chat is not configured. Set POLYAGENT_OPENAI_API_KEY." } };
   }
+  // Stage timing (Dec 13, 2026 latency track): one JSON log line per
+  // turn with reserve / OpenAI-headers / first-delta ms, so a slow
+  // turn is measured in Vercel logs, not guessed. No user content.
+  const t0 = Date.now();
+  const timing: Record<string, number> = {};
   // Prefer an explicit `messages` list; fall back to the Responses-style
   // `input` the JSON route (and the mobile app) already speak, so a client
   // never has to send both shapes.
@@ -964,6 +969,7 @@ export async function runHostedChatStream(
   const reserveCents = reserveCentsFor(JSON.stringify(input), maxOutputTokens, pricing)
     + (searchKind ? searchReserveCents(searchKind, searchPricing, pricing.markupBps) : 0);
   const reserved = await store.reserveCredits(userId, requestId, reserveCents, now);
+  timing.reserveMs = Date.now() - t0;
   if (!reserved.ok) {
     finishHosted(userId);
     return {
@@ -1043,6 +1049,7 @@ export async function runHostedChatStream(
       : `OpenAI returned ${response.status}.`;
     return { ok: false, status: response.status === 402 || response.status === 429 ? 502 : response.status, body: { error: `Hosted chat is unavailable: ${message} Your credits were not spent.` } };
   }
+  timing.openaiHeadersMs = Date.now() - t0;
   if (!response.body) {
     await store.releaseReserve(userId, requestId, reserveCents, now);
     finishHosted(userId);
@@ -1159,6 +1166,10 @@ export async function runHostedChatStream(
               armWatchdog();
               const type = event.type;
               if (type === "response.output_text.delta" && typeof event.delta === "string") {
+                if (timing.firstDeltaMs === undefined) {
+                  timing.firstDeltaMs = Date.now() - t0;
+                  console.log(JSON.stringify({ polyagentChatTiming: { model, search: searchKind ?? "off", ...timing } }));
+                }
                 controller.enqueue(sseEncode({ type: "delta", text: event.delta }));
               } else if (type === "response.output_text.annotation.added") {
                 addSearchCitation(citations, (event as Record<string, unknown>).annotation);
