@@ -789,10 +789,17 @@ describe("reasoning effort per mode (Dec 12, 2026 latency pass)", () => {
     // gpt-4o-mini rejects the reasoning field entirely.
     assert.equal(reasoningEffortFor("gpt-4o-mini", "none"), undefined);
     assert.equal(reasoningEffortFor("gpt-4o-mini", "medium"), undefined);
-    // -pro/-codex and original gpt-5 reject "none"/"low": omit, don't 400.
-    assert.equal(reasoningEffortFor("gpt-5.2-pro", "none"), undefined);
-    assert.equal(reasoningEffortFor("gpt-5.2-pro", "medium"), "medium");
-    assert.equal(reasoningEffortFor("gpt-5", "none"), undefined);
+    // GPT-6.2/6.3 (Jon's new default + Max power, Dec 12) reject "none"
+    // with a 400 and default to medium: fast chat maps to "low", their
+    // fastest setting — never omit (that would ride medium) or 400.
+    assert.equal(reasoningEffortFor("gpt-6.2-sol", "none"), "low");
+    assert.equal(reasoningEffortFor("gpt-6.3-astra", "none"), "low");
+    assert.equal(reasoningEffortFor("gpt-6.2-sol", "medium"), "medium");
+    assert.equal(reasoningEffortFor("gpt-6-sol", "none"), "none");
+    // -pro variants floor at medium; original gpt-5 floors at low.
+    assert.equal(reasoningEffortFor("gpt-5.2-pro", "none"), "medium");
+    assert.equal(reasoningEffortFor("gpt-5.2-pro", "low"), "medium");
+    assert.equal(reasoningEffortFor("gpt-5", "none"), "low");
   });
 
   it("streams ordinary chat at explicit effort none with parallel tool calls", async () => {

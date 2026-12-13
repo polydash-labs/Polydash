@@ -87,23 +87,33 @@ export type ReasoningEffort = "none" | "low" | "medium" | "high";
  * token burn is unbounded against a fixed reserve).
  *
  * Model guard, because a wrong effort 400s the whole turn:
- *  - non-GPT-5 models (gpt-4o-mini economy) reject `reasoning` — omit.
- *  - "none"/"low" exist only on gpt-5.1/gpt-5.2 base models; the -pro
- *    and -codex variants and original gpt-5 reject "none", so a fast
- *    request there degrades to omitting the field (API default).
- *  - "medium"/"high" are accepted across the GPT-5 family.
+ *  - non-reasoning models (gpt-4o-mini economy) reject `reasoning` —
+ *    omit the field.
+ *  - "none" exists only on some models (gpt-5.1, gpt-5.2, gpt-6-sol,
+ *    gpt-6-luna, gpt-6.1-terra). The GPT-6.2/6.3 line Jon picked as
+ *    default + Max power (gpt-6.2-sol, gpt-6.3-astra, Dec 12, 2026)
+ *    REJECTS "none" with a 400 and defaults to "medium" — so a fast
+ *    ("none") request maps to "low", that line's fastest setting.
+ *    Without this mapping every ordinary chat turn on the new default
+ *    would either 400 or silently ride medium.
+ *  - -pro variants floor at "medium" (they reject none/low too).
+ *  - "medium"/"high" are accepted across the GPT-5/6 family.
  * Returns undefined when the field must be omitted.
  */
+const NONE_EFFORT_MODELS = new Set(["gpt-5.1", "gpt-5.2", "gpt-6-sol", "gpt-6-luna", "gpt-6.1-terra"]);
+
 export function reasoningEffortFor(model: string, requested: unknown): ReasoningEffort | undefined {
   const effort: ReasoningEffort | undefined =
     requested === "none" || requested === "low" || requested === "medium" || requested === "high"
       ? requested
       : undefined;
   if (!effort) return undefined;
-  if (!model.startsWith("gpt-5")) return undefined;
-  if ((effort === "none" || effort === "low") && model !== "gpt-5.1" && model !== "gpt-5.2") {
-    return undefined;
+  if (!/^gpt-[5-9]/.test(model)) return undefined;
+  if (effort === "none") {
+    if (NONE_EFFORT_MODELS.has(model)) return "none";
+    return model.includes("-pro") ? "medium" : "low";
   }
+  if (effort === "low" && model.includes("-pro")) return "medium";
   return effort;
 }
 

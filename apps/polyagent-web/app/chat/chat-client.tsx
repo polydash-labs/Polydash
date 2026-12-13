@@ -89,12 +89,10 @@ interface Balance {
   trialEnabled: boolean;
 }
 
-/** Friendly model-picker labels — the underlying model ids stay unchanged.
- *  Plain speed words first (Dec 12, 2026): Smart is the GPT-5.2 default,
- *  Fast is the cheaper, quicker mini. */
+/** Friendly model-picker labels — the underlying model ids stay unchanged. */
 function modelLabel(modelId: string): string {
-  if (modelId === "gpt-5.2") return "Smart — GPT-5.2 (default)";
-  if (modelId === "gpt-4o-mini") return "Fast — GPT-4o-mini (cheaper, quicker)";
+  if (modelId === "gpt-5.2") return "GPT-5.2 (default)";
+  if (modelId === "gpt-4o-mini") return "GPT-4o-mini (cheaper)";
   return modelId;
 }
 
@@ -1215,8 +1213,9 @@ export default function ChatClient() {
       messages: wireMessages,
       model,
       ...(mode === "research" ? { search: "web" } : search !== "off" ? { search } : {}),
-      // Fast by default, deep when asked: ordinary chat runs reasoning
-      // effort "none" (GPT-5.2's low-latency setting), Research mode
+      // Fast by default, deep when asked: ordinary chat asks for the
+      // fastest reasoning effort ("none"; the server maps it to "low"
+      // on models that reject none, like GPT-6.2 Sol), Research mode
       // runs "medium". The server validates this and drops the field
       // for models that reject it (gpt-4o-mini).
       reasoning: mode === "research" ? "medium" : "none",
