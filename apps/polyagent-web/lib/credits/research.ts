@@ -154,6 +154,9 @@ export async function runHostedResearchTurn(
       {
         input: priorInput,
         search: "web",
+        // Research is the deep mode: medium reasoning effort, where
+        // ordinary chat runs "none" for speed (see reasoningEffortFor).
+        reasoning: "medium",
         tools: researchToolDefs(),
         ...(pendingToolResults ? { toolResults: pendingToolResults } : {}),
         requestId: `${input.requestIdBase}_r${round}`,

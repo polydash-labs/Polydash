@@ -67,6 +67,7 @@ export async function POST(request: Request) {
       toolResults: body.toolResults,
       maxOutputTokens: typeof body.maxOutputTokens === "number" ? body.maxOutputTokens : undefined,
       requestId: typeof body.requestId === "string" ? body.requestId : undefined,
+      reasoning: body.reasoning,
     }, fetch, Date.now(), request.signal);
     if (!result.ok) return cors(json(result.body, result.status));
     return cors(new Response(result.stream, {
@@ -75,6 +76,9 @@ export async function POST(request: Request) {
         "content-type": "text/event-stream; charset=utf-8",
         "cache-control": "no-store",
         connection: "keep-alive",
+        // Never let a proxy buffer the stream: first words must reach
+        // the screen the moment the model emits them.
+        "x-accel-buffering": "no",
       },
     }));
   } catch (err) {
