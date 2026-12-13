@@ -1,13 +1,21 @@
-import type { Metadata } from "next";
 import { ConnectorCards } from "@/components/connector-cards";
 import { CONNECTORS } from "@/lib/connectors";
 import { credentials, isProvider } from "@/lib/oauth-broker";
+import { pageMetadata } from "@/lib/page-metadata";
 
-export const metadata: Metadata = {
-  title: "Connectors · Polyagent",
-  description: "MCP connectors in the Polyagent desktop app: GitHub, Gmail, Google Drive, Google Calendar, Slack, Notion, X, Vercel, Telegram, Discord, Linear, Spotify, and Polypad.",
-  alternates: { canonical: "https://polyagent.cloud/connectors" },
-};
+export const metadata = pageMetadata(
+  "Connectors · Polyagent",
+  "MCP connectors in the Polyagent desktop app: GitHub, Gmail, Google Drive, Google Calendar, Slack, Notion, X, Vercel, Telegram, Discord, Linear, Spotify, and Polypad.",
+  "/connectors",
+);
+
+// The cards server-render each connector's configured boolean from the
+// environment (no user data — the same boolean the status API returns).
+// Without revalidation that snapshot is frozen at deploy time, so a
+// connector whose OAuth app is added later would keep rendering
+// "Not set up yet" until the next deploy. ISR refreshes it within
+// 5 minutes while the page stays a cache HIT.
+export const revalidate = 300;
 
 export default function ConnectorsPage() {
   // Server-render each card's real status (same check the status API

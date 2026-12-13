@@ -16,6 +16,7 @@
 
 import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { prefetchAuthSdks, useAuthActivation } from "@/components/auth/auth-shell";
 
 const HeaderPrivyButton = dynamic(
@@ -49,9 +50,9 @@ function HeaderSignIn() {
   const { onAuthRoute, activated, activate } = useAuthActivation();
   if (!onAuthRoute) {
     return (
-      <a className="btn" href="/chat">
+      <Link className="btn" href="/chat">
         Sign in
-      </a>
+      </Link>
     );
   }
   if (!activated) {
@@ -107,16 +108,22 @@ export function SiteHeader() {
 
   return (
     <header className="site">
-      <a className="brand" href="/">
+      <Link className="brand" href="/">
         <img src="/mascot.webp" alt="" width={40} height={40} />
         <strong>Polyagent</strong>
-      </a>
+      </Link>
       <nav className="nav-desktop" aria-label="Main">
-        {LINKS.map((link) => (
-          <a key={link.href} href={link.href}>
-            {link.label}
-          </a>
-        ))}
+        {LINKS.map((link) =>
+          link.href.startsWith("/") ? (
+            <Link key={link.href} href={link.href}>
+              {link.label}
+            </Link>
+          ) : (
+            <a key={link.href} href={link.href}>
+              {link.label}
+            </a>
+          ),
+        )}
         <HeaderSignIn />
       </nav>
       <button
@@ -136,11 +143,17 @@ export function SiteHeader() {
           <span aria-hidden="true">&times;</span>
         </button>
         <nav className="menu-nav" aria-label="Menu">
-          {LINKS.map((link) => (
-            <a key={link.href} href={link.href} onClick={() => setOpen(false)}>
-              {link.label}
-            </a>
-          ))}
+          {LINKS.map((link) =>
+            link.href.startsWith("/") ? (
+              <Link key={link.href} href={link.href} onClick={() => setOpen(false)}>
+                {link.label}
+              </Link>
+            ) : (
+              <a key={link.href} href={link.href} onClick={() => setOpen(false)}>
+                {link.label}
+              </a>
+            ),
+          )}
         </nav>
         <div className="menu-signin">
           <HeaderSignIn />

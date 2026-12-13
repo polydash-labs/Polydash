@@ -1,11 +1,11 @@
-import type { Metadata } from "next";
 import PayClient from "./pay-client";
+import { pageMetadata } from "@/lib/page-metadata";
 
-export const metadata: Metadata = {
-  title: "Top up Poly credits · Polyagent",
-  description: "Buy Poly credits with ETH, USDG, or $Polydash on Robinhood Chain. Tokens go to the Polyagent treasury; the server credits your balance.",
-  alternates: { canonical: "https://polyagent.cloud/credits/pay" },
-};
+export const metadata = pageMetadata(
+  "Top up Poly credits · Polyagent",
+  "Buy Poly credits with ETH, USDG, or $Polydash on Robinhood Chain. Tokens go to the Polyagent treasury; the server credits your balance.",
+  "/credits/pay",
+);
 
 /**
  * Pay page (credits v1). No card button — crypto only in v1.

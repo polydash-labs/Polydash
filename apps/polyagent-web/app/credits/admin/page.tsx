@@ -5,6 +5,7 @@ export const metadata: Metadata = {
   title: "Credits admin · Polyagent",
   description: "Polyagent credits admin: outstanding and spent balances, credited totals, treasury balances, and payments.",
   alternates: { canonical: "https://polyagent.cloud/credits/admin" },
+  robots: { index: false, follow: false },
 };
 
 /** Admin page (credits v1). Only emails in POLYAGENT_CREDITS_ADMIN_EMAILS can use it; others get 404. */

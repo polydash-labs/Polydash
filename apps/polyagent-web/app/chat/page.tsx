@@ -1,11 +1,11 @@
-import type { Metadata } from "next";
 import ChatClient from "./chat-client";
+import { pageMetadata } from "@/lib/page-metadata";
 
-export const metadata: Metadata = {
-  title: "Hosted chat · Polyagent",
-  description: "Chat with a hosted model on polyagent.cloud, paid for with Poly credits. Your conversations can sync to your account — encrypted on this device before upload — or stay in this browser only.",
-  alternates: { canonical: "https://polyagent.cloud/chat" },
-};
+export const metadata = pageMetadata(
+  "Hosted chat · Polyagent",
+  "Chat with a hosted model on polyagent.cloud, paid for with Poly credits. Your conversations can sync to your account — encrypted on this device before upload — or stay in this browser only.",
+  "/chat",
+);
 
 /**
  * Hosted web chat. The backend (POST /api/credits/chat/stream) already

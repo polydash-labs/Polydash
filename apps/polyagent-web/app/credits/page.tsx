@@ -1,12 +1,11 @@
-import type { Metadata } from "next";
 import CreditsClient from "./credits-client";
+import { pageMetadata } from "@/lib/page-metadata";
 
-export const metadata: Metadata = {
-  title: "Poly credits · Polyagent",
-  description:
-    "Poly credits pay for hosted chat — chatting without your own AI key. See your balance, top up, or check what you've used.",
-  alternates: { canonical: "https://polyagent.cloud/credits" },
-};
+export const metadata = pageMetadata(
+  "Poly credits · Polyagent",
+  "Poly credits pay for hosted chat — chatting without your own AI key. See your balance, top up, or check what you've used.",
+  "/credits",
+);
 
 /**
  * Credits hub. /credits used to 404 — this page is the front door:
