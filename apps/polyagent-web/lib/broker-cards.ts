@@ -1,7 +1,8 @@
 /**
  * Broker transaction cards (Phase 1: Quote + Pay + Receipt;
  * Phase 2: handles/contacts, real credit score, quote safety;
- * Phase 3: Escrow + Fund cards and the web signing flow).
+ * Phase 3: Escrow + Fund cards and the web signing flow;
+ * Phase 4: fee infrastructure complete but OFF — see lib/broker-fees.ts).
  *
  * Spec: BROKER-CARDS-SPEC-2026-12-14.md. Cards are server-authored:
  * every number comes from a Polypad tool result or a server lookup,
@@ -13,6 +14,10 @@
  * never custodial. No card state ever claims "done" without a real,
  * server-verified tx hash.
  */
+
+import { brokerFeeBps, computeBrokerFee, type BrokerFee } from "./broker-fees.ts";
+
+export { brokerFeeBps };
 
 export type BrokerCardType = "quote" | "pay" | "escrow" | "fund" | "receipt";
 export type BrokerCardState =
@@ -52,6 +57,10 @@ export interface BrokerCard {
     network_estimate_usd: string | null;
     broker_fee_bps: number;
     broker_fee_usd: string;
+    /** Plain note when a fee applies or is waived/capped (Phase 4). */
+    broker_fee_note?: string | null;
+    /** Disclosed fee recipient, frozen at quote time when a fee is owed. */
+    broker_fee_recipient?: string | null;
   };
   trust: {
     safety_verdict: "pass" | "caution" | "block" | "unknown";
@@ -91,21 +100,31 @@ export interface SigningStep {
   value: string;
 }
 
-/** Broker fee in bps for a card type. Default 0 (OFF) — Jon decision gate. */
-export function brokerFeeBps(
-  type: BrokerCardType,
-  env: Record<string, string | undefined> = process.env,
-): number {
-  const specific = env[`POLYAGENT_BROKER_FEE_BPS_${type.toUpperCase()}`];
-  const raw = specific ?? env.POLYAGENT_BROKER_FEE_BPS ?? "0";
-  const bps = Number(raw);
-  if (!Number.isFinite(bps) || bps < 0 || bps > 1000) return 0;
-  return Math.floor(bps);
+/** Card fees block from the Phase 4 fee engine (OFF by default). */
+function cardFees(networkEstimateUsd: string | null, fee: BrokerFee): BrokerCard["fees"] {
+  return {
+    network_estimate_usd: networkEstimateUsd,
+    broker_fee_bps: fee.bps,
+    broker_fee_usd: fee.feeUsd,
+    broker_fee_note: fee.note,
+    broker_fee_recipient: fee.recipient,
+  };
 }
 
-export function brokerFeeUsd(amountUsd: number | null, bps: number): string {
-  if (amountUsd == null || !Number.isFinite(amountUsd) || bps === 0) return "0.00";
-  return ((amountUsd * bps) / 10_000).toFixed(2);
+/** USD value of a swap when one side is USDG (display string), else null. */
+function quoteAmountUsd(
+  amountIn: string,
+  amountOut: string,
+  tokenInSymbol: string | undefined,
+  tokenOutSymbol: string | undefined,
+): number | null {
+  const parse = (display: string) => {
+    const n = Number(display.replace(/[^0-9.]/g, ""));
+    return Number.isFinite(n) && n > 0 ? n : null;
+  };
+  if (tokenInSymbol?.toUpperCase() === "USDG") return parse(amountIn);
+  if (tokenOutSymbol?.toUpperCase() === "USDG") return parse(amountOut);
+  return null;
 }
 
 function parseJsonObject(text: string): Record<string, unknown> | null {
@@ -172,7 +191,6 @@ export function buildQuoteCard(
     str(payload.bestMinAmountOutDisplay) ??
     str(best.minAmountOutDisplay) ??
     str(best.amountOutMinDisplay);
-  const bps = brokerFeeBps("quote", env);
   const fields: Record<string, string> = {
     amount_in: amountIn,
     amount_out_estimate: amountOut,
@@ -204,11 +222,14 @@ export function buildQuoteCard(
     hero: `Swap ${amountIn} → ~${amountOut}`,
     fields,
     counterparty: null,
-    fees: {
-      network_estimate_usd: gas != null ? gas.toFixed(2) : null,
-      broker_fee_bps: bps,
-      broker_fee_usd: brokerFeeUsd(null, bps),
-    },
+    fees: cardFees(
+      gas != null ? gas.toFixed(2) : null,
+      computeBrokerFee(
+        "quote",
+        quoteAmountUsd(amountIn, amountOut, str(tokenIn?.symbol), str(tokenOut?.symbol)),
+        env,
+      ),
+    ),
     trust: safety
       ? {
           safety_verdict: safety.verdict,
@@ -262,11 +283,12 @@ export function buildPayCard(
   now: number = Date.now(),
   env: Record<string, string | undefined> = process.env,
 ): BrokerCard {
-  const bps = brokerFeeBps("pay", env);
   const name = trust.displayName ?? intent.recipientName;
+  const fee = computeBrokerFee("pay", Number(intent.amountUsd), env);
   const fields: Record<string, string> = {
     amount_usd: intent.amountUsd,
     token: "USDG",
+    total_usd: (Number(intent.amountUsd) + Number(fee.feeUsd)).toFixed(2),
   };
   if (intent.note) fields.note = intent.note;
   return {
@@ -288,11 +310,7 @@ export function buildPayCard(
       credit_score_band: trust.creditScoreBand ?? null,
     },
     warnings: trust.warnings ?? [],
-    fees: {
-      network_estimate_usd: null,
-      broker_fee_bps: bps,
-      broker_fee_usd: brokerFeeUsd(Number(intent.amountUsd), bps),
-    },
+    fees: cardFees(null, fee),
     trust: {
       safety_verdict: trust.verified ? "pass" : "unknown",
       safety_reason: trust.verified
@@ -363,11 +381,11 @@ export function buildEscrowCard(
   now: number = Date.now(),
   env: Record<string, string | undefined> = process.env,
 ): BrokerCard {
-  const bps = brokerFeeBps("escrow", env);
   const name = trust.displayName ?? intent.recipientName;
   const price = Number(intent.amountUsd);
   const escrowFee = Math.round(price * (ESCROW_FEE_BPS / 10_000) * 100) / 100;
   const agentReceives = Math.round((price - escrowFee) * 100) / 100;
+  const fee = computeBrokerFee("escrow", price, env);
   const deadline = new Date(now + 7 * 24 * 60 * 60_000);
   return {
     card_id: newCardId(now),
@@ -382,6 +400,7 @@ export function buildEscrowCard(
       token: "USDG",
       task: intent.task,
       escrow_fee_usd: escrowFee.toFixed(2),
+      total_usd: (price + Number(fee.feeUsd)).toFixed(2),
       agent_receives_usd: agentReceives.toFixed(2),
       deadline: deadline.toISOString().slice(0, 10),
       release_rule:
@@ -399,11 +418,7 @@ export function buildEscrowCard(
       credit_score_band: trust.creditScoreBand ?? null,
     },
     warnings: trust.warnings ?? [],
-    fees: {
-      network_estimate_usd: null,
-      broker_fee_bps: bps,
-      broker_fee_usd: brokerFeeUsd(price, bps),
-    },
+    fees: cardFees(null, fee),
     trust: {
       safety_verdict: trust.verified ? "pass" : "unknown",
       safety_reason: trust.verified
@@ -478,7 +493,6 @@ export function buildFundCard(
     ? fund.assets.filter((a): a is string => typeof a === "string")
     : [];
   const totalWei = BigInt(priceWeiRaw) * BigInt(quantity);
-  const bps = brokerFeeBps("fund", env);
 
   const ended = deadline != null && now > Date.parse(deadline);
   const soldOut = minted != null && maxSupply != null && minted >= maxSupply;
@@ -520,13 +534,9 @@ export function buildFundCard(
     fields,
     counterparty: null,
     warnings: closedReason ? [closedReason] : [],
-    fees: {
-      network_estimate_usd: null,
-      broker_fee_bps: bps,
-      // Share price is in ETH; at 0 bps the fee line is $0.00. A future
-      // nonzero fund fee needs an ETH/USD quote server-side (Phase 4 gate).
-      broker_fee_usd: "0.00",
-    },
+    // Share price is in ETH with no server USD value on this card, so
+    // the fee engine stays $0.00 rather than guessing (Phase 4).
+    fees: cardFees(null, computeBrokerFee("fund", null, env)),
     trust: {
       safety_verdict: "caution",
       safety_reason:

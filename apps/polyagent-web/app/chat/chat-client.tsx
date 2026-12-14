@@ -2000,10 +2000,11 @@ export default function ChatClient() {
         {agentWalletStatus === "none" && (
           <>
             <span>
-              <strong>Agent wallet</strong> — No agent wallet linked here yet. Link one and its balance
-              and daily limit will show here.
+              <strong>Agent wallet</strong> — No wallet linked to this account yet. Linking takes one
+              signature in your wallet — no money moves. Once linked, its balance and daily limit
+              show here, and it can sign the payment cards in chat and top up your credits.
             </span>
-            <a className="btn" href={topUpHref(token)}>Link a wallet to top up</a>
+            <a className="btn" href={topUpHref(token)}>Link a wallet</a>
           </>
         )}
         {agentWalletStatus === "loading" && !agentWallet && (
@@ -2309,7 +2310,19 @@ export default function ChatClient() {
                       )}
                       <Markdown text={message.content} />
                       {message.cards?.map((card) => (
-                        <BrokerCardView key={card.card_id} card={card} token={token} onAction={handleCardAction} onUpdate={replaceCard} />
+                        <BrokerCardView
+                          key={card.card_id}
+                          card={card}
+                          token={token}
+                          limitsLeft={(() => {
+                            const cap = agentWallet ? capSummary(agentWallet.dailyCap, agentWallet.dailySpent) : null;
+                            return cap?.left != null && cap.cap != null
+                              ? { leftUsd: cap.left, capUsd: cap.cap }
+                              : null;
+                          })()}
+                          onAction={handleCardAction}
+                          onUpdate={replaceCard}
+                        />
                       ))}
                       {message.content.trim() && (
                         <span className="msg-actions">

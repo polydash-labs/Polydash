@@ -49,10 +49,17 @@ function statusWord(card: BrokerCard, expired: boolean): string {
 export function BrokerCardView({
   card,
   token,
+  limitsLeft,
   onAction,
   onUpdate,
 }: {
   card: BrokerCard;
+  /**
+   * Linked agent wallet's daily limit left, from the live on-chain
+   * read in chat — shown as information only. The wallet that signs
+   * this card may be a different one, so this never gates Approve.
+   */
+  limitsLeft?: { leftUsd: number; capUsd: number } | null;
   /** Polyagent session token, for the signing flow. */
   token?: string | null;
   onAction: (
@@ -221,11 +228,32 @@ export function BrokerCardView({
           <dt>Network fee</dt>
           <dd>{card.fees.network_estimate_usd != null ? `~$${card.fees.network_estimate_usd}` : "Shown when you sign"}</dd>
         </div>
-        <div><dt>Polyagent fee</dt><dd>${card.fees.broker_fee_usd}</dd></div>
+        <div>
+          <dt>Polyagent fee</dt>
+          <dd>
+            ${card.fees.broker_fee_usd}
+            {Number(card.fees.broker_fee_usd) > 0 && card.fees.broker_fee_bps > 0
+              ? ` (${(card.fees.broker_fee_bps / 100).toFixed(2)}%)`
+              : ""}
+          </dd>
+        </div>
+        {(card.type === "pay" || card.type === "escrow") && card.fields.total_usd && (
+          <div><dt>You pay in total</dt><dd>${card.fields.total_usd}</dd></div>
+        )}
         {pending && secondsLeft != null && (
           <div><dt>Quote expires in</dt><dd>{secondsLeft}s</dd></div>
         )}
       </dl>
+
+      {card.fees.broker_fee_note && (
+        <p className="broker-card-note">{card.fees.broker_fee_note}</p>
+      )}
+      {limitsLeft && (card.type === "pay" || card.type === "escrow") && pending && (
+        <p className="broker-card-note">
+          Linked agent wallet: ${limitsLeft.leftUsd.toFixed(2)} left of its $
+          {limitsLeft.capUsd.toFixed(2)} daily limit.
+        </p>
+      )}
 
       <p className={`broker-card-trust broker-trust-${card.trust.safety_verdict}`}>
         {card.trust.safety_verdict === "pass" && "✅ "}

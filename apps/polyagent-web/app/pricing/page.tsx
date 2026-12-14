@@ -73,6 +73,24 @@ export default function PricingPage() {
         <a href="/chat">Open chat</a>
       </p>
 
+      <h2>Transaction cards</h2>
+      <p>
+        When you swap, pay, hire an agent, or join a fund from chat, the card shows every cost
+        before you approve — including the Polyagent fee line. Today that line is{" "}
+        <strong>$0.00 on every card</strong>. If a fee ever turns on, it will be named on the card
+        before you sign, never hidden in a price, and small transactions will stay fee-free.
+        Network fees are separate and are shown on the card too. You always sign in your own
+        wallet — Polyagent never holds your money.
+      </p>
+
+      <h2>Polyagent Pro — coming soon</h2>
+      <p>
+        We are building a Pro plan for people who transact a lot. Planned perks: lower or no
+        Polyagent fees if fees ever turn on, higher daily limits, and priority quotes.{" "}
+        <strong>Pro is not for sale yet</strong> — there is nothing to buy here and nothing will
+        be charged. When it launches, the price and perks will be listed on this page first.
+      </p>
+
       <p>
         Prices are OpenAI&apos;s published list prices as of Dec 12, 2026. If OpenAI changes a
         price, the server meters at the new rate and this page is updated to match.

@@ -18,6 +18,7 @@
 import { encodeFunctionData } from "viem";
 import type { BrokerCard, SigningStep } from "./broker-cards.ts";
 import { POLYPAD_MCP_URL } from "./polypad-tools.ts";
+import { USDG_HOOD_ADDRESS } from "./credits/constants.ts";
 
 export const HOOD_CHAIN_ID = 4663;
 /** Agent-earn escrow v2 on Robinhood Chain (named in the
@@ -293,6 +294,68 @@ export function escrowReleaseStep(card: BrokerCard, signer: string): SigningStep
     data,
     value: "0",
   };
+}
+
+/**
+ * The broker-fee signing step (Phase 4). Null when the card's quoted
+ * fee is $0.00 — the production default, so no step is ever added
+ * today. When a fee is owed, it is one extra USDG transfer to the
+ * recipient frozen onto the card at quote time, described in plain
+ * words and signed by the user's wallet like every other step. A
+ * card that owes a fee but carries no valid recipient fails closed:
+ * signing is refused rather than silently skipping or redirecting it.
+ */
+export function brokerFeeStep(
+  card: BrokerCard,
+  signer: string,
+): SigningStep | null | { error: string } {
+  const feeUsd = Number(card.fees.broker_fee_usd);
+  if (!Number.isFinite(feeUsd) || feeUsd <= 0) return null;
+  const recipient = card.fees.broker_fee_recipient ?? "";
+  if (!isAddress(recipient) || !isAddress(signer)) {
+    return {
+      error:
+        "This card has a Polyagent fee but no fee recipient on record, so it can't be signed. Ask again for a fresh card — nothing was sent.",
+    };
+  }
+  const cents = Math.round(feeUsd * 100);
+  const data = encodeFunctionData({
+    abi: [
+      {
+        type: "function",
+        name: "transfer",
+        stateMutability: "nonpayable",
+        inputs: [
+          { name: "to", type: "address" },
+          { name: "amount", type: "uint256" },
+        ],
+        outputs: [{ name: "", type: "bool" }],
+      },
+    ] as const,
+    functionName: "transfer",
+    args: [recipient as `0x${string}`, BigInt(cents) * 10_000n], // USDG: 6 decimals
+  });
+  return {
+    kind: "broker_fee",
+    description: `Pay the Polyagent fee of $${feeUsd.toFixed(2)} in USDG — this is how Polyagent earns. No other hidden fees.`,
+    chain_id: HOOD_CHAIN_ID,
+    from: signer,
+    to: USDG_HOOD_ADDRESS,
+    data,
+    value: "0",
+  };
+}
+
+/** Append the fee step (last, so a failed main step never leaves a
+ * paid fee behind a transaction that did not happen). */
+export function withBrokerFeeStep(
+  card: BrokerCard,
+  signer: string,
+  steps: SigningStep[],
+): SigningStep[] | { error: string } {
+  const feeStep = brokerFeeStep(card, signer);
+  if (feeStep && "error" in feeStep) return feeStep;
+  return feeStep ? [...steps, feeStep] : steps;
 }
 
 async function rpc(
