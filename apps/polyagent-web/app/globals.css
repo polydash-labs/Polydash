@@ -1054,3 +1054,53 @@ header.site nav .btn { padding: 6px 14px; border-radius: 999px; font-size: 14px;
 .agent-setup-fields input { font: inherit; font-size: 16px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: transparent; color: var(--ink); min-height: 48px; box-sizing: border-box; width: 100%; }
 .agent-setup-fields input:focus { outline: 2px solid rgba(0,181,120,.55); outline-offset: 1px; }
 .agent-setup-handle { font-size: 13px; color: var(--muted); font-weight: 600; }
+/* Generic broker action cards (all-features PR 1): in-chat form + picker.
+   Same dark-glass surface and tokens as the broker cards above. */
+.action-form {
+  --bc-ink: #f7faf8;
+  --bc-muted: #b3c0b6;
+  --bc-faint: #93a499;
+  --bc-line: rgba(255, 255, 255, 0.09);
+  --bc-accent: #00e676;
+  position: relative;
+  width: min(480px, 100%);
+  margin: 14px 0;
+  padding: 20px;
+  display: grid;
+  gap: 12px;
+  color: var(--bc-ink);
+  border: 1px solid rgba(0, 230, 118, 0.28);
+  border-radius: 24px;
+  background:
+    radial-gradient(420px 180px at 85% -20%, rgba(0, 230, 118, 0.16), transparent 60%),
+    linear-gradient(165deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0) 45%),
+    #101512;
+  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  box-sizing: border-box;
+}
+.action-form-head { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; }
+.action-form-head h3 { margin: 0; font-size: 20px; letter-spacing: -0.02em; }
+.action-form-head p { margin: 4px 0 0; color: var(--bc-muted); font-size: 14.5px; line-height: 1.45; }
+.action-form-fields { display: grid; gap: 12px; }
+.action-form-field { display: grid; gap: 7px; font-weight: 680; font-size: 14px; color: var(--bc-muted); }
+.action-form-field small, .action-form-check small { display: block; font-weight: 400; color: var(--bc-faint); font-size: 13px; line-height: 1.45; margin-top: 2px; }
+.action-form-field input, .action-form-field select, .action-form-field textarea {
+  font: inherit; font-size: 16px; padding: 12px 14px; min-height: 50px;
+  border: 1px solid var(--bc-line); border-radius: 14px;
+  background: rgba(0, 0, 0, 0.35); color: var(--bc-ink);
+  box-sizing: border-box; width: 100%;
+}
+.action-form-field input::placeholder, .action-form-field textarea::placeholder { color: var(--bc-faint); }
+.action-form-check { display: flex; gap: 12px; align-items: flex-start; font-weight: 680; font-size: 14.5px; line-height: 1.45; padding: 13px 14px; border: 1px solid var(--bc-line); border-radius: 14px; background: rgba(255, 255, 255, 0.03); cursor: pointer; }
+.action-form-check input { width: 24px; height: 24px; flex: 0 0 24px; margin: 0; accent-color: var(--bc-accent); }
+.action-form-error { margin: 0; padding: 12px 14px; border-radius: 14px; border: 1px solid rgba(255, 107, 94, 0.45); background: rgba(255, 107, 94, 0.10); font-size: 14.5px; line-height: 1.45; }
+.action-form .broker-card-note { color: var(--bc-muted); }
+.action-form :focus-visible { outline: 3px solid rgba(0, 230, 118, 0.75); outline-offset: 2px; }
+.action-picker-group h4 { margin: 10px 0 9px; font-size: 12px; font-weight: 750; text-transform: uppercase; letter-spacing: 0.09em; color: var(--bc-faint); }
+.action-picker-list { display: grid; gap: 9px; }
+.action-picker-item { display: grid; gap: 2px; text-align: left; font: inherit; color: var(--bc-ink); background: rgba(255, 255, 255, 0.03); border: 1px solid var(--bc-line); border-radius: 16px; padding: 12px 14px; min-height: 58px; cursor: pointer; transition: border-color 0.14s ease, background 0.14s ease; }
+.action-picker-item:hover { border-color: rgba(0, 230, 118, 0.5); background: rgba(0, 230, 118, 0.06); }
+.action-picker-item small { color: var(--bc-faint); font-size: 13.5px; line-height: 1.45; }
+@media (max-width: 480px) {
+  .action-form { padding: 18px; border-radius: 22px; }
+}

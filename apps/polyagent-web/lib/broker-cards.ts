@@ -16,10 +16,11 @@
  */
 
 import { brokerFeeBps, computeBrokerFee, type BrokerFee } from "./broker-fees.ts";
+import type { BrokerActionPayload } from "./broker-action-catalog.ts";
 
 export { brokerFeeBps };
 
-export type BrokerCardType = "quote" | "pay" | "escrow" | "fund" | "receipt" | "agent_setup";
+export type BrokerCardType = "quote" | "pay" | "escrow" | "fund" | "receipt" | "agent_setup" | "action";
 export type BrokerCardState =
   | "pending_approval"
   | "approved"
@@ -53,6 +54,12 @@ export interface BrokerCard {
   } | null;
   /** Plain-language warnings shown above Approve (lookalike, first pay…). */
   warnings?: string[];
+  /**
+   * Generic action cards only: the catalog tool + server-validated
+   * arguments + display rows, frozen at card build. Signing reads
+   * this stored payload only (lib/broker-action-catalog.ts).
+   */
+  action?: BrokerActionPayload | null;
   fees: {
     network_estimate_usd: string | null;
     broker_fee_bps: number;
@@ -644,12 +651,24 @@ export function parseBrokerCard(value: unknown): BrokerCard | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const card = value as BrokerCard;
   if (typeof card.card_id !== "string" || !card.card_id) return null;
-  if (!["quote", "pay", "escrow", "fund", "receipt", "agent_setup"].includes(card.type)) return null;
+  if (!["quote", "pay", "escrow", "fund", "receipt", "agent_setup", "action"].includes(card.type)) return null;
   if (typeof card.hero !== "string" || !card.fields || typeof card.fields !== "object") return null;
   if (!card.fees || typeof card.fees.broker_fee_usd !== "string") return null;
   if (!card.trust || typeof card.trust.safety_verdict !== "string") return null;
   if (!card.execution || typeof card.execution !== "object") return null;
   if (card.warnings !== undefined && !Array.isArray(card.warnings)) return null;
+  if (card.type === "action") {
+    const action = card.action;
+    if (!action || typeof action !== "object") return null;
+    if (typeof action.tool !== "string" || !action.tool) return null;
+    if (typeof action.label !== "string" || !action.label) return null;
+    if (!action.args || typeof action.args !== "object" || Array.isArray(action.args)) return null;
+    if (!Array.isArray(action.rows)) return null;
+    for (const row of action.rows) {
+      if (!row || typeof row.label !== "string" || typeof row.value !== "string") return null;
+    }
+    if (action.attested_non_us !== undefined && typeof action.attested_non_us !== "boolean") return null;
+  }
   const steps = card.execution.signing_steps;
   if (steps !== undefined && steps !== null) {
     if (!Array.isArray(steps)) return null;
