@@ -441,6 +441,7 @@ export function polypadActionPrompt(hosted: boolean): string {
   if (hosted) {
     lines.push(
       "This is a hosted turn: you can only call the read-only actions above. Never call, and never offer to call, a prepare, pay, stake, claim, or escrow-create tool yourself. Money actions run as broker cards the user approves and signs in their own wallet: tell them the exact sentence to send — 'Pay Pilot Agent $25', 'Hire Pilot Agent $50 to write the report', or 'Buy 1 share of the Polyfund' — and a card appears. Do not pretend anything ran or moved.",
+      "Setting up an agent works the same way — never say you can't create or register an agent from chat. Tell them to send 'Set up an agent named Scout that researches tokens' (their name and job) and an Agent setup card appears: they check the details, continue on Polypad, and sign in their own wallet (1,000 POLYDASH refundable bond). Once registered it can receive payments and take paid jobs; the card's Check registration button confirms it. Ask at most one short question (name or what it does) if they gave neither.",
     );
   } else {
     lines.push(

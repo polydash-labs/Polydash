@@ -1047,3 +1047,10 @@ header.site nav .btn { padding: 6px 14px; border-radius: 999px; font-size: 14px;
   .broker-approve, .broker-cancel, .broker-stepper button, .agent-picker-main { transition: none; }
   .broker-approve[aria-busy="true"]::after { animation-duration: 1.6s; }
 }
+
+/* Agent setup card (Dec 14): editable details on the broker card. */
+.agent-setup-fields { display: grid; gap: 12px; margin: 14px 0 4px; }
+.agent-setup-fields label { display: grid; gap: 6px; font-weight: 650; font-size: 14px; }
+.agent-setup-fields input { font: inherit; font-size: 16px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: transparent; color: var(--ink); min-height: 48px; box-sizing: border-box; width: 100%; }
+.agent-setup-fields input:focus { outline: 2px solid rgba(0,181,120,.55); outline-offset: 1px; }
+.agent-setup-handle { font-size: 13px; color: var(--muted); font-weight: 600; }

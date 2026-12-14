@@ -13,6 +13,7 @@ const LABELS: Record<BrokerCard["type"], string> = {
   escrow: "Hire an agent",
   fund: "Join fund",
   receipt: "Receipt",
+  agent_setup: "Agent setup",
 };
 
 export type BrokerCardAction = "approve" | "cancel" | "requote";
