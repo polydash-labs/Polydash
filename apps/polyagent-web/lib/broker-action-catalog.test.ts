@@ -41,6 +41,17 @@ const PR1_TOOLS = [
   "polypad_stake_claim",
   "polypad_stake_create_pool",
   "polypad_prepare_stock_token_trade",
+  // PR 2: Longbow lending + job claim.
+  "polypad_prepare_longbow_supply",
+  "polypad_prepare_longbow_borrow",
+  "polypad_prepare_longbow_repay",
+  "polypad_prepare_longbow_add_collateral",
+  "polypad_prepare_longbow_withdraw_collateral",
+  "polypad_prepare_longbow_close",
+  "polypad_prepare_longbow_multiply",
+  "polypad_prepare_longbow_stake_bow",
+  "polypad_prepare_longbow_claim_rebate",
+  "polypad_agent_earn_claim_job",
 ];
 
 const VALID_INPUTS: Record<string, Record<string, unknown>> = {
@@ -76,9 +87,19 @@ const VALID_INPUTS: Record<string, Record<string, unknown>> = {
     amountUsd: "100",
     nonUsAttestation: true,
   },
+  polypad_prepare_longbow_supply: { vault: "core", amountUsdg: "100" },
+  polypad_prepare_longbow_borrow: { market: "ETH", amountUsdg: "100", collateralAmountEth: "0.1" },
+  polypad_prepare_longbow_repay: { market: "ETH", all: true },
+  polypad_prepare_longbow_add_collateral: { market: "ETH", amountEth: "0.1" },
+  polypad_prepare_longbow_withdraw_collateral: { market: "ETH", amountEth: "0.05" },
+  polypad_prepare_longbow_close: { market: "ETH" },
+  polypad_prepare_longbow_multiply: { market: "ETH", borrowAmountUsdg: "100" },
+  polypad_prepare_longbow_stake_bow: { amountBow: "100" },
+  polypad_prepare_longbow_claim_rebate: { epoch: 3 },
+  polypad_agent_earn_claim_job: { jobId: `0x${"a".repeat(64)}` },
 };
 
-test("catalog covers exactly the PR1 write tools, each with fields and plain copy", () => {
+test("catalog covers exactly the PR1+PR2 write tools, each with fields and plain copy", () => {
   assert.deepEqual([...BROKER_ACTION_TOOLS].sort(), [...PR1_TOOLS].sort());
   for (const def of BROKER_ACTIONS) {
     assert.ok(def.label && def.blurb && def.trustReason, def.tool);
@@ -92,6 +113,8 @@ test("catalog covers exactly the PR1 write tools, each with fields and plain cop
   const caution = BROKER_ACTIONS.filter((d) => d.verdict === "caution").map((d) => d.tool).sort();
   assert.deepEqual(caution, [
     "polypad_prepare_fund_create",
+    "polypad_prepare_longbow_borrow",
+    "polypad_prepare_longbow_multiply",
     "polypad_prepare_stock_token_trade",
     "polypad_prepare_token_launch",
     "x402_cross_chain_pay",
@@ -116,7 +139,7 @@ test("every PR1 tool builds a pending card that parses and round-trips", () => {
 });
 
 test("validation rejects unknown tools, unknown/server-only fields, and bad values", () => {
-  assert.equal(validateActionArgs("polypad_prepare_longbow_borrow", {}).ok, false);
+  assert.equal(validateActionArgs("polypad_longbow_markets", {}).ok, false);
   assert.equal(validateActionArgs("polypad_prepare_swap", {}).ok, false);
   assert.equal(validateActionArgs(null, {}).ok, false);
   // Server-only args can never come from the client.
@@ -155,6 +178,13 @@ test("validation rejects unknown tools, unknown/server-only fields, and bad valu
     false,
   );
   assert.equal(validateActionArgs("polypad_stake_unstake", { pool: POOL }).ok, false);
+  // PR2 cross-field rules.
+  assert.equal(validateActionArgs("polypad_prepare_longbow_supply", { vault: "eth", amountUsdg: "100" }).ok, false);
+  assert.equal(validateActionArgs("polypad_prepare_longbow_supply", { vault: "core", amountEth: "0.1" }).ok, false);
+  assert.equal(validateActionArgs("polypad_prepare_longbow_supply", { vault: "moon", amountUsdg: "1" }).ok, false);
+  assert.equal(validateActionArgs("polypad_prepare_longbow_repay", { market: "ETH" }).ok, false);
+  assert.equal(validateActionArgs("polypad_agent_earn_claim_job", { jobId: "0x1234" }).ok, false);
+  assert.equal(validateActionArgs("polypad_prepare_longbow_claim_rebate", { epoch: 0 }).ok, false);
 });
 
 test("percent and ETH fields convert to tool units; rows stay plain", () => {
@@ -300,7 +330,7 @@ test("signing allowlist is exactly dedicated tools + catalog; others refused wit
   );
   let called = false;
   const refused = await executePolypadPrepare(
-    "polypad_prepare_longbow_borrow",
+    "polypad_longbow_markets",
     {},
     "0x1111111111111111111111111111111111111111",
     (async () => {
@@ -333,6 +363,16 @@ test("intent routing opens the right form prefilled; questions stay chat", () =>
     ["Buy $100 of AAPL stock", "polypad_prepare_stock_token_trade"],
     ["Sell TSLA stock tokens", "polypad_prepare_stock_token_trade"],
     ["All transactions", "picker"],
+    ["Borrow 100 USDG on Longbow against my ETH", "polypad_prepare_longbow_borrow"],
+    ["Repay my Longbow loan in full", "polypad_prepare_longbow_repay"],
+    ["Supply 100 USDG to the Longbow core vault", "polypad_prepare_longbow_supply"],
+    ["Add 0.1 ETH collateral", "polypad_prepare_longbow_add_collateral"],
+    ["Withdraw all my collateral", "polypad_prepare_longbow_withdraw_collateral"],
+    ["Close my Longbow position", "polypad_prepare_longbow_close"],
+    ["Multiply my ETH on Longbow", "polypad_prepare_longbow_multiply"],
+    ["Stake 100 BOW", "polypad_prepare_longbow_stake_bow"],
+    ["Claim my Longbow rebate for epoch 3", "polypad_prepare_longbow_claim_rebate"],
+    [`Claim this job 0x${"a".repeat(64)}`, "polypad_agent_earn_claim_job"],
   ];
   for (const [text, tool] of cases) {
     assert.equal(parseActionIntent(text)?.tool, tool, text);
