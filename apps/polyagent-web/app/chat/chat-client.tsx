@@ -14,6 +14,7 @@ import {
 } from "@/lib/broker-directory";
 import { POLYPAD_QUICK_ACTIONS, POLYPAD_READONLY_TOOL_DEFS, polypadActionPrompt } from "@/lib/polypad-actions";
 import { needsWebSearch } from "@/lib/credits/search-smart";
+import { SENIOR_DEV_PROMPT, routeTurn, trimContext } from "@/lib/intelligence";
 import { GOOGLE_HOSTED_QUICK_ACTIONS, GOOGLE_HOSTED_TOOL_DEFS, googleHostedPrompt, isGoogleTool } from "@/lib/google-tools";
 import {
   buildGoogleStartUrl,
@@ -1610,7 +1611,11 @@ export default function ChatClient() {
     // connection in this tab: the defs and the prompt block are both
     // left out when disconnected, so the model is never told about
     // tools it cannot run.
-    const basePrompt = polypadActionPrompt(true);
+    const basePrompt = `${SENIOR_DEV_PROMPT}\n\n${polypadActionPrompt(true)}`;
+    // Smart routing (Dec 14, 2026): coding/complex turns on the
+    // default model upgrade to Max power with a disclosed notice;
+    // simple chat stays fast and cheap. See lib/intelligence.ts.
+    const route = routeTurn({ text, selectedModel: model, mode });
     // Speed discipline (Dec 12, 2026 — "the chat response is slow"):
     // web search is on by default and the Polypad tools always ride
     // along, so a model that reaches for a lookup before saying
@@ -1625,18 +1630,18 @@ export default function ChatClient() {
       : `${basePrompt}\n\n${speedPrompt}` + (google ? `\n\n${googleHostedPrompt()}` : "");
     const wireMessages = [
       { role: "system", content: systemPrompt },
-      ...history.map((m) => ({ role: m.role, content: m.content })),
+      ...trimContext(history.map((m) => ({ role: m.role, content: m.content }))),
     ];
     const baseBody = {
       messages: wireMessages,
-      model,
+      model: route.model,
       ...(mode === "research" || (search !== "off" && needsWebSearch(text)) ? { search: "web" } : {}),
       // Fast by default, deep when asked: ordinary chat asks for the
       // fastest reasoning effort ("none"; the server maps it to "low"
       // on models that reject none, like GPT-6.2 Sol), Research mode
       // runs "medium". The server validates this and drops the field
       // for models that reject it (gpt-4o-mini).
-      reasoning: mode === "research" ? "medium" : "none",
+      reasoning: route.reasoning,
       tools: [...POLYPAD_READONLY_TOOL_DEFS, ...(google ? GOOGLE_HOSTED_TOOL_DEFS : [])],
     };
     // Hosted tool rounds: when the model asks for read-only Polypad
@@ -1644,7 +1649,7 @@ export default function ChatClient() {
     // and posts the results back for a follow-up turn — up to 3 rounds.
     // Each follow-up turn is metered separately, like on desktop.
     let toolResults: Array<{ id: string; output: string; name: string; arguments: Record<string, unknown> }> | undefined;
-    let replyText = "";
+    let replyText = route.notice ? `${route.notice}\n\n` : "";
     let settled = false;
     let timedOut = false;
     try {
