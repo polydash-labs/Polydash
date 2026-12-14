@@ -10,10 +10,14 @@ export const runtime = "nodejs";
  * server-side re-checks (state, expiry, safety block, caution
  * confirmation, unchecked-quote fail-closed). Idempotent:
  * approving an approved card returns it unchanged. This never
- * executes a transaction — web signing is not wired yet, and the
- * returned card says so plainly. Cards are client-held in Phase 1
- * (persisted in chat history), so this validates shape/state only;
- * no funds can move from this route.
+ * executes a transaction — approval only unlocks preparing unsigned
+ * transactions for the user's wallet (POST /api/cards/sign).
+ *
+ * Phase 3: cards are stored server-side under the account, and the
+ * stored copy wins — a client-edited card (different amount or
+ * recipient) is ignored. Legacy client-held cards from before
+ * server storage still approve/cancel here, but cannot be signed
+ * until re-asked as a fresh stored card.
  */
 export async function POST(request: Request) {
   try {
@@ -21,12 +25,19 @@ export async function POST(request: Request) {
     const { session, error } = await requireSession(store, request);
     if (error || !session) return cors(error ?? json({ error: "Sign in again." }, 401));
     const body = (await readJson(request)) as { card?: unknown; action?: unknown; cautionConfirmed?: unknown } | null;
-    const card = parseBrokerCard(body?.card);
-    if (!card) return cors(json({ error: "That card could not be read." }, 400));
-    if (body?.action === "cancel") return cors(json({ ok: true, card: cancelCard(card) }));
+    const clientCard = parseBrokerCard(body?.card);
+    if (!clientCard) return cors(json({ error: "That card could not be read." }, 400));
+    const stored = await store.getBrokerCard(session.userId, clientCard.card_id);
+    const card = stored ?? clientCard;
+    if (body?.action === "cancel") {
+      const cancelled = cancelCard(card);
+      if (stored) await store.putBrokerCard(session.userId, cancelled, Date.now());
+      return cors(json({ ok: true, card: cancelled }));
+    }
     const result = approveCard(card, Date.now(), {
       cautionConfirmed: body?.cautionConfirmed === true,
     });
+    if (stored) await store.putBrokerCard(session.userId, result.card, Date.now());
     if (!result.ok) {
       return cors(
         json(

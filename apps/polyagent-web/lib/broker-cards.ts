@@ -1,20 +1,24 @@
 /**
  * Broker transaction cards (Phase 1: Quote + Pay + Receipt;
- * Phase 2: handles/contacts, real credit score, quote safety).
+ * Phase 2: handles/contacts, real credit score, quote safety;
+ * Phase 3: Escrow + Fund cards and the web signing flow).
  *
  * Spec: BROKER-CARDS-SPEC-2026-12-14.md. Cards are server-authored:
  * every number comes from a Polypad tool result or a server lookup,
  * never from model text. Broker fee ships OFF (env bps, default 0)
  * and the fee line always renders. Nothing here executes anything:
- * approval only records the user's tap and returns the honest next
- * step (signing), because hosted web chat has no transaction-signing
- * flow yet. No card state ever claims "done" without a real tx hash.
+ * approval records the user's tap, the server then prepares unsigned
+ * transactions from the stored card (lib/broker-signing.ts), and only
+ * the user's own wallet signature can move money — never auto-execute,
+ * never custodial. No card state ever claims "done" without a real,
+ * server-verified tx hash.
  */
 
-export type BrokerCardType = "quote" | "pay" | "receipt";
+export type BrokerCardType = "quote" | "pay" | "escrow" | "fund" | "receipt";
 export type BrokerCardState =
   | "pending_approval"
   | "approved"
+  | "executing"
   | "done"
   | "failed"
   | "cancelled"
@@ -58,7 +62,33 @@ export interface BrokerCard {
     approved_at: string | null;
     tx_hash: string | null;
     note: string | null;
+    /** Wallet that will sign (a wallet linked to the account). */
+    signer?: string | null;
+    /**
+     * Unsigned transactions the server prepared from this stored card
+     * after approval. The wallet signs them one by one; Polyagent
+     * never signs and never holds the money.
+     */
+    signing_steps?: SigningStep[] | null;
+    /** Escrow job id (0x…64 hex), once the job exists on Polypad. */
+    job_id?: string | null;
+    /** Escrow sub-state: screening / screened_in / locked / delivered / released… */
+    job_status?: string | null;
+    /** Polypad signing page for the same action (fallback path). */
+    signing_url?: string | null;
   };
+}
+
+/** One unsigned transaction, prepared server-side for the user's wallet. */
+export interface SigningStep {
+  kind: string;
+  description: string;
+  chain_id: number;
+  from: string;
+  to: string;
+  data: string;
+  /** Native value in wei, decimal string. */
+  value: string;
 }
 
 /** Broker fee in bps for a card type. Default 0 (OFF) — Jon decision gate. */
@@ -151,6 +181,15 @@ export function buildQuoteCard(
   const tokenOut = payload.tokenOut as { symbol?: unknown; address?: unknown } | undefined;
   if (str(tokenIn?.symbol)) fields.token_in = str(tokenIn?.symbol)!;
   if (str(tokenOut?.symbol)) fields.token_out = str(tokenOut?.symbol)!;
+  // Raw refs so the server can prepare this exact swap after approval
+  // (Phase 3 signing) — display strings alone cannot rebuild a trade.
+  const zero = "0x0000000000000000000000000000000000000000";
+  const ref = (t: { symbol?: unknown; address?: unknown } | undefined) =>
+    str(t?.address) && str(t?.address)!.toLowerCase() !== zero ? str(t?.address)! : str(t?.symbol);
+  if (ref(tokenIn)) fields.token_in_ref = ref(tokenIn)!;
+  if (ref(tokenOut)) fields.token_out_ref = ref(tokenOut)!;
+  const amountInRaw = typeof payload.amountIn === "string" ? payload.amountIn : null;
+  if (amountInRaw && /^[0-9]+$/.test(amountInRaw)) fields.amount_in_raw = amountInRaw;
   if (aggregator) fields.route_provider = aggregator;
   if (minReceived) fields.min_received = minReceived;
   if (safety?.checkedToken) fields.safety_token = safety.checkedToken;
@@ -267,6 +306,237 @@ export function buildPayCard(
   };
 }
 
+
+/** Escrow pilot bounds (polypad_agent_earn_create_job): $10 minimum,
+ * $100 interim cap while the escrow contract waits on review. */
+export const ESCROW_MIN_USD = 10;
+export const ESCROW_MAX_USD = 100;
+/** Polypad escrow fee: 2.5% of the price, taken from the agent's share
+ * at release. This is Polypad's escrow fee, not the Polyagent broker
+ * fee (which stays $0.00 until Jon turns it on). */
+export const ESCROW_FEE_BPS = 250;
+
+export interface EscrowIntent {
+  recipientName: string;
+  amountUsd: string;
+  task: string;
+}
+
+/**
+ * Parse "Hire Pilot Agent $50 to write 5 product descriptions" /
+ * "Hire Pilot Agent for $50 to research BOW". The task text is the
+ * job brief — at least a few words, so screening has something real
+ * to judge. Amount outside $10–$100 does not parse (the route says
+ * why in plain words).
+ */
+export function parseEscrowIntent(text: string): EscrowIntent | null {
+  const match = text
+    .trim()
+    .match(/^hire\s+@?([A-Za-z0-9][A-Za-z0-9 ._-]{0,40}?)\s+(?:for\s+)?\$([0-9]+(?:\.[0-9]{1,2})?)\s*(?:usdg|usd|dollars?)?\s+to\s+(.+)$/i);
+  if (!match) return null;
+  const amount = Number(match[2]);
+  const task = match[3].trim();
+  if (!Number.isFinite(amount) || amount < ESCROW_MIN_USD || amount > ESCROW_MAX_USD) return null;
+  if (task.length < 10) return null;
+  return { recipientName: match[1].trim(), amountUsd: amount.toFixed(2), task };
+}
+
+/**
+ * Escrow card (hire an agent, spec §4.3). Money is held safely in
+ * escrow and releases to the agent when the user approves the work
+ * (72-hour decision window after delivery, then dispute/panel). The
+ * split is explicit: user locks the full price, agent receives the
+ * price minus Polypad's 2.5% escrow fee, Polyagent fee $0.00.
+ */
+export function buildEscrowCard(
+  intent: EscrowIntent,
+  trust: {
+    verified: boolean | null;
+    creditScore: number | null;
+    creditScoreBand?: string | null;
+    displayName?: string;
+    handle?: string | null;
+    agentId?: number | null;
+    wallet?: string | null;
+    warnings?: string[];
+  },
+  now: number = Date.now(),
+  env: Record<string, string | undefined> = process.env,
+): BrokerCard {
+  const bps = brokerFeeBps("escrow", env);
+  const name = trust.displayName ?? intent.recipientName;
+  const price = Number(intent.amountUsd);
+  const escrowFee = Math.round(price * (ESCROW_FEE_BPS / 10_000) * 100) / 100;
+  const agentReceives = Math.round((price - escrowFee) * 100) / 100;
+  const deadline = new Date(now + 7 * 24 * 60 * 60_000);
+  return {
+    card_id: newCardId(now),
+    type: "escrow",
+    state: "pending_approval",
+    version: 1,
+    created_at: new Date(now).toISOString(),
+    expires_at: new Date(now + PAY_TTL_MS).toISOString(),
+    hero: `Hire ${name} for $${intent.amountUsd}`,
+    fields: {
+      amount_usd: intent.amountUsd,
+      token: "USDG",
+      task: intent.task,
+      escrow_fee_usd: escrowFee.toFixed(2),
+      agent_receives_usd: agentReceives.toFixed(2),
+      deadline: deadline.toISOString().slice(0, 10),
+      release_rule:
+        "Your money is held safely in escrow. It releases to the agent when you approve the work. After delivery you have 72 hours to approve or dispute.",
+      dispute_path: "Disputes go to a review panel from the job page on Polypad.",
+      board_url: "https://polypad.family/agents/earn",
+    },
+    counterparty: {
+      display_name: name,
+      handle: trust.handle ?? null,
+      agent_id: trust.agentId ?? null,
+      wallet: trust.wallet ?? null,
+      verified: trust.verified,
+      credit_score: trust.creditScore,
+      credit_score_band: trust.creditScoreBand ?? null,
+    },
+    warnings: trust.warnings ?? [],
+    fees: {
+      network_estimate_usd: null,
+      broker_fee_bps: bps,
+      broker_fee_usd: brokerFeeUsd(price, bps),
+    },
+    trust: {
+      safety_verdict: trust.verified ? "pass" : "unknown",
+      safety_reason: trust.verified
+        ? "Verified agent on Polypad. Your money stays in escrow until you approve the work."
+        : trust.verified === false
+          ? "Not Verified — double-check the name. Your money stays in escrow until you approve the work."
+          : "Couldn't check Verified status — double-check the name. Your money stays in escrow until you approve the work.",
+      checked_at: new Date(now).toISOString(),
+    },
+    execution: { approved_at: null, tx_hash: null, note: null },
+  };
+}
+
+export interface FundIntent {
+  quantity: number;
+}
+
+/** Parse "Buy 1 share of the Polyfund" / "Join the Polyfund" / "Buy 2 Polyfund shares". */
+export function parseFundIntent(text: string): FundIntent | null {
+  const trimmed = text.trim();
+  const match =
+    trimmed.match(/^buy\s+([0-9]{1,3})\s+shares?\s+of\s+(?:the\s+)?polyfund$/i) ??
+    trimmed.match(/^buy\s+([0-9]{1,3})\s+polyfund\s+shares?$/i);
+  if (match) {
+    const quantity = Number(match[1]);
+    return quantity >= 1 && quantity <= 200 ? { quantity } : null;
+  }
+  if (/^(join|buy into)\s+(?:the\s+)?polyfund$/i.test(trimmed)) return { quantity: 1 };
+  if (/^buy\s+(?:a|one)\s+share\s+of\s+(?:the\s+)?polyfund$/i.test(trimmed)) return { quantity: 1 };
+  return null;
+}
+
+function formatEthWei(wei: bigint): string {
+  const whole = wei / 1_000_000_000_000_000_000n;
+  const frac = (wei % 1_000_000_000_000_000_000n).toString().padStart(18, "0").replace(/0+$/, "");
+  return frac ? `${whole}.${frac}` : `${whole}`;
+}
+
+/**
+ * Fund card (Polyfund share, spec §4.4) from a live polypad_get_fund
+ * result. Every number is the tool's — share price, shares sold,
+ * raise end, value per share (NAV in plain words). Returns null when
+ * the result is unusable; an ended/sold-out/not-open raise returns a
+ * card already expired with the plain reason, never an approvable one.
+ */
+export function buildFundCard(
+  resultText: string,
+  quantity: number,
+  now: number = Date.now(),
+  env: Record<string, string | undefined> = process.env,
+): BrokerCard | null {
+  const payload = parseJsonObject(resultText);
+  const fund = (payload?.fund ?? null) as Record<string, unknown> | null;
+  if (!fund || typeof fund !== "object") return null;
+  const name = str(fund.name);
+  const symbol = str(fund.symbol);
+  const address = str(fund.fund);
+  const priceDisplay = str(fund.mintPriceDisplay);
+  const priceWeiRaw = str(fund.mintPriceWei);
+  if (!name || !address || !/^0x[0-9a-fA-F]{40}$/.test(address) || !priceDisplay) return null;
+  if (!priceWeiRaw || !/^[0-9]+$/.test(priceWeiRaw)) return null;
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 200) return null;
+  const shares = fund.shares as { minted?: unknown; maxSupply?: unknown } | undefined;
+  const raise = fund.raise as { deadline?: unknown; raisedDisplay?: unknown; capDisplay?: unknown } | undefined;
+  const minted = typeof shares?.minted === "number" ? shares.minted : null;
+  const maxSupply = typeof shares?.maxSupply === "number" ? shares.maxSupply : null;
+  const deadline = str(raise?.deadline);
+  const nav = str(fund.netValuePerShareDisplay);
+  const status = str(fund.status) ?? "unknown";
+  const publicMintOpen = fund.publicMintOpen === true;
+  const assets = Array.isArray(fund.assets)
+    ? fund.assets.filter((a): a is string => typeof a === "string")
+    : [];
+  const totalWei = BigInt(priceWeiRaw) * BigInt(quantity);
+  const bps = brokerFeeBps("fund", env);
+
+  const ended = deadline != null && now > Date.parse(deadline);
+  const soldOut = minted != null && maxSupply != null && minted >= maxSupply;
+  const closedReason = soldOut
+    ? "Sold out — every share is taken. Nothing was sent."
+    : ended
+      ? "This raise has ended. Nothing was sent."
+      : !publicMintOpen
+        ? "This fund is not open for new buyers right now. Nothing was sent."
+        : null;
+
+  const fields: Record<string, string> = {
+    fund_name: name,
+    fund_address: address,
+    share_price: priceDisplay,
+    shares: String(quantity),
+    total_eth: `${formatEthWei(totalWei)} ETH`,
+    status,
+    risk_line: "This is not a savings account. Value can go down. No returns are promised.",
+  };
+  if (symbol) fields.symbol = symbol;
+  if (minted != null && maxSupply != null) fields.shares_sold = `${minted} of ${maxSupply} shares sold`;
+  if (deadline) fields.raise_ends_at = deadline;
+  if (nav) fields.value_per_share = nav;
+  if (assets.length > 0) fields.what_it_holds = `Holds ${assets.join(", ").toUpperCase()} — see the fund page for the plan.`;
+  if (str(fund.page)) fields.page_url = str(fund.page)!;
+  if (str(raise?.raisedDisplay) && str(raise?.capDisplay)) {
+    fields.raised = `${str(raise?.raisedDisplay)} raised of ${str(raise?.capDisplay)}`;
+  }
+
+  return {
+    card_id: newCardId(now),
+    type: "fund",
+    state: closedReason ? "expired" : "pending_approval",
+    version: 1,
+    created_at: new Date(now).toISOString(),
+    expires_at: new Date(now + PAY_TTL_MS).toISOString(),
+    hero: `Buy ${quantity} share${quantity === 1 ? "" : "s"} of ${name} — ${fields.total_eth}`,
+    fields,
+    counterparty: null,
+    warnings: closedReason ? [closedReason] : [],
+    fees: {
+      network_estimate_usd: null,
+      broker_fee_bps: bps,
+      // Share price is in ETH; at 0 bps the fee line is $0.00. A future
+      // nonzero fund fee needs an ETH/USD quote server-side (Phase 4 gate).
+      broker_fee_usd: "0.00",
+    },
+    trust: {
+      safety_verdict: "caution",
+      safety_reason:
+        "This is not a savings account. Value can go down. No returns are promised. Fund contracts are not audited.",
+      checked_at: new Date(now).toISOString(),
+    },
+    execution: { approved_at: null, tx_hash: null, note: closedReason },
+  };
+}
+
 /** Receipt card — only ever built from a real confirmed tx hash. */
 export function buildReceiptCard(
   source: BrokerCard,
@@ -292,7 +562,8 @@ export function isExpired(card: BrokerCard, now: number = Date.now()): boolean {
  * Approve transition (server-side re-check). Idempotent: approving an
  * already-approved card returns it unchanged. Expired, cancelled,
  * done, or safety-blocked cards can never be approved. Approval does
- * NOT execute — web signing is not wired yet, and the note says so.
+ * NOT execute — it only unlocks server-side preparation of unsigned
+ * transactions for the user's own wallet signature.
  */
 export function approveCard(
   card: BrokerCard,
@@ -347,7 +618,7 @@ export function approveCard(
       execution: {
         approved_at: new Date(now).toISOString(),
         tx_hash: null,
-        note: "Approved. Signing in web chat isn't live yet — nothing has moved. Finish in the Polyagent desktop app with your wallet.",
+        note: "Approved — nothing has moved yet. Sign in your wallet to finish; Polyagent never holds your money.",
       },
     },
   };
@@ -363,11 +634,21 @@ export function parseBrokerCard(value: unknown): BrokerCard | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const card = value as BrokerCard;
   if (typeof card.card_id !== "string" || !card.card_id) return null;
-  if (!["quote", "pay", "receipt"].includes(card.type)) return null;
+  if (!["quote", "pay", "escrow", "fund", "receipt"].includes(card.type)) return null;
   if (typeof card.hero !== "string" || !card.fields || typeof card.fields !== "object") return null;
   if (!card.fees || typeof card.fees.broker_fee_usd !== "string") return null;
   if (!card.trust || typeof card.trust.safety_verdict !== "string") return null;
   if (!card.execution || typeof card.execution !== "object") return null;
   if (card.warnings !== undefined && !Array.isArray(card.warnings)) return null;
+  const steps = card.execution.signing_steps;
+  if (steps !== undefined && steps !== null) {
+    if (!Array.isArray(steps)) return null;
+    for (const step of steps) {
+      if (!step || typeof step !== "object") return null;
+      const st = step as SigningStep;
+      if (!/^0x[0-9a-fA-F]{40}$/.test(st.to ?? "") || !/^0x[0-9a-fA-F]*$/.test(st.data ?? "")) return null;
+      if (!/^[0-9]+$/.test(st.value ?? "") || st.chain_id !== 4663) return null;
+    }
+  }
   return card;
 }

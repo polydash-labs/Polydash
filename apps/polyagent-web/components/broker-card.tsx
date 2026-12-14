@@ -1,13 +1,21 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import type { BrokerCard } from "@/lib/broker-cards";
+
+// Wallet signing code loads only when the user taps Sign on a card.
+const CardSigner = dynamic(() => import("@/components/wallet/card-signer"), { ssr: false });
 
 const LABELS: Record<BrokerCard["type"], string> = {
   quote: "Swap",
   pay: "Pay",
+  escrow: "Hire an agent",
+  fund: "Join fund",
   receipt: "Receipt",
 };
+
+export type BrokerCardAction = "approve" | "cancel" | "requote";
 
 function statusWord(card: BrokerCard, expired: boolean): string {
   if (expired && card.state === "pending_approval") return "Expired";
@@ -15,7 +23,13 @@ function statusWord(card: BrokerCard, expired: boolean): string {
     case "pending_approval":
       return "Check & approve";
     case "approved":
-      return "Approved";
+      return card.type === "escrow" && card.execution.job_status === "locked"
+        ? "In escrow"
+        : card.type === "escrow" && card.execution.job_id
+          ? "Screening"
+          : "Approved";
+    case "executing":
+      return "Signing";
     case "done":
       return "Confirmed";
     case "cancelled":
@@ -34,18 +48,25 @@ function statusWord(card: BrokerCard, expired: boolean): string {
  */
 export function BrokerCardView({
   card,
+  token,
   onAction,
+  onUpdate,
 }: {
   card: BrokerCard;
+  /** Polyagent session token, for the signing flow. */
+  token?: string | null;
   onAction: (
     card: BrokerCard,
-    action: "approve" | "cancel",
-    opts?: { cautionConfirmed?: boolean },
+    action: BrokerCardAction,
+    opts?: { cautionConfirmed?: boolean; quantity?: number },
   ) => Promise<void>;
+  /** Signing flow reports the server's updated card back into chat. */
+  onUpdate?: (card: BrokerCard) => void;
 }) {
   const [now, setNow] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
   const [cautionArmed, setCautionArmed] = useState(false);
+  const [signing, setSigning] = useState(false);
   useEffect(() => {
     if (card.state !== "pending_approval" || !card.expires_at) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -63,7 +84,7 @@ export function BrokerCardView({
   const uncheckedQuote = card.type === "quote" && card.trust.safety_verdict === "unknown";
   const initial = (card.counterparty?.display_name ?? LABELS[card.type]).charAt(0).toUpperCase();
 
-  async function act(action: "approve" | "cancel") {
+  async function act(action: BrokerCardAction, quantity?: number) {
     // Caution needs one extra, explicit tap (§4.1/§5) before the
     // approval is sent; the server re-checks the confirmation.
     if (action === "approve" && caution && !cautionArmed) {
@@ -72,7 +93,7 @@ export function BrokerCardView({
     }
     setBusy(true);
     try {
-      await onAction(card, action, { cautionConfirmed: cautionArmed });
+      await onAction(card, action, { cautionConfirmed: cautionArmed, quantity });
     } finally {
       setBusy(false);
     }
@@ -96,7 +117,7 @@ export function BrokerCardView({
           )}
           {card.counterparty.verified === true && <span className="broker-badge">✓ Verified</span>}
           {card.counterparty.verified === false && <span className="broker-badge broker-badge-muted">Not Verified</span>}
-          {card.counterparty.verified == null && card.type === "pay" && (
+          {card.counterparty.verified == null && (card.type === "pay" || card.type === "escrow") && (
             <span className="broker-badge broker-badge-muted">Verified unknown</span>
           )}
           {card.counterparty.credit_score != null ? (
@@ -108,7 +129,7 @@ export function BrokerCardView({
               {card.counterparty.credit_score_band ? ` · ${card.counterparty.credit_score_band}` : ""}
             </span>
           ) : (
-            card.type === "pay" && <span className="broker-badge broker-badge-muted">Score unknown</span>
+            (card.type === "pay" || card.type === "escrow") && <span className="broker-badge broker-badge-muted">Score unknown</span>
           )}
         </p>
       )}
@@ -121,7 +142,69 @@ export function BrokerCardView({
         </ul>
       )}
 
+      {card.type === "escrow" && card.fields.task && (
+        <p className="broker-card-task">“{card.fields.task}”</p>
+      )}
+      {card.type === "fund" && pending && (
+        <div className="broker-stepper" aria-label="Number of shares">
+          <button
+            type="button"
+            aria-label="One fewer share"
+            disabled={busy || Number(card.fields.shares) <= 1}
+            onClick={() => void act("requote", Number(card.fields.shares) - 1)}
+          >
+            −
+          </button>
+          <span>
+            {card.fields.shares} share{card.fields.shares === "1" ? "" : "s"}
+          </span>
+          <button
+            type="button"
+            aria-label="One more share"
+            disabled={busy || Number(card.fields.shares) >= 200}
+            onClick={() => void act("requote", Number(card.fields.shares) + 1)}
+          >
+            +
+          </button>
+        </div>
+      )}
+
       <dl className="broker-card-rows">
+        {card.type === "escrow" && card.fields.amount_usd && (
+          <>
+            <div><dt>You put in escrow</dt><dd>${card.fields.amount_usd}</dd></div>
+            <div><dt>Agent receives</dt><dd>${card.fields.agent_receives_usd}</dd></div>
+            <div><dt>Escrow fee (2.5%)</dt><dd>${card.fields.escrow_fee_usd}</dd></div>
+            {card.fields.deadline && (
+              <div><dt>Deadline</dt><dd>{card.fields.deadline}</dd></div>
+            )}
+          </>
+        )}
+        {card.type === "fund" && (
+          <>
+            {card.fields.share_price && (
+              <div><dt>Price per share</dt><dd>{card.fields.share_price}</dd></div>
+            )}
+            {card.fields.value_per_share && (
+              <div><dt>Each share is worth now</dt><dd>{card.fields.value_per_share}</dd></div>
+            )}
+            {card.fields.shares_sold && (
+              <div><dt>Shares sold</dt><dd>{card.fields.shares_sold}</dd></div>
+            )}
+            {card.fields.raised && (
+              <div><dt>Raised so far</dt><dd>{card.fields.raised}</dd></div>
+            )}
+            {card.fields.raise_ends_at && (
+              <div><dt>Raise ends</dt><dd>{new Date(card.fields.raise_ends_at).toLocaleDateString()}</dd></div>
+            )}
+            {card.fields.what_it_holds && (
+              <div><dt>What it holds</dt><dd>{card.fields.what_it_holds}</dd></div>
+            )}
+            {card.fields.total_eth && (
+              <div><dt>You pay</dt><dd>{card.fields.total_eth}</dd></div>
+            )}
+          </>
+        )}
         {card.fields.route_provider && (
           <div><dt>Best route</dt><dd>{card.fields.route_provider}</dd></div>
         )}
@@ -152,9 +235,38 @@ export function BrokerCardView({
       </p>
 
       {card.execution.note && <p className="broker-card-note">{card.execution.note}</p>}
+      {card.type === "escrow" && card.fields.release_rule && card.state !== "done" && (
+        <p className="broker-card-note">{card.fields.release_rule}</p>
+      )}
       {card.execution.tx_hash && (
         <p className="broker-card-note">
-          Proof: {card.execution.tx_hash.slice(0, 10)}…{card.execution.tx_hash.slice(-6)}
+          Proof:{" "}
+          <a
+            href={`https://robinhoodchain.blockscout.com/tx/${card.execution.tx_hash}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {card.execution.tx_hash.slice(0, 10)}…{card.execution.tx_hash.slice(-6)}
+          </a>
+        </p>
+      )}
+      {card.type === "fund" && card.fields.page_url && (
+        <p className="broker-card-note">
+          <a href={card.fields.page_url} target="_blank" rel="noreferrer">
+            See the fund page — plan, proposals, and risks
+          </a>
+        </p>
+      )}
+      {card.type === "escrow" && card.execution.job_id && (
+        <p className="broker-card-note">
+          <a
+            href={`https://polypad.family/agents/earn/${card.execution.job_id}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Open the job page on Polypad
+          </a>
+          {card.fields.dispute_path ? ` — ${card.fields.dispute_path}` : ""}
         </p>
       )}
       {expired && card.state === "pending_approval" && (
@@ -176,7 +288,11 @@ export function BrokerCardView({
                 ? "Safety check didn't run"
                 : caution && !cautionArmed
                   ? "I understand — continue"
-                  : `Approve ${LABELS[card.type].toLowerCase()}`}
+                  : card.type === "escrow"
+                    ? "Approve & send for screening"
+                    : card.type === "fund"
+                      ? "Approve share purchase"
+                      : `Approve ${LABELS[card.type].toLowerCase()}`}
           </button>
           {caution && cautionArmed && (
             <p className="broker-card-note">
@@ -187,6 +303,26 @@ export function BrokerCardView({
             Cancel
           </button>
         </div>
+      )}
+
+
+      {(card.state === "approved" || card.state === "executing") && token && onUpdate && (
+        signing ? (
+          <CardSigner card={card} token={token} onUpdate={onUpdate} />
+        ) : (
+          <div className="broker-card-actions">
+            <button
+              type="button"
+              className="broker-approve"
+              aria-label={`Sign in your wallet: ${card.hero}`}
+              onClick={() => setSigning(true)}
+            >
+              {card.type === "escrow" && card.execution.job_id && !card.execution.signing_steps?.length
+                ? "Check status / sign the lock"
+                : "Sign in your wallet"}
+            </button>
+          </div>
+        )
       )}
 
       {(card.counterparty?.wallet || card.counterparty?.agent_id != null || card.fields.safety_token) && (

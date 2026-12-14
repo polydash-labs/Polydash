@@ -144,11 +144,11 @@ describe("escrow fee math (web mirror)", () => {
 });
 
 describe("polypadActionPrompt (web mirror)", () => {
-  it("turns approval-class actions into drafts on a hosted turn", () => {
+  it("turns approval-class actions into broker cards on a hosted turn", () => {
     const prompt = polypadActionPrompt(true);
     assert.match(prompt, /hosted turn/);
-    assert.match(prompt, /write a clear draft instead/);
-    assert.match(prompt, /Do not pretend it ran/);
+    assert.match(prompt, /broker cards the user approves and signs/);
+    assert.match(prompt, /Do not pretend anything ran or moved/);
     assert.match(prompt, /no standalone credit-score number/);
     assert.match(prompt, /NOT a completed one/);
   });

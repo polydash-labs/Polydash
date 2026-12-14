@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type postgres from "postgres";
 import { nextRunAt, type RoutineRecord, type RoutineRunRecord, type RoutineRunStatus, type RoutineSchedule } from "./routines.ts";
+import type { BrokerCard } from "./broker-cards.ts";
 
 /**
  * Account, ciphertext, and Polyagent credits storage.
@@ -340,6 +341,14 @@ export interface AccountStore {
   totalBonusCents(userId: string): Promise<number>;
   listLedger(userId: string, limit?: number): Promise<CreditLedgerRow[]>;
   adminStats(): Promise<AdminStats>;
+  /**
+   * Broker cards, server-side (Phase 3): a card the user may sign is
+   * stored under their account before signing, so approval, prepare,
+   * and receipt verification all read the server's copy — amounts and
+   * recipients can never be edited by the client at signing time.
+   */
+  putBrokerCard(userId: string, card: BrokerCard, now: number): Promise<void>;
+  getBrokerCard(userId: string, cardId: string): Promise<BrokerCard | null>;
 }
 
 export class MemoryAccountStore implements AccountStore {
@@ -359,6 +368,7 @@ export class MemoryAccountStore implements AccountStore {
   hostedRequests = new Map<string, { userId: string; reserveCents: number; settled: boolean; usage?: HostedCallUsage; costCents?: number; createdAt: number }>();
   routines = new Map<string, RoutineRecord>();
   routineRuns: RoutineRunRecord[] = [];
+  brokerCards = new Map<string, BrokerCard>();
 
   async putUser(user: AccountUser): Promise<void> {
     this.users.set(user.id, user);
@@ -912,6 +922,15 @@ export class MemoryAccountStore implements AccountStore {
     return this.ledger.filter((r) => r.userId === userId).slice(-limit).reverse();
   }
 
+  async putBrokerCard(userId: string, card: BrokerCard, _now: number): Promise<void> {
+    this.brokerCards.set(`${userId}:${card.card_id}`, JSON.parse(JSON.stringify(card)) as BrokerCard);
+  }
+
+  async getBrokerCard(userId: string, cardId: string): Promise<BrokerCard | null> {
+    const card = this.brokerCards.get(`${userId}:${cardId}`);
+    return card ? (JSON.parse(JSON.stringify(card)) as BrokerCard) : null;
+  }
+
   async adminStats(): Promise<AdminStats> {
     const outstandingCents = [...this.creditAccounts.values()].reduce((sum, a) => sum + a.balanceCents, 0);
     const spentCents = this.ledger.filter((r) => r.kind === "spend").reduce((sum, r) => sum + -r.amountCents, 0);
@@ -1094,6 +1113,20 @@ CREATE TABLE IF NOT EXISTS polyagent_routine_runs (
   finished_at BIGINT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS polyagent_routine_runs_user_idx ON polyagent_routine_runs (user_id, started_at DESC);
+-- Broker transaction cards (Phase 3): server-side copy of every card
+-- the user may sign, so signing reads amounts/recipients from here,
+-- never from the client. Payload is the card JSON.
+CREATE TABLE IF NOT EXISTS polyagent_broker_cards (
+  user_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  type TEXT NOT NULL,
+  state TEXT NOT NULL,
+  payload JSONB NOT NULL,
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL,
+  PRIMARY KEY (user_id, id)
+);
+CREATE INDEX IF NOT EXISTS polyagent_broker_cards_user_idx ON polyagent_broker_cards (user_id, updated_at DESC);
 CREATE INDEX IF NOT EXISTS polyagent_routine_runs_routine_idx ON polyagent_routine_runs (routine_id, started_at DESC);
 `;
 
@@ -1520,6 +1553,21 @@ export async function createPostgresStore(
         SELECT user_id AS "userId", address, linked_at AS "linkedAt" FROM polyagent_wallets WHERE user_id = ${userId}
       `;
       return rows.map((r) => ({ userId: r.userId, address: r.address, linkedAt: Number(r.linkedAt) }));
+    },
+    async putBrokerCard(userId, card, now) {
+      await sql`
+        INSERT INTO polyagent_broker_cards (user_id, id, type, state, payload, created_at, updated_at)
+        VALUES (${userId}, ${card.card_id}, ${card.type}, ${card.state}, ${JSON.stringify(card)}, ${now}, ${now})
+        ON CONFLICT (user_id, id) DO UPDATE SET
+          type = EXCLUDED.type, state = EXCLUDED.state,
+          payload = EXCLUDED.payload, updated_at = EXCLUDED.updated_at
+      `;
+    },
+    async getBrokerCard(userId, cardId) {
+      const rows = await sql<Array<{ payload: BrokerCard }>>`
+        SELECT payload FROM polyagent_broker_cards WHERE user_id = ${userId} AND id = ${cardId}
+      `;
+      return rows[0]?.payload ?? null;
     },
     async getWalletOwner(address) {
       const rows = await sql<Array<{ userId: string }>>`

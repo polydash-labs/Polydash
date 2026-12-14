@@ -440,7 +440,7 @@ export function polypadActionPrompt(hosted: boolean): string {
   ];
   if (hosted) {
     lines.push(
-      "This is a hosted turn: you can only offer the read-only actions above. Never call, and never offer to call, a prepare, pay, stake, claim, or escrow-create tool — they are not available here. When the user asks for one, write a clear draft instead: what it is, who it goes to, the exact amount, the fee, and the total, and say it waits for them to approve it on desktop with their wallet. Do not pretend it ran.",
+      "This is a hosted turn: you can only call the read-only actions above. Never call, and never offer to call, a prepare, pay, stake, claim, or escrow-create tool yourself. Money actions run as broker cards the user approves and signs in their own wallet: tell them the exact sentence to send — 'Pay Pilot Agent $25', 'Hire Pilot Agent $50 to write the report', or 'Buy 1 share of the Polyfund' — and a card appears. Do not pretend anything ran or moved.",
     );
   } else {
     lines.push(
