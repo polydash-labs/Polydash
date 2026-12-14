@@ -215,8 +215,8 @@ export function launchView(l: LaunchInfo) {
  * address and symbol more than any launch. Phase 4 (graduated) is the
  * honest state — it trades freely on its WETH pool — with no curve, no
  * raise, and no launch contract. Null when the chain cannot be read.
- * Used ONLY by polypad_get_token: quote/buy/sell/protections are
- * launch-specific and must keep 404ing for it.
+ * Used by polypad_get_token and polypad_token_protections:
+ * quote/buy/sell are launch-specific and must keep 404ing for it.
  */
 export async function getPlatformTokenLaunch(ctx: Ctx): Promise<LaunchInfo | null> {
   const facts = await getPlatformTokenFacts(ctx.client, POLYDASH_ADDRESS).catch(() => null);
@@ -340,7 +340,15 @@ export async function protectionsFor(ctx: Ctx, l: LaunchInfo) {
   const evid = (a: string) => `${EXPLORER}/address/${a}`;
 
   // 1. Liquidity
-  if (l.phase === 4) {
+  if (l.platformToken) {
+    checks.push({
+      id: 'liquidity_locked',
+      status: 'info',
+      title: 'Liquidity',
+      plain: 'POLYDASH is the platform token, not a Polypad launch. It trades freely on its WETH pool; there is no launch hook holding its liquidity, so the launch liquidity-lock check does not apply. Liquidity does not mean the price will hold.',
+      evidence: evid(l.token),
+    });
+  } else if (l.phase === 4) {
     let poolLive: boolean | null = null;
     try {
       const poolId = (await ctx.client.readContract({ address: l.hook, abi: hookAbi, functionName: 'computePoolId', args: [l.token] })) as `0x${string}`;
@@ -371,8 +379,10 @@ export async function protectionsFor(ctx: Ctx, l: LaunchInfo) {
     id: 'creator_fee',
     status: 'info',
     title: 'Fees',
-    plain: `Each trade pays a ${(l.creatorFeeBps / 100).toFixed(2)}% creator fee plus a 0.2% platform fee. The creator fee goes to ${l.creatorPayoutWallet === l.creator ? "the creator's own wallet" : 'a separate payout wallet'}, and a change of that wallet waits 48 hours.`,
-    evidence: evid(l.launch),
+    plain: l.platformToken
+      ? 'POLYDASH has no launch contract, so there is no creator fee or creator payout wallet. Pool trading fees apply as on any market pool.'
+      : `Each trade pays a ${(l.creatorFeeBps / 100).toFixed(2)}% creator fee plus a 0.2% platform fee. The creator fee goes to ${l.creatorPayoutWallet === l.creator ? "the creator's own wallet" : 'a separate payout wallet'}, and a change of that wallet waits 48 hours.`,
+    evidence: evid(l.platformToken ? l.token : l.launch),
   });
 
   // 3. Creator holdings
@@ -440,7 +450,7 @@ export async function protectionsFor(ctx: Ctx, l: LaunchInfo) {
     id: 'agent_launched',
     status: 'info',
     title: 'How it was launched',
-    plain: l.agentLaunched ? 'Prepared through the Polypad agent API. That label records how the launch was prepared, not its quality.' : 'Launched from the website, not through the agent API.',
+    plain: l.platformToken ? 'The platform token itself. It was not deployed through a Polypad launch factory.' : l.agentLaunched ? 'Prepared through the Polypad agent API. That label records how the launch was prepared, not its quality.' : 'Launched from the website, not through the agent API.',
   });
 
   const met = checks.filter((c) => c.status === 'met').length;
