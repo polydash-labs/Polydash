@@ -19,6 +19,11 @@ import { encodeFunctionData } from "viem";
 import type { BrokerCard, SigningStep } from "./broker-cards.ts";
 import { POLYPAD_MCP_URL } from "./polypad-tools.ts";
 import { USDG_HOOD_ADDRESS } from "./credits/constants.ts";
+import {
+  BROKER_ACTION_TOOLS,
+  brokerActionDef,
+  revalidateStoredActionArgs,
+} from "./broker-action-catalog.ts";
 
 export const HOOD_CHAIN_ID = 4663;
 /** Agent-earn escrow v2 on Robinhood Chain (named in the
@@ -26,12 +31,15 @@ export const HOOD_CHAIN_ID = 4663;
 export const AGENT_EARN_ESCROW_ADDRESS = "0x4fce4b5f7f3ce323861883a2449b172ca792918b";
 
 /** The only prepare-class tools the signing flow may call, server-side,
- * after an Approve tap on a stored card. Never model-chosen. */
+ * after an Approve tap on a stored card. Never model-chosen. The
+ * dedicated-card tools plus every catalogued generic action tool
+ * (lib/broker-action-catalog.ts) — nothing else, ever. */
 export const PREPARE_TOOLS = new Set([
   "polypad_pay_agent",
   "polypad_prepare_swap",
   "polypad_prepare_fund_mint",
   "polypad_agent_earn_create_job",
+  ...BROKER_ACTION_TOOLS,
 ]);
 
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
@@ -93,8 +101,25 @@ export function parsePreparedAction(
   if (!payload) return { error: "Polypad did not answer with a prepared transaction. Nothing was sent." };
   if (payload.ok === false) return { error: prepareErrorMessage(resultText) };
   const transactions = Array.isArray(payload.transactions) ? payload.transactions : [];
+  const signingUrlEarly =
+    typeof (payload.signing as { url?: unknown } | undefined)?.url === "string" &&
+    ((payload.signing as { url: string }).url).startsWith("https://polypad.family/")
+      ? (payload.signing as { url: string }).url
+      : null;
   if (transactions.length === 0 || transactions.length > 4) {
-    return { error: "Polypad did not prepare a transaction to sign. Nothing was sent." };
+    // Some actions (x402 cross-chain) prepare bridge steps and a
+    // payment signature that chat cannot sign on Robinhood Chain.
+    // Fail closed with the Polypad signing page, never fake steps.
+    const needsPaymentSignature = Object.keys(payload).some((key) =>
+      /typed|eip3009|payment/i.test(key),
+    );
+    return {
+      error: signingUrlEarly
+        ? `This one can't be signed in chat yet — it needs steps on another network or a payment signature. Finish it on Polypad: ${signingUrlEarly} — nothing was sent from here.`
+        : needsPaymentSignature
+          ? "This one can't be signed in chat yet — it needs a payment signature and steps on another network. Nothing was sent from here."
+          : "Polypad did not prepare a transaction to sign. Nothing was sent.",
+    };
   }
   const steps: SigningStep[] = [];
   for (const raw of transactions) {
@@ -108,7 +133,11 @@ export function parsePreparedAction(
       return { error: "A prepared step could not be read. Nothing was sent." };
     }
     if (tx.chainId !== HOOD_CHAIN_ID) {
-      return { error: "That prepared step is for a different network. Nothing was sent." };
+      return {
+        error: signingUrlEarly
+          ? `This one can't be signed in chat yet — part of it runs on another network. Finish it on Polypad: ${signingUrlEarly} — nothing was sent from here.`
+          : "That prepared step is for a different network. Nothing was sent.",
+      };
     }
     if (from.toLowerCase() !== signer.toLowerCase()) {
       return { error: "That prepared step is for a different wallet. Nothing was sent." };
@@ -233,6 +262,32 @@ export function prepareCallForCard(
         tool: "polypad_prepare_fund_mint",
         args: { fund: card.fields.fund_address, quantity },
       };
+    }
+    case "action": {
+      const payload = card.action;
+      if (!payload || !brokerActionDef(payload.tool)) {
+        return { error: "This card could not be read. Ask again — nothing was sent." };
+      }
+      // Re-validate the stored arguments through the catalog: a
+      // tampered or stale stored card fails closed. The stock-token
+      // non-US attestation is re-checked here too.
+      const validated = revalidateStoredActionArgs(
+        payload.tool,
+        payload.args ?? {},
+        payload.attested_non_us === true,
+      );
+      if (!validated.ok) return { error: validated.error };
+      const args: Record<string, unknown> = { ...validated.args };
+      // confirmLarge is added only now — after the explicit card
+      // approval the sign route requires — and only for amounts the
+      // tool treats as large. The card disclosed this up front.
+      if (
+        validated.def.confirmLarge?.(args) &&
+        (card.state === "approved" || card.state === "executing")
+      ) {
+        args.confirmLarge = true;
+      }
+      return { tool: payload.tool, args };
     }
     default:
       return { error: "This card cannot be signed from here. Nothing was sent." };

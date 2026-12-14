@@ -5,6 +5,8 @@ import { Markdown } from "@/components/markdown";
 import { BrokerCardView } from "@/components/broker-card";
 import { AgentSetupCardView } from "@/components/agent-setup-card";
 import { parseAgentSetupIntent } from "@/lib/agent-setup";
+import { BrokerActionForm, BrokerActionPicker } from "@/components/broker-action-form";
+import { parseActionIntent } from "@/lib/broker-action-catalog";
 import { AgentPicker, type PickerAgent } from "@/components/agent-picker";
 import { parseEscrowIntent, parseFundIntent, parsePayIntent, type BrokerCard } from "@/lib/broker-cards";
 import {
@@ -348,6 +350,14 @@ export default function ChatClient() {
     /** Set when the picker is disambiguating a Hire (escrow) card. */
     escrowTask?: string | null;
   } | null>(null);
+  // Generic action-card form / "All transactions" picker (PR 1):
+  // ephemeral panel above the composer; submitting builds a stored
+  // pending-approval card that lands in the chat history.
+  const [actionPanel, setActionPanel] = useState<
+    | { kind: "picker" }
+    | { kind: "form"; tool: string; prefill: Record<string, string> }
+    | null
+  >(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState("");
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
@@ -1569,7 +1579,7 @@ export default function ChatClient() {
       );
       return;
     }
-    if (balance && balance.balanceCents <= 0 && !parsePayIntent(text) && !parseEscrowIntent(text) && !parseFundIntent(text) && !parseAgentSetupIntent(text)) {
+    if (balance && balance.balanceCents <= 0 && !parsePayIntent(text) && !parseEscrowIntent(text) && !parseFundIntent(text) && !parseAgentSetupIntent(text) && !parseActionIntent(text)) {
       setNeedsTopup(true);
       setLastFailed(text);
       return;
@@ -1628,6 +1638,30 @@ export default function ChatClient() {
     // signed by the user's wallet.
     if (parseAgentSetupIntent(text) && !opts?.regenerate) {
       void sendAgentSetupCard(convId, text);
+      return;
+    }
+    // Generic action cards (PR 1): buy/sell a token, stake, launch,
+    // create/redeem a tokenized fund, NFTs, x402, stock tokens —
+    // open the simple form prefilled from the message. Submitting
+    // builds a pending-approval card; nothing moves until Approve +
+    // wallet signature. Never "can't do that in chat".
+    const actionIntent = !opts?.regenerate ? parseActionIntent(text) : null;
+    if (actionIntent) {
+      setActionPanel(
+        actionIntent.tool === "picker"
+          ? { kind: "picker" }
+          : { kind: "form", tool: actionIntent.tool, prefill: actionIntent.prefill },
+      );
+      const reply: ChatMessage = {
+        id: newMessageId(),
+        createdAt: Date.now(),
+        role: "assistant",
+        content:
+          actionIntent.tool === "picker"
+            ? "Here is every transaction you can do in chat — pick one and a simple form opens."
+            : "Here's the form — check the details and tap “Review transaction card”. You'll get a card to approve, then you sign in your wallet. Nothing moves before that.",
+      };
+      updateConversation(convId, (conv) => ({ ...conv, updatedAt: Date.now(), messages: [...conv.messages, reply] }));
       return;
     }
     const history: ChatMessage[] = opts?.regenerate && active
@@ -2510,7 +2544,56 @@ export default function ChatClient() {
             />
           )}
 
+          {actionPanel?.kind === "picker" && token && (
+            <BrokerActionPicker
+              onPick={(tool) => setActionPanel({ kind: "form", tool, prefill: {} })}
+              onClose={() => setActionPanel(null)}
+            />
+          )}
+          {actionPanel?.kind === "form" && token && (
+            <BrokerActionForm
+              key={actionPanel.tool}
+              tool={actionPanel.tool}
+              prefill={actionPanel.prefill}
+              token={token}
+              onClose={() => setActionPanel(null)}
+              onCard={(card) => {
+                setActionPanel(null);
+                const convId = active?.id ?? newConversation().id;
+                if (!active) {
+                  const conv = newConversation();
+                  conv.id = convId;
+                  conv.title = card.hero.slice(0, 40);
+                  setConversations((prev) => [conv, ...prev]);
+                  setActiveId(convId);
+                }
+                const reply: ChatMessage = {
+                  id: newMessageId(),
+                  createdAt: Date.now(),
+                  role: "assistant",
+                  content:
+                    "Here's your transaction card — check every detail and tap Approve when ready. Nothing moves until you sign in your wallet.",
+                  cards: [card],
+                };
+                updateConversation(convId, (conv) => ({
+                  ...conv,
+                  updatedAt: Date.now(),
+                  messages: [...conv.messages, reply],
+                }));
+              }}
+            />
+          )}
+
           <div className="chat-quick" aria-label="Polypad actions">
+            <button
+              type="button"
+              className="btn"
+              disabled={streaming}
+              title="Every transaction you can do in chat"
+              onClick={() => setActionPanel({ kind: "picker" })}
+            >
+              All transactions
+            </button>
             {recents.slice(0, 3).map((contact) => (
               <button
                 key={`again-${contact.agentId ?? contact.name}`}

@@ -14,7 +14,13 @@ const LABELS: Record<BrokerCard["type"], string> = {
   fund: "Join fund",
   receipt: "Receipt",
   agent_setup: "Agent setup",
+  action: "Transaction",
 };
+
+/** Header/approve label: generic action cards carry their own plain label. */
+function cardLabel(card: BrokerCard): string {
+  return card.type === "action" && card.action?.label ? card.action.label : LABELS[card.type];
+}
 
 export type BrokerCardAction = "approve" | "cancel" | "requote";
 
@@ -90,7 +96,7 @@ export function BrokerCardView({
   // Fail closed: a quote whose safety check could not run cannot be
   // approved at all (server enforces the same rule).
   const uncheckedQuote = card.type === "quote" && card.trust.safety_verdict === "unknown";
-  const initial = (card.counterparty?.display_name ?? LABELS[card.type]).charAt(0).toUpperCase();
+  const initial = (card.counterparty?.display_name ?? cardLabel(card)).charAt(0).toUpperCase();
 
   async function act(action: BrokerCardAction, quantity?: number) {
     // Caution needs one extra, explicit tap (§4.1/§5) before the
@@ -111,12 +117,12 @@ export function BrokerCardView({
     <section
       className={`broker-card broker-card-${card.type}${expired ? " broker-card-expired" : ""}`}
       data-state={expired && card.state === "pending_approval" ? "expired" : card.state}
-      aria-label={`${LABELS[card.type]} card`}
+      aria-label={`${cardLabel(card)} card`}
       aria-busy={busy}
     >
       <header className="broker-card-head">
         <span className="broker-card-avatar" aria-hidden="true">{initial}</span>
-        <span className="broker-card-type">{LABELS[card.type]}</span>
+        <span className="broker-card-type">{cardLabel(card)}</span>
         <span className="broker-card-status" role="status">{statusWord(card, expired)}</span>
       </header>
 
@@ -183,6 +189,10 @@ export function BrokerCardView({
       )}
 
       <dl className="broker-card-rows">
+        {card.type === "action" &&
+          card.action?.rows.map((row) => (
+            <div key={row.label}><dt>{row.label}</dt><dd>{row.value}</dd></div>
+          ))}
         {card.type === "escrow" && card.fields.amount_usd && (
           <>
             <div><dt>You put in escrow</dt><dd>${card.fields.amount_usd}</dd></div>
@@ -291,6 +301,13 @@ export function BrokerCardView({
           </a>
         </p>
       )}
+      {card.type === "action" && card.execution.signing_url && (
+        <p className="broker-card-note">
+          <a href={card.execution.signing_url} target="_blank" rel="noreferrer">
+            Open this on Polypad
+          </a>
+        </p>
+      )}
       {card.type === "escrow" && card.execution.job_id && (
         <p className="broker-card-note">
           <a
@@ -329,7 +346,7 @@ export function BrokerCardView({
                     ? "Approve & send for screening"
                     : card.type === "fund"
                       ? "Approve share purchase"
-                      : `Approve ${LABELS[card.type].toLowerCase()}`}
+                      : `Approve ${cardLabel(card).toLowerCase()}`}
           </button>
           {caution && cautionArmed && (
             <p className="broker-card-note">
@@ -362,7 +379,7 @@ export function BrokerCardView({
         )
       )}
 
-      {(card.counterparty?.wallet || card.counterparty?.agent_id != null || card.fields.safety_token) && (
+      {(card.counterparty?.wallet || card.counterparty?.agent_id != null || card.fields.safety_token || card.action?.tool) && (
         <details className="broker-card-details">
           <summary>Details</summary>
           <dl className="broker-card-rows">
@@ -379,6 +396,9 @@ export function BrokerCardView({
             )}
             {card.fields.safety_token && (
               <div><dt>Safety checked</dt><dd>{card.fields.safety_token}</dd></div>
+            )}
+            {card.action?.tool && (
+              <div><dt>Polypad action</dt><dd>{card.action.tool}</dd></div>
             )}
           </dl>
         </details>
