@@ -35,6 +35,17 @@ export async function POST(request: Request) {
       // Ignore: the tool already ran and the user already has the
       // answer; a missing log row is not worth failing the turn over.
     }
+    // Broker cards are stored server-side before they can be approved
+    // or signed (Phase 3) — signing reads amounts from the stored
+    // copy, never from the client.
+    if (result.card) {
+      try {
+        await store.putBrokerCard(session.userId, result.card, Date.now());
+      } catch {
+        // The card still renders; it just cannot be signed until
+        // re-asked (the sign route says so plainly).
+      }
+    }
     return cors(json({ ok: true, tool: result.tool, result: result.result, summary: result.summary, card: result.card }));
   } catch (err) {
     return cors(storeUnavailable(err));

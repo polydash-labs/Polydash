@@ -71,10 +71,10 @@ describe("handlePolypadToolBody", () => {
       assert.equal(calls.length, 0, tool);
       if (!result.ok) {
         assert.equal(result.status, 400);
-        assert.match(result.error, /only drafts it/);
+        assert.match(result.error, /runs as a broker card/);
       }
     }
-    assert.match(polypadToolRefusal("polypad_pay_agent"), /only drafts it/);
+    assert.match(polypadToolRefusal("polypad_pay_agent"), /runs as a broker card/);
     assert.match(polypadToolRefusal("polypad_nope"), /Unknown Polypad tool/);
   });
 

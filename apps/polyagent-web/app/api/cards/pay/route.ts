@@ -28,8 +28,9 @@ export const runtime = "nodejs";
  * warning when the name is close to a different known agent/contact,
  * and a first-payment warning when the client has never paid them
  * (`knownNames` = the user's recents + saved contacts, names only).
- * Nothing is sent; approval is a separate tap and web signing is
- * not live yet — the card says so plainly.
+ * Nothing is sent; approval is a separate tap, then the user's
+ * wallet signs (Phase 3). The card is stored server-side under the
+ * account before it can be approved or signed.
  */
 export async function POST(request: Request) {
   try {
@@ -132,6 +133,7 @@ export async function POST(request: Request) {
       wallet: agent.wallet,
       warnings,
     });
+    await store.putBrokerCard(session.userId, card, Date.now());
     return cors(json({ ok: true, card }));
   } catch (err) {
     return cors(storeUnavailable(err));

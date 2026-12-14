@@ -72,7 +72,7 @@ function hasKeyMaterial(value: unknown): boolean {
 /** Plain-language refusal for a tool the hosted path will not run. */
 export function polypadToolRefusal(tool: string): string {
   if (isApprovalClassPolypadTool(tool)) {
-    return `That action moves money, so hosted chat only drafts it — ask in chat and the draft shows the exact amount and fee, then approve it on desktop with your wallet. It never runs from here.`;
+    return `That action moves money, so it runs as a broker card, not a tool call: send 'Pay <agent> $<amount>', 'Hire <agent> $<amount> to <job>', or 'Buy 1 share of the Polyfund' and approve the card, then sign in your wallet. It never runs from a model tool call.`;
   }
   return `Unknown Polypad tool ${tool || "(missing)"}. Hosted chat only runs read-only Polypad tools: ${[...POLYPAD_HOSTED_READONLY_TOOL_NAMES].join(", ")}.`;
 }

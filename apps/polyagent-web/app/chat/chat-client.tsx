@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Markdown } from "@/components/markdown";
 import { BrokerCardView } from "@/components/broker-card";
 import { AgentPicker, type PickerAgent } from "@/components/agent-picker";
-import { parsePayIntent, type BrokerCard } from "@/lib/broker-cards";
+import { parseEscrowIntent, parseFundIntent, parsePayIntent, type BrokerCard } from "@/lib/broker-cards";
 import {
   contactFromAgent,
   parseContacts,
@@ -342,6 +342,8 @@ export default function ChatClient() {
     amountUsd: string | null;
     note: string | null;
     message: string | null;
+    /** Set when the picker is disambiguating a Hire (escrow) card. */
+    escrowTask?: string | null;
   } | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState("");
@@ -1351,8 +1353,117 @@ export default function ChatClient() {
     }
   }
 
-  /** Picker choice -> Pay card for that exact agent (server re-resolves). */
+  /** Replace a card in chat history with the server's updated copy. */
+  function replaceCard(updated: BrokerCard, replaceId?: string) {
+    const targetId = replaceId ?? updated.card_id;
+    setConversations((prev) =>
+      prev.map((conv) => ({
+        ...conv,
+        messages: conv.messages.map((m) =>
+          m.cards?.some((c) => c.card_id === targetId)
+            ? { ...m, cards: m.cards.map((c) => (c.card_id === targetId ? updated : c)) }
+            : m,
+        ),
+      })),
+    );
+  }
+
+  /** Build a Hire-an-agent (escrow) card via the server. */
+  async function sendEscrowCard(convId: string, text: string, agentId?: number) {
+    setStreaming(true);
+    try {
+      const res = await fetch("/api/cards/escrow", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ text, agentId, knownNames }),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        card?: BrokerCard;
+        error?: string;
+        needsChoice?: boolean;
+        candidates?: PickerAgent[];
+        amountUsd?: string;
+        task?: string;
+        message?: string;
+      };
+      if (body.needsChoice) {
+        setPicker({
+          candidates: body.candidates && body.candidates.length > 0 ? body.candidates : null,
+          amountUsd: body.amountUsd ?? null,
+          note: null,
+          message: body.message ?? null,
+          escrowTask: body.task ?? null,
+        });
+        const reply: ChatMessage = {
+          id: newMessageId(),
+          createdAt: Date.now(),
+          role: "assistant",
+          content: body.message ?? "Pick exactly who gets hired below — I won't guess with money.",
+        };
+        updateConversation(convId, (conv) => ({ ...conv, updatedAt: Date.now(), messages: [...conv.messages, reply] }));
+        return;
+      }
+      const reply: ChatMessage = body.card
+        ? {
+            id: newMessageId(),
+            createdAt: Date.now(),
+            role: "assistant",
+            content:
+              "Here's the hire — check it and tap Approve when ready. The job is screened first; your money is locked in escrow only when you sign after screening, and releases when you approve the work.",
+            cards: [body.card],
+          }
+        : {
+            id: newMessageId(),
+            createdAt: Date.now(),
+            role: "assistant",
+            content:
+              body.error ??
+              "I couldn't build that hire card. Try: Hire Pilot Agent $50 to write 5 product descriptions",
+          };
+      updateConversation(convId, (conv) => ({ ...conv, updatedAt: Date.now(), messages: [...conv.messages, reply] }));
+    } catch {
+      setStreamError("Couldn't reach the server. Check your connection and try again.");
+    } finally {
+      setStreaming(false);
+    }
+  }
+
+  /** Build a Polyfund share card via the server (live fund numbers). */
+  async function sendFundCard(convId: string, text: string) {
+    setStreaming(true);
+    try {
+      const res = await fetch("/api/cards/fund", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { card?: BrokerCard; error?: string };
+      const reply: ChatMessage = body.card
+        ? {
+            id: newMessageId(),
+            createdAt: Date.now(),
+            role: "assistant",
+            content:
+              "Here's the Polyfund share card with live numbers — check it and tap Approve when ready. Nothing moves until you sign in your wallet.",
+            cards: [body.card],
+          }
+        : {
+            id: newMessageId(),
+            createdAt: Date.now(),
+            role: "assistant",
+            content: body.error ?? "I couldn't build that fund card. Try: Buy 1 share of the Polyfund",
+          };
+      updateConversation(convId, (conv) => ({ ...conv, updatedAt: Date.now(), messages: [...conv.messages, reply] }));
+    } catch {
+      setStreamError("Couldn't reach the server. Check your connection and try again.");
+    } finally {
+      setStreaming(false);
+    }
+  }
+
+  /** Picker choice -> Pay or Hire card for that exact agent (server re-resolves). */
   function handlePickerPick(agent: PickerAgent, amountUsd: string, note: string | null) {
+    const escrowTask = picker?.escrowTask ?? null;
     setPicker(null);
     const convId = active?.id ?? newConversation().id;
     if (!active) {
@@ -1362,36 +1473,44 @@ export default function ChatClient() {
       setConversations((prev) => [conv, ...prev]);
       setActiveId(convId);
     }
+    if (escrowTask) {
+      void sendEscrowCard(convId, `Hire ${agent.name} $${amountUsd} to ${escrowTask}`, agent.id);
+      return;
+    }
     const text = `Pay ${agent.name} $${amountUsd}${note ? ` for ${note}` : ""}`;
     void sendPayCard(convId, text, agent.id);
   }
 
-  /** Approve/Cancel tap on a broker card — server re-checks, never executes. */
+  /**
+   * Card taps: Approve/Cancel (server re-checks, never executes) and
+   * the fund quantity stepper (re-quotes live totals into a fresh
+   * stored card that replaces this one). Signing runs in the card's
+   * own wallet flow after approval.
+   */
   async function handleCardAction(
     card: BrokerCard,
-    action: "approve" | "cancel",
-    opts?: { cautionConfirmed?: boolean },
+    action: "approve" | "cancel" | "requote",
+    opts?: { cautionConfirmed?: boolean; quantity?: number },
   ) {
     try {
+      if (action === "requote") {
+        const res = await fetch("/api/cards/fund", {
+          method: "POST",
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          body: JSON.stringify({ quantity: opts?.quantity }),
+        });
+        const body = (await res.json().catch(() => ({}))) as { card?: BrokerCard; error?: string };
+        if (body.card) replaceCard(body.card, card.card_id);
+        else if (body.error) setStreamError(body.error);
+        return;
+      }
       const res = await fetch("/api/cards/approve", {
         method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
         body: JSON.stringify({ card, action, cautionConfirmed: opts?.cautionConfirmed === true }),
       });
       const body = (await res.json().catch(() => ({}))) as { card?: BrokerCard; error?: string };
-      const updated = body.card;
-      if (updated) {
-        setConversations((prev) =>
-          prev.map((conv) => ({
-            ...conv,
-            messages: conv.messages.map((m) =>
-              m.cards?.some((c) => c.card_id === updated.card_id)
-                ? { ...m, cards: m.cards.map((c) => (c.card_id === updated.card_id ? updated : c)) }
-                : m,
-            ),
-          })),
-        );
-      }
+      if (body.card) replaceCard(body.card);
       if (!res.ok && body.error) setStreamError(body.error);
     } catch {
       setStreamError("Couldn't reach the server. Nothing was sent.");
@@ -1414,7 +1533,7 @@ export default function ChatClient() {
       );
       return;
     }
-    if (balance && balance.balanceCents <= 0 && !parsePayIntent(text)) {
+    if (balance && balance.balanceCents <= 0 && !parsePayIntent(text) && !parseEscrowIntent(text) && !parseFundIntent(text)) {
       setNeedsTopup(true);
       setLastFailed(text);
       return;
@@ -1450,12 +1569,21 @@ export default function ChatClient() {
       void sendImage(convId, text);
       return;
     }
-    // Broker Pay card: "Pay Pilot Agent $25" builds a server-authored
-    // card (trust lookup server-side, fee $0.00) instead of a metered
-    // model turn. Nothing is sent — approval is a separate tap and
-    // web signing is not live yet; the card says so plainly.
+    // Broker cards: "Pay Pilot Agent $25", "Hire Pilot Agent $50 to …",
+    // and "Buy 1 share of the Polyfund" build server-authored cards
+    // (trust/live lookups server-side, Polyagent fee $0.00) instead of
+    // a metered model turn. Nothing is sent — approval is a separate
+    // tap, then the user's wallet signs.
     if (parsePayIntent(text) && !opts?.regenerate) {
       void sendPayCard(convId, text);
+      return;
+    }
+    if (parseEscrowIntent(text) && !opts?.regenerate) {
+      void sendEscrowCard(convId, text);
+      return;
+    }
+    if (parseFundIntent(text) && !opts?.regenerate) {
+      void sendFundCard(convId, text);
       return;
     }
     const history: ChatMessage[] = opts?.regenerate && active
@@ -2181,7 +2309,7 @@ export default function ChatClient() {
                       )}
                       <Markdown text={message.content} />
                       {message.cards?.map((card) => (
-                        <BrokerCardView key={card.card_id} card={card} onAction={handleCardAction} />
+                        <BrokerCardView key={card.card_id} card={card} token={token} onAction={handleCardAction} onUpdate={replaceCard} />
                       ))}
                       {message.content.trim() && (
                         <span className="msg-actions">

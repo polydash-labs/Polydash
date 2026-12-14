@@ -794,3 +794,10 @@ header.site nav .btn { padding: 6px 14px; border-radius: 999px; font-size: 14px;
   .agent-picker-nickname { width: 104px; flex-basis: 104px; }
   .agent-picker-badges { flex-direction: column; align-items: flex-end; }
 }
+
+/* Broker Phase 3: escrow task, fund quantity stepper. */
+.broker-card-task { margin: 8px 0 0; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.broker-stepper { display: flex; align-items: center; gap: 16px; margin: 14px 0 2px; font-weight: 800; font-size: 17px; }
+.broker-stepper button { width: 48px; height: 48px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--ink); font: inherit; font-size: 22px; font-weight: 800; cursor: pointer; }
+.broker-stepper button:disabled { opacity: .4; cursor: not-allowed; }
+.broker-card-steps { margin: 10px 0 0; padding-left: 20px; display: grid; gap: 6px; font-size: 14.5px; font-weight: 600; }
