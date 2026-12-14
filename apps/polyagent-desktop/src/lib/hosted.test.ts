@@ -176,7 +176,7 @@ describe("hostedChatMessages and toolResultsFromMessages", () => {
       { role: "user", content: "price?" },
       { role: "assistant", content: "", toolCalls: [{ id: "c1", name: "polypad_get_token", arguments: "{}" }] },
       { role: "tool", content: "{\"price\": 1}", toolCallId: "c1" },
-    ])).toEqual([{ id: "c1", output: "{\"price\": 1}" }]);
+    ])).toEqual([{ id: "c1", output: "{\"price\": 1}", name: "polypad_get_token", arguments: "{}" }]);
     expect(toolResultsFromMessages([{ role: "user", content: "hi" }])).toEqual([]);
   });
 });
@@ -241,7 +241,7 @@ describe("hostedResponsesCompleter", () => {
       [{ name: "polypad_get_token", description: "Get a token", parameters: { type: "object", properties: {} } }],
     );
     expect(result.content).toBe("");
-    expect(seen[0]?.body.toolResults).toEqual([{ id: "c1", output: "{\"price\": 1}" }]);
+    expect(seen[0]?.body.toolResults).toEqual([{ id: "c1", output: "{\"price\": 1}", name: "polypad_get_token", arguments: "{\"address\":\"0xabc\"}" }]);
     expect(seen[0]?.body.tools).toEqual([{
       name: "polypad_get_token",
       description: "Get a token",

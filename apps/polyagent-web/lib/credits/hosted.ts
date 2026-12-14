@@ -53,6 +53,16 @@ import type { AccountStore } from "../account-store.ts";
 import { envInt, envNum } from "./constants.ts";
 
 export const OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses";
+/**
+ * Per-message character cap (Dec 13, 2026 Grok live test: a 50,000-char
+ * message was accepted silently). 32,000 chars is roughly 8k tokens —
+ * a long paste still fits, one message can't eat the whole context or
+ * reserve, and the client warns before send at the same limit. The
+ * 200,000-char total-history cap below stays for long conversations.
+ */
+export const MAX_MESSAGE_CHARS = 32_000;
+export const MESSAGE_TOO_LONG_ERROR = `That message is too long — keep one message under ${MAX_MESSAGE_CHARS.toLocaleString("en-US")} characters. Split it into parts and send them one at a time. Nothing was charged.`;
+export const LOW_BALANCE_ERROR = "Your Poly credit balance is too low for this reply — nothing was charged. Top up, or claim the free $5 if you haven't yet, then try again.";
 export const DEFAULT_MODEL = "gpt-6.2-sol";
 /** "Max power" picker option (OpenAI $8.00 / $0.40 cached / $40.00 per 1M). */
 export const MAX_POWER_MODEL = "gpt-6.3-astra";
@@ -590,6 +600,18 @@ export async function runHostedChat(
   if (!inputText || inputText.length > 200_000) {
     return { ok: false, status: 400, body: { error: "Send a prompt (input) of at most 200,000 characters." } };
   }
+  if (typeof body.input === "string" && body.input.length > MAX_MESSAGE_CHARS) {
+    return { ok: false, status: 400, body: { error: MESSAGE_TOO_LONG_ERROR } };
+  }
+  if (Array.isArray(body.input)) {
+    for (const item of body.input) {
+      const role = (item as { role?: unknown })?.role;
+      const content = (item as { content?: unknown })?.content;
+      if (role === "user" && typeof content === "string" && content.length > MAX_MESSAGE_CHARS) {
+        return { ok: false, status: 400, body: { error: MESSAGE_TOO_LONG_ERROR } };
+      }
+    }
+  }
   const requestId = typeof body.requestId === "string" && body.requestId.length >= 8 && body.requestId.length <= 128
     ? body.requestId
     : `req_${userId}_${now}_${Math.random().toString(36).slice(2, 10)}`;
@@ -616,21 +638,14 @@ export async function runHostedChat(
     const baseItems: unknown[] = Array.isArray(body.input)
       ? [...body.input]
       : [{ role: "user", content: inputText }];
-    requestInput = [
-      ...baseItems,
-      ...toolResults.map((result) => ({
-        type: "function_call_output",
-        call_id: result.id,
-        output: typeof result.output === "string" ? result.output : JSON.stringify(result.output),
-      })),
-    ];
+    requestInput = [...baseItems, ...toolResultInputItems(toolResults)];
   }
   try {
     const reserved = await store.reserveCredits(userId, requestId, reserveCents, now);
     if (!reserved.ok) {
       return {
         ok: false, status: 402,
-        body: { error: "Not enough Poly credits to reserve this reply. Top up to continue.", balanceCents: reserved.balanceAfterCents, reserveCents },
+        body: { error: LOW_BALANCE_ERROR, balanceCents: reserved.balanceAfterCents, reserveCents },
       };
     }
     let response: Response;
@@ -776,6 +791,36 @@ export interface StreamChatMessage {
 export interface StreamToolResult {
   id: string;
   output: unknown;
+  /** Tool name + arguments from the model's original call. The
+   *  Responses API is stateless: a continuation must replay the
+   *  function_call item before its function_call_output, or OpenAI
+   *  ends the stream with an error event and no completion (Dec 13,
+   *  2026 live failure: preamble, tool call, then "The hosted reply
+   *  ended before it finished"). Clients send these; older clients
+   *  that omit them keep the output-only shape. */
+  name?: string;
+  arguments?: string;
+}
+
+/** Input items for tool results: function_call replay + output. */
+function toolResultInputItems(results: StreamToolResult[]): unknown[] {
+  const items: unknown[] = [];
+  for (const result of results) {
+    if (result.name) {
+      items.push({
+        type: "function_call",
+        call_id: result.id,
+        name: result.name,
+        arguments: result.arguments ?? "{}",
+      });
+    }
+    items.push({
+      type: "function_call_output",
+      call_id: result.id,
+      output: typeof result.output === "string" ? result.output : JSON.stringify(result.output),
+    });
+  }
+  return items;
 }
 
 export interface StreamToolDef {
@@ -846,9 +891,15 @@ function parseToolResults(value: unknown): StreamToolResult[] {
   const results: StreamToolResult[] = [];
   for (const item of value) {
     if (!item || typeof item !== "object") continue;
-    const { id, output } = item as Record<string, unknown>;
+    const { id, output, name, arguments: args } = item as Record<string, unknown>;
     if (typeof id !== "string" || id === "") continue;
-    results.push({ id, output: output ?? "" });
+    results.push({
+      id,
+      output: output ?? "",
+      ...(typeof name === "string" && name ? { name } : {}),
+      ...(typeof args === "string" ? { arguments: args }
+        : args && typeof args === "object" ? { arguments: JSON.stringify(args) } : {}),
+    });
   }
   return results;
 }
@@ -931,6 +982,9 @@ export async function runHostedChatStream(
   if (inputText.length > 200_000) {
     return { ok: false, status: 400, body: { error: "Send messages totalling at most 200,000 characters." } };
   }
+  if (messages.some((m) => m.role === "user" && m.content.length > MAX_MESSAGE_CHARS)) {
+    return { ok: false, status: 400, body: { error: MESSAGE_TOO_LONG_ERROR } };
+  }
   const { models, default: defaultModel } = allowedModels(env);
   const model = body.model ?? defaultModel;
   if (!models.includes(model)) {
@@ -958,13 +1012,7 @@ export async function runHostedChatStream(
   if (!started.ok) return { ok: false, status: 429, body: { error: started.reason } };
 
   const input: unknown[] = messages.map((m) => ({ role: m.role, content: m.content }));
-  for (const result of parseToolResults(body.toolResults)) {
-    input.push({
-      type: "function_call_output",
-      call_id: result.id,
-      output: typeof result.output === "string" ? result.output : JSON.stringify(result.output),
-    });
-  }
+  input.push(...toolResultInputItems(parseToolResults(body.toolResults)));
   const tools = parseTools(body.tools);
   const reserveCents = reserveCentsFor(JSON.stringify(input), maxOutputTokens, pricing)
     + (searchKind ? searchReserveCents(searchKind, searchPricing, pricing.markupBps) : 0);
@@ -974,7 +1022,7 @@ export async function runHostedChatStream(
     finishHosted(userId);
     return {
       ok: false, status: 402,
-      body: { error: "Not enough Poly credits to reserve this reply. Top up to continue.", balanceCents: reserved.balanceAfterCents, reserveCents },
+      body: { error: LOW_BALANCE_ERROR, balanceCents: reserved.balanceAfterCents, reserveCents },
     };
   }
 
@@ -1198,6 +1246,13 @@ export async function runHostedChatStream(
                   if (typeof item.arguments === "string") call.arguments = item.arguments;
                   calls.set(item.id, call);
                 }
+              } else if (type === "error") {
+                // Bare upstream error event (e.g. a malformed
+                // continuation input): surface it instead of ignoring
+                // it and reporting a mystery early end at [DONE].
+                const message = typeof event.message === "string" && event.message ? event.message : "the model stream errored";
+                await fail(`The hosted reply failed: ${message}. Your credits were not spent.`);
+                return;
               } else if (type === "response.failed" || type === "response.incomplete") {
                 const resp = event.response as Record<string, unknown> | undefined;
                 const errObj = resp?.error as Record<string, unknown> | undefined;

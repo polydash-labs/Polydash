@@ -128,7 +128,13 @@ export async function executePolypadTool(
   const text = mcpText(result);
   if (!text.trim()) throw new Error("Polypad returned no result for that call.");
   if (result?.isError === true) {
-    throw new Error(text.slice(0, 280));
+    // A tool-level error (e.g. get_fund "Polyfund" not found) is a
+    // result the model can recover from — list funds, try the symbol
+    // — not a transport failure. Return the text (clipped) so the
+    // follow-up turn sees it; throwing here made every miss a 502
+    // and the model retried the same call (Dec 13, 2026 live).
+    const clippedError = text.length > MAX_POLYPAD_RESULT_CHARS ? text.slice(0, MAX_POLYPAD_RESULT_CHARS) : text;
+    return { text: clippedError, summary: null };
   }
   const clipped = text.length > MAX_POLYPAD_RESULT_CHARS ? text.slice(0, MAX_POLYPAD_RESULT_CHARS) : text;
   return { text: clipped, summary: summarizePolypadResult(tool, clipped) };

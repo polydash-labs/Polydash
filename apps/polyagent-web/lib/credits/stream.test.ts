@@ -223,7 +223,7 @@ describe("hosted chat stream (POST /api/credits/chat/stream)", () => {
       store, ENV, userId,
       {
         messages: [{ role: "user", content: "what time is it in Paris?" }],
-        toolResults: [{ id: "call_1", output: "14:32 in Paris" }],
+        toolResults: [{ id: "call_1", output: "14:32 in Paris", name: "get_time", arguments: '{"city":"Paris"}' }],
         requestId: "req-scont-1",
       },
       sseFetch([
@@ -235,11 +235,34 @@ describe("hosted chat stream (POST /api/credits/chat/stream)", () => {
     assert.equal(result.ok, true);
     if (!result.ok) return;
     await collectEvents(result.stream);
-    assert.deepEqual((sent.input as unknown[]).at(-1), {
-      type: "function_call_output",
-      call_id: "call_1",
-      output: "14:32 in Paris",
-    });
+    // Stateless Responses API: the function_call item must be
+    // replayed before its output or OpenAI ends the stream early
+    // (Dec 13, 2026 live failure).
+    assert.deepEqual((sent.input as unknown[]).slice(-2), [
+      { type: "function_call", call_id: "call_1", name: "get_time", arguments: '{"city":"Paris"}' },
+      { type: "function_call_output", call_id: "call_1", output: "14:32 in Paris" },
+    ]);
+  });
+
+  it("surfaces a bare upstream error event instead of a mystery early end", async () => {
+    const { store, userId } = await fundedStore();
+    const result = await runHostedChatStream(
+      store, ENV, userId,
+      { messages: [{ role: "user", content: "hello" }], requestId: "req-serr-bare" },
+      sseFetch([
+        JSON.stringify({ type: "response.output_text.delta", delta: "Checking…" }),
+        JSON.stringify({ type: "error", code: "invalid_request", message: "No tool output found for function call call_1" }),
+        "[DONE]",
+      ]),
+      NOW,
+    );
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    const events = await collectEvents(result.stream);
+    const error = events.find((e) => e.type === "error");
+    assert.ok(error);
+    assert.match(String(error.message), /No tool output found/);
+    assert.equal((await store.getCreditAccount(userId))?.balanceCents, 10_000);
   });
 
   it("emits an error event mid-stream and releases the reserve when OpenAI fails", async () => {

@@ -108,6 +108,19 @@ describe("handlePolypadToolBody", () => {
     if (!result.ok) assert.equal(result.status, 502);
   });
 
+  it("returns a tool-level error as a result the model can recover from, not a 502", async () => {
+    const fetchImpl = mockFetch([], () => new Response(JSON.stringify({
+      jsonrpc: "2.0", id: 1,
+      result: { content: [{ type: "text", text: '{"ok":false,"error":{"code":"not_found","message":"No Polypad fund matches that name or address."}}' }], isError: true },
+    }), { status: 200, headers: { "content-type": "application/json" } }));
+    const result = await handlePolypadToolBody(
+      { tool: "polypad_get_fund", arguments: { fund: "Polyfund" } },
+      fetchImpl as unknown as typeof fetch,
+    );
+    assert.equal(result.ok, true);
+    if (result.ok) assert.match(result.result, /not_found/);
+  });
+
   it("clips a huge result to 24,000 chars", async () => {
     const big = JSON.stringify({ ok: true, note: "x".repeat(30_000) });
     const fetchImpl = mockFetch([], () => mcpResponse(big));
