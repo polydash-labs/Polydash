@@ -46,6 +46,13 @@ const SESSION_KEY = "polyagent:session";
 const CONVERSATIONS_KEY = "polyagent:chat:conversations:v1";
 const SYNC_STATE_KEY = "polyagent:chat:sync:state:v1";
 const STALE_CONFLICTS_MS = 30 * 24 * 60 * 60 * 1000;
+// Keep in sync with MAX_MESSAGE_CHARS in lib/credits/hosted.ts — the
+// server enforces the same per-message cap with a plain 400.
+const MAX_MESSAGE_CHARS = 32_000;
+// First-response deadline for a chat turn: if the server hasn't
+// answered at all in this long, surface an error instead of spinning
+// on "Thinking…" forever (Grok live test, Dec 13 2026: 50 s+ at $0).
+const FIRST_RESPONSE_TIMEOUT_MS = 30_000;
 
 interface SearchCounts {
   webCalls: number;
@@ -303,6 +310,10 @@ export default function ChatClient() {
   const [trialError, setTrialError] = useState("");
   const [trialNotice, setTrialNotice] = useState("");
   const [lastFailed, setLastFailed] = useState("");
+  const [chatSearch, setChatSearch] = useState("");
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameText, setRenameText] = useState("");
+  const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const [recording, setRecording] = useState(false);
   const [speakingIndex, setSpeakingIndex] = useState<number | null>(null);
   // Hands-free realtime voice (OpenAI Realtime API): null until the
@@ -1232,14 +1243,37 @@ export default function ChatClient() {
     }
   }
 
-  async function send(userText: string) {    const text = userText.trim();
+  async function send(userText: string, opts?: { regenerate?: boolean }) {
+    const text = userText.trim();
     if (!text || streaming || !token) return;
     setStreamError("");
     setNeedsTopup(false);
     setLastFailed("");
+    // Fail fast, in plain language, before anything is appended or
+    // sent (Grok live test, Dec 13 2026): an over-long message and a
+    // $0 balance both used to disappear into a spinning "Thinking…".
+    // The composer keeps the text so nothing is lost.
+    if (text.length > MAX_MESSAGE_CHARS) {
+      setStreamError(
+        `That message is ${text.length.toLocaleString("en-US")} characters — keep one message under ${MAX_MESSAGE_CHARS.toLocaleString("en-US")}. Split it into parts and send them one at a time. Nothing was charged.`,
+      );
+      return;
+    }
+    if (balance && balance.balanceCents <= 0) {
+      setNeedsTopup(true);
+      setLastFailed(text);
+      return;
+    }
     const convId = active?.id ?? newConversation().id;
     const userMessage: ChatMessage = { id: newMessageId(), createdAt: Date.now(), role: "user", content: text };
-    if (!active) {
+    if (opts?.regenerate && active) {
+      // Re-ask the last user message: drop the old reply (and anything
+      // after that message), keep the message itself, stream a fresh
+      // reply. Metered like any turn.
+      const lastUserAt = active.messages.map((m) => m.role).lastIndexOf("user");
+      if (lastUserAt === -1) return;
+      updateConversation(convId, (conv) => ({ ...conv, messages: conv.messages.slice(0, lastUserAt + 1) }));
+    } else if (!active) {
       const conv = newConversation();
       conv.id = convId;
       conv.title = text.length > 40 ? `${text.slice(0, 40)}…` : text;
@@ -1261,7 +1295,9 @@ export default function ChatClient() {
       void sendImage(convId, text);
       return;
     }
-    const history: ChatMessage[] = [...(active?.messages ?? []), userMessage];
+    const history: ChatMessage[] = opts?.regenerate && active
+      ? active.messages.slice(0, active.messages.map((m) => m.role).lastIndexOf("user") + 1)
+      : [...(active?.messages ?? []), userMessage];
     // The assistant's reply streams in as one message that grows.
     // It starts thinking: the model can reason silently for tens of
     // seconds before the first token, and a blank bubble reads as a
@@ -1319,14 +1355,28 @@ export default function ChatClient() {
     let toolResults: Array<{ id: string; output: string }> | undefined;
     let replyText = "";
     let settled = false;
+    let timedOut = false;
     try {
       for (let round = 0; round < 4; round += 1) {
-        const res = await fetch("/api/credits/chat/stream", {
-          method: "POST",
-          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-          body: JSON.stringify(toolResults ? { ...baseBody, toolResults } : baseBody),
-          signal: controller.signal,
-        });
+        // Bound the wait for the server's first answer; once headers
+        // arrive the stream's own heartbeat/watchdog governs. A user
+        // Stop and a timeout abort the same controller — timedOut
+        // tells them apart in the catch below.
+        const firstResponseTimer = setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, FIRST_RESPONSE_TIMEOUT_MS);
+        let res: Response;
+        try {
+          res = await fetch("/api/credits/chat/stream", {
+            method: "POST",
+            headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+            body: JSON.stringify(toolResults ? { ...baseBody, toolResults } : baseBody),
+            signal: controller.signal,
+          });
+        } finally {
+          clearTimeout(firstResponseTimer);
+        }
         if (!res.ok) {
           const body = (await res.json().catch(() => ({}))) as { error?: string };
           if (round === 0) {
@@ -1498,7 +1548,9 @@ export default function ChatClient() {
         setStreamError((prev) => prev || "The reply ended before it finished. Nothing was charged.");
       }
     } catch (err) {
-      if ((err as Error).name === "AbortError") {
+      if ((err as Error).name === "AbortError" && timedOut) {
+        setStreamError("The server didn't answer in time — nothing was charged. Check your balance and connection, then try again.");
+      } else if ((err as Error).name === "AbortError") {
         // Stopping is a choice, not an error: keep the partial reply.
       } else {
         setStreamError("Couldn't reach the server. Check your connection and try again.");
@@ -1509,7 +1561,9 @@ export default function ChatClient() {
       // aborted empty reply renders "Thinking…" forever.
       updateConversation(convId, (conv) => ({
         ...conv,
-        messages: conv.messages.map((m) => (m.thinking ? { ...m, thinking: false } : m)),
+        messages: conv.messages
+          .filter((m) => !(m.role === "assistant" && !m.content.trim() && !m.image))
+          .map((m) => (m.thinking ? { ...m, thinking: false } : m)),
       }));
       setStreaming(false);
       abortRef.current = null;
@@ -1756,11 +1810,59 @@ export default function ChatClient() {
               <span aria-hidden="true">&times;</span>
             </button>
           </div>
+          {conversations.length > 1 && (
+            <label className="chat-search">
+              <span className="chat-composer-label">Search chats</span>
+              <input
+                type="search"
+                value={chatSearch}
+                onChange={(event) => setChatSearch(event.target.value)}
+                placeholder="Search chats…"
+                aria-label="Search chats"
+              />
+            </label>
+          )}
           {conversations.length === 0 && <p className="note">{syncOn ? "No chats yet." : "No chats yet — they\u2019re saved in this browser only."}</p>}
-          {conversations.map((conv) => (
+          {conversations
+            .filter((conv) => {
+              const q = chatSearch.trim().toLowerCase();
+              if (!q) return true;
+              return conv.title.toLowerCase().includes(q)
+                || conv.messages.some((m) => m.content.toLowerCase().includes(q));
+            })
+            .map((conv) => (
             <div key={conv.id} className={conv.id === activeId ? "chat-conv chat-conv-on" : "chat-conv"}>
-              <button type="button" onClick={() => { setActiveId(conv.id); setStreamError(""); setNeedsTopup(false); setDrawerOpen(false); }}>
-                {conv.title}
+              {renamingId === conv.id ? (
+                <input
+                  className="chat-rename"
+                  value={renameText}
+                  autoFocus
+                  aria-label="Rename chat"
+                  onChange={(event) => setRenameText(event.target.value)}
+                  onBlur={() => {
+                    const title = renameText.trim();
+                    if (title) {
+                      updateConversation(conv.id, (c) => ({ ...c, title, updatedAt: Date.now() }));
+                    }
+                    setRenamingId(null);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") (event.target as HTMLInputElement).blur();
+                    if (event.key === "Escape") setRenamingId(null);
+                  }}
+                />
+              ) : (
+                <button type="button" onClick={() => { setActiveId(conv.id); setStreamError(""); setNeedsTopup(false); setDrawerOpen(false); }}>
+                  {conv.title}
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label={`Rename ${conv.title}`}
+                title="Rename"
+                onClick={() => { setRenamingId(conv.id); setRenameText(conv.title); }}
+              >
+                ✎
               </button>
               <button
                 type="button"
@@ -1771,6 +1873,11 @@ export default function ChatClient() {
               </button>
             </div>
           ))}
+          {conversations.length > 0 && chatSearch.trim() && conversations.every((conv) => {
+            const q = chatSearch.trim().toLowerCase();
+            return !conv.title.toLowerCase().includes(q)
+              && !conv.messages.some((m) => m.content.toLowerCase().includes(q));
+          }) && <p className="note">No chats match “{chatSearch.trim()}”.</p>}
 
           {/* Chat history sync: encrypted on this device (PBKDF2 →
               AES-256-GCM, the same scheme as the desktop app) before
@@ -1893,14 +2000,43 @@ export default function ChatClient() {
                       )}
                       <Markdown text={message.content} />
                       {message.content.trim() && (
-                        <button
-                          type="button"
-                          className="btn"
-                          onClick={() => void speakMessage(i, message.content)}
-                          disabled={streaming}
-                        >
-                          {speakingIndex === i ? "Stop" : "Listen"}
-                        </button>
+                        <span className="msg-actions">
+                          <button
+                            type="button"
+                            className="btn"
+                            onClick={() => void speakMessage(i, message.content)}
+                            disabled={streaming}
+                          >
+                            {speakingIndex === i ? "Stop" : "Listen"}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn"
+                            onClick={() => {
+                              void navigator.clipboard?.writeText(message.content).then(() => {
+                                setCopiedIndex(i);
+                                setTimeout(() => setCopiedIndex((prev) => (prev === i ? null : prev)), 2000);
+                              }).catch(() => setStreamError("Copy didn't work in this browser — select the text to copy it by hand."));
+                            }}
+                            disabled={streaming}
+                          >
+                            {copiedIndex === i ? "Copied" : "Copy"}
+                          </button>
+                          {i === active.messages.length - 1 && (
+                            <button
+                              type="button"
+                              className="btn"
+                              title="Ask again for a fresh reply (metered like any reply)"
+                              onClick={() => {
+                                const lastUser = [...active.messages].reverse().find((m) => m.role === "user");
+                                if (lastUser) void send(lastUser.content, { regenerate: true });
+                              }}
+                              disabled={streaming}
+                            >
+                              Regenerate
+                            </button>
+                          )}
+                        </span>
                       )}
                     </>
                   )}
@@ -1947,9 +2083,11 @@ export default function ChatClient() {
 
           {needsTopup && (
             <p className="notice">
-              Not enough Poly credits for this reply — nothing was charged and
-              your message is still here.{" "}
-              <a href={topUpHref(token)}>Top up your balance</a> and then{" "}
+              Your Poly credit balance is too low for this reply — nothing
+              was charged and your message is still here.{" "}
+              {balance.trialEnabled && balance.trialGrantedAt == null
+                ? <>Claim the free $5 above, or <a href={topUpHref(token)}>top up your balance</a>, and then{" "}</>
+                : <><a href={topUpHref(token)}>Top up your balance</a> and then{" "}</>}
               <button type="button" onClick={() => void send(lastFailed)} disabled={!lastFailed || streaming}>
                 try again
               </button>
@@ -2009,7 +2147,15 @@ export default function ChatClient() {
             }}
           >
             <label>
-              <span className="chat-composer-label">Message</span>
+              <span className="chat-composer-label">
+                Message
+                {input.length > MAX_MESSAGE_CHARS * 0.875 && (
+                  <span className={input.length > MAX_MESSAGE_CHARS ? "notice" : "note"}>
+                    {" "}· {input.length.toLocaleString("en-US")} / {MAX_MESSAGE_CHARS.toLocaleString("en-US")} characters
+                    {input.length > MAX_MESSAGE_CHARS ? " — too long to send; split it into parts." : ""}
+                  </span>
+                )}
+              </span>
               <textarea
                 ref={composerRef}
                 value={input}
@@ -2049,7 +2195,7 @@ export default function ChatClient() {
                   className="btn btn-primary chat-send"
                   aria-label="Send"
                   title="Send"
-                  disabled={!input.trim() || voiceLive}
+                  disabled={!input.trim() || voiceLive || input.trim().length > MAX_MESSAGE_CHARS}
                 >
                   <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <path d="M12 19V5M5 12l7-7 7 7" />

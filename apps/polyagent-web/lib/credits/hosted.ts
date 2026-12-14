@@ -53,6 +53,16 @@ import type { AccountStore } from "../account-store.ts";
 import { envInt, envNum } from "./constants.ts";
 
 export const OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses";
+/**
+ * Per-message character cap (Dec 13, 2026 Grok live test: a 50,000-char
+ * message was accepted silently). 32,000 chars is roughly 8k tokens —
+ * a long paste still fits, one message can't eat the whole context or
+ * reserve, and the client warns before send at the same limit. The
+ * 200,000-char total-history cap below stays for long conversations.
+ */
+export const MAX_MESSAGE_CHARS = 32_000;
+export const MESSAGE_TOO_LONG_ERROR = `That message is too long — keep one message under ${MAX_MESSAGE_CHARS.toLocaleString("en-US")} characters. Split it into parts and send them one at a time. Nothing was charged.`;
+export const LOW_BALANCE_ERROR = "Your Poly credit balance is too low for this reply — nothing was charged. Top up, or claim the free $5 if you haven't yet, then try again.";
 export const DEFAULT_MODEL = "gpt-6.2-sol";
 /** "Max power" picker option (OpenAI $8.00 / $0.40 cached / $40.00 per 1M). */
 export const MAX_POWER_MODEL = "gpt-6.3-astra";
@@ -590,6 +600,18 @@ export async function runHostedChat(
   if (!inputText || inputText.length > 200_000) {
     return { ok: false, status: 400, body: { error: "Send a prompt (input) of at most 200,000 characters." } };
   }
+  if (typeof body.input === "string" && body.input.length > MAX_MESSAGE_CHARS) {
+    return { ok: false, status: 400, body: { error: MESSAGE_TOO_LONG_ERROR } };
+  }
+  if (Array.isArray(body.input)) {
+    for (const item of body.input) {
+      const role = (item as { role?: unknown })?.role;
+      const content = (item as { content?: unknown })?.content;
+      if (role === "user" && typeof content === "string" && content.length > MAX_MESSAGE_CHARS) {
+        return { ok: false, status: 400, body: { error: MESSAGE_TOO_LONG_ERROR } };
+      }
+    }
+  }
   const requestId = typeof body.requestId === "string" && body.requestId.length >= 8 && body.requestId.length <= 128
     ? body.requestId
     : `req_${userId}_${now}_${Math.random().toString(36).slice(2, 10)}`;
@@ -630,7 +652,7 @@ export async function runHostedChat(
     if (!reserved.ok) {
       return {
         ok: false, status: 402,
-        body: { error: "Not enough Poly credits to reserve this reply. Top up to continue.", balanceCents: reserved.balanceAfterCents, reserveCents },
+        body: { error: LOW_BALANCE_ERROR, balanceCents: reserved.balanceAfterCents, reserveCents },
       };
     }
     let response: Response;
@@ -931,6 +953,9 @@ export async function runHostedChatStream(
   if (inputText.length > 200_000) {
     return { ok: false, status: 400, body: { error: "Send messages totalling at most 200,000 characters." } };
   }
+  if (messages.some((m) => m.role === "user" && m.content.length > MAX_MESSAGE_CHARS)) {
+    return { ok: false, status: 400, body: { error: MESSAGE_TOO_LONG_ERROR } };
+  }
   const { models, default: defaultModel } = allowedModels(env);
   const model = body.model ?? defaultModel;
   if (!models.includes(model)) {
@@ -974,7 +999,7 @@ export async function runHostedChatStream(
     finishHosted(userId);
     return {
       ok: false, status: 402,
-      body: { error: "Not enough Poly credits to reserve this reply. Top up to continue.", balanceCents: reserved.balanceAfterCents, reserveCents },
+      body: { error: LOW_BALANCE_ERROR, balanceCents: reserved.balanceAfterCents, reserveCents },
     };
   }
 

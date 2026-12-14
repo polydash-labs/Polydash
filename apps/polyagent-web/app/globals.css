@@ -394,6 +394,10 @@ header.site nav .btn { padding: 6px 14px; border-radius: 999px; font-size: 14px;
 .chat-conv button:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-conv button:hover { color: var(--ink); }
 .chat-conv-on button:first-child { color: var(--accent); }
+.chat-search { display: block; margin: 0 0 8px; color: var(--muted); font-size: 14px; }
+.chat-search input { width: 100%; margin-top: 4px; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font: inherit; font-size: 16px; box-sizing: border-box; }
+.chat-rename { flex: 1; min-width: 0; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font: inherit; font-size: 16px; }
+.msg-actions { display: inline-flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .chat-main { border: 1px solid var(--line); border-radius: 16px; padding: 16px; min-height: 320px; }
 .chat-messages { display: grid; gap: 16px; margin-bottom: 16px; }
 .msg { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }

@@ -12,6 +12,10 @@
 // the wallet/Privy providers they need. On static pages the header
 // shows a plain "Sign in" link to /chat instead, so no wallet SDK
 // (Reown AppKit, wagmi, Privy) ships in those pages' first-load JS.
+// Signed-in visitors on static pages instead see their balance: a
+// stored session token plus one lightweight balance fetch answers
+// that without any SDK (Dec 13, 2026 Grok live test: Home, Connectors
+// and Approvals said "Sign in" to a signed-in user).
 "use client";
 
 import { useEffect, useState } from "react";
@@ -46,9 +50,50 @@ const LINKS = [
  * the providers are mounted), a plain link to /chat everywhere else —
  * never a dead button, never a crash.
  */
+/**
+ * Balance for a signed-in visitor on a static page, or null when
+ * signed out / unknown. Reads the stored session token and asks the
+ * balance endpoint — no wallet/Privy SDK involved. A 401 means the
+ * stored session is dead; the header falls back to "Sign in" (the
+ * token itself is left alone — /chat owns session cleanup).
+ */
+function useStaticPageBalance(enabled: boolean): number | null {
+  const [balanceCents, setBalanceCents] = useState<number | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    let token = "";
+    try {
+      token = localStorage.getItem("polyagent:session") ?? "";
+    } catch {
+      token = "";
+    }
+    if (!token) return;
+    let cancelled = false;
+    fetch("/api/credits/balance", { headers: { authorization: `Bearer ${token}` } })
+      .then(async (res) => {
+        if (!res.ok || cancelled) return;
+        const body = (await res.json().catch(() => ({}))) as { balanceCents?: unknown };
+        if (!cancelled && typeof body.balanceCents === "number") {
+          setBalanceCents(body.balanceCents);
+        }
+      })
+      .catch(() => { /* offline/transient: keep the Sign in link */ });
+    return () => { cancelled = true; };
+  }, [enabled]);
+  return balanceCents;
+}
+
 function HeaderSignIn() {
   const { onAuthRoute, activated, activate } = useAuthActivation();
+  const staticBalanceCents = useStaticPageBalance(!onAuthRoute);
   if (!onAuthRoute) {
+    if (staticBalanceCents !== null) {
+      return (
+        <Link className="btn" href="/credits" title="Your Poly credit balance">
+          Balance ${(staticBalanceCents / 100).toFixed(2)}
+        </Link>
+      );
+    }
     return (
       <Link className="btn" href="/chat">
         Sign in
