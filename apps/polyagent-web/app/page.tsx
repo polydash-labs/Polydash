@@ -45,14 +45,15 @@ export default function HomePage() {
           fetchPriority="high"
         />
         <p className="tagline">Live on Arbitrum and Robinhood Chain</p>
-        <h1>An agent that asks before it spends.</h1>
+        <h1>Polyagent — your broker, with its own computer and workstation.</h1>
         <p className="lede">
-          Polyagent is a desktop app for one person. It chats with a model, calls tools, keeps notes on your machine, runs routines while it is open, and can read an on-chain agent wallet.
+          Chat like normal. When money needs to move, Polyagent shows a simple card — who it&apos;s for, what it costs, one tap to approve. It never holds your money.
         </p>
         <p className="hero-cta">
           <a className="btn btn-primary" href="/chat">Sign in / try hosted chat</a>
           <a className="btn" href="#download">Download the app</a>
         </p>
+        <p className="note">An agent that asks before it spends.</p>
       </section>
       <section id="screenshots" aria-label="See it in action">
         <h2>See it in action</h2>
