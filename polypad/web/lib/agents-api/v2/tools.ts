@@ -222,10 +222,23 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_token_protections',
     title: 'Token protections in plain words',
-    description: 'A plain-language read of a token\'s on-chain protections: liquidity, fees, creator holdings, staking pool, vesting lock, bond. It says what is met, what is not, and what it cannot tell you. Not a promise about price.',
+    description: 'A plain-language read of a token\'s on-chain protections (POLYDASH itself works too): liquidity, fees, creator holdings, staking pool, vesting lock, bond. It says what is met, what is not, and what it cannot tell you. Not a promise about price.',
     kind: 'read', method: 'GET', path: 'protections',
     inputSchema: obj({ token: str('Symbol, name, token address, or launch address.') }, ['token']),
-    handler: async (ctx, i) => protectionsFor(ctx, await resolveLaunch(ctx, String(i.token ?? ''))),
+    handler: async (ctx, i) => {
+      const ref = String(i.token ?? '');
+      try {
+        return await protectionsFor(ctx, await resolveLaunch(ctx, ref));
+      } catch (e) {
+        // POLYDASH is not a launch (same special case as polypad_get_token):
+        // answer protections from its synthetic platform-token launch.
+        if (e instanceof ApiError && e.code === 'not_found' && isPlatformTokenRef(ref)) {
+          const l = await getPlatformTokenLaunch(ctx);
+          if (l) return protectionsFor(ctx, l);
+        }
+        throw e;
+      }
+    },
   },
   {
     name: 'polypad_quote_trade',
