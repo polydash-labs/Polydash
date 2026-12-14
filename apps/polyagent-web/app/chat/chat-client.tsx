@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Markdown } from "@/components/markdown";
 import { BrokerCardView } from "@/components/broker-card";
+import { AgentSetupCardView } from "@/components/agent-setup-card";
+import { parseAgentSetupIntent } from "@/lib/agent-setup";
 import { AgentPicker, type PickerAgent } from "@/components/agent-picker";
 import { parseEscrowIntent, parseFundIntent, parsePayIntent, type BrokerCard } from "@/lib/broker-cards";
 import {
@@ -1462,6 +1464,39 @@ export default function ChatClient() {
     }
   }
 
+  /** Build an Agent setup card via the server (name checked live). */
+  async function sendAgentSetupCard(convId: string, text: string) {
+    setStreaming(true);
+    try {
+      const res = await fetch("/api/cards/agent-setup", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { card?: BrokerCard; error?: string };
+      const reply: ChatMessage = body.card
+        ? {
+            id: newMessageId(),
+            createdAt: Date.now(),
+            role: "assistant",
+            content:
+              "Let's set up your agent — check the details on the card, then continue on Polypad to register it in your wallet. It can receive payments and take paid jobs once it's registered.",
+            cards: [body.card],
+          }
+        : {
+            id: newMessageId(),
+            createdAt: Date.now(),
+            role: "assistant",
+            content: body.error ?? "I couldn't build that setup card. Try: Set up an agent named Scout that researches tokens",
+          };
+      updateConversation(convId, (conv) => ({ ...conv, updatedAt: Date.now(), messages: [...conv.messages, reply] }));
+    } catch {
+      setStreamError("Couldn't reach the server. Check your connection and try again.");
+    } finally {
+      setStreaming(false);
+    }
+  }
+
   /** Picker choice -> Pay or Hire card for that exact agent (server re-resolves). */
   function handlePickerPick(agent: PickerAgent, amountUsd: string, note: string | null) {
     const escrowTask = picker?.escrowTask ?? null;
@@ -1534,7 +1569,7 @@ export default function ChatClient() {
       );
       return;
     }
-    if (balance && balance.balanceCents <= 0 && !parsePayIntent(text) && !parseEscrowIntent(text) && !parseFundIntent(text)) {
+    if (balance && balance.balanceCents <= 0 && !parsePayIntent(text) && !parseEscrowIntent(text) && !parseFundIntent(text) && !parseAgentSetupIntent(text)) {
       setNeedsTopup(true);
       setLastFailed(text);
       return;
@@ -1585,6 +1620,14 @@ export default function ChatClient() {
     }
     if (parseFundIntent(text) && !opts?.regenerate) {
       void sendFundCard(convId, text);
+      return;
+    }
+    // "Set up an agent named Scout that researches tokens" builds an
+    // Agent setup card (name checked server-side) instead of a model
+    // turn that says it can't — registration finishes on Polypad,
+    // signed by the user's wallet.
+    if (parseAgentSetupIntent(text) && !opts?.regenerate) {
+      void sendAgentSetupCard(convId, text);
       return;
     }
     const history: ChatMessage[] = opts?.regenerate && active
@@ -2314,7 +2357,16 @@ export default function ChatClient() {
                         </p>
                       )}
                       <Markdown text={message.content} />
-                      {message.cards?.map((card) => (
+                      {message.cards?.map((card) =>
+                        card.type === "agent_setup" ? (
+                          <AgentSetupCardView
+                            key={card.card_id}
+                            card={card}
+                            token={token}
+                            onUpdate={replaceCard}
+                            onCancel={(c) => void handleCardAction(c, "cancel")}
+                          />
+                        ) : (
                         <BrokerCardView
                           key={card.card_id}
                           card={card}
@@ -2328,7 +2380,8 @@ export default function ChatClient() {
                           onAction={handleCardAction}
                           onUpdate={replaceCard}
                         />
-                      ))}
+                        ),
+                      )}
                       {message.content.trim() && (
                         <span className="msg-actions">
                           <button

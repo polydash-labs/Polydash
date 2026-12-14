@@ -18,7 +18,7 @@
  * side) is never charged a guessed fee — it stays $0.00.
  */
 
-export type BrokerFeeCardType = "quote" | "pay" | "escrow" | "fund" | "receipt";
+export type BrokerFeeCardType = "quote" | "pay" | "escrow" | "fund" | "receipt" | "agent_setup";
 
 /** Proposed production values for Jon's final tap. NOT applied. */
 export const PROPOSED_BROKER_FEE_ENV: Record<string, string> = {
@@ -74,6 +74,7 @@ export function readBrokerFeeConfig(
       escrow: bpsFor("escrow"),
       fund: bpsFor("fund"),
       receipt: 0, // receipts are free, always (§7.2)
+      agent_setup: 0, // setting up an agent is free — growth, not a toll
     },
     capUsd: parseUsd(env.POLYAGENT_BROKER_FEE_CAP_USD, DEFAULT_FEE_CAP_USD),
     freeUnderUsd: parseUsd(env.POLYAGENT_BROKER_FEE_FREE_UNDER_USD, DEFAULT_FEE_FREE_UNDER_USD),
