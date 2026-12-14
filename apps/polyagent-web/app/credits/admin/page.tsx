@@ -17,7 +17,7 @@ export default function AdminPage() {
         Outstanding is the OpenAI usage still owed to people, at the marked-up rate. Spent is
         usage the hosted proxy already consumed. Trial and bonus cents are outstanding with
         no matching deposit. The treasury balances are live token balances — they fall after
-        Jonathan withdraws to buy OpenAI usage. This page never moves funds.
+        the operator withdraws to buy OpenAI usage. This page never moves funds.
       </p>
       <AdminClient />
     </main>

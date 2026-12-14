@@ -110,7 +110,7 @@ export interface RoutineRunRecord {
   finishedAt: number;
 }
 
-// --- Limits (env-overridable; Jon's call to change the defaults) ---
+// --- Limits (env-overridable; defaults are a product decision) ---
 
 export interface RoutineLimits {
   maxRoutinesPerUser: number;

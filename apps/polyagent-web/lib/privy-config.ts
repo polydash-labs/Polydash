@@ -4,7 +4,7 @@
 // set, every Privy path in the site is off and the site behaves exactly as
 // before: `privyEnabled` is false, no Privy provider mounts, no sign-in
 // button renders, and no Privy code runs. The polyagent Privy app lives
-// under jon@dasheco.xyz; NEXT_PUBLIC_PRIVY_APP_ID (Preview scope) and
+// under the operator account; NEXT_PUBLIC_PRIVY_APP_ID (Preview scope) and
 // PRIVY_APP_SECRET (Secret type, Preview scope) are set on the Vercel
 // project, so the next Preview deployment turns this on. The server
 // verifies the Privy access token in lib/credits/privy.ts.

@@ -1,8 +1,8 @@
 # Polyagent credits
 
-Design only. This document does not move money, deploy a contract, or turn on a payment path. Nothing in it has been audited. A Sourcify match, a Slither run, or a passing test is not a review.
+Design document, written before the hosted path shipped. Status (Dec 2026): hosted chat is live on polyagent.cloud and proxies **OpenAI** (GPT-6.2 Sol default, GPT-6.3 Astra as Max power, gpt-4o-mini; server key in `POLYAGENT_OPENAI_API_KEY`), not xAI as originally designed below. Bring-your-own-key mode still calls xAI directly from the desktop/mobile apps. Nothing in it has been audited. A Sourcify match, a Slither run, or a passing test is not a review.
 
-v1 takes crypto only. People buy Poly credits with **$Polydash** or **USDC**. Those tokens are sent to the Polyagent treasury. The server credits an off-chain USD balance and spends it on a hosted xAI proxy. Jonathan buys the xAI usage himself from the crypto he receives. The server does not swap, bridge, or manage the treasury.
+v1 takes crypto only. People buy Poly credits with **$Polydash** or **USDC**. Those tokens are sent to the Polyagent treasury. The server credits an off-chain USD balance and spends it on a hosted model proxy (OpenAI in the shipped version). The operator buys the model usage himself from the crypto he receives. The server does not swap, bridge, or manage the treasury.
 
 Card payments, Stripe, Apple Pay, Privy funding, Coinbase Onramp, and the Relay onramp are a later option. They are listed under [Later](#later-fiat) and are not part of v1.
 
@@ -237,7 +237,7 @@ Polypad's `PolyCreditAccount` is a different ledger. Do not write Polyagent spen
 
 ## Hosted model proxy
 
-The xAI key lives only on the server, in `POLYAGENT_XAI_API_KEY`. Clients send the Polyagent session. The server calls `https://api.x.ai/v1/responses`.
+The hosted key lives only on the server, in `POLYAGENT_OPENAI_API_KEY` (the design below named an xAI key; the shipped proxy is OpenAI). Clients send the Polyagent session. The server calls the OpenAI Responses API.
 
 Meter from the provider's usage object (`input_tokens` and `output_tokens` on `response.completed`), not from a number the client sends. The desktop parser already reads those fields (`apps/polyagent-desktop/src/lib/responses.ts`).
 

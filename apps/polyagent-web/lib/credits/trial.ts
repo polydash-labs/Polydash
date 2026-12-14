@@ -11,7 +11,7 @@ import type { AccountStore } from "../account-store.ts";
  * (lib/credits/wallet-signin.ts), so the manual claim never becomes a
  * one-click farm for fresh wallets.
  *
- * Two silent-failure traps this handler must NOT fall into (Jon, Dec 8):
+ * Two silent-failure traps this handler must NOT fall into (Dec 8):
  * the 409 already-claimed case must carry a plain message the client
  * shows (the chat client used to hide the button with no feedback at
  * all), and the 403 wallet-only case must say why instead of the

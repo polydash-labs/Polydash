@@ -15,7 +15,7 @@
  *
  * Default model: GPT-6.2 Sol (gpt-6.2-sol; OpenAI list $2.00 input /
  * $0.10 cached / $10.00 output per 1M tokens — verified Dec 12, 2026
- * against OpenAI's pricing docs; Jon's pick Dec 12-13, 2026).
+ * against OpenAI's pricing docs; product decision Dec 12-13, 2026).
  * GPT-6.3 Astra (gpt-6.3-astra, $8.00 / $0.40 / $40.00) is the
  * "Max power" picker option; gpt-4o-mini stays as the economy option
  * ($0.15 / $0.075 / $0.60). Per-model rates live in MODEL_PRICING
@@ -108,7 +108,7 @@ export type ReasoningEffort = "none" | "low" | "medium" | "high";
  *  - non-reasoning models (gpt-4o-mini economy) reject `reasoning` —
  *    omit the field.
  *  - "none" exists only on some models (gpt-5.1, gpt-5.2, gpt-6-sol,
- *    gpt-6-luna, gpt-6.1-terra). The GPT-6.2/6.3 line Jon picked as
+ *    gpt-6-luna, gpt-6.1-terra). The GPT-6.2/6.3 line chosen as
  *    default + Max power (gpt-6.2-sol, gpt-6.3-astra, Dec 12, 2026)
  *    REJECTS "none" with a 400 and defaults to "medium" — so a fast
  *    ("none") request maps to "low", that line's fastest setting.
@@ -226,8 +226,8 @@ export function costCents(
 // know what to debit per search before it may run one. The web price
 // defaults to 0 (search off); set POLYAGENT_CREDITS_SEARCH_USD_PER_CALL
 // to OpenAI's published rate ($10 per 1,000 calls = $0.01/call,
-// verified Dec 7, 2026) to turn it on, plus whatever markup Jonathan
-// wants on top — the token markup applies to search too. Jon's call:
+// verified Dec 7, 2026) to turn it on, plus whatever markup is set
+// on top — the token markup applies to search too. Operator's call:
 // the exact price, and the per-reply cap.
 //
 // X search has NO OpenAI equivalent, so it is gone from hosted turns:
@@ -864,7 +864,7 @@ function parseTools(value: unknown): Array<{ type: "function"; name: string; des
  * model: its reasoning tokens never surface as text, so a tool-heavy
  * turn can sit silent for tens of seconds before the first visible
  * token — and with no timeout anywhere, a stalled upstream left the
- * chat showing a blank bubble forever (Jon, Dec 8, 06:18 PST: "Pay
+ * chat showing a blank bubble forever (Dec 8: "Pay
  * Pilot Agent $10" never answered). The pump therefore:
  *  - sends a {"type":"thinking"} heartbeat while the first event is
  *    still pending, so the client can show "Thinking…" instead of a

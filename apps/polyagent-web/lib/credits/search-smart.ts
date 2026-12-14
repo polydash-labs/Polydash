@@ -1,5 +1,5 @@
 /**
- * Search-smart default (Dec 13, 2026 — Jon: "chat still takes 30
+ * Search-smart default (Dec 13, 2026 — reported: "chat still takes 30
  * seconds plus"). Web search was attached to every chat turn and the
  * model reached for it often; an OpenAI server-side search round
  * takes 10-30 s before the first visible word, and no prompt rule

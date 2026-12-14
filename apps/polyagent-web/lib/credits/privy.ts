@@ -125,11 +125,11 @@ export async function verifyPrivyToken(
       const user = (await userRes.json()) as { linked_accounts?: Array<{ type?: string; address?: string; email?: string }> };
       for (const account of user.linked_accounts ?? []) {
         // Privy's EmailAccount carries the address in `address`, NOT
-        // `email` ({type:"email", address:"jon@example.com"} — Privy
+        // `email` ({type:"email", address:"ada@example.com"} — Privy
         // docs, "the user object"). Reading `account.email` here meant
         // identity.email was always null in production: email sign-in
         // created/backfilled no email, the balance API returned
-        // email:null, and the chat hid "Get your free $5" (Jon,
+        // email:null, and the chat hid "Get your free $5" (
         // Dec 8 + Dec 12). OAuth accounts (google_oauth, …) do carry
         // an `email` field, so accept that as a fallback. The "@"
         // check keeps a wallet address from ever posing as an email.
@@ -202,7 +202,7 @@ export async function privySignIn(
   // keeps email null forever otherwise: Privy access tokens carry no
   // email claim, and the API lookup above fails closed and is swallowed,
   // so a failed lookup at creation poisons the row. The trial claim
-  // then 403s for a signed-in email user (Jon, Dec 8 — balance $0.00,
+  // then 403s for a signed-in email user (Dec 8 — balance $0.00,
   // "Get your free $5" answered "needs a verified email"), and the
   // wallet auto-grant never runs for an email account. Only fill a
   // missing email, never overwrite one, and never take an email

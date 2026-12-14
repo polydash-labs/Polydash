@@ -163,6 +163,14 @@ function loadConversations(): Conversation[] {
     // ever appends messages — and createdAt keeps their order.
     for (const conv of parsed) {
       if (!Array.isArray(conv.messages)) conv.messages = [];
+      // A "Thinking…" placeholder saved mid-reply (reload, Stop, or a
+      // dropped stream) is not a real message: drop empty ones and
+      // clear the flag on the rest, or the chat shows a second,
+      // permanent Thinking indicator above the next message.
+      conv.messages = conv.messages.filter(
+        (message) => !(message.thinking && !message.content?.trim()),
+      );
+      for (const message of conv.messages) delete message.thinking;
       conv.messages.forEach((message, index) => {
         if (!message.id) message.id = `msg_${conv.id}_${index}`;
         if (typeof message.createdAt !== "number") message.createdAt = conv.createdAt + index;
@@ -635,15 +643,15 @@ export default function ChatClient() {
   // The $5 trial grant is one claim per account (POST /api/credits/trial).
   // Shown next to the balance while the trial was never granted (the
   // balance endpoint returns trialGrantedAt), whatever the balance —
-  // topping up first must not forfeit the $5 (Jon topped up Dec 12 while
+  // topping up first must not forfeit the $5 (a top-up landed Dec 12 while
   // the button was missing) — and with NO email gate: hiding it when
   // balance.email was null made the trial
-  // invisible to exactly the stranded accounts that needed it (Jon,
+  // invisible to exactly the stranded accounts that needed it (
   // Dec 12: signed in, $0.00, no button anywhere). If the account has no
   // verified email yet, the tap answers with the sign-out/sign-in fix
   // instead of silence. Every
-  // outcome shows a message: a silent tap is a bug (Jon, Dec 8 — he
-  // tapped, the button vanished, no credit, no error). A 409 means it was
+  // outcome shows a message: a silent tap is a bug (Dec 8 — the
+  // button vanished on tap, no credit, no error). A 409 means it was
   // already claimed (e.g. granted at sign-in and spent), so say so
   // instead of hiding the button with no feedback; other errors show
   // the server's message, not the generic retry line.
@@ -1496,6 +1504,13 @@ export default function ChatClient() {
         setStreamError("Couldn't reach the server. Check your connection and try again.");
       }
     } finally {
+      // The turn is over however it ended (done, error, Stop): no
+      // message in this conversation may keep the Thinking flag, or an
+      // aborted empty reply renders "Thinking…" forever.
+      updateConversation(convId, (conv) => ({
+        ...conv,
+        messages: conv.messages.map((m) => (m.thinking ? { ...m, thinking: false } : m)),
+      }));
       setStreaming(false);
       abortRef.current = null;
     }

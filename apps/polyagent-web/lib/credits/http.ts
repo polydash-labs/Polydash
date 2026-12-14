@@ -1,4 +1,5 @@
 /** Shared helpers for the credits API routes. */
+import { timingSafeEqual } from "node:crypto";
 import type { AccountStore } from "../account-store.ts";
 import { bearerSession } from "../account.ts";
 import { isAdmin } from "./constants.ts";
@@ -43,7 +44,7 @@ export async function requireAdmin(
  * Accepts a dedicated watch secret, Vercel's generated CRON_SECRET, or
  * the routines cron secret (POLYAGENT_ROUTINES_CRON_SECRET) — the last
  * is the only cron secret set in Vercel today, and the routines route
- * documents it as the value Jon set to Vercel's generated one. False
+ * documents it as the value set to Vercel's generated one. False
  * when no secret is configured at all: cron endpoints never run
  * unauthenticated.
  */
@@ -54,6 +55,7 @@ export function cronAuthorized(
   const expected =
     env.POLYAGENT_CREDITS_WATCH_SECRET ?? env.CRON_SECRET ?? env.POLYAGENT_ROUTINES_CRON_SECRET ?? "";
   if (!expected) return false;
-  const header = request.headers.get("authorization") ?? "";
-  return header === `Bearer ${expected}`;
+  const header = Buffer.from(request.headers.get("authorization") ?? "");
+  const wanted = Buffer.from(`Bearer ${expected}`);
+  return header.length === wanted.length && timingSafeEqual(header, wanted);
 }

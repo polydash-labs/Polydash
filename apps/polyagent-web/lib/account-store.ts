@@ -320,6 +320,13 @@ export interface AccountStore {
    *  transaction as the debit, never as a separate write. */
   settleCredits(userId: string, requestId: string, actualCents: number, reserveCents: number, now: number, usage?: HostedCallUsage): Promise<{ ok: boolean; balanceAfterCents: number }>;
   releaseReserve(userId: string, requestId: string, reserveCents: number, now: number): Promise<void>;
+  /** Release reserves still unsettled after `olderThanMs` (the serverless
+   *  instance died mid-reply before settle/release could run, so the hold
+   *  would otherwise sit on the balance forever). Returns how many
+   *  reserves were released and the total cents returned. Idempotent:
+   *  a settled reserve is never touched, and a late settle after a sweep
+   *  no-ops because the row is already settled. */
+  sweepStaleReserves(olderThanMs: number, now: number): Promise<{ released: number; cents: number }>;
   /** Log one successful read-only Polypad tool call from a hosted turn.
    *  Tool calls are free, so the row costs 0 — it is a record of the
    *  call, not a charge. A failed or refused tool is not recorded. */
@@ -833,6 +840,18 @@ export class MemoryAccountStore implements AccountStore {
       amountCents: reserveCents, balanceAfterCents: account.balanceCents,
       paymentId: null, requestId, createdAt: now,
     });
+  }
+
+  async sweepStaleReserves(olderThanMs: number, now: number): Promise<{ released: number; cents: number }> {
+    let released = 0;
+    let cents = 0;
+    for (const [requestId, req] of this.hostedRequests) {
+      if (req.settled || req.createdAt > now - olderThanMs) continue;
+      await this.releaseReserve(req.userId, requestId, req.reserveCents, now);
+      released += 1;
+      cents += req.reserveCents;
+    }
+    return { released, cents };
   }
 
   async recordHostedToolCall(userId: string, toolName: string, now: number): Promise<void> {
@@ -1626,6 +1645,34 @@ export async function createPostgresStore(
           INSERT INTO polyagent_credit_ledger (id, user_id, kind, amount_cents, balance_after_cents, payment_id, request_id, created_at)
           VALUES (${`led_rel_${requestId}`}, ${userId}, 'release', ${reserveCents}, ${Number(updated[0].balanceCents)}, NULL, ${requestId}, ${now})
         `;
+      });
+    },
+    async sweepStaleReserves(olderThanMs, now) {
+      return sql.begin(async (tx) => {
+        const stale = await tx<Array<{ requestId: string; userId: string; reserveCents: number }>>`
+          SELECT request_id AS "requestId", user_id AS "userId", reserve_cents AS "reserveCents"
+          FROM polyagent_hosted_requests
+          WHERE settled = FALSE AND created_at <= ${now - olderThanMs}
+          ORDER BY created_at ASC LIMIT 100 FOR UPDATE
+        `;
+        let cents = 0;
+        for (const row of stale) {
+          const reserveCents = Number(row.reserveCents);
+          await tx`UPDATE polyagent_hosted_requests SET settled = TRUE WHERE request_id = ${row.requestId}`;
+          const updated = await tx<Array<{ balanceCents: number }>>`
+            UPDATE polyagent_credit_accounts SET balance_cents = balance_cents + ${reserveCents}
+            WHERE user_id = ${row.userId} RETURNING balance_cents AS "balanceCents"
+          `;
+          if (updated[0]) {
+            await tx`
+              INSERT INTO polyagent_credit_ledger (id, user_id, kind, amount_cents, balance_after_cents, payment_id, request_id, created_at)
+              VALUES (${`led_rel_${row.requestId}`}, ${row.userId}, 'release', ${reserveCents}, ${Number(updated[0].balanceCents)}, NULL, ${row.requestId}, ${now})
+              ON CONFLICT (id) DO NOTHING
+            `;
+            cents += reserveCents;
+          }
+        }
+        return { released: stale.length, cents };
       });
     },
     async recordHostedToolCall(userId, toolName, now) {

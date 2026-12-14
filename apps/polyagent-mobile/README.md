@@ -6,7 +6,7 @@ The phone works before sign-in: chats stay in `polyagent-library.json` on the de
 
 ## Chat
 
-With no key saved and a session signed in, chat goes to the hosted proxy at `{baseUrl}/api/credits/chat/stream` (SSE), model GPT-5.2, paid with Poly credits. New accounts get $5 of trial credits once; the balance shows above the composer and Top up opens `{baseUrl}/credits/pay` in the browser. A send with image attachments goes to the JSON chat route instead, because the stream route takes text turns only. Hosted chat has no web or X search and runs no tools — if the model asks for a tool, the reply fails with a plain message instead of a silent answer.
+With no key saved and a session signed in, chat goes to the hosted proxy at `{baseUrl}/api/credits/chat/stream` (SSE), model GPT-6.2 Sol by default, paid with Poly credits. New accounts get $5 of trial credits once; the balance shows above the composer and Top up opens `{baseUrl}/credits/pay` in the browser. A send with image attachments goes to the JSON chat route instead, because the stream route takes text turns only. Hosted chat has no web or X search and runs no tools — if the model asks for a tool, the reply fails with a plain message instead of a silent answer.
 
 With an xAI key saved instead, chat goes direct to `https://api.x.ai/v1/responses` with web and X search on, no balance checks, and no proxy. The key wins over the session whenever it is set.
 
