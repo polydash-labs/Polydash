@@ -763,3 +763,34 @@ header.site nav .btn { padding: 6px 14px; border-radius: 999px; font-size: 14px;
 .broker-approve:disabled { opacity: .5; cursor: not-allowed; }
 .broker-cancel { min-height: 48px; border: 1px solid var(--line); border-radius: 999px; font: inherit; font-weight: 700; background: transparent; color: var(--ink); cursor: pointer; }
 .broker-card-foot { margin-top: 12px; font-size: 12.5px; color: var(--faint); text-align: center; }
+
+/* Broker Phase 2: handles, warnings, agent picker. */
+.broker-handle { color: var(--muted); font-weight: 600; font-size: 14px; }
+.broker-card-warnings { margin: 10px 0; padding: 10px 12px 10px 32px; border-radius: 12px; background: rgba(255,170,0,.14); font-size: 14px; display: grid; gap: 6px; }
+.broker-card-details { margin-top: 10px; font-size: 14px; }
+.broker-card-details summary { cursor: pointer; color: var(--muted); font-weight: 650; min-height: 32px; }
+.agent-picker { margin: 12px 0; padding: 16px; border: 1px solid var(--line); border-radius: 20px; background: var(--surface, #fff); box-shadow: 0 8px 28px rgba(0,0,0,.10); max-width: 480px; }
+.agent-picker-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.agent-picker-head h3 { margin: 0; font-size: 19px; }
+.agent-picker-message { margin: 10px 0; padding: 10px 12px; border-radius: 12px; background: rgba(255,170,0,.14); font-size: 14.5px; }
+.agent-picker-group h4 { margin: 14px 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.agent-picker-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.agent-picker-chips .btn { min-height: 44px; }
+.agent-picker-search { display: grid; gap: 6px; margin-top: 14px; font-weight: 650; font-size: 14px; }
+.agent-picker-search input, .agent-picker-amount input, .agent-picker-nickname { font: inherit; font-size: 16px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: transparent; color: var(--ink); min-height: 48px; box-sizing: border-box; width: 100%; }
+.agent-picker-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.agent-picker-row { display: flex; gap: 8px; align-items: stretch; }
+.agent-picker-main { flex: 1; display: flex; align-items: center; gap: 12px; text-align: left; font: inherit; color: var(--ink); background: transparent; border: 1px solid var(--line); border-radius: 16px; padding: 10px 12px; min-height: 56px; cursor: pointer; min-width: 0; }
+.agent-picker-names { display: grid; gap: 1px; min-width: 0; }
+.agent-picker-names strong { overflow-wrap: anywhere; }
+.agent-picker-names small { color: var(--muted); }
+.agent-picker-badges { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.agent-picker-save { min-height: 56px; }
+.agent-picker-nickname { width: 130px; flex: 0 0 130px; }
+.agent-picker-amount { display: grid; gap: 12px; margin-top: 8px; }
+.agent-picker-amount label { display: grid; gap: 6px; font-weight: 650; font-size: 14px; }
+@media (max-width: 480px) {
+  .agent-picker, .broker-card { max-width: none; }
+  .agent-picker-nickname { width: 104px; flex-basis: 104px; }
+  .agent-picker-badges { flex-direction: column; align-items: flex-end; }
+}

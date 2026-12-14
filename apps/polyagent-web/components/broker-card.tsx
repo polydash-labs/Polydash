@@ -37,10 +37,15 @@ export function BrokerCardView({
   onAction,
 }: {
   card: BrokerCard;
-  onAction: (card: BrokerCard, action: "approve" | "cancel") => Promise<void>;
+  onAction: (
+    card: BrokerCard,
+    action: "approve" | "cancel",
+    opts?: { cautionConfirmed?: boolean },
+  ) => Promise<void>;
 }) {
   const [now, setNow] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
+  const [cautionArmed, setCautionArmed] = useState(false);
   useEffect(() => {
     if (card.state !== "pending_approval" || !card.expires_at) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -52,12 +57,22 @@ export function BrokerCardView({
   const secondsLeft = expiresMs != null ? Math.max(0, Math.ceil((expiresMs - now) / 1000)) : null;
   const pending = card.state === "pending_approval" && !expired;
   const blocked = card.trust.safety_verdict === "block";
+  const caution = card.trust.safety_verdict === "caution";
+  // Fail closed: a quote whose safety check could not run cannot be
+  // approved at all (server enforces the same rule).
+  const uncheckedQuote = card.type === "quote" && card.trust.safety_verdict === "unknown";
   const initial = (card.counterparty?.display_name ?? LABELS[card.type]).charAt(0).toUpperCase();
 
   async function act(action: "approve" | "cancel") {
+    // Caution needs one extra, explicit tap (§4.1/§5) before the
+    // approval is sent; the server re-checks the confirmation.
+    if (action === "approve" && caution && !cautionArmed) {
+      setCautionArmed(true);
+      return;
+    }
     setBusy(true);
     try {
-      await onAction(card, action);
+      await onAction(card, action, { cautionConfirmed: cautionArmed });
     } finally {
       setBusy(false);
     }
@@ -76,12 +91,34 @@ export function BrokerCardView({
       {card.counterparty && (
         <p className="broker-card-counterparty">
           {card.counterparty.display_name}
+          {card.counterparty.handle && (
+            <span className="broker-handle">@{card.counterparty.handle}</span>
+          )}
           {card.counterparty.verified === true && <span className="broker-badge">✓ Verified</span>}
           {card.counterparty.verified === false && <span className="broker-badge broker-badge-muted">Not Verified</span>}
-          {card.counterparty.credit_score != null && (
-            <span className="broker-badge">Score {card.counterparty.credit_score}</span>
+          {card.counterparty.verified == null && card.type === "pay" && (
+            <span className="broker-badge broker-badge-muted">Verified unknown</span>
+          )}
+          {card.counterparty.credit_score != null ? (
+            <span
+              className="broker-badge"
+              title="Agent Credit Score, updated daily on Polypad. Based on completed jobs, payments, and history."
+            >
+              Score {card.counterparty.credit_score}
+              {card.counterparty.credit_score_band ? ` · ${card.counterparty.credit_score_band}` : ""}
+            </span>
+          ) : (
+            card.type === "pay" && <span className="broker-badge broker-badge-muted">Score unknown</span>
           )}
         </p>
+      )}
+
+      {card.warnings && card.warnings.length > 0 && (
+        <ul className="broker-card-warnings">
+          {card.warnings.map((warning) => (
+            <li key={warning}>⚠️ {warning}</li>
+          ))}
+        </ul>
       )}
 
       <dl className="broker-card-rows">
@@ -93,6 +130,9 @@ export function BrokerCardView({
         )}
         {card.fields.note && (
           <div><dt>Note</dt><dd>“{card.fields.note}”</dd></div>
+        )}
+        {card.fields.protections && (
+          <div><dt>Protections</dt><dd>{card.fields.protections}</dd></div>
         )}
         <div>
           <dt>Network fee</dt>
@@ -126,16 +166,49 @@ export function BrokerCardView({
           <button
             type="button"
             className="broker-approve"
-            disabled={busy || blocked}
+            disabled={busy || blocked || uncheckedQuote}
             aria-label={`Approve: ${card.hero}`}
             onClick={() => void act("approve")}
           >
-            {blocked ? "Blocked for safety" : `Approve ${LABELS[card.type].toLowerCase()}`}
+            {blocked
+              ? "Blocked for safety"
+              : uncheckedQuote
+                ? "Safety check didn't run"
+                : caution && !cautionArmed
+                  ? "I understand — continue"
+                  : `Approve ${LABELS[card.type].toLowerCase()}`}
           </button>
+          {caution && cautionArmed && (
+            <p className="broker-card-note">
+              One more tap on Approve sends this for signing. Nothing moves until you sign.
+            </p>
+          )}
           <button type="button" className="broker-cancel" disabled={busy} onClick={() => void act("cancel")}>
             Cancel
           </button>
         </div>
+      )}
+
+      {(card.counterparty?.wallet || card.counterparty?.agent_id != null || card.fields.safety_token) && (
+        <details className="broker-card-details">
+          <summary>Details</summary>
+          <dl className="broker-card-rows">
+            {card.counterparty?.agent_id != null && (
+              <div><dt>Agent</dt><dd>#{card.counterparty.agent_id} on Polypad</dd></div>
+            )}
+            {card.counterparty?.wallet && (
+              <div>
+                <dt>Wallet</dt>
+                <dd>
+                  {card.counterparty.wallet.slice(0, 8)}…{card.counterparty.wallet.slice(-6)}
+                </dd>
+              </div>
+            )}
+            {card.fields.safety_token && (
+              <div><dt>Safety checked</dt><dd>{card.fields.safety_token}</dd></div>
+            )}
+          </dl>
+        </details>
       )}
 
       <footer className="broker-card-foot">You sign in your wallet. Polyagent never holds your money.</footer>

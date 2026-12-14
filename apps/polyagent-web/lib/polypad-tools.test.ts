@@ -4,6 +4,7 @@ import {
   executePolypadTool,
   handlePolypadToolBody,
   polypadToolRefusal,
+  quoteSafetyTarget,
 } from "./polypad-tools.ts";
 import { POLYPAD_HOSTED_READONLY_TOOL_NAMES } from "./polypad-actions.ts";
 
@@ -135,5 +136,100 @@ describe("POLYPAD_HOSTED_READONLY_TOOL_NAMES", () => {
     assert.ok(!POLYPAD_HOSTED_READONLY_TOOL_NAMES.has("polypad_pay_agent"));
     assert.ok(!POLYPAD_HOSTED_READONLY_TOOL_NAMES.has("polypad_prepare_buy"));
     assert.ok(POLYPAD_HOSTED_READONLY_TOOL_NAMES.has("polypad_get_fund"));
+  });
+});
+
+describe("quote card safety wiring", () => {
+  const QUOTE = JSON.stringify({
+    ok: true,
+    tokenIn: { symbol: "ETH", address: "0x0000000000000000000000000000000000000000" },
+    tokenOut: { symbol: "USDG", address: "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168" },
+    amountInDisplay: "0.01 ETH",
+    best: "kyberswap",
+    bestAmountOutDisplay: "14.4647 USDG",
+    bestMinAmountOutDisplay: "14.32 USDG",
+    routes: [{ aggregator: "kyberswap", amountOutDisplay: "14.4647 USDG", gasUsd: "0.01" }],
+  });
+
+  it("checks the token being bought, sized like the swap", () => {
+    assert.deepEqual(quoteSafetyTarget(QUOTE), {
+      token: "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168",
+      amountEth: "0.01",
+    });
+    const sell = JSON.stringify({
+      tokenIn: { symbol: "POLYDASH", address: "0x319525528f42167eF7fC18b77b889958080568e4" },
+      tokenOut: { symbol: "ETH", address: "0x0000000000000000000000000000000000000000" },
+      amountInDisplay: "1000 POLYDASH",
+    });
+    assert.equal(quoteSafetyTarget(sell)?.token, "0x319525528f42167eF7fC18b77b889958080568e4");
+    assert.equal(quoteSafetyTarget("no json"), null);
+  });
+
+  it("quote card carries the live verdict; a failed check is unknown, never pass", async () => {
+    const calls: Array<{ url: string; body: string }> = [];
+    const fetchImpl = mockFetch(calls, (body) => {
+      const name = (body.params as { name: string }).name;
+      if (name === "polypad_quote_swap") return mcpResponse(QUOTE);
+      if (name === "polypad_fund_buy_verdict") {
+        return mcpResponse(JSON.stringify({
+          ok: true, verdict: "block", token: { symbol: "USDG" },
+          checks: [
+            { id: "token_verified", status: "not_met", plain: "USDG is not on the fund allowlist." },
+            { id: "liquidity_locked", status: "unknown", plain: "Liquidity lock status could not be confirmed." },
+            { id: "simulated_buy_sell", status: "met", plain: "Round trip loses 0.01%." },
+          ],
+          protections: null,
+        }));
+      }
+      return mcpResponse(JSON.stringify({ ok: false, error: { code: "not_found" } }));
+    });
+    const result = await handlePolypadToolBody(
+      { tool: "polypad_quote_swap", arguments: { tokenIn: "ETH", tokenOut: "USDG", amountIn: "10000000000000000" } },
+      fetchImpl as unknown as typeof fetch,
+    );
+    assert.equal(result.ok, true);
+    if (result.ok) {
+      assert.equal(result.card?.trust.safety_verdict, "caution");
+      assert.equal(result.card?.fields.safety_token, "USDG");
+      assert.equal(result.card?.fees.broker_fee_usd, "0.00");
+    }
+    assert.deepEqual(
+      calls.map((call) => (JSON.parse(call.body).params as { name: string }).name),
+      ["polypad_quote_swap", "polypad_fund_buy_verdict", "polypad_token_protections"],
+    );
+
+    const down = mockFetch([], (body) => {
+      const name = (body.params as { name: string }).name;
+      if (name === "polypad_quote_swap") return mcpResponse(QUOTE);
+      throw new Error("network down");
+    });
+    const failed = await handlePolypadToolBody(
+      { tool: "polypad_quote_swap", arguments: { tokenIn: "ETH", tokenOut: "USDG", amountIn: "10000000000000000" } },
+      down as unknown as typeof fetch,
+    );
+    assert.equal(failed.ok, true);
+    if (failed.ok) assert.equal(failed.card?.trust.safety_verdict, "unknown");
+  });
+});
+
+describe("key-material guard vs token arguments", () => {
+  it("allows tokenIn/tokenOut/token symbols, still refuses credentials", async () => {
+    const fetchImpl = mockFetch([], () => mcpResponse(JSON.stringify({ ok: true, symbol: "POLYDASH" })));
+    const lookup = await handlePolypadToolBody(
+      { tool: "polypad_get_token", arguments: { token: "POLYDASH" } },
+      fetchImpl as unknown as typeof fetch,
+    );
+    assert.equal(lookup.ok, true);
+    for (const args of [
+      { token: "POLYDASH", walletToken: "abc" },
+      { token: "POLYDASH", privateKey: "abc" },
+      { token: "POLYDASH", apiKey: "abc" },
+    ]) {
+      const refused = await handlePolypadToolBody(
+        { tool: "polypad_get_token", arguments: args },
+        fetchImpl as unknown as typeof fetch,
+      );
+      assert.equal(refused.ok, false, JSON.stringify(args));
+    }
   });
 });

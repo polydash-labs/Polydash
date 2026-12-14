@@ -3,7 +3,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Markdown } from "@/components/markdown";
 import { BrokerCardView } from "@/components/broker-card";
+import { AgentPicker, type PickerAgent } from "@/components/agent-picker";
 import { parsePayIntent, type BrokerCard } from "@/lib/broker-cards";
+import {
+  contactFromAgent,
+  parseContacts,
+  recentsFromCards,
+  upsertContact,
+  type BrokerContact,
+} from "@/lib/broker-directory";
 import { POLYPAD_QUICK_ACTIONS, POLYPAD_READONLY_TOOL_DEFS, polypadActionPrompt } from "@/lib/polypad-actions";
 import { needsWebSearch } from "@/lib/credits/search-smart";
 import { GOOGLE_HOSTED_QUICK_ACTIONS, GOOGLE_HOSTED_TOOL_DEFS, googleHostedPrompt, isGoogleTool } from "@/lib/google-tools";
@@ -47,6 +55,7 @@ import {
 const SESSION_KEY = "polyagent:session";
 const CONVERSATIONS_KEY = "polyagent:chat:conversations:v1";
 const SYNC_STATE_KEY = "polyagent:chat:sync:state:v1";
+const CONTACTS_KEY = "polyagent:broker:contacts:v1";
 const STALE_CONFLICTS_MS = 30 * 24 * 60 * 60 * 1000;
 // Keep in sync with MAX_MESSAGE_CHARS in lib/credits/hosted.ts — the
 // server enforces the same per-message cap with a plain 400.
@@ -246,6 +255,7 @@ function toSyncConversation(conv: Conversation): ChatSyncConversation {
         ...(message.search ? { search: message.search } : {}),
         ...(message.searchCents !== undefined ? { searchCents: message.searchCents } : {}),
         ...(message.imageCents !== undefined ? { imageCents: message.imageCents } : {}),
+        ...(message.cards && message.cards.length > 0 ? { cards: message.cards } : {}),
       })),
   };
 }
@@ -268,6 +278,7 @@ function fromSyncConversation(conv: ChatSyncConversation): Conversation {
       ...(message.search ? { search: message.search } : {}),
       ...(message.searchCents !== undefined ? { searchCents: message.searchCents } : {}),
       ...(message.imageCents !== undefined ? { imageCents: message.imageCents } : {}),
+      ...(message.cards && message.cards.length > 0 ? { cards: message.cards } : {}),
     })),
   };
 }
@@ -315,6 +326,23 @@ export default function ChatClient() {
   const [trialNotice, setTrialNotice] = useState("");
   const [lastFailed, setLastFailed] = useState("");
   const [chatSearch, setChatSearch] = useState("");
+  // Broker Phase 2: saved contacts (localStorage, nicknames stay on
+  // this device) and the agent directory picker. Recents derive from
+  // approved pay cards in history — no extra store to drift.
+  const [contacts, setContacts] = useState<BrokerContact[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      return parseContacts(JSON.parse(localStorage.getItem(CONTACTS_KEY) ?? "[]"));
+    } catch {
+      return [];
+    }
+  });
+  const [picker, setPicker] = useState<{
+    candidates: PickerAgent[] | null;
+    amountUsd: string | null;
+    note: string | null;
+    message: string | null;
+  } | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState("");
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
@@ -1247,16 +1275,60 @@ export default function ChatClient() {
     }
   }
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(CONTACTS_KEY, JSON.stringify(contacts));
+    } catch {
+      // Storage full/unavailable: contacts just won't persist.
+    }
+  }, [contacts]);
+
+  const recents = recentsFromCards(
+    conversations.flatMap((conv) => conv.messages.flatMap((message) => message.cards ?? [])),
+  );
+  const knownNames = [
+    ...recents.map((contact) => contact.name),
+    ...contacts.map((contact) => contact.name),
+  ];
+
   /** Build a Pay card via the server and append it as the reply. */
-  async function sendPayCard(convId: string, text: string) {
+  async function sendPayCard(convId: string, text: string, agentId?: number) {
     setStreaming(true);
     try {
       const res = await fetch("/api/cards/pay", {
         method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({ text, agentId, knownNames }),
       });
-      const body = (await res.json().catch(() => ({}))) as { card?: BrokerCard; error?: string };
+      const body = (await res.json().catch(() => ({}))) as {
+        card?: BrokerCard;
+        error?: string;
+        needsChoice?: boolean;
+        candidates?: PickerAgent[];
+        amountUsd?: string;
+        note?: string | null;
+        message?: string;
+      };
+      if (body.needsChoice) {
+        // Ambiguous or unknown name: the user picks exactly who gets
+        // paid from the directory — never a silent guess (§6).
+        setPicker({
+          // No candidates: open the full directory search instead of
+          // an empty picker (amount stays prefilled).
+          candidates: body.candidates && body.candidates.length > 0 ? body.candidates : null,
+          amountUsd: body.amountUsd ?? null,
+          note: body.note ?? null,
+          message: body.message ?? null,
+        });
+        const reply: ChatMessage = {
+          id: newMessageId(),
+          createdAt: Date.now(),
+          role: "assistant",
+          content: body.message ?? "Pick exactly who gets paid below — I won't guess with money.",
+        };
+        updateConversation(convId, (conv) => ({ ...conv, updatedAt: Date.now(), messages: [...conv.messages, reply] }));
+        return;
+      }
       const reply: ChatMessage = body.card
         ? {
             id: newMessageId(),
@@ -1279,13 +1351,32 @@ export default function ChatClient() {
     }
   }
 
+  /** Picker choice -> Pay card for that exact agent (server re-resolves). */
+  function handlePickerPick(agent: PickerAgent, amountUsd: string, note: string | null) {
+    setPicker(null);
+    const convId = active?.id ?? newConversation().id;
+    if (!active) {
+      const conv = newConversation();
+      conv.id = convId;
+      conv.title = `Pay ${agent.name}`;
+      setConversations((prev) => [conv, ...prev]);
+      setActiveId(convId);
+    }
+    const text = `Pay ${agent.name} $${amountUsd}${note ? ` for ${note}` : ""}`;
+    void sendPayCard(convId, text, agent.id);
+  }
+
   /** Approve/Cancel tap on a broker card — server re-checks, never executes. */
-  async function handleCardAction(card: BrokerCard, action: "approve" | "cancel") {
+  async function handleCardAction(
+    card: BrokerCard,
+    action: "approve" | "cancel",
+    opts?: { cautionConfirmed?: boolean },
+  ) {
     try {
       const res = await fetch("/api/cards/approve", {
         method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify({ card, action }),
+        body: JSON.stringify({ card, action, cautionConfirmed: opts?.cautionConfirmed === true }),
       });
       const body = (await res.json().catch(() => ({}))) as { card?: BrokerCard; error?: string };
       const updated = body.card;
@@ -2194,15 +2285,61 @@ export default function ChatClient() {
               a fund, look up a token, see the paid jobs. Nothing runs
               until the user sends it; payments and paid jobs are only
               ever drafted here, never sent. */}
+          {picker && token && (
+            <AgentPicker
+              token={token}
+              recents={recents}
+              contacts={contacts}
+              candidates={picker.candidates}
+              presetAmountUsd={picker.amountUsd}
+              presetNote={picker.note}
+              message={picker.message}
+              onPick={handlePickerPick}
+              onSaveContact={(agent) =>
+                setContacts((prev) => upsertContact(prev, contactFromAgent(agent)))
+              }
+              onRenameContact={(contact, nickname) =>
+                setContacts((prev) =>
+                  prev.map((row) =>
+                    row.agentId === contact.agentId && row.name === contact.name
+                      ? { ...row, nickname }
+                      : row,
+                  ),
+                )
+              }
+              onClose={() => setPicker(null)}
+            />
+          )}
+
           <div className="chat-quick" aria-label="Polypad actions">
+            {recents.slice(0, 3).map((contact) => (
+              <button
+                key={`again-${contact.agentId ?? contact.name}`}
+                type="button"
+                className="btn"
+                disabled={streaming}
+                title={`Pay ${contact.name} again`}
+                onClick={() =>
+                  setInput(
+                    `Pay ${contact.name} $${contact.lastAmountUsd ?? ""}`.trimEnd(),
+                  )
+                }
+              >
+                Pay again: {contact.nickname}
+              </button>
+            ))}
             {POLYPAD_QUICK_ACTIONS.map((chip) => (
               <button
                 key={chip.label}
                 type="button"
                 className="btn"
                 disabled={streaming}
-                title={chip.example}
-                onClick={() => setInput(chip.example)}
+                title={chip.label === "Pay an agent" ? "Pick from the agent directory" : chip.example}
+                onClick={() =>
+                  chip.label === "Pay an agent"
+                    ? setPicker({ candidates: null, amountUsd: null, note: null, message: null })
+                    : setInput(chip.example)
+                }
               >
                 {chip.label}
               </button>

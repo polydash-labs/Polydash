@@ -1,5 +1,6 @@
 /**
- * Broker transaction cards (Phase 1: Quote + Pay + Receipt).
+ * Broker transaction cards (Phase 1: Quote + Pay + Receipt;
+ * Phase 2: handles/contacts, real credit score, quote safety).
  *
  * Spec: BROKER-CARDS-SPEC-2026-12-14.md. Cards are server-authored:
  * every number comes from a Polypad tool result or a server lookup,
@@ -30,9 +31,19 @@ export interface BrokerCard {
   fields: Record<string, string>;
   counterparty: {
     display_name: string;
+    /** @handle derived from the registered name (Phase 2). */
+    handle?: string | null;
+    /** Registered agent id, when resolved from the directory. */
+    agent_id?: number | null;
+    /** Registered wallet — Details only, never the primary label. */
+    wallet?: string | null;
     verified: boolean | null;
     credit_score: number | null;
+    /** Plain band for the score (New/Building/…/Elite), when scored. */
+    credit_score_band?: string | null;
   } | null;
+  /** Plain-language warnings shown above Approve (lookalike, first pay…). */
+  warnings?: string[];
   fees: {
     network_estimate_usd: string | null;
     broker_fee_bps: number;
@@ -96,32 +107,54 @@ const PAY_TTL_MS = 10 * 60_000;
  * Quote card from a polypad_quote_swap tool result. Returns null when
  * the result carries no usable route — never fabricates numbers.
  */
+export interface QuoteSafetyInput {
+  verdict: "pass" | "caution" | "block" | "unknown";
+  reason: string;
+  checkedToken: string | null;
+  protections: string | null;
+}
+
 export function buildQuoteCard(
   resultText: string,
   now: number = Date.now(),
   env: Record<string, string | undefined> = process.env,
+  safety?: QuoteSafetyInput | null,
 ): BrokerCard | null {
   const payload = parseJsonObject(resultText);
   if (!payload) return null;
   const routes = Array.isArray(payload.routes) ? payload.routes : [];
-  const best = routes.find(
+  const usable = routes.filter(
     (route): route is Record<string, unknown> =>
       !!route && typeof route === "object" && str((route as Record<string, unknown>).amountOutDisplay) !== undefined,
   );
+  // The quote names its best route — show that one, not the first.
+  const bestName = str(payload.best);
+  const best =
+    usable.find((route) => str(route.aggregator)?.toLowerCase() === bestName?.toLowerCase()) ??
+    usable[0];
   const amountIn = str(payload.amountInDisplay);
   if (!best || !amountIn) return null;
-  const amountOut = str(best.amountOutDisplay)!;
+  const amountOut = str(payload.bestAmountOutDisplay) ?? str(best.amountOutDisplay)!;
   const aggregator = str(best.aggregator);
   const gasNum = Number(str(best.gasUsd));
   const gas = Number.isFinite(gasNum) ? gasNum : null;
-  const minReceived = str(best.minAmountOutDisplay) ?? str(best.amountOutMinDisplay);
+  const minReceived =
+    str(payload.bestMinAmountOutDisplay) ??
+    str(best.minAmountOutDisplay) ??
+    str(best.amountOutMinDisplay);
   const bps = brokerFeeBps("quote", env);
   const fields: Record<string, string> = {
     amount_in: amountIn,
     amount_out_estimate: amountOut,
   };
+  const tokenIn = payload.tokenIn as { symbol?: unknown; address?: unknown } | undefined;
+  const tokenOut = payload.tokenOut as { symbol?: unknown; address?: unknown } | undefined;
+  if (str(tokenIn?.symbol)) fields.token_in = str(tokenIn?.symbol)!;
+  if (str(tokenOut?.symbol)) fields.token_out = str(tokenOut?.symbol)!;
   if (aggregator) fields.route_provider = aggregator;
   if (minReceived) fields.min_received = minReceived;
+  if (safety?.checkedToken) fields.safety_token = safety.checkedToken;
+  if (safety?.protections) fields.protections = safety.protections;
   return {
     card_id: newCardId(now),
     type: "quote",
@@ -137,11 +170,18 @@ export function buildQuoteCard(
       broker_fee_bps: bps,
       broker_fee_usd: brokerFeeUsd(null, bps),
     },
-    trust: {
-      safety_verdict: "unknown",
-      safety_reason: "Safety check not run for this quote yet — ask me to check the token before you trade.",
-      checked_at: new Date(now).toISOString(),
-    },
+    trust: safety
+      ? {
+          safety_verdict: safety.verdict,
+          safety_reason: safety.reason,
+          checked_at: new Date(now).toISOString(),
+        }
+      : {
+          safety_verdict: "unknown",
+          safety_reason:
+            "Couldn't run the safety check for this token — try again in a minute. Nothing was sent.",
+          checked_at: new Date(now).toISOString(),
+        },
     execution: { approved_at: null, tx_hash: null, note: null },
   };
 }
@@ -169,7 +209,17 @@ export function parsePayIntent(
  */
 export function buildPayCard(
   intent: { recipientName: string; amountUsd: string; note: string | null },
-  trust: { verified: boolean | null; creditScore: number | null; displayName?: string },
+  trust: {
+    verified: boolean | null;
+    creditScore: number | null;
+    creditScoreBand?: string | null;
+    displayName?: string;
+    handle?: string | null;
+    agentId?: number | null;
+    wallet?: string | null;
+    /** Plain warnings: lookalike name, first payment, unchecked trust. */
+    warnings?: string[];
+  },
   now: number = Date.now(),
   env: Record<string, string | undefined> = process.env,
 ): BrokerCard {
@@ -191,9 +241,14 @@ export function buildPayCard(
     fields,
     counterparty: {
       display_name: name,
+      handle: trust.handle ?? null,
+      agent_id: trust.agentId ?? null,
+      wallet: trust.wallet ?? null,
       verified: trust.verified,
       credit_score: trust.creditScore,
+      credit_score_band: trust.creditScoreBand ?? null,
     },
+    warnings: trust.warnings ?? [],
     fees: {
       network_estimate_usd: null,
       broker_fee_bps: bps,
@@ -203,7 +258,9 @@ export function buildPayCard(
       safety_verdict: trust.verified ? "pass" : "unknown",
       safety_reason: trust.verified
         ? "Verified agent on Polypad."
-        : "Not Verified — double-check the name. Payments can't be undone.",
+        : trust.verified === false
+          ? "Not Verified — double-check the name. Payments can't be undone."
+          : "Couldn't check Verified status — double-check the name. Payments can't be undone.",
       checked_at: new Date(now).toISOString(),
     },
     execution: { approved_at: null, tx_hash: null, note: null },
@@ -240,7 +297,16 @@ export function isExpired(card: BrokerCard, now: number = Date.now()): boolean {
 export function approveCard(
   card: BrokerCard,
   now: number = Date.now(),
-): { ok: true; card: BrokerCard } | { ok: false; error: string; card: BrokerCard } {
+  opts: { cautionConfirmed?: boolean } = {},
+): {
+  ok: true;
+  card: BrokerCard;
+} | {
+  ok: false;
+  error: string;
+  card: BrokerCard;
+  needsCautionConfirm?: boolean;
+} {
   if (card.state === "approved") return { ok: true, card };
   if (card.state !== "pending_approval") {
     return { ok: false, error: `This card is ${card.state} and can't be approved.`, card };
@@ -254,6 +320,24 @@ export function approveCard(
   }
   if (card.trust.safety_verdict === "block") {
     return { ok: false, error: "Safety check blocked this. Nothing was sent.", card };
+  }
+  // Fail closed (§5): a quote whose safety check could not run is
+  // never approvable. Pay cards carry their own warnings instead —
+  // an unknown recipient is a caution the user confirms, below.
+  if (card.type === "quote" && card.trust.safety_verdict === "unknown") {
+    return {
+      ok: false,
+      error: "The safety check didn't run for this quote, so it can't be approved. Ask again for a fresh quote — nothing was sent.",
+      card,
+    };
+  }
+  if (card.trust.safety_verdict === "caution" && !opts.cautionConfirmed) {
+    return {
+      ok: false,
+      error: "This one needs an extra check: read the caution, then tap \u201cI understand — continue\u201d.",
+      card,
+      needsCautionConfirm: true,
+    };
   }
   return {
     ok: true,
@@ -284,5 +368,6 @@ export function parseBrokerCard(value: unknown): BrokerCard | null {
   if (!card.fees || typeof card.fees.broker_fee_usd !== "string") return null;
   if (!card.trust || typeof card.trust.safety_verdict !== "string") return null;
   if (!card.execution || typeof card.execution !== "object") return null;
+  if (card.warnings !== undefined && !Array.isArray(card.warnings)) return null;
   return card;
 }

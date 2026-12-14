@@ -76,8 +76,15 @@ test("pay card carries honest trust state", () => {
   assert.match(unknown.trust.safety_reason, /can't be undone/);
 });
 
+const PASS_SAFETY = {
+  verdict: "pass" as const,
+  reason: "Safety check passed for USDG.",
+  checkedToken: "USDG",
+  protections: null,
+};
+
 test("approve is idempotent and never executes", () => {
-  const card = buildQuoteCard(QUOTE, NOW, {})!;
+  const card = buildQuoteCard(QUOTE, NOW, {}, PASS_SAFETY)!;
   const once = approveCard(card, NOW + 1000);
   assert.ok(once.ok);
   assert.equal(once.card.state, "approved");
@@ -89,7 +96,7 @@ test("approve is idempotent and never executes", () => {
 });
 
 test("expired and blocked cards cannot be approved", () => {
-  const card = buildQuoteCard(QUOTE, NOW, {})!;
+  const card = buildQuoteCard(QUOTE, NOW, {}, PASS_SAFETY)!;
   const expired = approveCard(card, NOW + 61_000);
   assert.equal(expired.ok, false);
   assert.equal(expired.card.state, "expired");
@@ -104,4 +111,68 @@ test("cancel only from pending; receipt needs a real tx hash", () => {
   const receipt = buildReceiptCard(card, `0x${"a".repeat(64)}`, NOW);
   assert.equal(receipt?.type, "receipt");
   assert.equal(receipt?.state, "done");
+});
+
+test("quote card shows the best route and carries the safety verdict", () => {
+  const quote = JSON.stringify({
+    amountInDisplay: "0.01 ETH",
+    tokenIn: { symbol: "ETH", address: "0x0000000000000000000000000000000000000000" },
+    tokenOut: { symbol: "USDG", address: "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168" },
+    best: "kyberswap",
+    bestAmountOutDisplay: "14.4647 USDG",
+    bestMinAmountOutDisplay: "14.32 USDG",
+    routes: [
+      { aggregator: "velora", amountOutDisplay: "14.4644 USDG", gasUsd: "0.01" },
+      { aggregator: "kyberswap", amountOutDisplay: "14.4647 USDG", gasUsd: "0.01" },
+    ],
+  });
+  const card = buildQuoteCard(quote, NOW, {}, {
+    verdict: "caution",
+    reason: "Caution on USDG: liquidity lock unconfirmed.",
+    checkedToken: "USDG",
+    protections: null,
+  })!;
+  assert.match(card.hero, /14\.4647 USDG/);
+  assert.equal(card.fields.route_provider, "kyberswap");
+  assert.equal(card.fields.min_received, "14.32 USDG");
+  assert.equal(card.fields.safety_token, "USDG");
+  assert.equal(card.trust.safety_verdict, "caution");
+  assert.equal(card.fees.broker_fee_usd, "0.00");
+});
+
+test("caution needs the extra confirmation tap; unchecked quote fails closed", () => {
+  const caution = buildQuoteCard(QUOTE, NOW, {}, { ...PASS_SAFETY, verdict: "caution" })!;
+  const refused = approveCard(caution, NOW + 1000);
+  assert.equal(refused.ok, false);
+  if (!refused.ok) assert.equal(refused.needsCautionConfirm, true);
+  assert.equal(approveCard(caution, NOW + 1000, { cautionConfirmed: true }).ok, true);
+
+  const unchecked = buildQuoteCard(QUOTE, NOW, {})!;
+  assert.equal(unchecked.trust.safety_verdict, "unknown");
+  assert.equal(approveCard(unchecked, NOW + 1000).ok, false);
+  assert.equal(approveCard(unchecked, NOW + 1000, { cautionConfirmed: true }).ok, false);
+});
+
+test("pay card carries handle, agent id, real score, and warnings", () => {
+  const card = buildPayCard(
+    { recipientName: "Pilot Agent", amountUsd: "25.00", note: null },
+    {
+      verified: true,
+      creditScore: 349,
+      creditScoreBand: "New",
+      displayName: "Pilot Agent",
+      handle: "pilot-agent",
+      agentId: 6,
+      wallet: "0x655E6F7B3392e20F77FFFA40Db2D755F0294065F",
+      warnings: ["First time paying Pilot Agent. Double-check the name — payments can't be undone."],
+    },
+    NOW,
+    {},
+  );
+  assert.equal(card.counterparty?.handle, "pilot-agent");
+  assert.equal(card.counterparty?.agent_id, 6);
+  assert.equal(card.counterparty?.credit_score, 349);
+  assert.equal(card.counterparty?.credit_score_band, "New");
+  assert.equal(card.warnings?.length, 1);
+  assert.equal(card.fees.broker_fee_usd, "0.00");
 });
