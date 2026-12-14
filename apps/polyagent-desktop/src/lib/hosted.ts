@@ -462,6 +462,10 @@ export async function readHostedStream(
 export interface HostedToolResult {
   id: string;
   output: string;
+  /** Original call name/arguments: the proxy replays the
+   *  function_call item before its output (stateless Responses API). */
+  name?: string;
+  arguments?: string;
 }
 
 /**
@@ -479,11 +483,17 @@ export function toolResultsFromMessages(messages: ChatMessage[]): HostedToolResu
     }
   }
   if (last < 0) return [];
-  const wanted = new Set(messages[last].toolCalls!.map((call) => call.id));
+  const wanted = new Map(messages[last].toolCalls!.map((call) => [call.id, call]));
   const results: HostedToolResult[] = [];
   for (const message of messages.slice(last + 1)) {
     if (message.role !== "tool" || !message.toolCallId || !wanted.has(message.toolCallId)) continue;
-    results.push({ id: message.toolCallId, output: message.content });
+    const call = wanted.get(message.toolCallId)!;
+    results.push({
+      id: message.toolCallId,
+      output: message.content,
+      name: call.name,
+      arguments: typeof call.arguments === "string" ? call.arguments : JSON.stringify(call.arguments ?? {}),
+    });
   }
   return results;
 }

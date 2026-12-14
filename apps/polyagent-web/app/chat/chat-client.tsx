@@ -1352,7 +1352,7 @@ export default function ChatClient() {
     // tools, the page runs each call through POST /api/polypad/tools
     // and posts the results back for a follow-up turn — up to 3 rounds.
     // Each follow-up turn is metered separately, like on desktop.
-    let toolResults: Array<{ id: string; output: string }> | undefined;
+    let toolResults: Array<{ id: string; output: string; name: string; arguments: Record<string, unknown> }> | undefined;
     let replyText = "";
     let settled = false;
     let timedOut = false;
@@ -1527,7 +1527,10 @@ export default function ChatClient() {
         // Independent read-only lookups run in parallel, not one serial
         // round-trip each (Dec 12, 2026 latency pass). Promise.all
         // keeps the results in call order for the follow-up turn.
-        toolResults = await Promise.all(pendingCalls.map(async (call) => {
+        // Name + arguments ride along so the server can replay the
+        // function_call item before its output — the Responses API is
+        // stateless and ends the stream without it (Dec 13, 2026).
+        toolResults = (await Promise.all(pendingCalls.map(async (call) => {
           if (isGoogleTool(call.name)) {
             const connection = googleRef.current;
             return connection
@@ -1540,6 +1543,10 @@ export default function ChatClient() {
           // The model asked for a tool that was never offered: refuse
           // it in plain words rather than executing anything unknown.
           return { id: call.id, output: `Unknown tool ${call.name}. Hosted chat only runs read-only Polypad and Google tools.` };
+        }))).map((result, index) => ({
+          ...result,
+          name: pendingCalls[index].name,
+          arguments: pendingCalls[index].arguments,
         }));
       }
       if (!settled && replyText === "") {
