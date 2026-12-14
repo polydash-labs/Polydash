@@ -16,7 +16,9 @@ type Env = Record<string, string | undefined>;
 
 export function cors(response: Response): Response {
   const headers = new Headers(response.headers);
-  headers.set("access-control-allow-origin", "*");
+  // No access-control-allow-origin here: middleware.ts grants it per
+  // request from the allowlist in lib/cors.ts (never `*` on
+  // authenticated routes).
   headers.set("access-control-allow-headers", "authorization, content-type");
   headers.set("access-control-allow-methods", "GET, POST, DELETE, OPTIONS");
   return new Response(response.body, { status: response.status, headers });

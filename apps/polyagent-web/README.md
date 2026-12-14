@@ -14,7 +14,7 @@ pnpm dev
 
 `pnpm dev` serves the site at `http://127.0.0.1:3000`. `pnpm build` is the production build. `pnpm test` checks that download buttons select a `polyagent-v*` release and ignore other tags in this monorepo, such as `v1.4.0`.
 
-No environment variables are required. The page reads the public GitHub releases API for `polydash-labs/Polydash` and caches the response for five minutes. If GitHub is down, or no `polyagent-v*` release exists yet, the buttons say so and link to the releases page.
+The download page needs no environment variables. The account, credits, hosted chat, sync, and routines features do — see [`.env.example`](.env.example) for every variable the code reads (placeholder values only; production values live in Vercel). The page reads the public GitHub releases API for `polydash-labs/Polydash` and caches the response for five minutes. If GitHub is down, or no `polyagent-v*` release exists yet, the buttons say so and link to the releases page.
 
 ## How the buttons choose a file
 
@@ -68,7 +68,7 @@ The whole feature is behind `POLYAGENT_HOSTED_GOOGLE_ENABLED`, which must be exa
 
 Token posture, unchanged by the flag: the server never stores a Google token. The web sign-in goes through the broker with `connector=google` (one grant, all three read-only scopes) and `web_redirect` back to the browser's own `/chat` page — the broker only accepts a same-host `/chat` redirect, and the ticket is HMAC-signed, so the code cannot come back to another site. The tab redeems the code with its PKCE verifier and keeps the tokens in that tab's memory only (React state): never localStorage, never a cookie, never the server. Close or reload the tab and they are gone; reconnecting is one click. The access token lasts about an hour; the in-memory refresh token buys a fresh one while the tab is open, and Disconnect revokes it at Google.
 
-What enabling needs from Jon (the decision this flag holds): browser-held Google tokens, even memory-only, are a step past the desktop-keychain-only posture — the tokens sit in the browser while the tab is open and cross the server as Bearer headers on each tool call (the existing one-call pattern). No new Google Cloud step is needed: the broker callback (`https://polyagent.cloud/api/oauth/google/callback`) is the same redirect URI the desktop flow already uses, and `POLYAGENT_OAUTH_GOOGLE_CLIENT_ID` / `POLYAGENT_OAUTH_GOOGLE_CLIENT_SECRET` are already set. The alternative, if browser-held tokens are not acceptable, is a server-side encrypted token store — a separate build, not this flag. Until Jon decides, the flag stays off and Google stays desktop-only.
+What enabling needs (the decision this flag holds): browser-held Google tokens, even memory-only, are a step past the desktop-keychain-only posture — the tokens sit in the browser while the tab is open and cross the server as Bearer headers on each tool call (the existing one-call pattern). No new Google Cloud step is needed: the broker callback (`https://polyagent.cloud/api/oauth/google/callback`) is the same redirect URI the desktop flow already uses, and `POLYAGENT_OAUTH_GOOGLE_CLIENT_ID` / `POLYAGENT_OAUTH_GOOGLE_CLIENT_SECRET` are already set. The alternative, if browser-held tokens are not acceptable, is a server-side encrypted token store — a separate build, not this flag. Until that decision is made, the flag stays off and Google stays desktop-only.
 
 ### Custom domain
 

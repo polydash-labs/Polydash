@@ -19,7 +19,7 @@
  * ENABLED must be exactly "1" or the route refuses with 503 and the
  * chat page hides the Google panel entirely. The flag defaults OFF:
  * browser-held Google tokens (even memory-only) are a posture
- * decision for Jon — see README "Hosted Google tools in web chat".
+ * decision for the operator — see README "Hosted Google tools in web chat".
  * Enabling the flag does NOT store a token on the server: it only
  * lets a tab that already holds the user's own token use this route.
  * A server-side token store would be a separate build, not this flag.

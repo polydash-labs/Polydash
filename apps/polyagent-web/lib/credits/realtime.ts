@@ -30,9 +30,9 @@
  * Audio runs ~10 tokens/sec in and ~20/sec out, so a minute of
  * continuous two-way talk is ~$0.03 of OpenAI cost on mini (~$0.10
  * on full) before context replay — which is why the Poly price is a
- * single per-minute rate Jon sets (POLYAGENT_CREDITS_REALTIME_USD_PER_MINUTE),
+ * single per-minute rate set by env (POLYAGENT_CREDITS_REALTIME_USD_PER_MINUTE),
  * not a token passthrough: $0.10/min on mini covers a talkative
- * session ~3x over. Jon's call on the exact rate.
+ * session ~3x over. The exact rate is an operator decision.
  *
  * Metering: reserve-then-settle, same store calls as hosted chat.
  * Minting reserves one block (POLYAGENT_CREDITS_REALTIME_MAX_MINUTES,

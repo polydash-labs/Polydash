@@ -91,7 +91,7 @@ export default function CreditsClient() {
   // Same $5 trial claim as chat (POST /api/credits/trial), so a signed-in
   // account that never claimed sees the button here too, whatever its
   // balance — not only a line telling them to
-  // go find it in chat (Jon, Dec 12: no button in chat, menu, or top-up).
+  // go find it in chat (Dec 12: no button in chat, menu, or top-up).
   // No email gate: a missing verified email answers with the fix on tap.
   const claimTrial = async () => {
     setTrialError("");

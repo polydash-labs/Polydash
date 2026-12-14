@@ -16,7 +16,7 @@ export function OPTIONS() {
  *
  * Auth: Bearer POLYAGENT_ROUTINES_CRON_SECRET. Vercel also generates a
  * CRON_SECRET of its own for projects with cron jobs; either value is
- * accepted, so Jon can set the routine secret to Vercel's generated
+ * accepted, so the routine secret can be set to Vercel's generated
  * one. When no secret is configured at all the endpoint 503s instead
  * of running anything — routines never run unauthenticated.
  *
