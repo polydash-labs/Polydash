@@ -33,6 +33,7 @@ import {
   isApprovalClassPolypadTool,
   summarizePolypadResult,
 } from "./polypad-actions.ts";
+import { buildQuoteCard, type BrokerCard } from "./broker-cards.ts";
 
 export const POLYPAD_MCP_URL = "https://polypad.family/api/mcp";
 
@@ -144,12 +145,13 @@ export async function executePolypadTool(
 export async function handlePolypadToolBody(
   body: unknown,
   fetchImpl: typeof fetch = fetch,
-): Promise<{ ok: true; tool: string; result: string; summary: string | null } | { ok: false; error: string; status: number }> {
+): Promise<{ ok: true; tool: string; result: string; summary: string | null; card: BrokerCard | null } | { ok: false; error: string; status: number }> {
   const parsed = parseToolCall(body);
   if ("error" in parsed) return { ok: false, error: parsed.error, status: 400 };
   try {
     const { text, summary } = await executePolypadTool(parsed.tool, parsed.arguments, fetchImpl);
-    return { ok: true, tool: parsed.tool, result: text, summary };
+    const card = parsed.tool === "polypad_quote_swap" ? buildQuoteCard(text) : null;
+    return { ok: true, tool: parsed.tool, result: text, summary, card };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Polypad did not answer.";
     return { ok: false, error: message, status: 502 };

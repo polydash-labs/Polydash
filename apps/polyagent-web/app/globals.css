@@ -737,3 +737,29 @@ header.site nav .btn { padding: 6px 14px; border-radius: 999px; font-size: 14px;
   .chat-costs { margin-bottom: 8px; }
   .wallet-card .btn { min-height: 44px; }
 }
+
+/* Broker transaction cards — Venmo/PayPal-simple, mobile-first. */
+.broker-card { margin: 12px 0; padding: 16px; border: 1px solid var(--line); border-radius: 20px; background: var(--surface, #fff); box-shadow: 0 8px 28px rgba(0,0,0,.10); max-width: 480px; }
+.broker-card-expired { opacity: .62; }
+.broker-card-head { display: flex; align-items: center; gap: 10px; }
+.broker-card-avatar { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; color: #fff; background: linear-gradient(135deg, #00875a, #00b578); }
+.broker-card-type { font-weight: 800; letter-spacing: .02em; }
+.broker-card-status { margin-left: auto; font-size: 12px; font-weight: 700; padding: 5px 10px; border-radius: 999px; background: rgba(0,181,120,.12); color: #00754a; }
+.broker-card-hero { margin: 14px 0 4px; font-size: 26px; line-height: 1.15; font-weight: 800; overflow-wrap: anywhere; }
+.broker-card-counterparty { margin: 6px 0; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-weight: 600; }
+.broker-badge { font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 999px; background: rgba(0,133,255,.12); color: #0057b8; }
+.broker-badge-muted { background: rgba(120,120,120,.14); color: var(--muted); }
+.broker-card-rows { margin: 12px 0; display: grid; gap: 8px; }
+.broker-card-rows > div { display: flex; justify-content: space-between; gap: 16px; font-size: 15px; }
+.broker-card-rows dt { color: var(--muted); }
+.broker-card-rows dd { margin: 0; font-weight: 650; text-align: right; overflow-wrap: anywhere; }
+.broker-card-trust { margin: 10px 0; padding: 10px 12px; border-radius: 12px; font-size: 14px; background: rgba(120,120,120,.10); }
+.broker-trust-pass { background: rgba(0,181,120,.12); }
+.broker-trust-caution, .broker-trust-unknown { background: rgba(255,170,0,.14); }
+.broker-trust-block { background: rgba(220,40,40,.12); }
+.broker-card-note { margin: 8px 0; font-size: 14px; color: var(--muted); }
+.broker-card-actions { display: grid; gap: 10px; margin-top: 14px; }
+.broker-approve { min-height: 52px; border: 0; border-radius: 999px; font: inherit; font-size: 17px; font-weight: 800; color: #fff; background: #00875a; cursor: pointer; }
+.broker-approve:disabled { opacity: .5; cursor: not-allowed; }
+.broker-cancel { min-height: 48px; border: 1px solid var(--line); border-radius: 999px; font: inherit; font-weight: 700; background: transparent; color: var(--ink); cursor: pointer; }
+.broker-card-foot { margin-top: 12px; font-size: 12.5px; color: var(--faint); text-align: center; }

@@ -35,7 +35,7 @@ export async function POST(request: Request) {
       // Ignore: the tool already ran and the user already has the
       // answer; a missing log row is not worth failing the turn over.
     }
-    return cors(json({ ok: true, tool: result.tool, result: result.result, summary: result.summary }));
+    return cors(json({ ok: true, tool: result.tool, result: result.result, summary: result.summary, card: result.card }));
   } catch (err) {
     return cors(storeUnavailable(err));
   }

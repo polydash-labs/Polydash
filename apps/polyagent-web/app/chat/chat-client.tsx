@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Markdown } from "@/components/markdown";
+import { BrokerCardView } from "@/components/broker-card";
+import { parsePayIntent, type BrokerCard } from "@/lib/broker-cards";
 import { POLYPAD_QUICK_ACTIONS, POLYPAD_READONLY_TOOL_DEFS, polypadActionPrompt } from "@/lib/polypad-actions";
 import { needsWebSearch } from "@/lib/credits/search-smart";
 import { GOOGLE_HOSTED_QUICK_ACTIONS, GOOGLE_HOSTED_TOOL_DEFS, googleHostedPrompt, isGoogleTool } from "@/lib/google-tools";
@@ -80,6 +82,8 @@ interface ChatMessage {
   image?: { mediaType: string; dataUrl: string };
   /** What the generated image cost, in cents, when one was generated. */
   imageCents?: number;
+  /** Broker transaction cards on this reply (structured parts, persisted locally). */
+  cards?: BrokerCard[];
 }
 
 interface Conversation {
@@ -1166,20 +1170,20 @@ export default function ChatClient() {
    * value, job id, balances) rides along so the reply shows the
    * numbers that matter.
    */
-  async function runPolypadToolCall(call: { id: string; name: string; arguments: Record<string, unknown> }): Promise<{ id: string; output: string }> {
+  async function runPolypadToolCall(call: { id: string; name: string; arguments: Record<string, unknown> }): Promise<{ id: string; output: string; card?: BrokerCard | null }> {
     try {
       const res = await fetch("/api/polypad/tools", {
         method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
         body: JSON.stringify({ tool: call.name, arguments: call.arguments }),
       });
-      const body = (await res.json().catch(() => ({}))) as { result?: string; summary?: string; error?: string };
+      const body = (await res.json().catch(() => ({}))) as { result?: string; summary?: string; error?: string; card?: BrokerCard | null };
       if (!res.ok) {
         return { id: call.id, output: typeof body.error === "string" && body.error ? body.error : "That Polypad lookup failed." };
       }
       const text = typeof body.result === "string" ? body.result : "";
       const summary = typeof body.summary === "string" && body.summary ? `\n\nPlain summary: ${body.summary}` : "";
-      return { id: call.id, output: text + summary };
+      return { id: call.id, output: text + summary, card: body.card ?? null };
     } catch {
       return { id: call.id, output: "That Polypad lookup did not answer. Try again in a moment." };
     }
@@ -1243,6 +1247,66 @@ export default function ChatClient() {
     }
   }
 
+  /** Build a Pay card via the server and append it as the reply. */
+  async function sendPayCard(convId: string, text: string) {
+    setStreaming(true);
+    try {
+      const res = await fetch("/api/cards/pay", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { card?: BrokerCard; error?: string };
+      const reply: ChatMessage = body.card
+        ? {
+            id: newMessageId(),
+            createdAt: Date.now(),
+            role: "assistant",
+            content: "Here's the payment — check it and tap Approve when ready. Nothing moves until you sign.",
+            cards: [body.card],
+          }
+        : {
+            id: newMessageId(),
+            createdAt: Date.now(),
+            role: "assistant",
+            content: body.error ?? "I couldn't build that payment card. Try: Pay Pilot Agent $25",
+          };
+      updateConversation(convId, (conv) => ({ ...conv, updatedAt: Date.now(), messages: [...conv.messages, reply] }));
+    } catch {
+      setStreamError("Couldn't reach the server. Check your connection and try again.");
+    } finally {
+      setStreaming(false);
+    }
+  }
+
+  /** Approve/Cancel tap on a broker card — server re-checks, never executes. */
+  async function handleCardAction(card: BrokerCard, action: "approve" | "cancel") {
+    try {
+      const res = await fetch("/api/cards/approve", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ card, action }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { card?: BrokerCard; error?: string };
+      const updated = body.card;
+      if (updated) {
+        setConversations((prev) =>
+          prev.map((conv) => ({
+            ...conv,
+            messages: conv.messages.map((m) =>
+              m.cards?.some((c) => c.card_id === updated.card_id)
+                ? { ...m, cards: m.cards.map((c) => (c.card_id === updated.card_id ? updated : c)) }
+                : m,
+            ),
+          })),
+        );
+      }
+      if (!res.ok && body.error) setStreamError(body.error);
+    } catch {
+      setStreamError("Couldn't reach the server. Nothing was sent.");
+    }
+  }
+
   async function send(userText: string, opts?: { regenerate?: boolean }) {
     const text = userText.trim();
     if (!text || streaming || !token) return;
@@ -1259,7 +1323,7 @@ export default function ChatClient() {
       );
       return;
     }
-    if (balance && balance.balanceCents <= 0) {
+    if (balance && balance.balanceCents <= 0 && !parsePayIntent(text)) {
       setNeedsTopup(true);
       setLastFailed(text);
       return;
@@ -1293,6 +1357,14 @@ export default function ChatClient() {
     // image) instead of the chat stream.
     if (isDrawRequest(text)) {
       void sendImage(convId, text);
+      return;
+    }
+    // Broker Pay card: "Pay Pilot Agent $25" builds a server-authored
+    // card (trust lookup server-side, fee $0.00) instead of a metered
+    // model turn. Nothing is sent — approval is a separate tap and
+    // web signing is not live yet; the card says so plainly.
+    if (parsePayIntent(text) && !opts?.regenerate) {
+      void sendPayCard(convId, text);
       return;
     }
     const history: ChatMessage[] = opts?.regenerate && active
@@ -1530,7 +1602,7 @@ export default function ChatClient() {
         // Name + arguments ride along so the server can replay the
         // function_call item before its output — the Responses API is
         // stateless and ends the stream without it (Dec 13, 2026).
-        toolResults = (await Promise.all(pendingCalls.map(async (call) => {
+        const toolOutcomes = await Promise.all(pendingCalls.map(async (call) => {
           if (isGoogleTool(call.name)) {
             const connection = googleRef.current;
             return connection
@@ -1543,8 +1615,19 @@ export default function ChatClient() {
           // The model asked for a tool that was never offered: refuse
           // it in plain words rather than executing anything unknown.
           return { id: call.id, output: `Unknown tool ${call.name}. Hosted chat only runs read-only Polypad and Google tools.` };
-        }))).map((result, index) => ({
-          ...result,
+        }));
+        const newCards: BrokerCard[] = toolOutcomes.flatMap((r) => ("card" in r && r.card ? [r.card as BrokerCard] : []));
+        if (newCards.length > 0) {
+          updateConversation(convId, (conv) => ({
+            ...conv,
+            messages: conv.messages.map((m, i) =>
+              i === conv.messages.length - 1 ? { ...m, cards: [...(m.cards ?? []), ...newCards] } : m,
+            ),
+          }));
+        }
+        toolResults = toolOutcomes.map((result, index) => ({
+          id: result.id,
+          output: result.output,
           name: pendingCalls[index].name,
           arguments: pendingCalls[index].arguments,
         }));
@@ -1569,7 +1652,7 @@ export default function ChatClient() {
       updateConversation(convId, (conv) => ({
         ...conv,
         messages: conv.messages
-          .filter((m) => !(m.role === "assistant" && !m.content.trim() && !m.image))
+          .filter((m) => !(m.role === "assistant" && !m.content.trim() && !m.image && !(m.cards && m.cards.length > 0)))
           .map((m) => (m.thinking ? { ...m, thinking: false } : m)),
       }));
       setStreaming(false);
@@ -2006,6 +2089,9 @@ export default function ChatClient() {
                         </p>
                       )}
                       <Markdown text={message.content} />
+                      {message.cards?.map((card) => (
+                        <BrokerCardView key={card.card_id} card={card} onAction={handleCardAction} />
+                      ))}
                       {message.content.trim() && (
                         <span className="msg-actions">
                           <button
