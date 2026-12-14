@@ -7,6 +7,7 @@ import {
   executePolypadPrepare,
   isAddress,
   prepareCallForCard,
+  withBrokerFeeStep,
 } from "@/lib/broker-signing";
 import { json, readJson, requireSession } from "@/lib/credits/http";
 import { executePolypadTool } from "@/lib/polypad-tools";
@@ -227,6 +228,8 @@ export async function POST(request: Request) {
         await store.putBrokerCard(session.userId, next, Date.now());
         return cors(json({ ok: true, card: next }));
       }
+      const lockSteps = withBrokerFeeStep(card, signer, prepared.steps);
+      if ("error" in lockSteps) return cors(json({ error: lockSteps.error, card }, 409));
       return save({
         ...card,
         state: "executing",
@@ -234,7 +237,7 @@ export async function POST(request: Request) {
           ...card.execution,
           signer,
           job_status: "screened_in",
-          signing_steps: prepared.steps,
+          signing_steps: lockSteps,
           signing_url: prepared.signingUrl,
           note: "Screening passed. Sign in your wallet to lock the money in escrow — it releases to the agent only when you approve the work.",
         },
@@ -274,13 +277,15 @@ export async function POST(request: Request) {
     if ("error" in call) return cors(json({ error: call.error, card }, 409));
     const prepared = await executePolypadPrepare(call.tool, call.args, signer);
     if ("error" in prepared) return cors(json({ error: prepared.error, card }, 409));
+    const steps = withBrokerFeeStep(card, signer, prepared.steps);
+    if ("error" in steps) return cors(json({ error: steps.error, card }, 409));
     return save({
       ...card,
       state: "executing",
       execution: {
         ...card.execution,
         signer,
-        signing_steps: prepared.steps,
+        signing_steps: steps,
         signing_url: prepared.signingUrl,
         note: prepared.headline
             ? `${prepared.headline} — check the steps below, then sign in your wallet. Nothing moves until you sign.`
