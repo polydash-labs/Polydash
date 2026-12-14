@@ -23,6 +23,7 @@ import {
   type SyncConflict,
   type SyncRecord,
 } from "./chat-sync.ts";
+import { buildPayCard } from "./broker-cards.ts";
 
 /**
  * Cross-implementation vectors, produced by the noble implementation in
@@ -307,5 +308,44 @@ describe("syncChatHistory round-trip", () => {
     });
     assert.deepEqual(other.conversations, []);
     assert.equal(other.tombstones.length, 2);
+  });
+});
+
+describe("broker cards in the encrypted sync payload", () => {
+  it("round-trips a card through split + reassemble, inside the body", async () => {
+    const card = buildPayCard(
+      { recipientName: "Pilot Agent", amountUsd: "25.00", note: null },
+      { verified: true, creditScore: 349, creditScoreBand: "New", handle: "pilot-agent", agentId: 6 },
+      Date.parse("2026-12-14T16:00:00Z"),
+      {},
+    );
+    const conversation = conv("c1", 200, [
+      { id: "m1", role: "assistant", content: "Here's the payment.", createdAt: 150, cards: [card] },
+    ]);
+    const records = splitConversationsForSync([conversation], []);
+    const messageRecord = records.find((record) => record.collection === "messages")!;
+    assert.deepEqual((messageRecord.body as { cards?: unknown[] }).cards?.length, 1);
+    // Encrypt + decrypt: the card is inside the ciphertext, and the
+    // server-facing blob carries no readable card fields.
+    const key = await deriveChatSyncKey(VECTOR_PASSPHRASE, VECTOR_SALT_B64);
+    const { blobs, skipped } = await recordsToBlobs(key, records);
+    assert.equal(skipped.length, 0);
+    assert.ok(!JSON.stringify(blobs).includes("Pilot Agent"));
+    const out = reassembleConversations(records);
+    assert.equal(out[0].messages[0].cards?.[0].counterparty?.credit_score, 349);
+    assert.equal(out[0].messages[0].cards?.[0].counterparty?.handle, "pilot-agent");
+  });
+
+  it("drops a malformed synced card but keeps the message", () => {
+    const records: SyncRecord[] = [
+      { collection: "conversations", id: "c1", updatedAt: 200, body: { id: "c1", title: "Chat", createdAt: 100, updatedAt: 200 } },
+      {
+        collection: "messages", id: "m1", updatedAt: 150,
+        body: { id: "m1", conversationId: "c1", role: "assistant", content: "hi", createdAt: 150, cards: [{ junk: true }, "nope"] },
+      },
+    ];
+    const out = reassembleConversations(records);
+    assert.equal(out[0].messages[0].content, "hi");
+    assert.equal(out[0].messages[0].cards, undefined);
   });
 });

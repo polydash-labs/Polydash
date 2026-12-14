@@ -12,8 +12,11 @@
  * - `messages`: one blob per message, body { id, conversationId, role,
  *   content, createdAt, promptTokens, completionTokens, citations,
  *   stopped, ... } — the desktop StoredMessage shape, plus the web's
- *   cost fields (costCents, searchCents, imageCents), which the
- *   desktop ignores on read. A generated image's bytes are NOT synced
+ *   cost fields (costCents, searchCents, imageCents) and broker
+ *   transaction cards (cards), which the desktop ignores on read —
+ *   additive fields inside the encrypted body, so old clients keep
+ *   working and the server still only sees ciphertext. A generated
+ *   image's bytes are NOT synced
  *   (they can exceed the server's per-blob cap); the image stays on
  *   the device that made it, and the cost still syncs.
  *
@@ -36,6 +39,8 @@
  * as the newest envelope, so every device converges on it.
  */
 
+import { parseBrokerCard, type BrokerCard } from "./broker-cards.ts";
+
 export const PBKDF2_ITERATIONS = 210_000;
 export const SYNC_KEY_BYTES = 32;
 export const SYNC_NONCE_BYTES = 12;
@@ -43,6 +48,10 @@ export const SYNC_NONCE_BYTES = 12;
 export const MAX_SYNC_CIPHERTEXT = 380_000;
 /** Push at most the server's batch size per request. */
 export const MAX_PUSH_BATCH = 100;
+/** Cards ride inside the message body; cap their JSON so one card can
+ *  never push the whole message over the per-blob sync cap (the text
+ *  still syncs; the card stays on the device that made it). */
+export const MAX_SYNC_CARDS_JSON = 100_000;
 
 export interface ChatSyncMessage {
   id: string;
@@ -56,6 +65,8 @@ export interface ChatSyncMessage {
   searchCents?: number;
   /** Cost of a generated image on this reply; the image bytes do not sync. */
   imageCents?: number;
+  /** Broker transaction cards on this reply (encrypted with the body). */
+  cards?: BrokerCard[];
 }
 
 export interface ChatSyncConversation {
@@ -225,6 +236,10 @@ export function messageBody(conversationId: string, message: ChatSyncMessage): R
   if (message.searchCents !== undefined) body.searchCents = message.searchCents;
   if (message.search) body.search = message.search;
   if (message.imageCents !== undefined) body.imageCents = message.imageCents;
+  if (message.cards && message.cards.length > 0) {
+    const cardsJson = JSON.stringify(message.cards);
+    if (cardsJson.length <= MAX_SYNC_CARDS_JSON) body.cards = message.cards;
+  }
   return body;
 }
 
@@ -293,6 +308,16 @@ function messageFromBody(body: unknown): ChatSyncMessage | null {
     if (typeof webCalls === "number") message.search = { webCalls };
   }
   if (typeof item.imageCents === "number") message.imageCents = item.imageCents;
+  if (Array.isArray(item.cards)) {
+    // Validate each card's shape; a malformed card is dropped, the
+    // message itself still loads. Terminal states stay as stored —
+    // a synced pending card renders expired once its time passes,
+    // it never resurrects as approvable (expiry is checked live).
+    const cards = item.cards
+      .map((card) => parseBrokerCard(card))
+      .filter((card): card is BrokerCard => card !== null);
+    if (cards.length > 0) message.cards = cards;
+  }
   const promptTokens = typeof item.promptTokens === "number" ? item.promptTokens : 0;
   const completionTokens = typeof item.completionTokens === "number" ? item.completionTokens : 0;
   if (promptTokens !== 0 || completionTokens !== 0) {
