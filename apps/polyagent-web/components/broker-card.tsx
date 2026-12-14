@@ -107,11 +107,16 @@ export function BrokerCardView({
   }
 
   return (
-    <section className={`broker-card${expired ? " broker-card-expired" : ""}`} aria-label={`${LABELS[card.type]} card`}>
+    <section
+      className={`broker-card broker-card-${card.type}${expired ? " broker-card-expired" : ""}`}
+      data-state={expired && card.state === "pending_approval" ? "expired" : card.state}
+      aria-label={`${LABELS[card.type]} card`}
+      aria-busy={busy}
+    >
       <header className="broker-card-head">
         <span className="broker-card-avatar" aria-hidden="true">{initial}</span>
         <span className="broker-card-type">{LABELS[card.type]}</span>
-        <span className="broker-card-status">{statusWord(card, expired)}</span>
+        <span className="broker-card-status" role="status">{statusWord(card, expired)}</span>
       </header>
 
       <p className="broker-card-hero">{card.hero}</p>
@@ -142,7 +147,7 @@ export function BrokerCardView({
       )}
 
       {card.warnings && card.warnings.length > 0 && (
-        <ul className="broker-card-warnings">
+        <ul className="broker-card-warnings" role="alert">
           {card.warnings.map((warning) => (
             <li key={warning}>⚠️ {warning}</li>
           ))}
@@ -208,7 +213,7 @@ export function BrokerCardView({
               <div><dt>What it holds</dt><dd>{card.fields.what_it_holds}</dd></div>
             )}
             {card.fields.total_eth && (
-              <div><dt>You pay</dt><dd>{card.fields.total_eth}</dd></div>
+              <div className="broker-row-total"><dt>You pay</dt><dd>{card.fields.total_eth}</dd></div>
             )}
           </>
         )}
@@ -228,7 +233,7 @@ export function BrokerCardView({
           <dt>Network fee</dt>
           <dd>{card.fees.network_estimate_usd != null ? `~$${card.fees.network_estimate_usd}` : "Shown when you sign"}</dd>
         </div>
-        <div>
+        <div className="broker-row-fee">
           <dt>Polyagent fee</dt>
           <dd>
             ${card.fees.broker_fee_usd}
@@ -238,10 +243,10 @@ export function BrokerCardView({
           </dd>
         </div>
         {(card.type === "pay" || card.type === "escrow") && card.fields.total_usd && (
-          <div><dt>You pay in total</dt><dd>${card.fields.total_usd}</dd></div>
+          <div className="broker-row-total"><dt>You pay in total</dt><dd>${card.fields.total_usd}</dd></div>
         )}
         {pending && secondsLeft != null && (
-          <div><dt>Quote expires in</dt><dd>{secondsLeft}s</dd></div>
+          <div className="broker-expiry"><dt>Quote expires in</dt><dd>{secondsLeft}s</dd></div>
         )}
       </dl>
 
@@ -255,7 +260,7 @@ export function BrokerCardView({
         </p>
       )}
 
-      <p className={`broker-card-trust broker-trust-${card.trust.safety_verdict}`}>
+      <p className={`broker-card-trust broker-trust-${card.trust.safety_verdict}`} role="status">
         {card.trust.safety_verdict === "pass" && "✅ "}
         {card.trust.safety_verdict === "caution" && "⚠️ "}
         {card.trust.safety_verdict === "block" && "⛔ "}
@@ -307,11 +312,14 @@ export function BrokerCardView({
             type="button"
             className="broker-approve"
             disabled={busy || blocked || uncheckedQuote}
+            aria-busy={busy}
             aria-label={`Approve: ${card.hero}`}
             onClick={() => void act("approve")}
           >
-            {blocked
-              ? "Blocked for safety"
+            {busy
+              ? "Working…"
+              : blocked
+                ? "Blocked for safety"
               : uncheckedQuote
                 ? "Safety check didn't run"
                 : caution && !cautionArmed

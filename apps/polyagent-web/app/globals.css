@@ -738,66 +738,312 @@ header.site nav .btn { padding: 6px 14px; border-radius: 999px; font-size: 14px;
   .wallet-card .btn { min-height: 44px; }
 }
 
-/* Broker transaction cards — Venmo/PayPal-simple, mobile-first. */
-.broker-card { margin: 12px 0; padding: 16px; border: 1px solid var(--line); border-radius: 20px; background: var(--surface, #fff); box-shadow: 0 8px 28px rgba(0,0,0,.10); max-width: 480px; }
-.broker-card-expired { opacity: .62; }
-.broker-card-head { display: flex; align-items: center; gap: 10px; }
-.broker-card-avatar { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; color: #fff; background: linear-gradient(135deg, #00875a, #00b578); }
-.broker-card-type { font-weight: 800; letter-spacing: .02em; }
-.broker-card-status { margin-left: auto; font-size: 12px; font-weight: 700; padding: 5px 10px; border-radius: 999px; background: rgba(0,181,120,.12); color: #00754a; }
-.broker-card-hero { margin: 14px 0 4px; font-size: 26px; line-height: 1.15; font-weight: 800; overflow-wrap: anywhere; }
-.broker-card-counterparty { margin: 6px 0; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-weight: 600; }
-.broker-badge { font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 999px; background: rgba(0,133,255,.12); color: #0057b8; }
-.broker-badge-muted { background: rgba(120,120,120,.14); color: var(--muted); }
-.broker-card-rows { margin: 12px 0; display: grid; gap: 8px; }
-.broker-card-rows > div { display: flex; justify-content: space-between; gap: 16px; font-size: 15px; }
-.broker-card-rows dt { color: var(--muted); }
-.broker-card-rows dd { margin: 0; font-weight: 650; text-align: right; overflow-wrap: anywhere; }
-.broker-card-trust { margin: 10px 0; padding: 10px 12px; border-radius: 12px; font-size: 14px; background: rgba(120,120,120,.10); }
-.broker-trust-pass { background: rgba(0,181,120,.12); }
-.broker-trust-caution, .broker-trust-unknown { background: rgba(255,170,0,.14); }
-.broker-trust-block { background: rgba(220,40,40,.12); }
-.broker-card-note { margin: 8px 0; font-size: 14px; color: var(--muted); }
-.broker-card-actions { display: grid; gap: 10px; margin-top: 14px; }
-.broker-approve { min-height: 52px; border: 0; border-radius: 999px; font: inherit; font-size: 17px; font-weight: 800; color: #fff; background: #00875a; cursor: pointer; }
-.broker-approve:disabled { opacity: .5; cursor: not-allowed; }
-.broker-cancel { min-height: 48px; border: 1px solid var(--line); border-radius: 999px; font: inherit; font-weight: 700; background: transparent; color: var(--ink); cursor: pointer; }
-.broker-card-foot { margin-top: 12px; font-size: 12.5px; color: var(--faint); text-align: center; }
+/* ============================================================
+   Broker transaction cards — commercial grade (Dec 14, 2026).
+   One scoped design system for Quote / Pay / Escrow / Fund /
+   Receipt cards and the agent picker. The site is dark-only;
+   cards are a deliberate dark-glass surface with their own ink
+   tokens so text contrast never depends on page variables
+   (the old card fell back to a white surface under white text).
+   ============================================================ */
+.broker-card, .agent-picker {
+  --bc-ink: #f7faf8;
+  --bc-muted: #b3c0b6;
+  --bc-faint: #93a499;
+  --bc-line: rgba(255, 255, 255, 0.09);
+  --bc-panel: rgba(0, 0, 0, 0.30);
+  --bc-accent: #00e676;
+  --bc-accent-ink: #04140c;
+  --bc-amber: #ffb340;
+  --bc-red: #ff6b5e;
+  --bc-blue: #6cb8ff;
+  position: relative;
+  width: min(480px, 100%);
+  margin: 14px 0;
+  padding: 20px;
+  color: var(--bc-ink);
+  border: 1px solid rgba(0, 230, 118, 0.28);
+  border-radius: 24px;
+  background:
+    radial-gradient(420px 180px at 85% -20%, rgba(0, 230, 118, 0.16), transparent 60%),
+    linear-gradient(165deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0) 45%),
+    #101512;
+  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.broker-card::before, .agent-picker::before {
+  content: ""; position: absolute; inset: 0 0 auto; height: 3px;
+  border-radius: 24px 24px 0 0;
+  background: linear-gradient(90deg, transparent, rgba(0, 230, 118, 0.85), transparent);
+}
+.broker-card-expired, .broker-card[data-state="cancelled"] { filter: saturate(0.55); }
+.broker-card-expired .broker-card-hero, .broker-card[data-state="cancelled"] .broker-card-hero { color: var(--bc-muted); }
+.broker-card[data-state="failed"] { border-color: rgba(255, 107, 94, 0.45); }
+.broker-card[data-state="done"] { border-color: rgba(0, 230, 118, 0.55); }
 
-/* Broker Phase 2: handles, warnings, agent picker. */
-.broker-handle { color: var(--muted); font-weight: 600; font-size: 14px; }
-.broker-card-warnings { margin: 10px 0; padding: 10px 12px 10px 32px; border-radius: 12px; background: rgba(255,170,0,.14); font-size: 14px; display: grid; gap: 6px; }
-.broker-card-details { margin-top: 10px; font-size: 14px; }
-.broker-card-details summary { cursor: pointer; color: var(--muted); font-weight: 650; min-height: 32px; }
-.agent-picker { margin: 12px 0; padding: 16px; border: 1px solid var(--line); border-radius: 20px; background: var(--surface, #fff); box-shadow: 0 8px 28px rgba(0,0,0,.10); max-width: 480px; }
+.broker-card-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.broker-card-avatar {
+  flex: 0 0 42px; width: 42px; height: 42px; border-radius: 50%;
+  display: grid; place-items: center;
+  font-size: 17px; font-weight: 800; color: var(--bc-accent-ink);
+  background: linear-gradient(140deg, #5cffab, #00c853);
+  box-shadow: 0 0 0 3px rgba(0, 230, 118, 0.16), 0 6px 14px rgba(0, 200, 83, 0.30);
+}
+.broker-card-type {
+  font-size: 13px; font-weight: 750; letter-spacing: 0.09em;
+  text-transform: uppercase; color: var(--bc-muted);
+}
+.broker-card-status {
+  margin-left: auto; flex: 0 1 auto; text-align: center;
+  font-size: 12px; font-weight: 750; letter-spacing: 0.02em;
+  padding: 6px 11px; border-radius: 999px;
+  border: 1px solid rgba(0, 230, 118, 0.35);
+  background: rgba(0, 230, 118, 0.12); color: #7dffb8;
+  white-space: nowrap;
+}
+.broker-card[data-state="done"] .broker-card-status { background: var(--bc-accent); color: var(--bc-accent-ink); border-color: transparent; }
+.broker-card[data-state="executing"] .broker-card-status,
+.broker-card[data-state="approved"] .broker-card-status {
+  border-color: rgba(255, 179, 64, 0.45); background: rgba(255, 179, 64, 0.13); color: #ffd08a;
+}
+.broker-card[data-state="failed"] .broker-card-status {
+  border-color: rgba(255, 107, 94, 0.5); background: rgba(255, 107, 94, 0.14); color: #ffb3ab;
+}
+.broker-card[data-state="cancelled"] .broker-card-status,
+.broker-card[data-state="expired"] .broker-card-status,
+.broker-card-expired .broker-card-status {
+  border-color: var(--bc-line); background: rgba(255, 255, 255, 0.06); color: var(--bc-muted);
+}
+
+.broker-card-hero {
+  margin: 16px 0 2px; font-size: clamp(26px, 6.4vw, 31px);
+  line-height: 1.12; font-weight: 780; letter-spacing: -0.028em;
+  color: var(--bc-ink);
+}
+.broker-card-counterparty {
+  margin: 10px 0 0; display: flex; gap: 7px; flex-wrap: wrap;
+  align-items: center; font-weight: 650; font-size: 15px;
+}
+.broker-handle { color: var(--bc-faint); font-weight: 600; font-size: 14px; }
+.broker-badge {
+  font-size: 12px; font-weight: 750; line-height: 1;
+  padding: 5px 9px; border-radius: 999px;
+  border: 1px solid rgba(108, 184, 255, 0.4);
+  background: rgba(108, 184, 255, 0.13); color: #a8d4ff;
+  white-space: nowrap;
+}
+.broker-badge-muted {
+  border-color: var(--bc-line);
+  background: rgba(255, 255, 255, 0.055); color: var(--bc-muted);
+}
+.broker-card-task { margin: 10px 0 0; font-size: 16px; font-weight: 620; color: var(--bc-muted); }
+
+/* Amount rows: one quiet panel, hairline dividers, fee + total
+   get visual weight so the cost is impossible to miss. */
+.broker-card-rows {
+  margin: 16px 0 0; padding: 6px 14px;
+  display: grid; border: 1px solid var(--bc-line);
+  border-radius: 16px; background: var(--bc-panel);
+}
+.broker-card-rows > div {
+  display: flex; justify-content: space-between; align-items: baseline;
+  gap: 18px; padding: 9px 0; font-size: 15px;
+}
+.broker-card-rows > div + div { border-top: 1px solid rgba(255, 255, 255, 0.055); }
+.broker-card-rows dt { color: var(--bc-muted); flex: 0 1 auto; }
+.broker-card-rows dd { margin: 0; font-weight: 680; text-align: right; color: var(--bc-ink); }
+.broker-card-rows .broker-row-fee dd { color: #7dffb8; }
+.broker-card-rows .broker-row-total { padding-top: 11px; }
+.broker-card-rows .broker-row-total dt { color: var(--bc-ink); font-weight: 700; }
+.broker-card-rows .broker-row-total dd { font-size: 17px; font-weight: 800; }
+.broker-expiry dd { color: var(--bc-amber); font-weight: 800; }
+
+.broker-card-trust {
+  margin: 14px 0 0; padding: 12px 14px; border-radius: 14px;
+  font-size: 14px; line-height: 1.45; color: var(--bc-ink);
+  border: 1px solid var(--bc-line); border-left: 3px solid var(--bc-faint);
+  background: rgba(255, 255, 255, 0.045);
+}
+.broker-trust-pass { border-left-color: var(--bc-accent); background: rgba(0, 230, 118, 0.09); }
+.broker-trust-caution, .broker-trust-unknown { border-left-color: var(--bc-amber); background: rgba(255, 179, 64, 0.10); }
+.broker-trust-block { border-left-color: var(--bc-red); background: rgba(255, 107, 94, 0.11); }
+.broker-card-warnings {
+  margin: 14px 0 0; padding: 12px 14px 12px 34px; border-radius: 14px;
+  border: 1px solid rgba(255, 179, 64, 0.35);
+  background: rgba(255, 179, 64, 0.10);
+  font-size: 14px; line-height: 1.45; display: grid; gap: 6px;
+}
+.broker-card-note { margin: 12px 0 0; font-size: 14px; line-height: 1.5; color: var(--bc-muted); }
+.broker-card-note a { color: #7dffb8; text-underline-offset: 3px; }
+.broker-card-note a:hover { color: var(--bc-accent); }
+
+.broker-card-actions { display: grid; gap: 10px; margin-top: 18px; }
+.broker-approve {
+  position: relative; min-height: 54px; padding: 0 22px;
+  border: 0; border-radius: 999px; font: inherit;
+  font-size: 17px; font-weight: 800; letter-spacing: -0.01em;
+  color: var(--bc-accent-ink, #04140c);
+  background: linear-gradient(180deg, #3dff8f, #00d563);
+  box-shadow: 0 10px 24px rgba(0, 213, 99, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  cursor: pointer;
+  transition: transform 0.14s ease, box-shadow 0.14s ease, filter 0.14s ease;
+}
+.broker-approve:hover:not(:disabled) { filter: brightness(1.05); transform: translateY(-1px); box-shadow: 0 14px 28px rgba(0, 213, 99, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.45); }
+.broker-approve:active:not(:disabled) { transform: translateY(0) scale(0.99); }
+.broker-approve:disabled {
+  background: rgba(255, 255, 255, 0.10); color: var(--bc-faint, #93a499);
+  box-shadow: none; cursor: not-allowed;
+}
+.broker-approve[aria-busy="true"]::after {
+  content: ""; position: absolute; right: 20px; top: 50%;
+  width: 18px; height: 18px; margin-top: -9px; border-radius: 50%;
+  border: 2.5px solid rgba(4, 20, 12, 0.25); border-top-color: #04140c;
+  animation: broker-spin 0.7s linear infinite;
+}
+@keyframes broker-spin { to { transform: rotate(360deg); } }
+.broker-cancel {
+  min-height: 50px; padding: 0 22px; border-radius: 999px;
+  border: 1px solid var(--bc-line, rgba(255,255,255,.09));
+  font: inherit; font-weight: 700; font-size: 16px;
+  background: rgba(255, 255, 255, 0.03); color: var(--bc-ink, #f7faf8);
+  cursor: pointer; transition: background 0.14s ease, border-color 0.14s ease;
+}
+.broker-cancel:hover:not(:disabled) { background: rgba(255, 255, 255, 0.07); border-color: rgba(255, 255, 255, 0.22); }
+.broker-cancel:disabled { color: var(--bc-faint, #93a499); cursor: not-allowed; }
+.broker-card :focus-visible, .agent-picker :focus-visible {
+  outline: 3px solid rgba(0, 230, 118, 0.75); outline-offset: 2px;
+}
+.broker-card-foot {
+  margin-top: 16px; padding-top: 13px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 12.5px; line-height: 1.45; color: var(--bc-faint);
+  text-align: center; letter-spacing: 0.01em;
+}
+.broker-card-details { margin-top: 14px; font-size: 14px; }
+.broker-card-details summary {
+  cursor: pointer; color: var(--bc-muted); font-weight: 680;
+  min-height: 36px; display: flex; align-items: center; border-radius: 8px;
+}
+.broker-card-details summary:hover { color: var(--bc-ink); }
+
+/* Fund quantity stepper */
+.broker-stepper {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 16px; margin: 16px 0 0; padding: 8px;
+  border: 1px solid var(--bc-line); border-radius: 999px; background: var(--bc-panel);
+  font-weight: 800; font-size: 17px;
+}
+.broker-stepper button {
+  width: 48px; height: 48px; flex: 0 0 48px; border-radius: 50%;
+  border: 1px solid rgba(0, 230, 118, 0.35);
+  background: rgba(0, 230, 118, 0.10); color: #7dffb8;
+  font: inherit; font-size: 22px; font-weight: 800; cursor: pointer;
+  transition: background 0.14s ease, transform 0.14s ease;
+}
+.broker-stepper button:hover:not(:disabled) { background: rgba(0, 230, 118, 0.2); }
+.broker-stepper button:active:not(:disabled) { transform: scale(0.95); }
+.broker-stepper button:disabled { opacity: 0.35; cursor: not-allowed; }
+
+/* Signing steps */
+.broker-card-steps {
+  margin: 14px 0 0; padding: 14px 14px 14px 36px; display: grid; gap: 8px;
+  border: 1px solid var(--bc-line); border-radius: 14px; background: var(--bc-panel);
+  font-size: 14.5px; font-weight: 620; line-height: 1.45;
+}
+
+/* Agent picker — same surface, same tokens. */
 .agent-picker-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.agent-picker-head h3 { margin: 0; font-size: 19px; }
-.agent-picker-message { margin: 10px 0; padding: 10px 12px; border-radius: 12px; background: rgba(255,170,0,.14); font-size: 14.5px; }
-.agent-picker-group h4 { margin: 14px 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.agent-picker-head h3 { margin: 0; font-size: 20px; letter-spacing: -0.02em; }
+.agent-picker-message {
+  margin: 14px 0 0; padding: 12px 14px; border-radius: 14px;
+  border: 1px solid rgba(255, 179, 64, 0.35);
+  background: rgba(255, 179, 64, 0.10); font-size: 14.5px; line-height: 1.45;
+}
+.agent-picker-group h4 {
+  margin: 18px 0 9px; font-size: 12px; font-weight: 750;
+  text-transform: uppercase; letter-spacing: 0.09em; color: var(--bc-faint);
+}
 .agent-picker-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .agent-picker-chips .btn { min-height: 44px; }
-.agent-picker-search { display: grid; gap: 6px; margin-top: 14px; font-weight: 650; font-size: 14px; }
-.agent-picker-search input, .agent-picker-amount input, .agent-picker-nickname { font: inherit; font-size: 16px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: transparent; color: var(--ink); min-height: 48px; box-sizing: border-box; width: 100%; }
-.agent-picker-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.agent-picker-search { display: grid; gap: 7px; margin-top: 16px; font-weight: 680; font-size: 14px; color: var(--bc-muted); }
+.agent-picker-search input, .agent-picker-amount input, .agent-picker-nickname {
+  font: inherit; font-size: 16px; padding: 12px 14px; min-height: 50px;
+  border: 1px solid var(--bc-line); border-radius: 14px;
+  background: rgba(0, 0, 0, 0.35); color: var(--bc-ink);
+  box-sizing: border-box; width: 100%;
+}
+.agent-picker-search input::placeholder, .agent-picker-nickname::placeholder { color: var(--bc-faint); }
+.agent-picker-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 9px; }
 .agent-picker-row { display: flex; gap: 8px; align-items: stretch; }
-.agent-picker-main { flex: 1; display: flex; align-items: center; gap: 12px; text-align: left; font: inherit; color: var(--ink); background: transparent; border: 1px solid var(--line); border-radius: 16px; padding: 10px 12px; min-height: 56px; cursor: pointer; min-width: 0; }
+.agent-picker-main {
+  flex: 1; display: flex; align-items: center; gap: 12px; min-width: 0;
+  text-align: left; font: inherit; color: var(--bc-ink);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--bc-line); border-radius: 16px;
+  padding: 11px 13px; min-height: 58px; cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.14s ease;
+}
+.agent-picker-main:hover { border-color: rgba(0, 230, 118, 0.5); background: rgba(0, 230, 118, 0.06); }
+.agent-picker-main:active { transform: scale(0.99); }
 .agent-picker-names { display: grid; gap: 1px; min-width: 0; }
 .agent-picker-names strong { overflow-wrap: anywhere; }
-.agent-picker-names small { color: var(--muted); }
+.agent-picker-names small { color: var(--bc-faint); }
 .agent-picker-badges { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
-.agent-picker-save { min-height: 56px; }
+.agent-picker-save { min-height: 58px; }
 .agent-picker-nickname { width: 130px; flex: 0 0 130px; }
-.agent-picker-amount { display: grid; gap: 12px; margin-top: 8px; }
-.agent-picker-amount label { display: grid; gap: 6px; font-weight: 650; font-size: 14px; }
+.agent-picker-amount { display: grid; gap: 12px; margin-top: 10px; }
+.agent-picker-amount label { display: grid; gap: 7px; font-weight: 680; font-size: 14px; color: var(--bc-muted); }
+.agent-picker .notice, .agent-picker .note { color: var(--bc-muted); }
+
+/* Homepage broker hero: copy left, example card right. */
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(300px, 420px); gap: 36px; align-items: center; }
+.hero-copy { min-width: 0; }
+.hero-card { margin: 0; width: 100%; }
+.hero-card .broker-card-hero { font-size: 27px; }
+.hero-trust {
+  display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 18px 0 0; padding: 0;
+  list-style: none; color: var(--muted); font-size: 14px; font-weight: 620;
+}
+.hero-trust li::before { content: "✓ "; color: var(--accent); font-weight: 800; }
+@media (max-width: 900px) {
+  .hero-grid { grid-template-columns: 1fr; gap: 26px; }
+  .hero-card { max-width: 480px; }
+}
+
+/* Pricing: fee transparency panel. */
+.fee-panel {
+  margin: 18px 0 8px; padding: 22px;
+  border: 1px solid rgba(0, 230, 118, 0.3); border-radius: 22px;
+  background:
+    radial-gradient(420px 180px at 85% -20%, rgba(0, 230, 118, 0.13), transparent 60%),
+    linear-gradient(165deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0) 45%),
+    #101512;
+  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.4);
+}
+.fee-panel h2 { margin-top: 0; }
+.fee-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 16px 0; }
+.fee-cell {
+  padding: 14px; border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 16px; background: rgba(0, 0, 0, 0.3);
+}
+.fee-cell strong { display: block; font-size: 16px; color: var(--ink); margin-bottom: 4px; }
+.fee-cell span { color: var(--muted); font-size: 13.5px; line-height: 1.45; display: block; }
+@media (max-width: 800px) { .fee-grid { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 420px) { .fee-grid { grid-template-columns: 1fr; } .fee-panel { padding: 18px; } }
+
+/* Phones: the card is the product — full-bleed confidence at 390px. */
 @media (max-width: 480px) {
-  .agent-picker, .broker-card { max-width: none; }
+  .broker-card, .agent-picker { padding: 18px; border-radius: 22px; margin: 12px 0; }
+  .broker-card-hero { font-size: 27px; }
+  .broker-card-rows { padding: 4px 13px; }
+  .broker-card-rows > div { font-size: 14.5px; gap: 14px; }
+  .broker-card-status { font-size: 11.5px; padding: 5px 9px; }
+  .broker-card-type { font-size: 12px; }
   .agent-picker-nickname { width: 104px; flex-basis: 104px; }
   .agent-picker-badges { flex-direction: column; align-items: flex-end; }
 }
-
-/* Broker Phase 3: escrow task, fund quantity stepper. */
-.broker-card-task { margin: 8px 0 0; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
-.broker-stepper { display: flex; align-items: center; gap: 16px; margin: 14px 0 2px; font-weight: 800; font-size: 17px; }
-.broker-stepper button { width: 48px; height: 48px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--ink); font: inherit; font-size: 22px; font-weight: 800; cursor: pointer; }
-.broker-stepper button:disabled { opacity: .4; cursor: not-allowed; }
-.broker-card-steps { margin: 10px 0 0; padding-left: 20px; display: grid; gap: 6px; font-size: 14.5px; font-weight: 600; }
+@media (prefers-reduced-motion: reduce) {
+  .broker-approve, .broker-cancel, .broker-stepper button, .agent-picker-main { transition: none; }
+  .broker-approve[aria-busy="true"]::after { animation-duration: 1.6s; }
+}

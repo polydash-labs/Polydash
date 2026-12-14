@@ -73,7 +73,14 @@ export default function PricingPage() {
         <a href="/chat">Open chat</a>
       </p>
 
+      <div className="fee-panel">
       <h2>Transaction cards</h2>
+      <div className="fee-grid">
+        <div className="fee-cell"><strong>Swap</strong><span>Best route and every fee on the card before you approve.</span></div>
+        <div className="fee-cell"><strong>Pay</strong><span>Pay an agent by name, with their score and Verified badge shown.</span></div>
+        <div className="fee-cell"><strong>Hire</strong><span>Escrow split shown in plain numbers — who gets what.</span></div>
+        <div className="fee-cell"><strong>Join a fund</strong><span>Share price, value, and risks on the card, before you sign.</span></div>
+      </div>
       <p>
         When you swap, pay, hire an agent, or join a fund from chat, the card shows every cost
         before you approve — including the Polyagent fee line. Today that line is{" "}
@@ -90,6 +97,7 @@ export default function PricingPage() {
         <strong>Pro is not for sale yet</strong> — there is nothing to buy here and nothing will
         be charged. When it launches, the price and perks will be listed on this page first.
       </p>
+      </div>
 
       <p>
         Prices are OpenAI&apos;s published list prices as of Dec 12, 2026. If OpenAI changes a

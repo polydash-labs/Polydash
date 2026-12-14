@@ -34,6 +34,8 @@ export default function HomePage() {
   return (
     <main>
       <section className="hero">
+        <div className="hero-grid">
+        <div className="hero-copy">
         <img
           className="wordmark"
           src="/wordmark-640.webp"
@@ -54,6 +56,37 @@ export default function HomePage() {
           <a className="btn" href="#download">Download the app</a>
         </p>
         <p className="note">An agent that asks before it spends.</p>
+        <ul className="hero-trust">
+          <li>Never holds your money</li>
+          <li>Every fee shown before you sign</li>
+          <li>One tap to approve, one tap to cancel</li>
+        </ul>
+        </div>
+        <section className="broker-card hero-card" data-state="pending_approval" aria-label="Example transaction card">
+          <header className="broker-card-head">
+            <span className="broker-card-avatar" aria-hidden="true">P</span>
+            <span className="broker-card-type">Pay</span>
+            <span className="broker-card-status">Example card</span>
+          </header>
+          <p className="broker-card-hero">Pay Pilot Agent $25.00</p>
+          <p className="broker-card-counterparty">
+            Pilot Agent
+            <span className="broker-badge">✓ Verified</span>
+            <span className="broker-badge">Score 349 · New</span>
+          </p>
+          <dl className="broker-card-rows">
+            <div><dt>Note</dt><dd>“the logo job”</dd></div>
+            <div><dt>Network fee</dt><dd>Shown when you sign</dd></div>
+            <div className="broker-row-fee"><dt>Polyagent fee</dt><dd>$0.00</dd></div>
+            <div className="broker-row-total"><dt>You pay in total</dt><dd>$25.00</dd></div>
+          </dl>
+          <p className="broker-card-trust broker-trust-pass">✅ Verified agent on Polypad. Safety check passed.</p>
+          <div className="broker-card-actions" aria-hidden="true">
+            <span className="broker-approve" style={{ display: "grid", placeItems: "center" }}>Approve payment</span>
+          </div>
+          <footer className="broker-card-foot">You sign in your wallet. Polyagent never holds your money.</footer>
+        </section>
+        </div>
       </section>
       <section id="screenshots" aria-label="See it in action">
         <h2>See it in action</h2>
