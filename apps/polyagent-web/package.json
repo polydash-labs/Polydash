@@ -11,6 +11,7 @@
     "test": "node --experimental-strip-types --experimental-test-module-mocks --test \"lib/**/*.test.ts\" \"components/**/*.test.ts\""
   },
   "dependencies": {
+    "@circle-fin/developer-controlled-wallets": "^10.8.1",
     "@fontsource/inter": "^5.3.1",
     "@fontsource/jetbrains-mono": "^5.3.1",
     "@privy-io/react-auth": "^3.53.1",

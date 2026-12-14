@@ -5,6 +5,7 @@ import { Markdown } from "@/components/markdown";
 import { BrokerCardView } from "@/components/broker-card";
 import { AgentSetupCardView } from "@/components/agent-setup-card";
 import { parseAgentSetupIntent } from "@/lib/agent-setup";
+import { parseUsdcPayIntent } from "@/lib/circle-usdc";
 import { BrokerActionForm, BrokerActionPicker } from "@/components/broker-action-form";
 import { parseActionIntent } from "@/lib/broker-action-catalog";
 import { AgentPicker, type PickerAgent } from "@/components/agent-picker";
@@ -1507,6 +1508,39 @@ export default function ChatClient() {
     }
   }
 
+  /** Build a Pay USDC card via the server (Circle / Arc testnet demo). */
+  async function sendUsdcPayCard(convId: string, text: string) {
+    setStreaming(true);
+    try {
+      const res = await fetch("/api/cards/usdc-pay", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { card?: BrokerCard; error?: string };
+      const reply: ChatMessage = body.card
+        ? {
+            id: newMessageId(),
+            createdAt: Date.now(),
+            role: "assistant",
+            content:
+              "Here's the USDC payment — Arc testnet demo, test money only. Check the amount, caps, and address, then tap Approve.",
+            cards: [body.card],
+          }
+        : {
+            id: newMessageId(),
+            createdAt: Date.now(),
+            role: "assistant",
+            content: body.error ?? "I couldn't build that USDC card. Try: Pay 0.10 USDC to 0x…",
+          };
+      updateConversation(convId, (conv) => ({ ...conv, updatedAt: Date.now(), messages: [...conv.messages, reply] }));
+    } catch {
+      setStreamError("Couldn't reach the server. Check your connection and try again.");
+    } finally {
+      setStreaming(false);
+    }
+  }
+
   /** Picker choice -> Pay or Hire card for that exact agent (server re-resolves). */
   function handlePickerPick(agent: PickerAgent, amountUsd: string, note: string | null) {
     const escrowTask = picker?.escrowTask ?? null;
@@ -1550,7 +1584,7 @@ export default function ChatClient() {
         else if (body.error) setStreamError(body.error);
         return;
       }
-      const res = await fetch("/api/cards/approve", {
+      const res = await fetch(card.type === "usdc_pay" && action === "approve" ? "/api/cards/usdc-pay" : "/api/cards/approve", {
         method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
         body: JSON.stringify({ card, action, cautionConfirmed: opts?.cautionConfirmed === true }),
@@ -1579,7 +1613,7 @@ export default function ChatClient() {
       );
       return;
     }
-    if (balance && balance.balanceCents <= 0 && !parsePayIntent(text) && !parseEscrowIntent(text) && !parseFundIntent(text) && !parseAgentSetupIntent(text) && !parseActionIntent(text)) {
+    if (balance && balance.balanceCents <= 0 && !parsePayIntent(text) && !parseEscrowIntent(text) && !parseFundIntent(text) && !parseAgentSetupIntent(text) && !parseUsdcPayIntent(text) && !parseActionIntent(text)) {
       setNeedsTopup(true);
       setLastFailed(text);
       return;
@@ -1620,6 +1654,10 @@ export default function ChatClient() {
     // (trust/live lookups server-side, Polyagent fee $0.00) instead of
     // a metered model turn. Nothing is sent — approval is a separate
     // tap, then the user's wallet signs.
+    if (parseUsdcPayIntent(text) && !opts?.regenerate) {
+      void sendUsdcPayCard(convId, text);
+      return;
+    }
     if (parsePayIntent(text) && !opts?.regenerate) {
       void sendPayCard(convId, text);
       return;

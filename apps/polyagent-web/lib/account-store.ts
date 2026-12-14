@@ -349,6 +349,8 @@ export interface AccountStore {
    */
   putBrokerCard(userId: string, card: BrokerCard, now: number): Promise<void>;
   getBrokerCard(userId: string, cardId: string): Promise<BrokerCard | null>;
+  /** Recent stored cards, newest first (daily-cap accounting). */
+  listBrokerCards(userId: string, limit?: number): Promise<BrokerCard[]>;
 }
 
 export class MemoryAccountStore implements AccountStore {
@@ -929,6 +931,13 @@ export class MemoryAccountStore implements AccountStore {
   async getBrokerCard(userId: string, cardId: string): Promise<BrokerCard | null> {
     const card = this.brokerCards.get(`${userId}:${cardId}`);
     return card ? (JSON.parse(JSON.stringify(card)) as BrokerCard) : null;
+  }
+  async listBrokerCards(userId: string, limit = 100): Promise<BrokerCard[]> {
+    return [...this.brokerCards.entries()]
+      .filter(([key]) => key.startsWith(`${userId}:`))
+      .map(([, card]) => JSON.parse(JSON.stringify(card)) as BrokerCard)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))
+      .slice(0, limit);
   }
 
   async adminStats(): Promise<AdminStats> {
@@ -1568,6 +1577,13 @@ export async function createPostgresStore(
         SELECT payload FROM polyagent_broker_cards WHERE user_id = ${userId} AND id = ${cardId}
       `;
       return rows[0]?.payload ?? null;
+    },
+    async listBrokerCards(userId, limit = 100) {
+      const rows = await sql<Array<{ payload: BrokerCard }>>`
+        SELECT payload FROM polyagent_broker_cards
+        WHERE user_id = ${userId} ORDER BY updated_at DESC LIMIT ${limit}
+      `;
+      return rows.map((r) => r.payload);
     },
     async getWalletOwner(address) {
       const rows = await sql<Array<{ userId: string }>>`

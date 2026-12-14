@@ -15,6 +15,7 @@ const LABELS: Record<BrokerCard["type"], string> = {
   receipt: "Receipt",
   agent_setup: "Agent setup",
   action: "Transaction",
+  usdc_pay: "Pay USDC",
 };
 
 /** Header/approve label: generic action cards carry their own plain label. */
@@ -228,6 +229,18 @@ export function BrokerCardView({
             )}
           </>
         )}
+        {(card.type === "usdc_pay" || card.fields.network) && card.fields.amount_usdc && (
+          <>
+            <div><dt>Amount</dt><dd>{card.fields.amount_usdc} USDC</dd></div>
+            <div><dt>Network</dt><dd>{card.fields.network} · testnet demo</dd></div>
+            {card.fields.recipient_address && (
+              <div><dt>To</dt><dd>{card.fields.recipient_address.slice(0, 8)}…{card.fields.recipient_address.slice(-6)}</dd></div>
+            )}
+            {card.fields.per_payment_cap_usdc && (
+              <div><dt>Your caps</dt><dd>{card.fields.per_payment_cap_usdc} USDC each · {card.fields.daily_cap_usdc} USDC/day ({card.fields.spent_today_usdc} sent today)</dd></div>
+            )}
+          </>
+        )}
         {card.fields.route_provider && (
           <div><dt>Best route</dt><dd>{card.fields.route_provider}</dd></div>
         )}
@@ -242,7 +255,7 @@ export function BrokerCardView({
         )}
         <div>
           <dt>Network fee</dt>
-          <dd>{card.fees.network_estimate_usd != null ? `~$${card.fees.network_estimate_usd}` : "Shown when you sign"}</dd>
+          <dd>{card.fees.network_estimate_usd != null ? `~$${card.fees.network_estimate_usd}` : card.type === "usdc_pay" || card.fields.network ? "Paid in test USDC on Arc" : "Shown when you sign"}</dd>
         </div>
         <div className="broker-row-fee">
           <dt>Polyagent fee</dt>
@@ -253,7 +266,7 @@ export function BrokerCardView({
               : ""}
           </dd>
         </div>
-        {(card.type === "pay" || card.type === "escrow") && card.fields.total_usd && (
+        {(card.type === "pay" || card.type === "escrow" || card.type === "usdc_pay") && card.fields.total_usd && (
           <div className="broker-row-total"><dt>You pay in total</dt><dd>${card.fields.total_usd}</dd></div>
         )}
         {pending && secondsLeft != null && (
@@ -286,7 +299,7 @@ export function BrokerCardView({
         <p className="broker-card-note">
           Proof:{" "}
           <a
-            href={`https://robinhoodchain.blockscout.com/tx/${card.execution.tx_hash}`}
+            href={card.fields.explorer_url ?? `https://robinhoodchain.blockscout.com/tx/${card.execution.tx_hash}`}
             target="_blank"
             rel="noreferrer"
           >
@@ -346,11 +359,13 @@ export function BrokerCardView({
                     ? "Approve & send for screening"
                     : card.type === "fund"
                       ? "Approve share purchase"
+                      : card.type === "usdc_pay"
+                        ? "Approve USDC payment"
                       : `Approve ${cardLabel(card).toLowerCase()}`}
           </button>
           {caution && cautionArmed && (
             <p className="broker-card-note">
-              One more tap on Approve sends this for signing. Nothing moves until you sign.
+              {card.type === "usdc_pay" ? "One more tap on Approve sends the test USDC." : "One more tap on Approve sends this for signing. Nothing moves until you sign."}
             </p>
           )}
           <button type="button" className="broker-cancel" disabled={busy} onClick={() => void act("cancel")}>
@@ -360,7 +375,7 @@ export function BrokerCardView({
       )}
 
 
-      {(card.state === "approved" || card.state === "executing") && token && onUpdate && (
+      {(card.state === "approved" || card.state === "executing") && card.type !== "usdc_pay" && token && onUpdate && (
         signing ? (
           <CardSigner card={card} token={token} onUpdate={onUpdate} />
         ) : (
@@ -404,7 +419,7 @@ export function BrokerCardView({
         </details>
       )}
 
-      <footer className="broker-card-foot">You sign in your wallet. Polyagent never holds your money.</footer>
+      <footer className="broker-card-foot">{card.type === "usdc_pay" || card.fields.network ? "Arc testnet demo — test USDC only, no real money. Mainnet stays off until you turn it on." : "You sign in your wallet. Polyagent never holds your money."}</footer>
     </section>
   );
 }
