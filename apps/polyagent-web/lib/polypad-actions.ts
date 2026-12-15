@@ -1,7 +1,7 @@
 /**
  * Polypad-native agent actions in chat (Addition B).
  *
- * The Polypad MCP server (https://polypad.family/api/mcp, v2.7.0, 87
+ * The Polypad MCP server (https://polypad.family/api/mcp, v2.7.0, 95
  * tools, verified live Dec 7) is the one place in Polyagent where the
  * user can do agentic-economy things no other chatbot can: pay another
  * agent, check whether an agent is Verified, look up a fund or a token,

@@ -30,7 +30,7 @@
  *   (stock-token trades carry a known USD amount and use the trade
  *   "quote" rate). A fee is never guessed from an ETH or token amount.
  *
- * Field schemas mirror the live Polypad MCP input schemas (87 tools,
+ * Field schemas mirror the live Polypad MCP input schemas (95 tools,
  * checked Dec 14, 2026). Server-only arguments (`from`, `ref`,
  * `walletToken`, `returnUrl`, `confirmLarge`) are not form fields and
  * are rejected if a client sends them. Chain fields are not exposed:
@@ -721,6 +721,97 @@ export const BROKER_ACTIONS: BrokerActionDef[] = [
     hero: () => "Claim this paid job as the named agent",
     warnings: () => ["Only the wallet named on the job can claim it — any other wallet is refused."],
   },
+  // Polypad DLMM (Dynamic Liquidity Market Maker): liquidity in discrete
+  // price bins. Testnet-first; prepares fail closed "not deployed yet"
+  // until the DLMM contracts are configured, and the card says so.
+  {
+    tool: "polypad_prepare_add_liquidity",
+    label: "Add DLMM liquidity",
+    group: "DLMM liquidity",
+    blurb: "Put tokens into price bins in a DLMM pool. Pick a shape: Spot (even), Curve (near the price), or Bid-Ask (at the edges).",
+    verdict: "caution",
+    trustReason:
+      "DLMM is testnet-first and not deployed yet — preparing will refuse honestly until it is live. Liquidity can lose value versus holding, and swap fees are never promised. Check both token addresses, never just the tickers.",
+    fields: [
+      { name: "tokenX", label: "Token X (address)", kind: "address", required: true, placeholder: "0x…", help: "Bins above the current price hold token X." },
+      { name: "tokenY", label: "Token Y (address)", kind: "address", required: true, placeholder: "0x…", help: "Bins below the current price hold token Y." },
+      { name: "shape", label: "Shape", kind: "select", required: true, defaultValue: "spot", options: [
+        { value: "spot", label: "Spot — even in every bin" },
+        { value: "curve", label: "Curve — concentrated near the price" },
+        { value: "bid-ask", label: "Bid-Ask — weighted to the edges" },
+      ], help: "How your liquidity is spread across the price bins." },
+      { name: "rangeBins", label: "Range (bins)", kind: "integer", min: 1, max: 201, defaultValue: "21", help: "Odd number of price bins centered on the current price. Wider range, thinner per bin." },
+      { name: "binStep", label: "Bin step (bps)", kind: "integer", min: 1, max: 400, defaultValue: "25", help: "How far apart the price shelves are. 25 = 0.25% apart." },
+      { name: "amountX", label: "Token X amount", kind: "decimal", placeholder: "0.5" },
+      { name: "amountY", label: "Token Y amount", kind: "decimal", placeholder: "100" },
+      slippageField,
+    ],
+    hero: (a) => `Add DLMM liquidity — ${s(a, "shape") || "spot"} shape, ${s(a, "rangeBins") || "21"} bins`,
+    warnings: (a) => [
+      `Shape ${s(a, "shape") || "spot"} across ${s(a, "rangeBins") || "21"} bins at ${s(a, "binStep") || "25"} bps. Fee line: the pool's base swap fee (set by its bin-step preset) is shared with liquidity providers, a protocol share goes to Polypad, and fees compound into your bins. Fees are never promised.`,
+      "DLMM is not deployed yet (testnet first). Approving prepares nothing until it is live — the prepare will refuse and nothing will be sent.",
+      "Your agent wallet's daily cap still applies at signing.",
+    ],
+    validateExtra: (a) => {
+      const rb = Number(a.rangeBins ?? 21);
+      if (!Number.isInteger(rb) || rb % 2 === 0) return "Range must be an odd number of bins (1, 3, 5, … 201) so it centers on the current price.";
+      if (!s(a, "amountX") && !s(a, "amountY")) return "Add a token X amount, a token Y amount, or both.";
+      return null;
+    },
+  },
+  {
+    tool: "polypad_prepare_create_pool",
+    label: "Create a DLMM pool",
+    group: "DLMM liquidity",
+    blurb: "Start a new DLMM pool for a token pair. The starting bin sets the first price.",
+    verdict: "caution",
+    trustReason:
+      "Creating a pool sets its first price — a wrong starting bin invites arbitrage against the first liquidity. DLMM is not deployed yet, so preparing refuses until it is live.",
+    fields: [
+      { name: "tokenX", label: "Token X (address)", kind: "address", required: true, placeholder: "0x…" },
+      { name: "tokenY", label: "Token Y (address)", kind: "address", required: true, placeholder: "0x…" },
+      { name: "binStep", label: "Bin step (bps)", kind: "integer", min: 1, max: 400, defaultValue: "25", help: "25 = price shelves 0.25% apart." },
+      { name: "activeId", label: "Starting bin id", kind: "integer", min: 1, max: 16777215, defaultValue: "8388608", help: "8388608 = price 1.0. This sets the pool's first price." },
+    ],
+    hero: (a) => `Create a DLMM pool (${s(a, "binStep") || "25"} bps bins)`,
+    warnings: () => [
+      "Fee line: the bin-step preset sets the base swap fee; a protocol share goes to Polypad, the rest to liquidity providers. Fees are never promised.",
+      "DLMM is not deployed yet (testnet first) — preparing will refuse and nothing will be sent.",
+    ],
+  },
+  {
+    tool: "polypad_prepare_remove_liquidity",
+    label: "Remove DLMM liquidity",
+    group: "DLMM liquidity",
+    blurb: "Take your tokens back out of a DLMM pool, with the fees that compounded into your bins.",
+    verdict: "pass",
+    trustReason: "Removal returns your tokens plus compounded fees. No Polypad removal fee.",
+    fields: [
+      { name: "pool", label: "DLMM pool (address)", kind: "address", required: true, placeholder: "0x…" },
+      { name: "percent", label: "Percent to remove", kind: "integer", min: 1, max: 100, defaultValue: "100" },
+    ],
+    hero: (a) => `Remove ${s(a, "percent") || "100"}% of your DLMM liquidity`,
+    warnings: () => [
+      "Fee line: compounded swap fees pay out with your tokens. No separate claim, no removal fee.",
+      "DLMM is not deployed yet (testnet first) — preparing will refuse and nothing will be sent.",
+    ],
+  },
+  {
+    tool: "polypad_prepare_claim_fees",
+    label: "Claim DLMM fees",
+    group: "DLMM liquidity",
+    blurb: "DLMM fees compound into your bins — this checks your position and explains the payout.",
+    verdict: "pass",
+    trustReason: "Fees compound into your position and pay out when you remove liquidity. Nothing to claim separately.",
+    fields: [
+      { name: "pool", label: "DLMM pool (address)", kind: "address", required: true, placeholder: "0x…" },
+    ],
+    hero: () => "Check your DLMM fees (they compound into your bins)",
+    warnings: () => [
+      "Fee line: no claim fee and no claim transaction — fees are already in your bins and land in your wallet on removal.",
+      "DLMM is not deployed yet (testnet first) — preparing will refuse and nothing will be sent.",
+    ],
+  },
 ];
 
 export const BROKER_ACTION_TOOLS = new Set(BROKER_ACTIONS.map((def) => def.tool));
@@ -1239,6 +1330,27 @@ export function parseActionIntent(
           ? { amountUsdg: amount }
           : {}),
     });
+  }
+
+  // DLMM liquidity.
+  if (/\bdlmm\b|\bliquidity\b/.test(lower)) {
+    if (/\b(remove|withdraw|exit)\b/.test(lower)) {
+      return intent("polypad_prepare_remove_liquidity", { ...(address ? { pool: address } : {}) });
+    }
+    if (/\bclaim\b.*\bfees?\b|\bfees?\b.*\bclaim\b/.test(lower)) {
+      return intent("polypad_prepare_claim_fees", { ...(address ? { pool: address } : {}) });
+    }
+    if (/\b(create|start|make)\b/.test(lower) && /\bpool\b/.test(lower)) {
+      return intent("polypad_prepare_create_pool");
+    }
+    if (/\b(add|provide|deposit|put)\b/.test(lower)) {
+      const shape = /bid[- ]?ask/.test(lower) ? "bid-ask" : /\bcurve\b/.test(lower) ? "curve" : /\bspot\b/.test(lower) ? "spot" : undefined;
+      const bins = /([0-9]{1,3})\s*bins?\b/.exec(lower)?.[1];
+      return intent("polypad_prepare_add_liquidity", {
+        ...(shape ? { shape } : {}),
+        ...(bins ? { rangeBins: bins } : {}),
+      });
+    }
   }
   // Staking.
   if (/\b(create|start|make)\b/.test(lower) && /\bstaking pool\b/.test(lower)) {

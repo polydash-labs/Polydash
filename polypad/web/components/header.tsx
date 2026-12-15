@@ -24,6 +24,7 @@ const primaryLinks: NavLink[] = [
   { href: '/create', label: 'Create a token' },
   { href: '/terminal', label: 'Terminal' },
   { href: '/stake', label: 'Stake' },
+  { href: '/dlmm', label: 'DLMM' },
   { href: '/nfts', label: 'NFTs' },
 ];
 
