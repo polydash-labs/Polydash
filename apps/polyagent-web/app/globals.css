@@ -1031,6 +1031,14 @@ header.site nav .btn { padding: 6px 14px; border-radius: 999px; font-size: 14px;
 .fee-cell span { color: var(--muted); font-size: 13.5px; line-height: 1.45; display: block; }
 @media (max-width: 800px) { .fee-grid { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 420px) { .fee-grid { grid-template-columns: 1fr; } .fee-panel { padding: 18px; } }
+.pack-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 16px 0; }
+.pack-card { position: relative; border: 1px solid var(--line); border-radius: 14px; padding: 18px 14px 14px; display: grid; gap: 8px; align-content: start; }
+.pack-card strong { font-size: 20px; color: var(--ink); }
+.pack-card span { color: var(--muted); font-size: 13.5px; line-height: 1.45; }
+.pack-card .btn { text-align: center; margin-top: 6px; }
+.pack-card-popular { border-color: rgba(0, 230, 118, 0.7); background: rgba(0, 230, 118, 0.06); }
+.pack-badge { position: absolute; top: -10px; left: 14px; background: var(--accent); color: var(--accent-ink) !important; font-size: 11px !important; font-weight: 700; padding: 2px 10px; border-radius: 999px; }
+@media (max-width: 800px) { .pack-grid { grid-template-columns: 1fr; } }
 
 /* Phones: the card is the product — full-bleed confidence at 390px. */
 @media (max-width: 480px) {

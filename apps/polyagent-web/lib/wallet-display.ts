@@ -61,7 +61,12 @@ export function formatEthBalance(ethBalance: string): string {
  * is never asked to sign in again after topping up. Without a session
  * the plain pay page is returned.
  */
-export function topUpHref(sessionToken: string | null | undefined): string {
-  if (!sessionToken?.trim()) return "/credits/pay";
-  return `/credits/pay?session=${encodeURIComponent(sessionToken.trim())}`;
+export function topUpHref(sessionToken: string | null | undefined, amountDollars?: number): string {
+  const parts: string[] = [];
+  if (sessionToken?.trim()) parts.push(`session=${encodeURIComponent(sessionToken.trim())}`);
+  if (amountDollars != null && Number.isFinite(amountDollars) && amountDollars >= 1) {
+    parts.push(`amount=${Math.round(amountDollars)}`);
+  }
+  const query = parts.join("&");
+  return query ? `/credits/pay?${query}` : "/credits/pay";
 }
