@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { makeCtx } from './core';
 import {
-  buildDistribution, liquidityConfig, liquidityStatus, liquidityVerdict,
+  buildDistribution, feeLine, liquidityConfig, liquidityStatus, liquidityVerdict,
   listLiquidityPools, parseShape, prepareAddLiquidity, prepareClaimFees,
   prepareCreatePool, prepareRemoveLiquidity, quoteLiquidity, shapeWeight,
 } from './liquidity';
@@ -98,6 +98,14 @@ test('quote previews bin math while undeployed, labeled, with verdict + caps', a
   assert.match(String(q.fee), /never promised/);
   assert.match(String(q.caps), /daily cap/);
   assert.equal((q.safety as { verdict: string }).verdict, 'block');
+});
+
+test('fee copy: bin step 25 preset is 0.25%, not 25%', () => {
+  // LB preset baseFactor 10000 at binStep 25: 10000*25/1e6 = 0.25%.
+  const line = feeLine(25, 10_000, 500);
+  assert.match(line, /Base swap fee about 0\.25% per trade/);
+  assert.doesNotMatch(line, /about 25%/);
+  assert.match(line, /5% of fees go to the protocol/);
 });
 
 test('verdict: unchecked cannot pass', () => {
