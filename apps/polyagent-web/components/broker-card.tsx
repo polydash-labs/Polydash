@@ -16,11 +16,15 @@ const LABELS: Record<BrokerCard["type"], string> = {
   agent_setup: "Agent setup",
   action: "Transaction",
   usdc_pay: "Pay USDC",
+  link: "Continue",
+  info: "Info",
 };
 
 /** Header/approve label: generic action cards carry their own plain label. */
 function cardLabel(card: BrokerCard): string {
-  return card.type === "action" && card.action?.label ? card.action.label : LABELS[card.type];
+  if (card.type === "action" && card.action?.label) return card.action.label;
+  if ((card.type === "link" || card.type === "info") && card.fields.card_label) return card.fields.card_label;
+  return LABELS[card.type];
 }
 
 export type BrokerCardAction = "approve" | "cancel" | "requote";
@@ -46,6 +50,8 @@ function statusWord(card: BrokerCard, expired: boolean): string {
       return "Expired";
     case "failed":
       return "Failed";
+    case "info":
+      return card.type === "link" ? "Continue there" : "Live read";
   }
 }
 
@@ -128,6 +134,9 @@ export function BrokerCardView({
       </header>
 
       <p className="broker-card-hero">{card.hero}</p>
+      {card.type === "link" && card.fields.link_blurb && (
+        <p className="broker-card-note">{card.fields.link_blurb}</p>
+      )}
 
       {card.counterparty && (
         <p className="broker-card-counterparty">
@@ -194,6 +203,10 @@ export function BrokerCardView({
           card.action?.rows.map((row) => (
             <div key={row.label}><dt>{row.label}</dt><dd>{row.value}</dd></div>
           ))}
+        {(card.type === "link" || card.type === "info") &&
+          card.detail_rows?.map((row, index) => (
+            <div key={`${row.label}-${index}`}><dt>{row.label}</dt><dd>{row.value}</dd></div>
+          ))}
         {card.type === "escrow" && card.fields.amount_usd && (
           <>
             <div><dt>You put in escrow</dt><dd>${card.fields.amount_usd}</dd></div>
@@ -253,6 +266,8 @@ export function BrokerCardView({
         {card.fields.protections && (
           <div><dt>Protections</dt><dd>{card.fields.protections}</dd></div>
         )}
+        {card.type !== "link" && card.type !== "info" && (
+          <>
         <div>
           <dt>Network fee</dt>
           <dd>{card.fees.network_estimate_usd != null ? `~$${card.fees.network_estimate_usd}` : card.type === "usdc_pay" || card.fields.network ? "Paid in test USDC on Arc" : "Shown when you sign"}</dd>
@@ -266,6 +281,8 @@ export function BrokerCardView({
               : ""}
           </dd>
         </div>
+          </>
+        )}
         {(card.type === "pay" || card.type === "escrow" || card.type === "usdc_pay") && card.fields.total_usd && (
           <div className="broker-row-total"><dt>You pay in total</dt><dd>${card.fields.total_usd}</dd></div>
         )}
@@ -335,6 +352,19 @@ export function BrokerCardView({
       )}
       {expired && card.state === "pending_approval" && (
         <p className="broker-card-note">This quote expired. Ask again for a fresh one — nothing was sent.</p>
+      )}
+
+      {card.type === "link" && card.fields.link_url && (
+        <div className="broker-card-actions">
+          <a
+            className="broker-approve broker-link-button"
+            href={card.fields.link_url}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {card.fields.link_label ?? "Open"}
+          </a>
+        </div>
       )}
 
       {pending && (
@@ -419,7 +449,15 @@ export function BrokerCardView({
         </details>
       )}
 
-      <footer className="broker-card-foot">{card.type === "usdc_pay" || card.fields.network ? "Arc testnet demo — test USDC only, no real money. Mainnet stays off until you turn it on." : "You sign in your wallet. Polyagent never holds your money."}</footer>
+      <footer className="broker-card-foot">
+        {card.type === "usdc_pay" || card.fields.network
+          ? "Arc testnet demo — test USDC only, no real money. Mainnet stays off until you turn it on."
+          : card.type === "info"
+            ? "Read-only — nothing was sent or signed."
+            : card.type === "link"
+              ? "This finishes on the page above, signed by you. Polyagent never holds your money."
+              : "You sign in your wallet. Polyagent never holds your money."}
+      </footer>
     </section>
   );
 }

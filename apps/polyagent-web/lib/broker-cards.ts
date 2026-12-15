@@ -20,7 +20,7 @@ import type { BrokerActionPayload } from "./broker-action-catalog.ts";
 
 export { brokerFeeBps };
 
-export type BrokerCardType = "quote" | "pay" | "escrow" | "fund" | "receipt" | "agent_setup" | "action" | "usdc_pay";
+export type BrokerCardType = "quote" | "pay" | "escrow" | "fund" | "receipt" | "agent_setup" | "action" | "usdc_pay" | "link" | "info";
 export type BrokerCardState =
   | "pending_approval"
   | "approved"
@@ -28,7 +28,9 @@ export type BrokerCardState =
   | "done"
   | "failed"
   | "cancelled"
-  | "expired";
+  | "expired"
+  /** Deep-link / info cards: nothing to approve or sign. */
+  | "info";
 
 export interface BrokerCard {
   card_id: string;
@@ -60,6 +62,8 @@ export interface BrokerCard {
    * this stored payload only (lib/broker-action-catalog.ts).
    */
   action?: BrokerActionPayload | null;
+  /** Deep-link / info cards: plain display rows (PR 3). */
+  detail_rows?: Array<{ label: string; value: string }> | null;
   fees: {
     network_estimate_usd: string | null;
     broker_fee_bps: number;
@@ -651,12 +655,22 @@ export function parseBrokerCard(value: unknown): BrokerCard | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const card = value as BrokerCard;
   if (typeof card.card_id !== "string" || !card.card_id) return null;
-  if (!["quote", "pay", "escrow", "fund", "receipt", "agent_setup", "action", "usdc_pay"].includes(card.type)) return null;
+  if (!["quote", "pay", "escrow", "fund", "receipt", "agent_setup", "action", "usdc_pay", "link", "info"].includes(card.type)) return null;
   if (typeof card.hero !== "string" || !card.fields || typeof card.fields !== "object") return null;
   if (!card.fees || typeof card.fees.broker_fee_usd !== "string") return null;
   if (!card.trust || typeof card.trust.safety_verdict !== "string") return null;
   if (!card.execution || typeof card.execution !== "object") return null;
   if (card.warnings !== undefined && !Array.isArray(card.warnings)) return null;
+  if (card.detail_rows !== undefined && card.detail_rows !== null) {
+    if (!Array.isArray(card.detail_rows)) return null;
+    for (const row of card.detail_rows) {
+      if (!row || typeof row.label !== "string" || typeof row.value !== "string") return null;
+    }
+  }
+  if (card.type === "link") {
+    const url = card.fields.link_url ?? "";
+    if (!/^https:\/\/(polypad\.family|polyagent\.cloud)\//.test(url)) return null;
+  }
   if (card.type === "action") {
     const action = card.action;
     if (!action || typeof action !== "object") return null;
