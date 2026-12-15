@@ -351,6 +351,13 @@ export interface AccountStore {
   getBrokerCard(userId: string, cardId: string): Promise<BrokerCard | null>;
   /** Recent stored cards, newest first (daily-cap accounting). */
   listBrokerCards(userId: string, limit?: number): Promise<BrokerCard[]>;
+  /**
+   * Serialize a short check-and-reserve critical section per user
+   * (daily-cap accounting). Postgres: transaction-scoped advisory
+   * lock, so it holds across serverless instances. Memory: promise
+   * chain. Keep fn short — never hold across a network transfer.
+   */
+  withBrokerCardLock<T>(userId: string, fn: () => Promise<T>): Promise<T>;
 }
 
 export class MemoryAccountStore implements AccountStore {
@@ -938,6 +945,16 @@ export class MemoryAccountStore implements AccountStore {
       .map(([, card]) => JSON.parse(JSON.stringify(card)) as BrokerCard)
       .sort((a, b) => b.created_at.localeCompare(a.created_at))
       .slice(0, limit);
+  }
+
+  private brokerCardLocks = new Map<string, Promise<unknown>>();
+  async withBrokerCardLock<T>(userId: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.brokerCardLocks.get(userId) ?? Promise.resolve();
+    let release!: () => void;
+    const mine = new Promise<void>((r) => { release = r; });
+    this.brokerCardLocks.set(userId, prev.then(() => mine));
+    await prev;
+    try { return await fn(); } finally { release(); }
   }
 
   async adminStats(): Promise<AdminStats> {
@@ -1584,6 +1601,12 @@ export async function createPostgresStore(
         WHERE user_id = ${userId} ORDER BY updated_at DESC LIMIT ${limit}
       `;
       return rows.map((r) => r.payload);
+    },
+    async withBrokerCardLock(userId, fn) {
+      return sql.begin(async (tx) => {
+        await tx`SELECT pg_advisory_xact_lock(hashtext(${`polyagent-broker-cards:${userId}`}))`;
+        return fn();
+      });
     },
     async getWalletOwner(address) {
       const rows = await sql<Array<{ userId: string }>>`

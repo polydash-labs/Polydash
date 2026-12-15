@@ -117,7 +117,12 @@ export function spentTodayFromCards(cards: BrokerCard[], now: number = Date.now(
   let total = 0;
   for (const card of cards) {
     if (card.type !== "usdc_pay" && card.type !== "receipt") continue;
-    if (!card.fields.circle_tx_id) continue; // only submitted transfers count
+    // Submitted transfers count, and so does an "executing" card:
+    // approve writes that state as an atomic reservation (under the
+    // per-user broker-card lock) BEFORE the transfer is submitted, so
+    // two same-second approvals cannot both read the same spent-so-far
+    // and slip past the daily cap together.
+    if (!card.fields.circle_tx_id && card.state !== "executing") continue;
     if (card.created_at.slice(0, 10) !== today) continue;
     const amount = Number(card.fields.amount_usdc);
     if (Number.isFinite(amount) && amount > 0) total += amount;
