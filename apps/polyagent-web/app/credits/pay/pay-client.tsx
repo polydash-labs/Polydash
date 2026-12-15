@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   POLYDASH_BUY_URL,
   POLYDASH_WETH_POOL_ID,
@@ -34,6 +35,8 @@ import { qrModules } from "@/lib/qr";
  * same thing: the Privy access token is exchanged for a Polyagent
  * session at /api/credits/privy/session.
  */
+
+const CreditWalletPay = dynamic(() => import("@/components/wallet/credit-wallet-pay"), { ssr: false });
 
 const PRESETS = [5, 10, 25, 50];
 /** Top-up cap in dollars (server default: 100,000 cents = $1,000). */
@@ -329,6 +332,22 @@ export default function PayClient() {
     await load(token);
   }
 
+  /** Wallet payment sent in-page: hand the hash to the same submit
+   * endpoint (pending until 10 confirmations; polling credits it). */
+  async function handleWalletSent(hash: string) {
+    setTxHash(hash);
+    try {
+      await fetch("/api/credits/submit", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ txHash: hash, chainId: 4663 }),
+      });
+    } catch {
+      // Watcher still auto-detects; polling below credits on landing.
+    }
+    await load(token);
+  }
+
   function pickAmount(value: number) {
     setAmount(Math.min(MAX_DOLLARS, Math.max(1, Math.round(value * 100) / 100)));
     setCustomAmount("");
@@ -483,6 +502,15 @@ export default function PayClient() {
                     $Polydash on Robinhood Chain
                   </button>
                 </div>
+                <CreditWalletPay
+                  asset={asset}
+                  amountDollars={amount}
+                  cryptoAmount={asset === "eth" ? ethAmount : asset === "polydash" ? polydashTokens : amount}
+                  treasury={treasury}
+                  linked={linked}
+                  onSent={(hash) => void handleWalletSent(hash)}
+                />
+                <p>Or send manually:</p>
                 <div className="send-box">
                   <QrCode text={treasury} />
                   <div>
