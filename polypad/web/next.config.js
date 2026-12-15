@@ -17,6 +17,11 @@ const nextConfig = {
     return [
       {
         // DLMM is the canonical name; /liquidity is the plain-language alias.
+        source: '/DLMM',
+        destination: '/dlmm',
+        permanent: true,
+      },
+      {
         source: '/liquidity',
         destination: '/dlmm',
         permanent: true,
