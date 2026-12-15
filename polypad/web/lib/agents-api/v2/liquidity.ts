@@ -371,10 +371,14 @@ export async function listLiquidityPools(ctx: Ctx, input: Record<string, unknown
   return { ok: true, ...status, pools, count: pools.length, shapes: LIQUIDITY_SHAPES.map((s) => ({ shape: s, meaning: SHAPE_BLURB[s] })) };
 }
 
-/** Live pools for the /dlmm page: reads the factory on-chain, newest first. Empty on any failure. */
+let pagePoolsCache: { at: number; pools: Array<Record<string, unknown>> } | null = null;
+
+/** Live pools for the /dlmm page: reads the factory on-chain, newest first.
+ *  Cached 60s per instance; a failed read serves the last good list. */
 export async function livePoolsForPage(limit = 12): Promise<Array<Record<string, unknown>>> {
   const cfg = liquidityConfig();
   if (!cfg.deployed || !cfg.factory) return [];
+  if (pagePoolsCache && Date.now() - pagePoolsCache.at < 60_000) return pagePoolsCache.pools;
   for (let attempt = 0; attempt < 3; attempt += 1) {
    try {
     const client = createPublicClient({ transport: http(cfg.rpc, { timeout: 12_000, retryCount: 1 }) }) as PublicClient;
@@ -387,10 +391,13 @@ export async function livePoolsForPage(limit = 12): Promise<Array<Record<string,
     }) as Addr)));
     const pools = await Promise.all(addrs.map((p) => readPool(null, cfg, p).catch(() => null)));
     const live = pools.filter((p): p is Record<string, unknown> => p !== null);
-    if (live.length > 0 || total === 0) return live;
+    if (live.length > 0 || total === 0) {
+      pagePoolsCache = { at: Date.now(), pools: live };
+      return live;
+    }
    } catch { /* RPC hiccup — retry */ }
   }
-  return [];
+  return pagePoolsCache?.pools ?? [];
 }
 
 export async function getLiquidityPool(ctx: Ctx, input: Record<string, unknown>): Promise<Record<string, unknown>> {
