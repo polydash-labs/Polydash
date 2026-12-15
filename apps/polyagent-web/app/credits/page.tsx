@@ -1,4 +1,5 @@
 import CreditsClient from "./credits-client";
+import { CREDIT_PACKS } from "@/lib/credits/packs";
 import { pageMetadata } from "@/lib/page-metadata";
 
 export const metadata = pageMetadata(
@@ -27,8 +28,22 @@ export default function CreditsPage() {
         <a href="/chat">Open chat</a>
       </p>
       <CreditsClient />
+      <div className="pack-grid">
+        {CREDIT_PACKS.map((pack) => (
+          <div key={pack.id} className={pack.popular ? "pack-card pack-card-popular" : "pack-card"}>
+            {pack.popular && <span className="pack-badge">Most popular</span>}
+            <strong>{pack.name} · ${pack.dollars}</strong>
+            <span>{pack.blurb}</span>
+            <a className={pack.popular ? "btn btn-primary" : "btn"} href={`/credits/pay?amount=${pack.dollars}`}>
+              Buy ${pack.dollars} of credits
+            </a>
+          </div>
+        ))}
+      </div>
       <p>
-        <a href="/credits/pay">Top up Poly credits →</a>
+        Pay from your own wallet with ETH, USDG, or $Polydash on Robinhood Chain — you sign
+        every payment; nothing is charged automatically. No card payment yet.{" "}
+        <a href="/credits/pay">Or top up any amount from $1 to $1,000 →</a>
       </p>
       <p>
         <a href="/credits/usage">See your API usage →</a>

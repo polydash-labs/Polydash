@@ -13,6 +13,7 @@ import { cryptoAmountFor, formatUsd, getEthUsd, polydashUsdFromSqrtPrice, STATE_
 import { privyEnabled } from "@/lib/privy-config";
 import { EmailSignInGate, PrivyWalletLinkGate, WalletSignInGate } from "@/components/auth/sign-in-gate";
 import { qrModules } from "@/lib/qr";
+import { DEFAULT_PACK_DOLLARS, parseTopupAmount } from "@/lib/credits/packs";
 
 /**
  * Top-up flow, 3 steps:
@@ -145,7 +146,7 @@ export default function PayClient() {
   const [balance, setBalance] = useState<Balance | null>(null);
   const [loadError, setLoadError] = useState("");
   const [creditedCents, setCreditedCents] = useState<number | null>(null);
-  const [amount, setAmount] = useState(10);
+  const [amount, setAmount] = useState(DEFAULT_PACK_DOLLARS);
   const [customAmount, setCustomAmount] = useState("");
   const [asset, setAsset] = useState<Asset>("eth");
   const [estimate, setEstimate] = useState<Estimate>("loading");
@@ -216,6 +217,8 @@ export default function PayClient() {
     setPageUrl(window.location.href);
     let sessionToken = "";
     const params = new URLSearchParams(window.location.search);
+    // Pack CTAs (/pricing, /credits, chat upsell) deep-link the amount.
+    setAmount(parseTopupAmount(params.get("amount"), MAX_DOLLARS));
     const handed = params.get("session");
     if (handed) {
       sessionToken = handed;
@@ -452,7 +455,7 @@ export default function PayClient() {
                       className={amount === preset && customAmount === "" ? "amount amount-on" : "amount"}
                       onClick={() => pickAmount(preset)}
                     >
-                      ${preset}
+                      ${preset}{preset === DEFAULT_PACK_DOLLARS ? " · Most popular" : ""}
                     </button>
                   ))}
                   <label className="amount-custom">

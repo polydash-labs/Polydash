@@ -56,6 +56,7 @@ import type { RealtimeInfo, VoiceTurn } from "@/components/realtime-voice";
 const RealtimeVoicePanel = dynamic(() => import("@/components/realtime-voice"));
 import type { AgentWalletRead } from "@/lib/credits/agent-wallet";
 import { capSummary, formatEthBalance, formatUsd, topUpHref, truncateAddress } from "@/lib/wallet-display";
+import { DEFAULT_PACK_DOLLARS, isLowBalance } from "@/lib/credits/packs";
 import {
   decryptChatRecord,
   deriveChatSyncKey,
@@ -2708,13 +2709,23 @@ export default function ChatClient() {
             </button>
           )}
 
+          {isLowBalance(balance.balanceCents) && !needsTopup && !(balance.trialEnabled && balance.trialGrantedAt == null && !trialHidden) && (
+            <p className="notice">
+              Running low — <strong>{dollars(balance.balanceCents)}</strong> of Poly credits
+              left. Top up before a reply gets refused:{" "}
+              <a href={topUpHref(token, DEFAULT_PACK_DOLLARS)}>
+                add ${DEFAULT_PACK_DOLLARS} of credits from your wallet
+              </a>{" "}
+              (ETH, USDG, or $Polydash — you sign it; nothing is charged automatically).
+            </p>
+          )}
           {needsTopup && (
             <p className="notice">
               Your Poly credit balance is too low for this reply — nothing
               was charged and your message is still here.{" "}
               {balance.trialEnabled && balance.trialGrantedAt == null
                 ? <>Claim the free $5 above, or <a href={topUpHref(token)}>top up your balance</a>, and then{" "}</>
-                : <><a href={topUpHref(token)}>Top up your balance</a> and then{" "}</>}
+                : <><a href={topUpHref(token, DEFAULT_PACK_DOLLARS)}>Top up ${DEFAULT_PACK_DOLLARS} of credits</a> and then{" "}</>}
               <button type="button" onClick={() => void send(lastFailed)} disabled={!lastFailed || streaming}>
                 try again
               </button>

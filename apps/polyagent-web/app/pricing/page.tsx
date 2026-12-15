@@ -1,4 +1,5 @@
 import { pageMetadata } from "@/lib/page-metadata";
+import { CREDIT_PACKS } from "@/lib/credits/packs";
 
 export const metadata = pageMetadata(
   "Pricing · Polyagent",
@@ -19,6 +20,30 @@ export default function PricingPage() {
         Hosted chat runs on OpenAI and is paid for with Poly credits — 1 Polycredit is 1 cent.
         Bring-your-own-key chat in the desktop app is different: you pay your own provider
         directly and Polyagent charges nothing for it.
+      </p>
+
+      <h2>Buy Poly credits</h2>
+      <p>
+        Pick a pack and pay from your own wallet — ETH, USDG, or $Polydash on Robinhood
+        Chain. You sign every payment yourself; Polyagent never holds your money and never
+        charges you automatically. There is no card payment yet, and no subscription:
+        credits sit on your balance until you spend them. New accounts should claim the
+        free $5 first (below), then top up.
+      </p>
+      <div className="pack-grid">
+        {CREDIT_PACKS.map((pack) => (
+          <div key={pack.id} className={pack.popular ? "pack-card pack-card-popular" : "pack-card"}>
+            {pack.popular && <span className="pack-badge">Most popular</span>}
+            <strong>{pack.name} · ${pack.dollars}</strong>
+            <span>{pack.blurb}</span>
+            <a className={pack.popular ? "btn btn-primary" : "btn"} href={`/credits/pay?amount=${pack.dollars}`}>
+              Buy ${pack.dollars} of credits
+            </a>
+          </div>
+        ))}
+      </div>
+      <p>
+        Want a different amount? <a href="/credits/pay">Top up any amount from $1 to $1,000</a>.
       </p>
 
       <h2>Chat</h2>

@@ -55,7 +55,7 @@ export default function HomePage() {
           <a className="btn btn-primary" href="/chat">Sign in / try hosted chat</a>
           <a className="btn" href="#download">Download the app</a>
         </p>
-        <p className="note">An agent that asks before it spends.</p>
+        <p className="note">An agent that asks before it spends. New accounts get $5 of free credits — <a href="/pricing">see credit packs from $10</a>.</p>
         <ul className="hero-trust">
           <li>Never holds your money</li>
           <li>Every fee shown before you sign</li>
