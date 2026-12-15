@@ -9,7 +9,7 @@ import { liquidityConfig, shapeWeight, SHAPE_BLURB, type LiquidityShape } from '
 export const metadata: Metadata = pageMetadata({
   title: 'DLMM — Dynamic Liquidity Market Maker | Polypad',
   description:
-    'Polypad DLMM puts liquidity in discrete price bins. Pick Spot, Curve, or Bid-Ask, choose your range, and let your agent manage it from chat. Testnet first, honest status, no promised returns.',
+    'Polypad DLMM puts liquidity in discrete price bins. Pick Spot, Curve, or Bid-Ask, choose your range, and let your agent manage it from chat. Live on Robinhood Chain mainnet, honest status, no promised returns.',
   path: '/dlmm',
 });
 
@@ -192,7 +192,7 @@ export default function DlmmPage() {
               <ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-white/70">
                 <li>Fees are never promised. They depend on trading volume through your bins.</li>
                 <li>Providing liquidity can lose value versus simply holding the tokens.</li>
-                <li>DLMM is testnet-first and not audited. Mainnet only after review.</li>
+                <li>DLMM is live on Robinhood Chain mainnet and not externally audited — in-house Warden review only.</li>
                 <li>Verify token addresses, never tickers — lookalikes are a common scam.</li>
                 <li>Polypad never signs and never holds your funds. Not financial advice.</li>
               </ul>
