@@ -3,7 +3,7 @@ import { pageMetadata } from "@/lib/page-metadata";
 
 export const metadata = pageMetadata(
   "Hosted chat · Polyagent",
-  "Chat with a hosted model on polyagent.cloud, paid for with Poly credits. Your conversations can sync to your account — encrypted on this device before upload — or stay in this browser only.",
+  "Chat with a hosted model, paid in Poly credits — every reply shows its cost. Chats save here, or sync across devices locked with your passphrase.",
   "/chat",
 );
 
@@ -21,24 +21,12 @@ export default function ChatPage() {
     <main className="prose chat-page">
       <h1>Hosted chat</h1>
       <p>
-        Chat with a hosted model, paid for with Poly credits — no AI key of
-        your own needed. Each reply shows what it cost.
-      </p>
-      <p>
-        <strong>Polyagent remembers your chats.</strong> They are saved in
-        this browser, so they are here when you come back. If you want them
-        on your other devices too, turn on sync in the sidebar: you pick a
-        passphrase, your chats are locked with it on this device before
-        they are uploaded, and only that passphrase can unlock them — the
-        server stores the locked copy and can&rsquo;t read it. The same
-        passphrase works in the desktop app. Keep it safe: if you forget
-        it, the synced chats can&rsquo;t be read back. Pictures Polyagent
-        makes for you stay on the device that made them.
-      </p>
-      <p>
-        Want Polyagent to check in on its own — like a morning briefing?{" "}
-        <a href="/routines">Routines</a> run on a schedule on the server,
-        even when the app is closed, and report back in their own inbox.
+        Chat with a hosted model, paid in Poly credits — every reply shows
+        its cost, no AI key needed. Chats save in this browser; turn on
+        sync with a passphrase to carry them across devices, locked so
+        only you can read them (forget the passphrase and synced chats
+        can&rsquo;t be read back). <a href="/routines">Routines</a> run on
+        schedule and report to their inbox.
       </p>
       <ChatClient />
     </main>

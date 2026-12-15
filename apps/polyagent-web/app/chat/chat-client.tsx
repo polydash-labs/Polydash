@@ -2426,13 +2426,11 @@ export default function ChatClient() {
             {!syncOn ? (
               <>
                 <p className="note">
-                  Your chats are saved in this browser. Turn on sync to
-                  have them on your other devices too: pick a passphrase,
-                  and your chats are locked with it on this device before
-                  they are uploaded — the server only stores the locked
-                  copy and can&rsquo;t read it. Use the same passphrase on
-                  every device (the desktop app uses the same one). If you
-                  forget it, synced chats can&rsquo;t be read back.
+                  Chats save in this browser. Turn on sync with a
+                  passphrase to carry them across devices, locked so only
+                  you can read them — same passphrase everywhere, desktop
+                  included. Forget it and synced chats can&rsquo;t be read
+                  back.
                 </p>
                 <label>
                   Passphrase (only you know it)
@@ -2545,8 +2543,8 @@ export default function ChatClient() {
               {mode === "research"
                 ? "Research mode: every reply searches the web and can look up funds, tokens, agents, and the paid-jobs board, and cites its sources. Approval-class actions are drafted, never run."
                 : syncOn
-                  ? "Ask anything. Replies stream in and show what each one costs. Polyagent remembers your chats — sync is on, so they follow you to your other devices."
-                  : "Ask anything. Replies stream in and show what each one costs. Polyagent remembers your chats in this browser — turn on sync in the sidebar to have them on your other devices too."}
+                  ? "Ask anything — replies stream in and show their cost. Sync is on, so your chats follow you across devices."
+                  : "Ask anything — replies stream in and show their cost. Chats save in this browser; turn on sync in the sidebar for your other devices."}
               </p>
               <p className="note chat-empty-hint">Tap a suggestion below, or type your own message.</p>
             </div>
