@@ -53,7 +53,7 @@ export function prefetchAuthSdks() {
 }
 
 /** Routes whose pages can sign someone in. /credits covers its sub-pages. */
-const AUTH_ROUTES = ["/chat", "/credits", "/routines"];
+const AUTH_ROUTES = ["/chat", "/credits", "/routines", "/desktop-signin"];
 
 function isAuthRoute(pathname: string | null): boolean {
   if (!pathname) return false;
