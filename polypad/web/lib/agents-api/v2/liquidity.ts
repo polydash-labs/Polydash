@@ -294,13 +294,15 @@ function parseAmount(v: unknown, field: string, decimals: number): bigint {
   }
 }
 
-function feeLine(binStep: number, baseFactor: number | null, protocolShareBps: number | null): string {
-  // LB base fee = baseFactor * binStep, in 1e-4 percent units (fee = baseFactor*binStep / 1e6 as a fraction... 
-  // precisely: baseFee = baseFactor * binStep * 1e10 / 1e18). Shown as a percent when the preset is known.
+export function feeLine(binStep: number, baseFactor: number | null, protocolShareBps: number | null): string {
+  // LB base fee fraction = baseFactor * binStep * 1e10 / 1e18
+  // (PairParameterHelper.getBaseFee), so as a percent it is
+  // baseFactor * binStep / 1e6 — e.g. baseFactor 10000 at bin step 25
+  // (0.25% bins) is a 0.25% base swap fee, not 25%.
   if (baseFactor === null) {
     return `Swap fee is set by the pool's bin-step preset (${binStep} bps bins) and read live from the pool when deployed. A protocol share of fees goes to Polypad; the rest stays with liquidity providers. Fees are never promised.`;
   }
-  const baseFeePct = (baseFactor * binStep) / 10_000;
+  const baseFeePct = Number(((baseFactor * binStep) / 1_000_000).toFixed(6));
   const share = protocolShareBps === null ? '' : ` ${protocolShareBps / 100}% of fees go to the protocol, the rest to liquidity providers.`;
   return `Base swap fee about ${baseFeePct}% per trade through your bins (it can rise with volatility).${share} Fees compound into your position and are paid out when you remove liquidity. Fees are never promised.`;
 }
