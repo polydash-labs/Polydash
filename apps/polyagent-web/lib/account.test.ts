@@ -86,6 +86,19 @@ describe("accounts", () => {
     assert.equal(anon.status, 401);
   });
 
+  it("issues a desktop code for a wallet-only session with no email", async () => {
+    const store = new MemoryAccountStore();
+    await store.putUser({ id: "wallet-user-1", email: null, syncSalt: "salt", createdAt: 1_000 });
+    const { createSession } = await import("./account.ts");
+    const session = await createSession(store, { id: "wallet-user-1", email: null, syncSalt: "salt" }, 1_000);
+    const issued = await issueDesktopCode(store, post({}, session.sessionToken), 3_000);
+    assert.equal(issued.status, 200);
+    const body = await issued.json() as { email: string; code: string };
+    assert.equal(body.email, "user:wallet-user-1");
+    const verified = await verifyCode(store, post({ email: body.email, code: body.code }), 4_000);
+    assert.equal(verified.status, 200);
+  });
+
   it("refuses to send codes in production when email is not configured", async () => {
     const store = new MemoryAccountStore();
     const response = await requestMagicLink(store, { NODE_ENV: "production" }, post({ email: "a@b.co" }), 1_000);

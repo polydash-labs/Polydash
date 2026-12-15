@@ -95,7 +95,7 @@ export async function sendEmail(
   fetchImpl: typeof fetch = fetch,
 ): Promise<void> {
   if (!env.RESEND_API_KEY || !env.POLYAGENT_EMAIL_FROM) {
-    throw new Error("Email delivery is not configured. Set RESEND_API_KEY and POLYAGENT_EMAIL_FROM.");
+    throw new Error("Emailed codes are not available yet. Sign in with email or a crypto wallet at polyagent.cloud/desktop-signin to get a code.");
   }
   const response = await fetchImpl("https://api.resend.com/emails", {
     method: "POST",
@@ -120,7 +120,7 @@ async function deliverCode(env: Env, email: string, plainCode: string): Promise<
     return "email";
   }
   if (devDelivery(env)) return "dev";
-  throw new Error("Email delivery is not configured. Set RESEND_API_KEY and POLYAGENT_EMAIL_FROM.");
+  throw new Error("Emailed codes are not available yet. Sign in with email or a crypto wallet at polyagent.cloud/desktop-signin to get a code.");
 }
 
 async function ensureUser(store: AccountStore, email: string, now: number) {
@@ -163,21 +163,31 @@ export async function requestMagicLink(store: AccountStore, env: Env, request: R
  * Same code store, TTL, and verify path as the emailed code. */
 export async function issueDesktopCode(store: AccountStore, request: Request, now = Date.now()): Promise<Response> {
   const session = await bearerSession(store, request, now);
-  if (!session?.email) return json({ error: "Sign in on the web first, then get a desktop code." }, 401);
-  if (!(await store.recordCodeRequest(session.email, now))) return json({ error: "Too many sign-in codes for that email. Try again later." }, 429);
+  if (!session) return json({ error: "Sign in on the web first, then get a desktop code." }, 401);
+  // Wallet-only accounts have no email: tie the code to the user id.
+  const identifier = session.email ?? `user:${session.userId}`;
+  if (!(await store.recordCodeRequest(identifier, now))) return json({ error: "Too many sign-in codes. Try again later." }, 429);
   const plain = code();
-  await store.putCode({ hash: await sha256Hex(normalizeCode(plain)), email: session.email, expiresAt: now + CODE_TTL_MS });
-  return json({ ok: true, email: session.email, code: plain, expiresInMinutes: 15 });
+  await store.putCode({ hash: await sha256Hex(normalizeCode(plain)), email: identifier, expiresAt: now + CODE_TTL_MS });
+  return json({ ok: true, email: identifier, code: plain, expiresInMinutes: 15 });
 }
 
 export async function verifyCode(store: AccountStore, request: Request, now = Date.now()): Promise<Response> {
   const body = await readJson(request);
+  const rawIdentifier = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
   const email = normalizeEmail(body.email);
+  const identifier = email ?? (rawIdentifier.startsWith("user:") ? rawIdentifier : null);
   const plain = normalizeCode(body.code);
-  if (!email || plain.length < 8) return json({ error: "Enter the email and the code." }, 400);
+  if (!identifier || plain.length < 8) return json({ error: "Enter the email and the code." }, 400);
   const found = await store.takeCode(await sha256Hex(plain), now);
-  if (!found || found.email !== email) return json({ error: "That code is wrong or expired." }, 401);
-  return json({ ok: true, ...(await issueSessionForUser(store, await ensureUser(store, email, now), now)) });
+  if (!found || found.email !== identifier) return json({ error: "That code is wrong or expired." }, 401);
+  if (identifier.startsWith("user:")) {
+    const user = await store.getUserById(identifier.slice(5));
+    if (!user) return json({ error: "That code is wrong or expired." }, 401);
+    const issued = await issueSessionForUser(store, user, now);
+    return json({ ok: true, ...issued, email: issued.email ?? identifier });
+  }
+  return json({ ok: true, ...(await issueSessionForUser(store, await ensureUser(store, identifier, now), now)) });
 }
 
 export async function bearerSession(store: AccountStore, request: Request, now = Date.now()) {

@@ -244,7 +244,7 @@ function Setup() {
         <div className="cards">
           <button className={choice === "credits" ? "card on" : "card"} type="button" onClick={() => setChoice("credits")}>
             <strong>Use Poly credits</strong>
-            <span>Sign in with your email, then top up. No API key needed.</span>
+            <span>Sign in with a crypto wallet or email, then top up. No API key needed.</span>
           </button>
           <button className={choice === "key" ? "card on" : "card"} type="button" onClick={() => setChoice("key")}>
             <strong>Use my own key</strong>
@@ -267,7 +267,7 @@ function Setup() {
                 </label>
                 <div className="row">
                   <button className="primary" type="button" onClick={() => void agent.requestMagicLink(email)}>Email a code</button>
-                  <a href="https://polyagent.cloud/desktop-signin" target="_blank" rel="noreferrer">Get a code on the web instead</a>
+                  <a className="primary" href="https://polyagent.cloud/desktop-signin" target="_blank" rel="noreferrer">Sign in with wallet or email on the web</a>
                 </div>
                 <label className="field">Code
                   <input value={code} autoComplete="off" onChange={(event) => setCode(event.target.value)} placeholder="XXXX-XXXX" />
@@ -1366,7 +1366,7 @@ function Settings() {
         </label>
         <div className="row">
           <button className="primary" type="button" onClick={() => void agent.requestMagicLink(email).then(() => setAccountError(null))}>Email a code</button>
-          <a href="https://polyagent.cloud/desktop-signin" target="_blank" rel="noreferrer">Get a code on the web instead</a>
+          <a className="primary" href="https://polyagent.cloud/desktop-signin" target="_blank" rel="noreferrer">Sign in with wallet or email on the web</a>
           <button className="ghost" type="button" onClick={() => void agent.openGithubSignIn()}>GitHub</button>
         </div>
         <label className="field">Code
