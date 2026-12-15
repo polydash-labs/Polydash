@@ -4,7 +4,7 @@ import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
 import { pageMetadata } from '@/lib/seo';
 import { visibleToolCount } from '@/lib/agents-api/v2/tools';
-import { liquidityConfig, shapeWeight, SHAPE_BLURB, type LiquidityShape } from '@/lib/agents-api/v2/liquidity';
+import { liquidityConfig, livePoolsForPage, shapeWeight, SHAPE_BLURB, type LiquidityShape } from '@/lib/agents-api/v2/liquidity';
 
 export const metadata: Metadata = pageMetadata({
   title: 'DLMM — Dynamic Liquidity Market Maker | Polypad',
@@ -44,6 +44,15 @@ function BinBars({ shape }: { shape: LiquidityShape }) {
   );
 }
 
+function fmtReserve(display: unknown): string {
+  const [amount, symbol] = String(display).split(' ');
+  const n = Number(amount);
+  if (!Number.isFinite(n)) return String(display);
+  const pretty = n >= 1000 ? n.toLocaleString('en-US', { maximumFractionDigits: 0 })
+    : n.toLocaleString('en-US', { maximumFractionDigits: 6 });
+  return `${pretty} ${symbol ?? ''}`.trim();
+}
+
 const AGENT_STEPS = [
   {
     title: 'Ask in plain words',
@@ -74,9 +83,10 @@ const TOOLS = [
   ['polypad_prepare_claim_fees', 'Fee status — DLMM fees compound, no claim step'],
 ];
 
-export default function DlmmPage() {
+export default async function DlmmPage() {
   const cfg = liquidityConfig();
   const toolCount = visibleToolCount();
+  const pools = cfg.deployed ? await livePoolsForPage() : [];
   return (
     <div className="min-h-screen flex flex-col bg-black text-white">
       <Header />
@@ -115,6 +125,43 @@ export default function DlmmPage() {
             </p>
           )}
         </section>
+
+        {/* Live pools, read from the factory on-chain */}
+        {cfg.deployed && (
+          <section className="mx-auto max-w-6xl px-5 py-10">
+            <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">Live DLMM pools</h2>
+            <p className="mt-3 max-w-2xl text-white/60">
+              Read straight from the DLMM factory on {cfg.chainName}. Reserves update as trades pass through the bins.
+            </p>
+            {pools.length === 0 ? (
+              <p className="mt-6 rounded-2xl border border-white/10 bg-white/[0.03] p-5 text-sm text-white/60">
+                No pools seeded yet — ask your agent to create the first one.
+              </p>
+            ) : (
+              <div className="mt-6 grid gap-4 md:grid-cols-2">
+                {pools.map((pool) => (
+                  <div key={String(pool.pool)} className="rounded-2xl border border-emerald-500/20 bg-emerald-500/[0.04] p-5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-lg font-bold">{String(pool.symbolX)}/{String(pool.symbolY)}</h3>
+                      <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
+                        Agent-created by Polypad agents
+                      </span>
+                      <span className="rounded-full border border-white/15 px-2.5 py-0.5 text-[11px] text-white/60">
+                        {Number(pool.binStep) / 100}% bins
+                      </span>
+                    </div>
+                    <dl className="mt-4 space-y-1.5 text-sm text-white/70">
+                      <div className="flex justify-between gap-4"><dt>Reserves</dt><dd className="text-right text-white">{fmtReserve(pool.reserveXDisplay)} + {fmtReserve(pool.reserveYDisplay)}</dd></div>
+                      <div className="flex justify-between gap-4"><dt>Current bin</dt><dd className="text-white">{String(pool.activeId)}</dd></div>
+                      <div className="flex justify-between gap-4"><dt>Pool</dt><dd className="break-all text-right font-mono text-[12px] text-emerald-300">{String(pool.pool)}</dd></div>
+                    </dl>
+                    <p className="mt-3 text-[13px] leading-relaxed text-white/50">{String(pool.fee)}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
 
         {/* Bins, explained simply */}
         <section className="mx-auto max-w-6xl px-5 py-10">
