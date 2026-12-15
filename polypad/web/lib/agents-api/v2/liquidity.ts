@@ -375,7 +375,8 @@ export async function listLiquidityPools(ctx: Ctx, input: Record<string, unknown
 export async function livePoolsForPage(limit = 12): Promise<Array<Record<string, unknown>>> {
   const cfg = liquidityConfig();
   if (!cfg.deployed || !cfg.factory) return [];
-  try {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+   try {
     const client = createPublicClient({ transport: http(cfg.rpc, { timeout: 12_000, retryCount: 1 }) }) as PublicClient;
     const total = Number(await client.readContract({
       address: cfg.factory, abi: factoryAbi, functionName: 'getNumberOfLBPairs',
@@ -385,10 +386,11 @@ export async function livePoolsForPage(limit = 12): Promise<Array<Record<string,
       address: cfg.factory!, abi: factoryAbi, functionName: 'getLBPairAtIndex', args: [BigInt(i)],
     }) as Addr)));
     const pools = await Promise.all(addrs.map((p) => readPool(null, cfg, p).catch(() => null)));
-    return pools.filter((p): p is Record<string, unknown> => p !== null);
-  } catch {
-    return [];
+    const live = pools.filter((p): p is Record<string, unknown> => p !== null);
+    if (live.length > 0 || total === 0) return live;
+   } catch { /* RPC hiccup — retry */ }
   }
+  return [];
 }
 
 export async function getLiquidityPool(ctx: Ctx, input: Record<string, unknown>): Promise<Record<string, unknown>> {

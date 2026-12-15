@@ -135,7 +135,7 @@ export default async function DlmmPage() {
             </p>
             {pools.length === 0 ? (
               <p className="mt-6 rounded-2xl border border-white/10 bg-white/[0.03] p-5 text-sm text-white/60">
-                No pools seeded yet — ask your agent to create the first one.
+                Pools could not be read just now — refresh in a moment, or ask your agent to list them.
               </p>
             ) : (
               <div className="mt-6 grid gap-4 md:grid-cols-2">
