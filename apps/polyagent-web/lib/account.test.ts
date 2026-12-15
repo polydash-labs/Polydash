@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { MemoryAccountStore, getAccountStore, resetAccountStoreForTests, resolveBlobWrite } from "./account-store.ts";
-import { cleanupConflicts, deleteSyncedSecrets, pullBlobs, pushBlobs, requestMagicLink, verifyCode } from "./account.ts";
+import { cleanupConflicts, deleteSyncedSecrets, pullBlobs, pushBlobs, issueDesktopCode, requestMagicLink, verifyCode } from "./account.ts";
 
 // Dev delivery needs BOTH the flag AND a non-production NODE_ENV.
 const env = { POLYAGENT_AUTH_DEV: "1", NODE_ENV: "development" };
@@ -71,6 +71,19 @@ describe("accounts", () => {
     assert.ok(session.syncSalt);
     const again = await verifyCode(store, post({ email: "ada@example.com", code: payload.devCode }), 2_000);
     assert.equal(again.status, 401);
+  });
+
+  it("issues a desktop code from a web session without email delivery", async () => {
+    const store = new MemoryAccountStore();
+    const token = await signIn(store, "ada@example.com", 1_000);
+    const issued = await issueDesktopCode(store, post({}, token), 3_000);
+    assert.equal(issued.status, 200);
+    const body = await issued.json() as { email: string; code: string };
+    assert.equal(body.email, "ada@example.com");
+    const verified = await verifyCode(store, post({ email: body.email, code: body.code }), 4_000);
+    assert.equal(verified.status, 200);
+    const anon = await issueDesktopCode(store, post({}), 5_000);
+    assert.equal(anon.status, 401);
   });
 
   it("refuses to send codes in production when email is not configured", async () => {

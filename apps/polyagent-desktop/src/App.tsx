@@ -267,9 +267,10 @@ function Setup() {
                 </label>
                 <div className="row">
                   <button className="primary" type="button" onClick={() => void agent.requestMagicLink(email)}>Email a code</button>
+                  <a href="https://polyagent.cloud/desktop-signin" target="_blank" rel="noreferrer">Get a code on the web instead</a>
                 </div>
                 <label className="field">Code
-                  <input value={code} autoComplete="off" onChange={(event) => setCode(event.target.value)} placeholder="6-digit code" />
+                  <input value={code} autoComplete="off" onChange={(event) => setCode(event.target.value)} placeholder="XXXX-XXXX" />
                 </label>
                 <div className="row">
                   <button className="primary" type="button" onClick={() => void agent.verifySignIn(email, code).then((err) => setNote(err))}>Sign in</button>
@@ -1365,6 +1366,7 @@ function Settings() {
         </label>
         <div className="row">
           <button className="primary" type="button" onClick={() => void agent.requestMagicLink(email).then(() => setAccountError(null))}>Email a code</button>
+          <a href="https://polyagent.cloud/desktop-signin" target="_blank" rel="noreferrer">Get a code on the web instead</a>
           <button className="ghost" type="button" onClick={() => void agent.openGithubSignIn()}>GitHub</button>
         </div>
         <label className="field">Code

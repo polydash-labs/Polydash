@@ -156,6 +156,20 @@ export async function requestMagicLink(store: AccountStore, env: Env, request: R
   }
 }
 
+/** Desktop sign-in code for an already signed-in web session (Privy).
+ * Email delivery (Resend) is not provisioned in production, so the
+ * desktop app cannot rely on an emailed code: the user signs in on the
+ * web, gets this one-time code, and types it into the desktop app.
+ * Same code store, TTL, and verify path as the emailed code. */
+export async function issueDesktopCode(store: AccountStore, request: Request, now = Date.now()): Promise<Response> {
+  const session = await bearerSession(store, request, now);
+  if (!session?.email) return json({ error: "Sign in on the web first, then get a desktop code." }, 401);
+  if (!(await store.recordCodeRequest(session.email, now))) return json({ error: "Too many sign-in codes for that email. Try again later." }, 429);
+  const plain = code();
+  await store.putCode({ hash: await sha256Hex(normalizeCode(plain)), email: session.email, expiresAt: now + CODE_TTL_MS });
+  return json({ ok: true, email: session.email, code: plain, expiresInMinutes: 15 });
+}
+
 export async function verifyCode(store: AccountStore, request: Request, now = Date.now()): Promise<Response> {
   const body = await readJson(request);
   const email = normalizeEmail(body.email);
