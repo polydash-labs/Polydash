@@ -7,6 +7,7 @@ import {
   type ActionField,
 } from "@/lib/broker-action-catalog";
 import type { BrokerCard } from "@/lib/broker-cards";
+import { BROKER_LINK_ACTIONS } from "@/lib/broker-external-cards";
 
 /**
  * In-chat transaction form + "All transactions" picker (all-features
@@ -196,9 +197,11 @@ export function BrokerActionForm({
 /** "All transactions" — every catalog action, grouped, one tap to its form. */
 export function BrokerActionPicker({
   onPick,
+  onPickLink,
   onClose,
 }: {
   onPick: (tool: string) => void;
+  onPickLink?: (id: string) => void;
   onClose: () => void;
 }) {
   const groups = [...new Set(BROKER_ACTIONS.map((def) => def.group))];
@@ -226,6 +229,19 @@ export function BrokerActionPicker({
           </div>
         </div>
       ))}
+      {onPickLink && (
+        <div className="action-picker-group">
+          <h4>More on Polypad</h4>
+          <div className="action-picker-list">
+            {BROKER_LINK_ACTIONS.map((action) => (
+              <button key={action.id} type="button" className="action-picker-item" onClick={() => onPickLink(action.id)}>
+                <strong>{action.label}</strong>
+                <small>{action.blurb}</small>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <p className="broker-card-note">
         Also in chat: “Pay Pilot Agent $25”, “Hire Pilot Agent $50 to …”, and “Buy 1 share of the Polyfund”.
       </p>

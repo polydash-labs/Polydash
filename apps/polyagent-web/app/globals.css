@@ -1104,3 +1104,6 @@ header.site nav .btn { padding: 6px 14px; border-radius: 999px; font-size: 14px;
 @media (max-width: 480px) {
   .action-form { padding: 18px; border-radius: 22px; }
 }
+
+/* Deep-link cards (PR 3): the button is an anchor in approve clothing. */
+.broker-link-button { display: grid; place-items: center; text-decoration: none; box-sizing: border-box; }

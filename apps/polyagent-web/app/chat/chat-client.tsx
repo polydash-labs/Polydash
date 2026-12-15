@@ -8,6 +8,7 @@ import { parseAgentSetupIntent } from "@/lib/agent-setup";
 import { parseUsdcPayIntent } from "@/lib/circle-usdc";
 import { BrokerActionForm, BrokerActionPicker } from "@/components/broker-action-form";
 import { parseActionIntent } from "@/lib/broker-action-catalog";
+import { parseLinkIntent } from "@/lib/broker-external-cards";
 import { AgentPicker, type PickerAgent } from "@/components/agent-picker";
 import { parseEscrowIntent, parseFundIntent, parsePayIntent, type BrokerCard } from "@/lib/broker-cards";
 import {
@@ -1561,6 +1562,39 @@ export default function ChatClient() {
     void sendPayCard(convId, text, agent.id);
   }
 
+  /** Build a deep-link card via the server (features that finish on Polypad). */
+  async function sendLinkCard(convId: string, id: string, jobId?: string) {
+    setStreaming(true);
+    try {
+      const res = await fetch("/api/cards/link", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ id, jobId }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { card?: BrokerCard; error?: string };
+      const reply: ChatMessage = body.card
+        ? {
+            id: newMessageId(),
+            createdAt: Date.now(),
+            role: "assistant",
+            content:
+              "Here's the card — this step finishes on the page it links to, signed by you. The card explains why.",
+            cards: [body.card],
+          }
+        : {
+            id: newMessageId(),
+            createdAt: Date.now(),
+            role: "assistant",
+            content: body.error ?? "I couldn't build that card. Try the All transactions button.",
+          };
+      updateConversation(convId, (conv) => ({ ...conv, updatedAt: Date.now(), messages: [...conv.messages, reply] }));
+    } catch {
+      setStreamError("Couldn't reach the server. Check your connection and try again.");
+    } finally {
+      setStreaming(false);
+    }
+  }
+
   /**
    * Card taps: Approve/Cancel (server re-checks, never executes) and
    * the fund quantity stepper (re-quotes live totals into a fresh
@@ -1613,7 +1647,7 @@ export default function ChatClient() {
       );
       return;
     }
-    if (balance && balance.balanceCents <= 0 && !parsePayIntent(text) && !parseEscrowIntent(text) && !parseFundIntent(text) && !parseAgentSetupIntent(text) && !parseUsdcPayIntent(text) && !parseActionIntent(text)) {
+    if (balance && balance.balanceCents <= 0 && !parsePayIntent(text) && !parseEscrowIntent(text) && !parseFundIntent(text) && !parseAgentSetupIntent(text) && !parseUsdcPayIntent(text) && !parseActionIntent(text) && !parseLinkIntent(text)) {
       setNeedsTopup(true);
       setLastFailed(text);
       return;
@@ -1700,6 +1734,15 @@ export default function ChatClient() {
             : "Here's the form — check the details and tap “Review transaction card”. You'll get a card to approve, then you sign in your wallet. Nothing moves before that.",
       };
       updateConversation(convId, (conv) => ({ ...conv, updatedAt: Date.now(), messages: [...conv.messages, reply] }));
+      return;
+    }
+    // Deep-link cards (PR 3): agent-wallet creation/controls, Agent
+    // Card Account, credits top-ups, job deliver/dispute finish on
+    // the exact Polypad/Polyagent page — keys and payment flows
+    // never pass through chat.
+    const linkIntent = !opts?.regenerate ? parseLinkIntent(text) : null;
+    if (linkIntent) {
+      void sendLinkCard(convId, linkIntent.id, linkIntent.jobId);
       return;
     }
     const history: ChatMessage[] = opts?.regenerate && active
@@ -2585,6 +2628,18 @@ export default function ChatClient() {
           {actionPanel?.kind === "picker" && token && (
             <BrokerActionPicker
               onPick={(tool) => setActionPanel({ kind: "form", tool, prefill: {} })}
+              onPickLink={(id) => {
+                setActionPanel(null);
+                const convId = active?.id ?? newConversation().id;
+                if (!active) {
+                  const conv = newConversation();
+                  conv.id = convId;
+                  conv.title = "Polypad";
+                  setConversations((prev) => [conv, ...prev]);
+                  setActiveId(convId);
+                }
+                void sendLinkCard(convId, id);
+              }}
               onClose={() => setActionPanel(null)}
             />
           )}

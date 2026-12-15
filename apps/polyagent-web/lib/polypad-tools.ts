@@ -34,6 +34,7 @@ import {
   summarizePolypadResult,
 } from "./polypad-actions.ts";
 import { buildQuoteCard, type BrokerCard, type QuoteSafetyInput } from "./broker-cards.ts";
+import { buildInfoCard } from "./broker-external-cards.ts";
 import { protectionsLineFromResult, safetyFromFundVerdict } from "./broker-directory.ts";
 
 export const POLYPAD_MCP_URL = "https://polypad.family/api/mcp";
@@ -247,7 +248,7 @@ export async function handlePolypadToolBody(
     const card =
       parsed.tool === "polypad_quote_swap"
         ? buildQuoteCard(text, Date.now(), process.env, await quoteSafety(text, fetchImpl))
-        : null;
+        : buildInfoCard(parsed.tool, text);
     return { ok: true, tool: parsed.tool, result: text, summary, card };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Polypad did not answer.";
