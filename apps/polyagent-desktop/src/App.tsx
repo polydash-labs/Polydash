@@ -262,13 +262,13 @@ function Setup() {
               </>
             ) : (
               <>
-                <label className="field">Email
-                  <input value={email} autoComplete="off" onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" />
-                </label>
                 <div className="row">
-                  <button className="primary" type="button" onClick={() => void agent.requestMagicLink(email)}>Email a code</button>
-                  <a className="primary" href="https://polyagent.cloud/desktop-signin" target="_blank" rel="noreferrer">Sign in with wallet or email on the web</a>
+                  <a className="primary" href="https://polyagent.cloud/desktop-signin" target="_blank" rel="noreferrer">Connect wallet to sign in</a>
                 </div>
+                <p>Opens polyagent.cloud — connect your crypto wallet (or use email there), then paste the account ID and code it shows below. No emailed code needed.</p>
+                <label className="field">Account ID or email (from the web page)
+                  <input value={email} autoComplete="off" onChange={(event) => setEmail(event.target.value)} placeholder="Shown on polyagent.cloud/desktop-signin" />
+                </label>
                 <label className="field">Code
                   <input value={code} autoComplete="off" onChange={(event) => setCode(event.target.value)} placeholder="XXXX-XXXX" />
                 </label>
@@ -1361,14 +1361,14 @@ function Settings() {
         <h3>Account</h3>
         <p>Polyagent works with no account. Sign in only to sync chats, projects, notes, and tasks. The sync passphrase stays in this device’s keychain. The server stores ciphertext. API keys stay here unless you opt in.</p>
         {agent.accountEmail ? <p className="ok">Signed in as {agent.accountEmail}.</p> : <p>Not signed in. Everything on this screen still stays on this computer.</p>}
-        <label className="field">Email
-          <input value={email} autoComplete="off" onChange={(event) => setEmail(event.target.value)} />
-        </label>
         <div className="row">
-          <button className="primary" type="button" onClick={() => void agent.requestMagicLink(email).then(() => setAccountError(null))}>Email a code</button>
-          <a className="primary" href="https://polyagent.cloud/desktop-signin" target="_blank" rel="noreferrer">Sign in with wallet or email on the web</a>
+          <a className="primary" href="https://polyagent.cloud/desktop-signin" target="_blank" rel="noreferrer">Connect wallet to sign in</a>
           <button className="ghost" type="button" onClick={() => void agent.openGithubSignIn()}>GitHub</button>
         </div>
+        <p>Connect your crypto wallet (or use email) on polyagent.cloud, then paste the account ID and code it shows below.</p>
+        <label className="field">Account ID or email (from the web page)
+          <input value={email} autoComplete="off" onChange={(event) => setEmail(event.target.value)} placeholder="Shown on polyagent.cloud/desktop-signin" />
+        </label>
         <label className="field">Code
           <input value={code} autoComplete="off" onChange={(event) => setCode(event.target.value)} />
         </label>
