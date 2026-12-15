@@ -73,6 +73,10 @@ import { raetoModels, raetoRoutePreview, raetoTrustCheck } from './raeto';
 import { metaAds, shopSearch, stripeReads } from './commerce';
 import { modelAsk, notionSearch, slackSearch } from './ops';
 import { SKILLS } from './skills';
+import {
+  getLiquidityPool, getLiquidityPosition, listLiquidityPools, prepareAddLiquidity,
+  prepareClaimFees, prepareCreatePool as prepareCreateLiquidityPool, prepareRemoveLiquidity, quoteLiquidity,
+} from './liquidity';
 
 /** Key ids allowed to call the business agent-chat tool, from AGENT_CHAT_KEY_IDS (comma-separated). Empty = nobody. These are key *ids*, not key material. */
 const AGENT_CHAT_KEY_IDS = new Set(
@@ -1410,6 +1414,116 @@ export const TOOLS: Tool[] = [
       limit: int('How many results to return, 1 to 20. Default 10.', { minimum: 1, maximum: 20 }),
     }),
     handler: async (ctx, i) => notionSearch(ctx, i),
+  },
+  {
+    name: 'polypad_liquidity_pools',
+    title: 'DLMM pools',
+    description: 'Polypad DLMM (Dynamic Liquidity Market Maker) pools: liquidity in discrete price bins, like shelves at set prices. Lists pools with both tokens, bin step, current bin, reserves, and the fee line. Pass tokenX and tokenY to list only that pair. DLMM is testnet-first and reports "not deployed yet" honestly until the contracts are live — no mainnet pool is implied. Read-only.',
+    kind: 'read', method: 'GET', path: 'liquidity/pools',
+    inputSchema: obj({
+      tokenX: str('Only pools with this token X address (0x…). Pass with tokenY.'),
+      tokenY: str('Only pools with this token Y address (0x…). Pass with tokenX.'),
+      limit: int('How many pools to return, 1 to 50. Default 20.', { minimum: 1, maximum: 50 }),
+    }),
+    handler: async (ctx, i) => listLiquidityPools(ctx, i),
+  },
+  {
+    name: 'polypad_liquidity_pool',
+    title: 'DLMM pool',
+    description: 'One Polypad DLMM pool by address: tokens, bin step (how far apart the price shelves are), current active bin, reserves, and the swap-fee line. Reports "not deployed yet" until DLMM contracts are configured. Read-only.',
+    kind: 'read', method: 'GET', path: 'liquidity/pool',
+    inputSchema: obj({ pool: str('The DLMM pool address (0x…).') }, ['pool']),
+    handler: async (ctx, i) => getLiquidityPool(ctx, i),
+  },
+  {
+    name: 'polypad_liquidity_position',
+    title: 'DLMM position',
+    description: 'A wallet\'s Polypad DLMM position in one pool: which price bins it holds, whether the current price is inside its range, and plain-language range health. DLMM fees compound into the bins and pay out on removal — there is no separate claim. Fees are never promised. Read-only.',
+    kind: 'read', method: 'GET', path: 'liquidity/position',
+    inputSchema: obj({
+      pool: str('The DLMM pool address (0x…).'),
+      wallet: str('The wallet address (0x…) whose position to read.'),
+      span: int('Bins to scan each side of the current price, 1 to 200. Default 50.', { minimum: 1, maximum: 200 }),
+    }, ['pool', 'wallet']),
+    handler: async (ctx, i) => getLiquidityPosition(ctx, i),
+  },
+  {
+    name: 'polypad_liquidity_quote',
+    title: 'DLMM quote',
+    description: 'Preview a Polypad DLMM liquidity add before preparing it: pick a shape — Spot (even across bins), Curve (concentrated near the current price), or Bid-Ask (weighted to the edges) — and a range in bins. Returns the server-authored bin-by-bin distribution, the price range it covers, the fee line, a safety verdict, and the caps note. Works as a labeled preview before DLMM deployment; numbers are authored by the server, never by the caller. No yield is promised.',
+    kind: 'read', method: 'POST', path: 'liquidity/quote',
+    inputSchema: obj({
+      shape: str('spot, curve, or bid-ask. Default spot.', { enum: ['spot', 'curve', 'bid-ask'] }),
+      rangeBins: int('Odd number of price bins centered on the current price, 1 to 201. Default 21.', { minimum: 1, maximum: 201 }),
+      binStep: int('Bin step in basis points (25 = shelves 0.25% apart). Default 25.', { minimum: 1, maximum: 400 }),
+      amountX: str('Token X amount in token units, e.g. "0.5".'),
+      amountY: str('Token Y amount in token units, e.g. "100".'),
+      tokenX: str('Token X address (0x…), for the safety verdict.'),
+      tokenY: str('Token Y address (0x…), for the safety verdict.'),
+      pool: str('Existing DLMM pool address (0x…) to quote against, when deployed.'),
+    }),
+    handler: async (ctx, i) => quoteLiquidity(ctx, i),
+  },
+  {
+    name: 'polypad_prepare_create_pool',
+    title: 'Create a DLMM pool',
+    description: 'Create a Polypad DLMM (Dynamic Liquidity Market Maker) pool for a token pair at a bin step. The starting active bin sets the first price — check it against the market. Returns the unsigned transaction and a signing link; never signs. Fails closed with "not deployed yet" until DLMM contracts are configured. Agent-wallet daily caps still apply at signing.',
+    kind: 'prepare', method: 'POST', path: 'prepare/liquidity-create-pool',
+    inputSchema: obj({
+      from: FROM,
+      tokenX: str('Token X address (0x…). Verify by address, never by ticker.'),
+      tokenY: str('Token Y address (0x…). The quote token.'),
+      binStep: int('Bin step in basis points, 1 to 400. Default 25 (shelves 0.25% apart).', { minimum: 1, maximum: 400 }),
+      activeId: int('Starting active bin id; sets the first price. Default 8388608 (price 1.0).', { minimum: 1, maximum: 16777215 }),
+      ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
+    }, ['from', 'tokenX', 'tokenY']),
+    handler: async (ctx, i, m) => prepareCreateLiquidityPool(ctx, i, m),
+  },
+  {
+    name: 'polypad_prepare_add_liquidity',
+    title: 'Add DLMM liquidity',
+    description: 'Add liquidity to a Polypad DLMM pool with a shape — Spot (even), Curve (concentrated near price), or Bid-Ask (edges heavy) — across a range of price bins centered on the current price. The server authors the bin distribution, minimums, and deadline; exact-amount approvals are included only when needed, and unused tokens refund in the same transaction. Returns unsigned transactions, a safety verdict, the fee line, and a signing link. Never signs. Fails closed "not deployed yet" until DLMM is live. Fees are not promised and liquidity can lose value versus holding. Agent-wallet daily caps still apply.',
+    kind: 'prepare', method: 'POST', path: 'prepare/liquidity-add',
+    inputSchema: obj({
+      from: FROM,
+      tokenX: str('Token X address (0x…).'),
+      tokenY: str('Token Y address (0x…).'),
+      binStep: int('Pool bin step in basis points. Default 25.', { minimum: 1, maximum: 400 }),
+      shape: str('spot, curve, or bid-ask. Default spot.', { enum: ['spot', 'curve', 'bid-ask'] }),
+      rangeBins: int('Odd number of bins centered on the current price, 1 to 201. Default 21.', { minimum: 1, maximum: 201 }),
+      amountX: str('Token X to deposit, in token units, e.g. "0.5". Bins above the price hold token X.'),
+      amountY: str('Token Y to deposit, in token units, e.g. "100". Bins below the price hold token Y.'),
+      slippageBps: SLIP,
+      ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
+    }, ['from', 'tokenX', 'tokenY']),
+    handler: async (ctx, i, m) => prepareAddLiquidity(ctx, i, m),
+  },
+  {
+    name: 'polypad_prepare_remove_liquidity',
+    title: 'Remove DLMM liquidity',
+    description: 'Remove some or all of a wallet\'s Polypad DLMM liquidity from a pool. Swap fees that compounded into the bins pay out together with the tokens — no separate claim step and no Polypad removal fee. Returns the unsigned transaction, fee line, and signing link. Never signs. Fails closed "not deployed yet" until DLMM is live.',
+    kind: 'prepare', method: 'POST', path: 'prepare/liquidity-remove',
+    inputSchema: obj({
+      from: FROM,
+      pool: str('The DLMM pool address (0x…).'),
+      percent: int('Percent of the position to remove, 1 to 100. Default 100.', { minimum: 1, maximum: 100 }),
+      span: int('Bins to scan each side of the current price, 1 to 200. Default 100.', { minimum: 1, maximum: 200 }),
+      ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
+    }, ['from', 'pool']),
+    handler: async (ctx, i, m) => prepareRemoveLiquidity(ctx, i, m),
+  },
+  {
+    name: 'polypad_prepare_claim_fees',
+    title: 'Claim DLMM fees',
+    description: 'Polypad DLMM fees compound straight into your price bins, so there is normally no claim transaction — fees land in your wallet when you remove liquidity. This tool reports that honestly with your position, or prepares the fee-claimer call if one is configured. Never signs, never promises fees. Fails closed "not deployed yet" until DLMM is live.',
+    kind: 'prepare', method: 'POST', path: 'prepare/liquidity-claim-fees',
+    inputSchema: obj({
+      from: FROM,
+      pool: str('The DLMM pool address (0x…).'),
+      span: int('Bins to scan each side of the current price, 1 to 200. Default 100.', { minimum: 1, maximum: 200 }),
+      ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
+    }, ['from', 'pool']),
+    handler: async (ctx, i, m) => prepareClaimFees(ctx, i, m),
   },
 ];
 

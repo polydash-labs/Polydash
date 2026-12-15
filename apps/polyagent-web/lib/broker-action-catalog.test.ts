@@ -52,6 +52,11 @@ const PR1_TOOLS = [
   "polypad_prepare_longbow_stake_bow",
   "polypad_prepare_longbow_claim_rebate",
   "polypad_agent_earn_claim_job",
+  // DLMM liquidity.
+  "polypad_prepare_add_liquidity",
+  "polypad_prepare_create_pool",
+  "polypad_prepare_remove_liquidity",
+  "polypad_prepare_claim_fees",
 ];
 
 const VALID_INPUTS: Record<string, Record<string, unknown>> = {
@@ -97,6 +102,10 @@ const VALID_INPUTS: Record<string, Record<string, unknown>> = {
   polypad_prepare_longbow_stake_bow: { amountBow: "100" },
   polypad_prepare_longbow_claim_rebate: { epoch: 3 },
   polypad_agent_earn_claim_job: { jobId: `0x${"a".repeat(64)}` },
+  polypad_prepare_add_liquidity: { tokenX: POOL, tokenY: FUND, shape: "curve", rangeBins: 21, binStep: 25, amountX: "0.5", amountY: "100" },
+  polypad_prepare_create_pool: { tokenX: POOL, tokenY: FUND, binStep: 25, activeId: 8388608 },
+  polypad_prepare_remove_liquidity: { pool: POOL, percent: 100 },
+  polypad_prepare_claim_fees: { pool: POOL },
 };
 
 test("catalog covers exactly the PR1+PR2 write tools, each with fields and plain copy", () => {
@@ -112,6 +121,8 @@ test("catalog covers exactly the PR1+PR2 write tools, each with fields and plain
   }
   const caution = BROKER_ACTIONS.filter((d) => d.verdict === "caution").map((d) => d.tool).sort();
   assert.deepEqual(caution, [
+    "polypad_prepare_add_liquidity",
+    "polypad_prepare_create_pool",
     "polypad_prepare_fund_create",
     "polypad_prepare_longbow_borrow",
     "polypad_prepare_longbow_multiply",
@@ -403,4 +414,24 @@ test("hosted prompt offers cards for PR1 features and never claims US stock avai
   assert.match(prompt, /All transactions/);
   assert.match(prompt, /Stock tokens are not available to US persons/);
   assert.equal(isApprovalClassPolypadTool("x402_cross_chain_pay"), true);
+});
+
+test("DLMM cards render shape, range, and the fee line; intents route to them", () => {
+  const built = buildActionCard("polypad_prepare_add_liquidity", VALID_INPUTS.polypad_prepare_add_liquidity, NOW, FEE_ENV);
+  assert.ok(built.ok, built.ok ? "" : built.error);
+  if (built.ok) {
+    assert.match(built.card.hero, /DLMM/);
+    assert.match(built.card.hero, /curve/);
+    assert.match(built.card.hero, /21 bins/);
+    const rows = built.card.action?.rows ?? [];
+    assert.ok(rows.some((r) => r.label === "Shape" && /Curve/.test(r.value)), JSON.stringify(rows));
+    assert.ok(rows.some((r) => r.label === "Range (bins)"), JSON.stringify(rows));
+    assert.ok(built.card.warnings.some((w) => /Fee line:/.test(w)), JSON.stringify(built.card.warnings));
+    assert.equal(built.card.fees.broker_fee_usd, '0.00');
+  }
+  assert.equal(parseActionIntent("add DLMM liquidity curve shape 21 bins")?.tool, "polypad_prepare_add_liquidity");
+  assert.equal(parseActionIntent("create a DLMM pool")?.tool, "polypad_prepare_create_pool");
+  assert.equal(parseActionIntent("remove my DLMM liquidity")?.tool, "polypad_prepare_remove_liquidity");
+  assert.equal(parseActionIntent("claim my DLMM fees")?.tool, "polypad_prepare_claim_fees");
+  assert.equal(parseActionIntent("what is DLMM liquidity?"), null);
 });

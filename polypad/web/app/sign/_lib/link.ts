@@ -3,7 +3,7 @@
  * Every value is validated again by the API; this only rejects links that are clearly malformed.
  */
 import { payTokenSymbols } from '@/lib/agents/pay-tokens';
-export const SIGN_ACTIONS = ['buy', 'sell', 'swap', 'nft-buy', 'nft-mint', 'nft-create', 'fund-create', 'fund-mint', 'fund-mint-from-earnings', 'fund-redeem', 'token-launch', 'longbow-supply', 'longbow-borrow', 'longbow-repay', 'longbow-add-collateral', 'longbow-withdraw-collateral', 'longbow-close', 'longbow-multiply', 'longbow-stake-bow', 'longbow-claim-rebate', 'morpho-supply', 'morpho-borrow', 'morpho-repay', 'morpho-add-collateral', 'morpho-withdraw-collateral', 'morpho-close', 'pay-agent', 'earn-lock', 'earn-claim', 'stake-stake', 'stake-unstake', 'stake-claim', 'stake-create-pool'] as const;
+export const SIGN_ACTIONS = ['buy', 'sell', 'swap', 'nft-buy', 'nft-mint', 'nft-create', 'fund-create', 'fund-mint', 'fund-mint-from-earnings', 'fund-redeem', 'token-launch', 'longbow-supply', 'longbow-borrow', 'longbow-repay', 'longbow-add-collateral', 'longbow-withdraw-collateral', 'longbow-close', 'longbow-multiply', 'longbow-stake-bow', 'longbow-claim-rebate', 'morpho-supply', 'morpho-borrow', 'morpho-repay', 'morpho-add-collateral', 'morpho-withdraw-collateral', 'morpho-close', 'pay-agent', 'earn-lock', 'earn-claim', 'stake-stake', 'stake-unstake', 'stake-claim', 'stake-create-pool', 'liquidity-create-pool', 'liquidity-add', 'liquidity-remove', 'liquidity-claim-fees'] as const;
 export type SignAction = (typeof SIGN_ACTIONS)[number];
 
 const COMMON = ['v', 'a', 'f', 'ref', 'c', 'h', 'r'];
@@ -43,6 +43,11 @@ const PARAMS: Record<SignAction, string[]> = {
   'stake-unstake': ['pool', 'amt', 'all'],
   'stake-claim': ['pool'],
   'stake-create-pool': ['st', 'rt', 'ramt', 'd', 'fee', 'n', 'stt', 'desc', 'cap'],
+  // DLMM (Dynamic Liquidity Market Maker) actions.
+  'liquidity-create-pool': ['tx', 'ty', 'bs', 'ai'],
+  'liquidity-add': ['tx', 'ty', 'bs', 'sh', 'rb', 'ax', 'ay', 'sl'],
+  'liquidity-remove': ['pool', 'pct'],
+  'liquidity-claim-fees': ['pool'],
 };
 
 export type ParsedLink =
@@ -696,6 +701,44 @@ export function parseSignLink(sp: URLSearchParams): ParsedLink {
         stakeToken: st, rewardToken: rt, rewardAmount: ramt,
         durationDays, claimFeeBps, name: n, startTime: stt,
       }, desc !== undefined ? { description: desc } : {}, cap !== undefined ? { maxTotalStake: cap } : {});
+      break;
+    }
+    case 'liquidity-create-pool': {
+      const tx = addr('tx'); if (!tx) return bad('tx');
+      const ty = addr('ty'); if (!ty) return bad('ty');
+      const bs = intIn(get('bs') ?? '', 1, 400); if (bs === null) return bad('bs');
+      const ai = intIn(get('ai') ?? '', 1, 16777215); if (ai === null) return bad('ai');
+      path = 'liquidity-create-pool';
+      Object.assign(body, { tokenX: tx, tokenY: ty, binStep: bs, activeId: ai });
+      break;
+    }
+    case 'liquidity-add': {
+      const tx = addr('tx'); if (!tx) return bad('tx');
+      const ty = addr('ty'); if (!ty) return bad('ty');
+      const bs = intIn(get('bs') ?? '', 1, 400); if (bs === null) return bad('bs');
+      const sh = get('sh');
+      if (sh !== 'spot' && sh !== 'curve' && sh !== 'bid-ask') return bad('sh');
+      const rb = intIn(get('rb') ?? '', 1, 201); if (rb === null || rb % 2 === 0) return bad('rb');
+      const ax = get('ax') ?? '0'; const ay = get('ay') ?? '0';
+      if (!/^\d+(\.\d+)?$/.test(ax) || !/^\d+(\.\d+)?$/.test(ay)) return bad('ax/ay');
+      if (Number(ax) === 0 && Number(ay) === 0) return bad('ax/ay');
+      const sl = slip(); if (sl === null) return bad('sl');
+      path = 'liquidity-add';
+      Object.assign(body, { tokenX: tx, tokenY: ty, binStep: bs, shape: sh, rangeBins: rb, amountX: ax, amountY: ay },
+        sl !== undefined ? { slippageBps: sl } : {});
+      break;
+    }
+    case 'liquidity-remove': {
+      const pool = addr('pool'); if (!pool) return bad('pool');
+      const pct = intIn(get('pct') ?? '100', 1, 100); if (pct === null) return bad('pct');
+      path = 'liquidity-remove';
+      Object.assign(body, { pool, percent: pct });
+      break;
+    }
+    case 'liquidity-claim-fees': {
+      const pool = addr('pool'); if (!pool) return bad('pool');
+      path = 'liquidity-claim-fees';
+      body.pool = pool;
       break;
     }
   }
