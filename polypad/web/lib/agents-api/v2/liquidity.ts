@@ -272,15 +272,20 @@ const erc20Abi = parseAbi([
 ]);
 
 async function tokenMeta(client: PublicClient, token: Addr): Promise<{ symbol: string; decimals: number }> {
-  try {
-    const [symbol, decimals] = await Promise.all([
-      client.readContract({ address: token, abi: erc20Abi, functionName: 'symbol' }),
-      client.readContract({ address: token, abi: erc20Abi, functionName: 'decimals' }),
-    ]);
-    return { symbol: String(symbol).slice(0, 32), decimals: Number(decimals) };
-  } catch {
-    return { symbol: 'TOKEN', decimals: 18 };
-  }
+  // Canonical Polypad tokens by address (never ticker): symbol reads can
+  // fail or return lookalike casing, the address is the identity.
+  const canonical: Array<[Addr, string, number]> = [
+    [ADDR.polydashToken, 'POLYDASH', 18],
+    [ADDR.weth, 'WETH', 18],
+    [ADDR.usdg, 'USDG', 6],
+  ];
+  const hit = canonical.find(([addr]) => addr.toLowerCase() === token.toLowerCase());
+  if (hit) return { symbol: hit[1], decimals: hit[2] };
+  const [symbol, decimals] = await Promise.all([
+    client.readContract({ address: token, abi: erc20Abi, functionName: 'symbol' }).catch(() => 'TOKEN'),
+    client.readContract({ address: token, abi: erc20Abi, functionName: 'decimals' }).catch(() => 18),
+  ]);
+  return { symbol: String(symbol).slice(0, 32) || 'TOKEN', decimals: Number(decimals) };
 }
 
 function parseAmount(v: unknown, field: string, decimals: number): bigint {
