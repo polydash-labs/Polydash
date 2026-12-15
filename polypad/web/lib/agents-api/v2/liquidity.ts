@@ -305,8 +305,9 @@ function feeLine(binStep: number, baseFactor: number | null, protocolShareBps: n
   return `Base swap fee about ${baseFeePct}% per trade through your bins (it can rise with volatility).${share} Fees compound into your position and are paid out when you remove liquidity. Fees are never promised.`;
 }
 
-async function readPool(ctx: Ctx, cfg: LiquidityConfig, pool: Addr): Promise<Record<string, unknown>> {
-  const client = liquidityClient(ctx, cfg);
+async function readPool(ctx: Ctx | null, cfg: LiquidityConfig, pool: Addr): Promise<Record<string, unknown>> {
+  const client = ctx ? liquidityClient(ctx, cfg)
+    : createPublicClient({ transport: http(cfg.rpc, { timeout: 12_000, retryCount: 1 }) }) as PublicClient;
   const [tokenX, tokenY, binStep, activeId, reserves, feeParams] = await Promise.all([
     client.readContract({ address: pool, abi: pairAbi, functionName: 'getTokenX' }),
     client.readContract({ address: pool, abi: pairAbi, functionName: 'getTokenY' }),
@@ -361,6 +362,26 @@ export async function listLiquidityPools(ctx: Ctx, input: Record<string, unknown
   }
   const pools = await Promise.all(poolAddresses.slice(0, limit).map((p) => readPool(ctx, cfg, p).catch(() => ({ pool: p, error: 'pool read failed' }))));
   return { ok: true, ...status, pools, count: pools.length, shapes: LIQUIDITY_SHAPES.map((s) => ({ shape: s, meaning: SHAPE_BLURB[s] })) };
+}
+
+/** Live pools for the /dlmm page: reads the factory on-chain, newest first. Empty on any failure. */
+export async function livePoolsForPage(limit = 12): Promise<Array<Record<string, unknown>>> {
+  const cfg = liquidityConfig();
+  if (!cfg.deployed || !cfg.factory) return [];
+  try {
+    const client = createPublicClient({ transport: http(cfg.rpc, { timeout: 12_000, retryCount: 1 }) }) as PublicClient;
+    const total = Number(await client.readContract({
+      address: cfg.factory, abi: factoryAbi, functionName: 'getNumberOfLBPairs',
+    }));
+    const indexes = Array.from({ length: Math.min(total, limit) }, (_, i) => total - 1 - i);
+    const addrs = await Promise.all(indexes.map(async (i) => getAddress(await client.readContract({
+      address: cfg.factory!, abi: factoryAbi, functionName: 'getLBPairAtIndex', args: [BigInt(i)],
+    }) as Addr)));
+    const pools = await Promise.all(addrs.map((p) => readPool(null, cfg, p).catch(() => null)));
+    return pools.filter((p): p is Record<string, unknown> => p !== null);
+  } catch {
+    return [];
+  }
 }
 
 export async function getLiquidityPool(ctx: Ctx, input: Record<string, unknown>): Promise<Record<string, unknown>> {
