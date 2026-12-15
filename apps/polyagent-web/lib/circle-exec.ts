@@ -8,8 +8,19 @@
  * injectable so tests never touch the network.
  */
 
-import { randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { ARC_TESTNET, circleDemoGate } from "./circle-usdc.ts";
+
+/**
+ * Deterministic idempotency key from the card id, formatted as a
+ * UUID for Circle. A retry of the same card reuses the same key,
+ * so Circle dedupes instead of double-sending.
+ */
+export function circleIdempotencyKey(cardId: string): string {
+  const hex = createHash("sha256").update(`polyagent:circle-testnet:${cardId}`).digest("hex");
+  const variant = ((parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
 
 export interface CircleClientLike {
   getWalletTokenBalance(input: { id: string }): Promise<{
@@ -91,7 +102,7 @@ export async function executeUsdcTransfer(
       destinationAddress: input.destinationAddress,
       amount: [amount.toFixed(6).replace(/0+$/, "").replace(/\.$/, ".0")],
       fee: { type: "level", config: { feeLevel: "MEDIUM" } },
-      idempotencyKey: randomUUID(),
+      idempotencyKey: circleIdempotencyKey(input.cardId),
       refId: `polyagent-usdc-card-${input.cardId}`.slice(0, 100),
     });
     const circleTxId = submitted.data?.id;
