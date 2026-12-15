@@ -41,7 +41,7 @@ function statusWord(card: BrokerCard, expired: boolean): string {
           ? "Screening"
           : "Approved";
     case "executing":
-      return "Signing";
+      return card.type === "usdc_pay" ? "Sending" : "Signing";
     case "done":
       return "Confirmed";
     case "cancelled":
@@ -245,9 +245,12 @@ export function BrokerCardView({
         {(card.type === "usdc_pay" || card.fields.network) && card.fields.amount_usdc && (
           <>
             <div><dt>Amount</dt><dd>{card.fields.amount_usdc} USDC</dd></div>
-            <div><dt>Network</dt><dd>{card.fields.network} · testnet demo</dd></div>
+            <div><dt>Network</dt><dd>{card.fields.network_label ?? `${card.fields.network} · testnet demo`}</dd></div>
             {card.fields.recipient_address && (
               <div><dt>To</dt><dd>{card.fields.recipient_address.slice(0, 8)}…{card.fields.recipient_address.slice(-6)}</dd></div>
+            )}
+            {card.fields.sender_address && (
+              <div><dt>From</dt><dd>Polyagent agent wallet {card.fields.sender_address.slice(0, 8)}…{card.fields.sender_address.slice(-6)}</dd></div>
             )}
             {card.fields.per_payment_cap_usdc && (
               <div><dt>Your caps</dt><dd>{card.fields.per_payment_cap_usdc} USDC each · {card.fields.daily_cap_usdc} USDC/day ({card.fields.spent_today_usdc} sent today)</dd></div>
@@ -270,7 +273,7 @@ export function BrokerCardView({
           <>
         <div>
           <dt>Network fee</dt>
-          <dd>{card.fees.network_estimate_usd != null ? `~$${card.fees.network_estimate_usd}` : card.type === "usdc_pay" || card.fields.network ? "Paid in test USDC on Arc" : "Shown when you sign"}</dd>
+          <dd>{card.fees.network_estimate_usd != null ? `~$${card.fees.network_estimate_usd}` : card.fields.mode === "mainnet" ? "Paid in USDC on Arc mainnet (gas is USDC)" : card.type === "usdc_pay" || card.fields.network ? "Paid in test USDC on Arc" : "Shown when you sign"}</dd>
         </div>
         <div className="broker-row-fee">
           <dt>Polyagent fee</dt>
@@ -395,7 +398,7 @@ export function BrokerCardView({
           </button>
           {caution && cautionArmed && (
             <p className="broker-card-note">
-              {card.type === "usdc_pay" ? "One more tap on Approve sends the test USDC." : "One more tap on Approve sends this for signing. Nothing moves until you sign."}
+              {card.fields.mode === "mainnet" ? "One more tap on Approve sends real USDC on Arc mainnet. It can't be undone." : card.type === "usdc_pay" ? "One more tap on Approve sends the test USDC." : "One more tap on Approve sends this for signing. Nothing moves until you sign."}
             </p>
           )}
           <button type="button" className="broker-cancel" disabled={busy} onClick={() => void act("cancel")}>
@@ -450,8 +453,10 @@ export function BrokerCardView({
       )}
 
       <footer className="broker-card-foot">
-        {card.type === "usdc_pay" || card.fields.network
-          ? "Arc testnet demo — test USDC only, no real money. Mainnet stays off until you turn it on."
+        {card.fields.mode === "mainnet"
+          ? "Arc mainnet · real USDC — sent from Polyagent's agent wallet under hard caps ($1 per payment, $5 per day). Payments can't be undone."
+          : card.type === "usdc_pay" || card.fields.network
+            ? "Arc testnet demo — test USDC only, no real money. Say \"real USDC\" for Arc mainnet."
           : card.type === "info"
             ? "Read-only — nothing was sent or signed."
             : card.type === "link"

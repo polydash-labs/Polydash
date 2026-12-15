@@ -1559,7 +1559,7 @@ export default function ChatClient() {
     }
   }
 
-  /** Build a Pay USDC card via the server (Circle / Arc testnet demo). */
+  /** Build a Pay USDC card via the server (Arc testnet demo by default; explicit "real USDC" = Arc mainnet). */
   async function sendUsdcPayCard(convId: string, text: string) {
     setStreaming(true);
     try {
