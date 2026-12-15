@@ -151,8 +151,8 @@ test("prepare executor refuses tools outside the allowlist without calling", asy
     called = true;
     throw new Error("must not be called");
   }) as typeof fetch;
-  // Longbow prepare tools are not catalogued yet (all-features PR 2).
-  const result = await executePolypadPrepare("polypad_prepare_longbow_borrow", {}, SIGNER, fetchImpl);
+  // Read-only tools are never prepare-allowlisted.
+  const result = await executePolypadPrepare("polypad_longbow_markets", {}, SIGNER, fetchImpl);
   assert.ok("error" in result);
   assert.equal(called, false);
 });

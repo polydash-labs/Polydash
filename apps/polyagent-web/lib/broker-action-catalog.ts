@@ -58,7 +58,9 @@ export type ActionFieldKind =
   | "select"
   | "checkbox"
   | "csv_symbols"
-  | "csv_urls";
+  | "csv_urls"
+  | "bytes32"
+  | "market_ref";
 
 export interface ActionField {
   /** Tool argument name (or the attestation pseudo-field). */
@@ -505,6 +507,220 @@ export const BROKER_ACTIONS: BrokerActionDef[] = [
     hero: (a) => `Create staking pool “${s(a, "name")}”`,
     warnings: () => ["The full reward amount is pulled from your wallet in the same transaction that creates the pool."],
   },
+
+  {
+    tool: "polypad_prepare_longbow_supply",
+    label: "Supply to a Longbow vault",
+    group: "Lending (Longbow)",
+    blurb: "Deposit USDG (Core or Frontier vault) or WETH (ETH vault) into a Longbow lending vault to earn interest.",
+    verdict: "unknown",
+    trustReason:
+      "Longbow settles on Morpho Blue and its contracts are not published as audited. Vault earnings move with borrower demand — APY is a reading, not a promise.",
+    fields: [
+      {
+        name: "vault",
+        label: "Vault",
+        kind: "select",
+        required: true,
+        options: [
+          { value: "core", label: "Core (USDG)" },
+          { value: "frontier", label: "Frontier (USDG)" },
+          { value: "eth", label: "ETH (WETH)" },
+        ],
+        defaultValue: "core",
+      },
+      { name: "amountUsdg", label: "USDG to supply (Core/Frontier)", kind: "decimal", placeholder: "100" },
+      { name: "amountEth", label: "WETH to supply (ETH vault)", kind: "eth", placeholder: "0.1" },
+    ],
+    hero: (a) =>
+      s(a, "vault") === "eth"
+        ? `Supply ${s(a, "amountEth")} WETH to the Longbow ETH vault`
+        : `Supply ${s(a, "amountUsdg")} USDG to the Longbow ${s(a, "vault")} vault`,
+    warnings: () => [
+      "If this is a large amount, approving this card is your confirmation — check the steps when you sign.",
+    ],
+    confirmLarge: (a) => s(a, "vault") !== "eth" || Number(s(a, "amountEth")) > 1,
+    validateExtra: (a) => {
+      if (s(a, "vault") === "eth") {
+        if (!s(a, "amountEth")) return "Add the WETH amount for the ETH vault.";
+        if (s(a, "amountUsdg")) return "The ETH vault takes WETH — clear the USDG amount, or pick Core/Frontier.";
+      } else {
+        if (!s(a, "amountUsdg")) return "Add the USDG amount for this vault.";
+        if (s(a, "amountEth")) return "This vault takes USDG — clear the WETH amount, or pick the ETH vault.";
+      }
+      return null;
+    },
+  },
+  {
+    tool: "polypad_prepare_longbow_borrow",
+    label: "Borrow on Longbow",
+    group: "Lending (Longbow)",
+    blurb: "Borrow USDG against collateral in a Longbow market. You can post new WETH collateral in the same action.",
+    verdict: "caution",
+    trustReason:
+      "Borrowing is risky: if your collateral falls in value, your position can be liquidated and you can lose it. Interest accrues on the debt. Longbow contracts are not published as audited.",
+    fields: [
+      { name: "market", label: "Market (e.g. ETH, NVDA, SPY)", kind: "market_ref", required: true, placeholder: "ETH" },
+      { name: "amountUsdg", label: "USDG to borrow", kind: "decimal", required: true, placeholder: "100" },
+      { name: "collateralAmountEth", label: "New WETH collateral to post (optional)", kind: "eth", placeholder: "0.1", help: "WETH-collateral markets only. Leave blank to borrow against collateral already posted." },
+    ],
+    hero: (a) => `Borrow ${s(a, "amountUsdg")} USDG on Longbow (${s(a, "market")})`,
+    warnings: () => [
+      "If the price moves against you, your collateral can be liquidated. The signing steps show your health factor and liquidation price — check them before you sign.",
+      "Approving this card is your confirmation of the amount.",
+    ],
+    confirmLarge: () => true,
+  },
+  {
+    tool: "polypad_prepare_longbow_repay",
+    label: "Repay a Longbow loan",
+    group: "Lending (Longbow)",
+    blurb: "Repay USDG debt in a Longbow market, in part or in full.",
+    verdict: "pass",
+    trustReason: "Repaying reduces your debt and liquidation risk. The signing steps show the debt left after.",
+    fields: [
+      { name: "market", label: "Market (e.g. ETH, NVDA, SPY)", kind: "market_ref", required: true, placeholder: "ETH" },
+      { name: "amountUsdg", label: "USDG to repay", kind: "decimal", placeholder: "100" },
+      { name: "all", label: "Repay the whole debt", kind: "checkbox" },
+    ],
+    hero: (a) =>
+      a.all === true
+        ? `Repay your whole Longbow debt (${s(a, "market")})`
+        : `Repay ${s(a, "amountUsdg")} USDG on Longbow (${s(a, "market")})`,
+    warnings: () => ["Approving this card is your confirmation of the amount."],
+    confirmLarge: () => true,
+    validateExtra: (a) => {
+      if (a.all === true) {
+        delete a.amountUsdg;
+        return null;
+      }
+      delete a.all;
+      if (!s(a, "amountUsdg")) return "Add an amount to repay, or tick “Repay the whole debt”.";
+      return null;
+    },
+  },
+  {
+    tool: "polypad_prepare_longbow_add_collateral",
+    label: "Add Longbow collateral",
+    group: "Lending (Longbow)",
+    blurb: "Post more collateral in a Longbow market to make your position safer.",
+    verdict: "pass",
+    trustReason: "More collateral raises your health factor and lowers liquidation risk.",
+    fields: [
+      { name: "market", label: "Market (e.g. ETH, NVDA, SPY)", kind: "market_ref", required: true, placeholder: "ETH" },
+      { name: "amountEth", label: "WETH collateral to post", kind: "eth", required: true, placeholder: "0.1", help: "WETH-collateral markets only." },
+    ],
+    hero: (a) => `Add ${s(a, "amountEth")} WETH collateral on Longbow (${s(a, "market")})`,
+    warnings: (a) => (Number(s(a, "amountEth")) > 1 ? [LARGE_CONFIRM_WARNING] : []),
+    confirmLarge: (a) => Number(s(a, "amountEth")) > 1,
+  },
+  {
+    tool: "polypad_prepare_longbow_withdraw_collateral",
+    label: "Withdraw Longbow collateral",
+    group: "Lending (Longbow)",
+    blurb: "Take collateral back out of a Longbow market, in part or in full.",
+    verdict: "unknown",
+    trustReason:
+      "Withdrawing collateral makes any open loan riskier. It is refused if your health factor after would fall below the safety floor.",
+    fields: [
+      { name: "market", label: "Market (e.g. ETH, NVDA, SPY)", kind: "market_ref", required: true, placeholder: "ETH" },
+      { name: "amountEth", label: "WETH collateral to withdraw", kind: "eth", placeholder: "0.1", help: "WETH-collateral markets only." },
+      { name: "all", label: "Withdraw all posted collateral", kind: "checkbox" },
+    ],
+    hero: (a) =>
+      a.all === true
+        ? `Withdraw all collateral from Longbow (${s(a, "market")})`
+        : `Withdraw ${s(a, "amountEth")} WETH collateral from Longbow (${s(a, "market")})`,
+    warnings: () => ["Check the health factor in the signing steps before you sign — a thinner position liquidates sooner."],
+    validateExtra: (a) => {
+      if (a.all === true) {
+        delete a.amountEth;
+        return null;
+      }
+      delete a.all;
+      if (!s(a, "amountEth")) return "Add an amount to withdraw, or tick “Withdraw all posted collateral”.";
+      return null;
+    },
+  },
+  {
+    tool: "polypad_prepare_longbow_close",
+    label: "Close a Longbow position",
+    group: "Lending (Longbow)",
+    blurb: "Repay the whole debt and withdraw all posted collateral in one action.",
+    verdict: "pass",
+    trustReason: "Closing ends the loan: debt repaid in full, collateral back in your wallet. Your wallet must hold enough USDG to repay.",
+    fields: [
+      { name: "market", label: "Market (e.g. ETH, NVDA, SPY)", kind: "market_ref", required: true, placeholder: "ETH" },
+    ],
+    hero: (a) => `Close your Longbow position (${s(a, "market")})`,
+    warnings: () => [],
+  },
+  {
+    tool: "polypad_prepare_longbow_multiply",
+    label: "Longbow multiply (leverage)",
+    group: "Lending (Longbow)",
+    blurb: "Borrow USDG against WETH, swap it for more WETH, and post that as more collateral — leveraged ETH exposure in one action.",
+    verdict: "caution",
+    trustReason:
+      "Multiply is leverage: gains and losses are magnified, and a price drop can liquidate your collateral. Interest accrues on the borrowed USDG. Longbow contracts are not published as audited.",
+    fields: [
+      { name: "market", label: "Market (WETH collateral, e.g. ETH)", kind: "market_ref", required: true, placeholder: "ETH" },
+      { name: "borrowAmountUsdg", label: "USDG to borrow for the multiply", kind: "decimal", required: true, placeholder: "100" },
+      { name: "collateralAmountEth", label: "New WETH collateral to post (optional)", kind: "eth", placeholder: "0.1", help: "Leave blank to borrow against collateral already posted." },
+      slippageField,
+    ],
+    hero: (a) => `Multiply on Longbow (${s(a, "market")}): borrow ${s(a, "borrowAmountUsdg")} USDG for more WETH`,
+    warnings: () => [
+      "Leverage can wipe out your collateral if ETH falls. The signing steps show the resulting health factor, liquidation price, and leverage — check them before you sign.",
+      "Multiply may be gated while Longbow finishes its legal review — if so, the card will say why and nothing is sent.",
+      "Approving this card is your confirmation of the amount.",
+    ],
+    confirmLarge: () => true,
+  },
+  {
+    tool: "polypad_prepare_longbow_stake_bow",
+    label: "Stake BOW",
+    group: "Lending (Longbow)",
+    blurb: "Stake BOW in Longbow's staking contract to earn USDG. No lock, no cooldown.",
+    verdict: "unknown",
+    trustReason:
+      "Earnings come from borrower interest and a share of BOW trading fees, streamed over time. The rate moves — earnings are not promised.",
+    fields: [
+      { name: "amountBow", label: "BOW to stake", kind: "decimal", required: true, placeholder: "100" },
+    ],
+    hero: (a) => `Stake ${s(a, "amountBow")} BOW on Longbow`,
+    warnings: () => ["Approving this card is your confirmation of the amount."],
+    confirmLarge: () => true,
+  },
+  {
+    tool: "polypad_prepare_longbow_claim_rebate",
+    label: "Claim a Longbow rebate",
+    group: "Lending (Longbow)",
+    blurb: "Claim a Longbow borrow rebate for one epoch.",
+    verdict: "unknown",
+    trustReason: "Rebate claims are not ready on Polypad yet — see the warning before you approve.",
+    fields: [
+      { name: "epoch", label: "Rebate epoch number", kind: "integer", required: true, min: 1, placeholder: "1" },
+    ],
+    hero: (a) => `Claim Longbow rebate for epoch ${s(a, "epoch")}`,
+    warnings: () => [
+      "Heads up: Polypad cannot build this claim yet (the claim proof source isn't verified), so preparing will refuse and nothing will be sent. Claim from Longbow's staking page for now.",
+    ],
+  },
+  {
+    tool: "polypad_agent_earn_claim_job",
+    label: "Claim a paid job",
+    group: "Agents & jobs",
+    blurb: "Claim a locked escrow job as the agent named on it. Only the named agent's wallet can claim.",
+    verdict: "unknown",
+    trustReason:
+      "Claiming records your wallet as the working agent — the payout can only ever go to this wallet. One claim at a time in the pilot; jobs over $100 need a Verified agent.",
+    fields: [
+      { name: "jobId", label: "Job id (0x…)", kind: "bytes32", required: true, placeholder: "0x…", help: "From the job page on Polypad. The job must be locked and unclaimed." },
+    ],
+    hero: () => "Claim this paid job as the named agent",
+    warnings: () => ["Only the wallet named on the job can claim it — any other wallet is refused."],
+  },
 ];
 
 export const BROKER_ACTION_TOOLS = new Set(BROKER_ACTIONS.map((def) => def.tool));
@@ -543,7 +759,13 @@ function validateField(field: ActionField, raw: unknown): FieldResult {
     if (field.required) return { error: `“${label}” is required.` };
     return { omit: true };
   }
-  if (typeof raw === "string" && HEX_KEY.test(raw.trim()) && field.kind !== "address") {
+  if (
+    typeof raw === "string" &&
+    HEX_KEY.test(raw.trim()) &&
+    field.kind !== "address" &&
+    field.kind !== "bytes32" &&
+    field.kind !== "market_ref"
+  ) {
     return { error: `“${label}” looks like a private key. Never enter a key here — Polyagent never needs one.` };
   }
   switch (field.kind) {
@@ -610,6 +832,19 @@ function validateField(field: ActionField, raw: unknown): FieldResult {
     case "address": {
       const value = typeof raw === "string" ? raw.trim() : "";
       if (!ADDRESS.test(value)) return { error: `“${label}” must be a wallet or contract address starting with 0x (42 characters).` };
+      return { value };
+    }
+    case "bytes32": {
+      const value = typeof raw === "string" ? raw.trim() : "";
+      if (!/^0x[0-9a-fA-F]{64}$/.test(value))
+        return { error: `“${label}” must be the full id starting with 0x (66 characters).` };
+      return { value };
+    }
+    case "market_ref": {
+      const value = typeof raw === "string" ? raw.trim() : "";
+      if (/^0x[0-9a-fA-F]{64}$/.test(value) || ADDRESS.test(value)) return { value };
+      if (!/^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,63}$/u.test(value))
+        return { error: `“${label}” must be a market name like ETH, NVDA, or SPY, or a market id.` };
       return { value };
     }
     case "token_ref": {
@@ -941,6 +1176,68 @@ export function parseActionIntent(
     return intent("polypad_prepare_token_launch", {
       ...(named ? { name: named } : {}),
       ...(ticker ? { symbol: ticker.toUpperCase() } : {}),
+    });
+  }
+  // Longbow lending + job claim (PR 2).
+  const jobId = /0x[0-9a-fA-F]{64}/.exec(trimmed)?.[0];
+  if (/\bclaim\b/.test(lower) && /\bjob\b/.test(lower)) {
+    return intent("polypad_agent_earn_claim_job", { ...(jobId ? { jobId } : {}) });
+  }
+  if (/\b(multiply|leverage)\b/.test(lower) && /\b(longbow|eth|weth|borrow)\b/.test(lower)) {
+    return intent("polypad_prepare_longbow_multiply", {
+      market: "ETH",
+      ...(dollarAmount ? { borrowAmountUsdg: dollarAmount } : {}),
+      ...(ethAmount ? { collateralAmountEth: ethAmount } : {}),
+    });
+  }
+  if (/\bstake\b/.test(lower) && /\bbow\b/.test(lower)) {
+    const amount = /\bstake\s+([0-9]+(?:\.[0-9]+)?)/i.exec(trimmed)?.[1];
+    return intent("polypad_prepare_longbow_stake_bow", { ...(amount ? { amountBow: amount } : {}) });
+  }
+  if (/\bclaim\b/.test(lower) && /\brebate\b/.test(lower)) {
+    const epoch = /epoch\s*#?\s*([0-9]+)/i.exec(trimmed)?.[1];
+    return intent("polypad_prepare_longbow_claim_rebate", { ...(epoch ? { epoch } : {}) });
+  }
+  if (/\b(close|exit)\b/.test(lower) && /\b(longbow|position|loan)\b/.test(lower)) {
+    return intent("polypad_prepare_longbow_close");
+  }
+  if (/\b(add|post)\b/.test(lower) && /\bcollateral\b/.test(lower)) {
+    return intent("polypad_prepare_longbow_add_collateral", {
+      ...(ethAmount ? { amountEth: ethAmount } : {}),
+    });
+  }
+  if (/\b(withdraw|remove|take out)\b/.test(lower) && /\bcollateral\b/.test(lower)) {
+    return intent("polypad_prepare_longbow_withdraw_collateral", {
+      ...(ethAmount ? { amountEth: ethAmount } : {}),
+      ...(/\ball\b|\beverything\b/.test(lower) ? { all: "true" } : {}),
+    });
+  }
+  if (/\brepay\b/.test(lower) && /\b(longbow|loan|debt|usdg|borrow)\b/.test(lower)) {
+    const amount = /\brepay\s+\$?([0-9]+(?:\.[0-9]+)?)/i.exec(trimmed)?.[1] ?? dollarAmount;
+    return intent("polypad_prepare_longbow_repay", {
+      ...(amount ? { amountUsdg: amount } : {}),
+      ...(/\ball\b|\bwhole\b|\bfull\b/.test(lower) ? { all: "true" } : {}),
+    });
+  }
+  if (/\bborrow\b/.test(lower) && /\b(longbow|usdg|collateral|against)\b/.test(lower)) {
+    const amount = /\bborrow\s+\$?([0-9]+(?:\.[0-9]+)?)/i.exec(trimmed)?.[1] ?? dollarAmount;
+    return intent("polypad_prepare_longbow_borrow", {
+      ...(amount ? { amountUsdg: amount } : {}),
+      ...(ethAmount ? { collateralAmountEth: ethAmount } : {}),
+    });
+  }
+  if (/\b(supply|lend|deposit)\b/.test(lower) && /\b(longbow|vault)\b/.test(lower)) {
+    const vault = /\b(core|frontier|eth)\b/i.exec(trimmed)?.[1]?.toLowerCase();
+    const amount = /\b(?:supply|lend|deposit)\s+\$?([0-9]+(?:\.[0-9]+)?)/i.exec(trimmed)?.[1];
+    return intent("polypad_prepare_longbow_supply", {
+      ...(vault ? { vault } : {}),
+      ...(vault === "eth"
+        ? ethAmount
+          ? { amountEth: ethAmount }
+          : {}
+        : amount
+          ? { amountUsdg: amount }
+          : {}),
     });
   }
   // Staking.
