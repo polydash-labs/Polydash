@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Markdown } from "@/components/markdown";
 import { BrokerCardView } from "@/components/broker-card";
 import { AgentSetupCardView } from "@/components/agent-setup-card";
@@ -20,6 +20,15 @@ import {
 } from "@/lib/broker-directory";
 import { POLYPAD_QUICK_ACTIONS, POLYPAD_READONLY_TOOL_DEFS, polypadActionPrompt } from "@/lib/polypad-actions";
 import { needsWebSearch } from "@/lib/credits/search-smart";
+import {
+  cardActivity,
+  cardActivitySummary,
+  chatCostSummary,
+  formatCents,
+  isNearBottom,
+  messageMetas,
+  replyCostCents,
+} from "@/lib/chat-ux";
 import { SENIOR_DEV_PROMPT, routeTurn, trimContext } from "@/lib/intelligence";
 import { GOOGLE_HOSTED_QUICK_ACTIONS, GOOGLE_HOSTED_TOOL_DEFS, googleHostedPrompt, isGoogleTool } from "@/lib/google-tools";
 import {
@@ -325,6 +334,9 @@ export default function ChatClient() {
   // and this state is ignored by CSS.
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [streaming, setStreaming] = useState(false);
+  // True while the reader is scrolled up away from the newest message:
+  // streaming never yanks them down, a "Jump to latest" pill appears.
+  const [awayFromBottom, setAwayFromBottom] = useState(false);
   const [streamError, setStreamError] = useState("");
   const [needsTopup, setNeedsTopup] = useState(false);
   const [claimingTrial, setClaimingTrial] = useState(false);
@@ -409,6 +421,8 @@ export default function ChatClient() {
   const micRef = useRef<{ recorder: MediaRecorder; startedAt: number } | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const jumpSuppressUntilRef = useRef(0);
+  const prevThreadRef = useRef<{ activeId: string | null; count: number }>({ activeId: null, count: 0 });
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
   const active = conversations.find((c) => c.id === activeId) ?? null;
@@ -913,18 +927,54 @@ export default function ChatClient() {
   // cover the last line.
   const activeMessageCount = active?.messages.length ?? 0;
   const lastMessageLength = active?.messages[activeMessageCount - 1]?.content.length ?? 0;
+  const lastMessageRole = active?.messages[activeMessageCount - 1]?.role;
+  const nearBottomNow = useCallback(
+    () => isNearBottom(window.scrollY, window.innerHeight, document.documentElement.scrollHeight),
+    [],
+  );
+  const jumpToLatest = useCallback(() => {
+    jumpSuppressUntilRef.current = Date.now() + 700;
+    setAwayFromBottom(false);
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, []);
+  // Follow behavior: switching chats or sending always lands at the
+  // newest message; a streaming reply sticks to the bottom only while
+  // the reader is already there. Scrolled up reading history, new
+  // content never yanks the page — the jump pill offers the way back.
   useEffect(() => {
     const end = messagesEndRef.current;
-    if (!end) return;
-    if (streaming) {
-      const nearBottom =
-        window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 320;
-      if (!nearBottom) return;
+    const prev = prevThreadRef.current;
+    const switched = prev.activeId !== activeId;
+    const grew = activeMessageCount > prev.count;
+    prevThreadRef.current = { activeId, count: activeMessageCount };
+    if (!end || activeMessageCount === 0) return;
+    if (switched) {
+      jumpSuppressUntilRef.current = Date.now() + 700;
+      setAwayFromBottom(false);
       end.scrollIntoView({ behavior: "auto", block: "end" });
-    } else {
-      end.scrollIntoView({ behavior: "smooth", block: "end" });
+    } else if (grew && lastMessageRole === "user") {
+      jumpToLatest();
+    } else if (nearBottomNow()) {
+      end.scrollIntoView({ behavior: "auto", block: "end" });
+    } else if (grew || streaming) {
+      setAwayFromBottom(true);
     }
-  }, [activeId, activeMessageCount, lastMessageLength, streaming]);
+  }, [activeId, activeMessageCount, lastMessageLength, lastMessageRole, streaming, jumpToLatest, nearBottomNow]);
+  // Track the reader's own scrolling for the jump pill.
+  useEffect(() => {
+    let ticking = false;
+    const onScroll = () => {
+      if (ticking || Date.now() < jumpSuppressUntilRef.current) return;
+      ticking = true;
+      requestAnimationFrame(() => {
+        ticking = false;
+        if (Date.now() < jumpSuppressUntilRef.current) return;
+        setAwayFromBottom(!nearBottomNow());
+      });
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, [nearBottomNow]);
 
   // Keyboard-friendly composer on phones: when the iOS keyboard opens
   // it covers the fixed tab bar, so the sticky composer dock must sit
@@ -2100,6 +2150,13 @@ export default function ChatClient() {
     );
   }
 
+  // Presentation data for the open thread (lib/chat-ux.ts): grouping,
+  // day dividers, the this-chat cost total, and the card activity trail.
+  const threadMetas = active ? messageMetas(active.messages) : [];
+  const threadCost = active ? chatCostSummary(active.messages) : { totalCents: 0, replyCount: 0 };
+  const threadActivity = active ? cardActivity(active.messages) : [];
+  const threadActivityLine = cardActivitySummary(threadActivity);
+
   return (
     <div className="chat">
       <div className="chat-top">
@@ -2118,6 +2175,14 @@ export default function ChatClient() {
         <span className="balance-line">
           Balance: <strong>{dollars(balance.balanceCents)}</strong>
           {balance.email ? ` · ${balance.email}` : ""}
+          {threadCost.replyCount > 0 && (
+            <span
+              className="chat-session-cost"
+              title={`Metered replies in this chat so far (${threadCost.replyCount} ${threadCost.replyCount === 1 ? "reply" : "replies"}). Broker cards are free until you approve one.`}
+            >
+              This chat <strong>{formatCents(threadCost.totalCents)}</strong>
+            </span>
+          )}
         </span>
         {balance.trialEnabled && balance.trialGrantedAt == null && !trialHidden && (
           <button type="button" className="btn" onClick={claimTrial} disabled={claimingTrial}>
@@ -2437,6 +2502,42 @@ export default function ChatClient() {
         </aside>
 
         <section className="chat-main" aria-label="Chat">
+          {active && active.messages.length > 0 && (
+            <div className="chat-thread-head">
+              <span className="chat-thread-title">{active.title}</span>
+              {threadCost.replyCount > 0 && (
+                <span className="chat-thread-cost">
+                  This chat {formatCents(threadCost.totalCents)} · {threadCost.replyCount}{" "}
+                  {threadCost.replyCount === 1 ? "reply" : "replies"}
+                </span>
+              )}
+            </div>
+          )}
+          {threadActivity.length > 0 && (
+            <details className="chat-activity">
+              <summary>
+                <span className="chat-activity-dot" aria-hidden="true" />
+                Activity · {threadActivityLine}
+              </summary>
+              <ul>
+                {threadActivity.map((item) => (
+                  <li key={item.cardId}>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        document
+                          .getElementById(`chat-msg-${item.messageIndex}`)
+                          ?.scrollIntoView({ behavior: "smooth", block: "center" })
+                      }
+                    >
+                      <span className={`chat-activity-status chat-activity-${item.tone}`}>{item.status}</span>
+                      <span className="chat-activity-hero">{item.hero}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
           {!active || active.messages.length === 0 ? (
             <div className="chat-empty">
               <h2>What can I help with?</h2>
@@ -2450,10 +2551,25 @@ export default function ChatClient() {
               <p className="note chat-empty-hint">Tap a suggestion below, or type your own message.</p>
             </div>
           ) : (
-            <div className="chat-messages">
-              {active.messages.map((message, i) => (
-                <article key={i} className={message.role === "user" ? "msg msg-user" : "msg msg-assistant"}>
-                  <p className="msg-role">{message.role === "user" ? "You" : "Polyagent"}</p>
+            <div className="chat-messages" role="log" aria-label="Conversation">
+              {active.messages.map((message, i) => {
+                const meta = threadMetas[i] ?? { groupStart: true, groupEnd: true, divider: null, time: "" };
+                const cost = replyCostCents(message);
+                const isStreamingReply = streaming && i === active.messages.length - 1 && message.role === "assistant";
+                return (
+                <Fragment key={message.id ?? i}>
+                  {meta.divider && (
+                    <div className="chat-day-divider" role="separator" aria-label={meta.divider}>
+                      <span>{meta.divider}</span>
+                    </div>
+                  )}
+                <article
+                  id={`chat-msg-${i}`}
+                  className={`${message.role === "user" ? "msg msg-user" : "msg msg-assistant"}${meta.groupStart ? " msg-group-start" : " msg-grouped"}${meta.groupEnd ? " msg-group-end" : ""}`}
+                >
+                  {meta.groupStart && (
+                    <p className="msg-role">{message.role === "user" ? "You" : "Polyagent"}</p>
+                  )}
                   {message.role === "user" ? (
                     <p className="msg-text">{message.content}</p>
                   ) : (
@@ -2472,6 +2588,12 @@ export default function ChatClient() {
                         </p>
                       )}
                       <Markdown text={message.content} />
+                      {isStreamingReply && message.content.trim() && (
+                        <span className="msg-streaming" role="status">
+                          <span className="msg-caret" aria-hidden="true" />
+                          Writing…
+                        </span>
+                      )}
                       {message.cards?.map((card) =>
                         card.type === "agent_setup" ? (
                           <AgentSetupCardView
@@ -2497,7 +2619,7 @@ export default function ChatClient() {
                         />
                         ),
                       )}
-                      {message.content.trim() && (
+                      {message.content.trim() && !isStreamingReply && (
                         <span className="msg-actions">
                           <button
                             type="button"
@@ -2554,29 +2676,38 @@ export default function ChatClient() {
                       </ul>
                     </details>
                   )}
-                  {(message.role === "assistant" && (message.costCents !== undefined || message.imageCents !== undefined)) && (
-                    <p className="msg-cost">
-                      {message.costCents !== undefined && (
-                        <>
-                          Cost {dollars(message.costCents)}
+                  {(cost !== null || (meta.groupEnd && meta.time)) && (
+                    <p className="msg-meta">
+                      {cost !== null && (
+                        <span className="msg-cost" title="What this reply cost from your Poly credit balance">
+                          Cost <strong>{formatCents(cost)}</strong>
+                          {message.costCents !== undefined && message.imageCents !== undefined
+                            ? ` (reply ${dollars(message.costCents)} · image ${dollars(message.imageCents)})`
+                            : message.imageCents !== undefined
+                              ? " (image)"
+                              : ""}
                           {message.search && message.searchCents !== undefined && searchLabel(message.search, message.searchCents)
-                            ? ` · ${searchLabel(message.search, message.searchCents)}`
+                            ? ` · incl. ${searchLabel(message.search, message.searchCents)}`
                             : ""}
                           {message.usage ? ` · ${message.usage.inputTokens + message.usage.outputTokens} tokens${message.usage.cachedTokens ? ` (${message.usage.cachedTokens} cached)` : ""}${message.cachedInputBilledAtFullRate ? " · cached input billed at full rate" : ""}` : ""}
-                        </>
+                        </span>
                       )}
-                      {message.imageCents !== undefined && (
-                        <>
-                          {message.costCents !== undefined ? " · " : ""}
-                          Image {dollars(message.imageCents)}
-                        </>
-                      )}
+                      {meta.groupEnd && meta.time && <time className="msg-time">{meta.time}</time>}
                     </p>
                   )}
                 </article>
-              ))}
+                </Fragment>
+                );
+              })}
               <div ref={messagesEndRef} className="chat-end" aria-hidden="true" />
             </div>
+          )}
+
+          {awayFromBottom && active && active.messages.length > 0 && (
+            <button type="button" className="chat-jump" onClick={jumpToLatest}>
+              {streaming ? "Polyagent is writing — jump to latest" : "Jump to latest"}
+              <span aria-hidden="true">↓</span>
+            </button>
           )}
 
           {needsTopup && (
