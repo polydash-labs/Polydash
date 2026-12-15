@@ -20,7 +20,7 @@ import type { BrokerActionPayload } from "./broker-action-catalog.ts";
 
 export { brokerFeeBps };
 
-export type BrokerCardType = "quote" | "pay" | "escrow" | "fund" | "receipt" | "agent_setup" | "action";
+export type BrokerCardType = "quote" | "pay" | "escrow" | "fund" | "receipt" | "agent_setup" | "action" | "usdc_pay";
 export type BrokerCardState =
   | "pending_approval"
   | "approved"
@@ -651,7 +651,7 @@ export function parseBrokerCard(value: unknown): BrokerCard | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const card = value as BrokerCard;
   if (typeof card.card_id !== "string" || !card.card_id) return null;
-  if (!["quote", "pay", "escrow", "fund", "receipt", "agent_setup", "action"].includes(card.type)) return null;
+  if (!["quote", "pay", "escrow", "fund", "receipt", "agent_setup", "action", "usdc_pay"].includes(card.type)) return null;
   if (typeof card.hero !== "string" || !card.fields || typeof card.fields !== "object") return null;
   if (!card.fees || typeof card.fees.broker_fee_usd !== "string") return null;
   if (!card.trust || typeof card.trust.safety_verdict !== "string") return null;
