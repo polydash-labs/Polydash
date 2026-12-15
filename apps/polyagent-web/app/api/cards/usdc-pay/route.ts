@@ -72,22 +72,35 @@ export async function POST(request: Request) {
           ),
         );
       }
-      // Re-check caps + gate at execution time, not just card build.
-      const cards = await store.listBrokerCards(session.userId);
-      const refusal = capRefusal(
-        caps,
-        Number(stored.fields.amount_usdc),
-        spentTodayFromCards(cards.filter((c) => c.card_id !== stored.card_id)),
-      );
-      if (refusal) return cors(json({ error: refusal, card: stored }, 409));
       if (!gate.on) return cors(json({ error: gate.reason, card: stored }, 409));
       const destination = stored.fields.recipient_address ?? "";
-      const executing = {
-        ...approved.card,
-        state: "executing" as const,
-        execution: { ...approved.card.execution, note: "Sending test USDC on Arc testnet…" },
-      };
-      await store.putBrokerCard(session.userId, executing, Date.now());
+      // Atomic cap reservation: re-check caps and write the
+      // "executing" reservation inside the per-user lock, so two
+      // same-second approvals cannot both read the same
+      // spent-so-far and together pass the daily cap. The second
+      // approval sees the first reservation counted in spentToday.
+      const reservation = await store.withBrokerCardLock(session.userId, async () => {
+        const fresh = await store.getBrokerCard(session.userId, stored.card_id);
+        if (!fresh || fresh.state === "done" || fresh.state === "executing" || fresh.fields.circle_tx_id) {
+          return { ok: false as const, error: "That transfer was already submitted — check the card again in a minute.", card: fresh ?? stored };
+        }
+        const cards = await store.listBrokerCards(session.userId);
+        const refusal = capRefusal(
+          caps,
+          Number(stored.fields.amount_usdc),
+          spentTodayFromCards(cards.filter((c) => c.card_id !== stored.card_id)),
+        );
+        if (refusal) return { ok: false as const, error: refusal, card: stored };
+        const executing = {
+          ...approved.card,
+          state: "executing" as const,
+          execution: { ...approved.card.execution, note: "Sending test USDC on Arc testnet…" },
+        };
+        await store.putBrokerCard(session.userId, executing, Date.now());
+        return { ok: true as const, card: executing };
+      });
+      if (!reservation.ok) return cors(json({ error: reservation.error, card: reservation.card }, 409));
+      const executing = reservation.card;
       const result = await executeUsdcTransfer({
         amountUsdc: stored.fields.amount_usdc,
         destinationAddress: destination,

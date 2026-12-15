@@ -141,3 +141,37 @@ test("execution: gate off and low balance refuse; COMPLETE returns hash", async 
   );
   assert.equal(failed.ok, false);
 });
+
+test("same-second double approval: reservation counts, second is refused", async () => {
+  const { MemoryAccountStore } = await import("./account-store.ts");
+  const store = new MemoryAccountStore();
+  const recipient = {
+    displayName: "Pilot Agent", address: ADDR, handle: null,
+    agentId: null, verified: null, creditScore: null,
+  };
+  // Daily cap $5, per-payment $5: two $3 payments each fit alone,
+  // together they pass the daily cap.
+  const caps = { perPaymentUsdc: 5, dailyUsdc: 5, expiresAt: null };
+  const mk = () => buildUsdcPayCard(
+    { amountUsdc: "3.00", recipient: ADDR, note: null },
+    recipient,
+    { caps, spentTodayUsdc: 0, gate: circleDemoGate(DEMO_ENV), now: NOW, env: {} },
+  );
+  const a = mk(); const b = mk();
+  await store.putBrokerCard("u1", a, NOW);
+  await store.putBrokerCard("u1", b, NOW);
+  // Mirror the route: check + write executing reservation under lock.
+  const reserve = (card: typeof a) => store.withBrokerCardLock("u1", async () => {
+    const cards = await store.listBrokerCards("u1");
+    const refusal = capRefusal(caps, 3, spentTodayFromCards(cards.filter((c) => c.card_id !== card.card_id), NOW), NOW);
+    if (refusal) return refusal;
+    await store.putBrokerCard("u1", { ...card, state: "executing" as const }, NOW);
+    return null;
+  });
+  const [ra, rb] = await Promise.all([reserve(a), reserve(b)]);
+  const results = [ra, rb];
+  assert.equal(results.filter((r) => r === null).length, 1, "exactly one reservation succeeds");
+  assert.match(results.find((r) => r !== null)!, /today's cap/);
+  // Executing reservation alone counts toward spent today.
+  assert.equal(spentTodayFromCards(await store.listBrokerCards("u1"), NOW), 3);
+});
