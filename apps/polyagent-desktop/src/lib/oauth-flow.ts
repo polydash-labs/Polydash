@@ -3,6 +3,7 @@
  * keychain bundle. Tokens are not logged.
  */
 import type { McpServerConfig } from "./mcp";
+import { brokerConnectorFor } from "./connectors";
 import { APP_VERSION } from "./version";
 import {
   authorizationServerMetadataUrls,
@@ -227,7 +228,7 @@ export async function connectServer(server: McpServerConfig, deps: OAuthDeps): P
   }
   const provider = server.brokerProvider;
   if (!provider) throw new Error("This server does not support one-click connect.");
-  return connectWithBroker({ provider, connector: server.preset || server.id, deps });
+  return connectWithBroker({ provider, connector: brokerConnectorFor(server.preset || server.id), deps });
 }
 
 export async function refreshConnectorSecret(secret: ConnectorSecret, fetchImpl: typeof fetch = fetch, now = Date.now()): Promise<ConnectorSecret | null> {

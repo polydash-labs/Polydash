@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import {
   CONNECTOR_PRESETS,
+  GOOGLE_PRESET_IDS,
+  isGooglePresetId,
   connectablePresets,
   connectorKeyAccount,
   connectorStatus,
@@ -11,6 +13,7 @@ import {
 } from "../lib/connectors";
 import type { McpServerConfig } from "../lib/mcp";
 import { parseConnectorSecret } from "../lib/oauth";
+import { validateBotToken } from "../lib/bot-validate";
 import { brokerStatus, connectServer, revokeConnectorSecret } from "../lib/oauth-flow";
 import { keychainGet, keychainHas, oauthListen, oauthWait, openExternal } from "../lib/platform";
 import { useAgent } from "../state";
@@ -91,10 +94,18 @@ export function Connectors() {
         setSetup((current) => ({ ...current, [server.id]: true }));
         return;
       }
-      await agent.saveKey(connectorKeyAccount(server.id), JSON.stringify(outcome.secret));
-      setSecrets((current) => ({ ...current, [server.id]: true }));
+      // One Google sign-in covers Gmail, Drive, and Calendar: share the
+      // combined grant with all three and enable them together.
+      const targets = isGooglePresetId(server.preset ?? server.id)
+        ? GOOGLE_PRESET_IDS.map((id) => agent.servers.find((item) => item.id === id) ?? serverFromPreset(presetById(id)!))
+        : [server];
+      for (const target of targets) {
+        await agent.saveKey(connectorKeyAccount(target.id), JSON.stringify(outcome.secret));
+        agent.saveServer({ ...target, enabled: true, accountLabel: outcome.account });
+      }
+      setSecrets((current) => ({ ...current, ...Object.fromEntries(targets.map((t) => [t.id, true])) }));
       setSetup((current) => ({ ...current, [server.id]: false }));
-      agent.saveServer({ ...server, enabled: true, accountLabel: outcome.account });
+      setInfo(`${server.name} connected${outcome.account ? ` as ${outcome.account}` : ""}.`);
       await agent.refreshTools();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : "Could not connect.");
@@ -106,9 +117,14 @@ export function Connectors() {
   async function disconnect(server: McpServerConfig) {
     const secret = parseConnectorSecret(await keychainGet(connectorKeyAccount(server.id)));
     if (secret) await revokeConnectorSecret(secret);
-    await agent.clearKey(connectorKeyAccount(server.id));
-    setSecrets((current) => ({ ...current, [server.id]: false }));
-    agent.saveServer({ ...server, enabled: false, accountLabel: "" });
+    const siblings = isGooglePresetId(server.preset ?? server.id)
+      ? agent.servers.filter((item) => isGooglePresetId(item.preset ?? item.id))
+      : [server];
+    for (const item of siblings) {
+      await agent.clearKey(connectorKeyAccount(item.id));
+      agent.saveServer({ ...item, enabled: false, accountLabel: "" });
+    }
+    setSecrets((current) => ({ ...current, ...Object.fromEntries(siblings.map((t) => [t.id, false])) }));
     // A token from Notion's own sign-in (native DCR, public client) cannot
     // be revoked from here: Notion's revoke endpoint needs the OAuth
     // client secret, which a public client never has. Say so plainly.
@@ -138,6 +154,17 @@ export function Connectors() {
       return;
     }
     setFormError(null);
+    if (server.id === "telegram" || server.id === "discord") {
+      const check = await validateBotToken(server.id, key);
+      if (!check.ok) { setFormError(check.error); return; }
+      await agent.saveKey(connectorKeyAccount(server.id), key);
+      setSecrets((current) => ({ ...current, [server.id]: true }));
+      setKeyDraft(""); setKeyDraftFor(null);
+      agent.saveServer({ ...server, enabled: true, accountLabel: check.label });
+      setInfo(`${server.name} connected as ${check.label}.`);
+      await agent.refreshTools();
+      return;
+    }
     await agent.saveKey(connectorKeyAccount(server.id), key);
     setSecrets((current) => ({ ...current, [server.id]: true }));
     setKeyDraft("");
@@ -181,20 +208,29 @@ export function Connectors() {
         {formError && <p className="error">{formError}</p>}
         {info && <p>{info}</p>}
         <div className="cards">
-          {connectablePresets().filter((preset) => !added.has(preset.id)).map((preset) => {
+          {!GOOGLE_PRESET_IDS.every((id) => added.has(id)) && (
+            <button className="card" type="button" disabled={busy !== null} onClick={() => { const servers = GOOGLE_PRESET_IDS.map((id) => serverFromPreset(presetById(id)!)); servers.forEach((item) => agent.saveServer(item)); void connect(servers[0]); }}>
+              <strong>Google — Gmail, Drive &amp; Calendar</strong>
+              <span>One sign-in connects all three, read-only.</span>
+              <span>{busy ? "Waiting for browser…" : "Connect"}</span>
+            </button>
+          )}
+          {connectablePresets().filter((preset) => !added.has(preset.id) && !isGooglePresetId(preset.id)).map((preset) => {
             const setupNeeded = Boolean(preset.brokerProvider && brokerSetupNeeded[preset.brokerProvider]);
             if (setupNeeded) {
               return (
                 <div key={preset.id} className="card" aria-disabled="true">
                   <strong>{preset.name}</strong>
                   <span>Not set up yet — Polyagent does not have this login configured.</span>
+                  {preset.setupUrl && <button className="ghost" type="button" onClick={() => void openExternal(preset.setupUrl!)}>Create app</button>}
                 </div>
               );
             }
             return (
-              <button key={preset.id} className="card" type="button" onClick={() => { const server = serverFromPreset(preset); agent.saveServer(server); void connect(server); }}>
+              <button key={preset.id} className="card" type="button" disabled={busy !== null} onClick={() => { const server = serverFromPreset(preset); agent.saveServer(server); if (preset.guide) { setKeyDraftFor(server.id); setKeyDraft(""); } else void connect(server); }}>
                 <strong>{preset.name}</strong>
                 <span>{preset.blurb}</span>
+                <span>{busy === preset.id ? "Waiting for browser…" : "Connect"}</span>
               </button>
             );
           })}
@@ -214,7 +250,7 @@ export function Connectors() {
           <div className="panel" key={server.id}>
             <div className="row">
               <h3>{server.name}</h3>
-              <span className={status === "connected" ? "ok" : ""}>{setup[server.id] ? "Setup needed" : status === "connected" ? "Connected" : "Off"}</span>
+              <span className={status === "connected" ? "ok" : ""}>{setup[server.id] ? "Setup needed" : status === "connected" ? "Connected" : "Not connected"}</span>
             </div>
             <p>{preset?.blurb ?? `${server.transport} connector`}</p>
             {unavailable && <p>{unavailable}</p>}
@@ -253,6 +289,12 @@ export function Connectors() {
               )}
               {!server.builtin && <button className="ghost" type="button" onClick={() => agent.deleteServer(server.id)}>Remove</button>}
             </div>
+            {keyDraftFor === server.id && preset?.guide && (
+              <div>
+                <ol>{preset.guide.steps.map((step) => <li key={step}>{step}</li>)}</ol>
+                <button className="ghost" type="button" onClick={() => void openExternal(preset.guide!.openUrl)}>{preset.guide.openLabel}</button>
+              </div>
+            )}
             {keyDraftFor === server.id && (server.auth === "apikey" || server.auth === "bearer") && (
               <div className="row">
                 <label className="field">API key
@@ -286,6 +328,8 @@ export function Connectors() {
         );
       })}
       <div className="panel">
+        <details>
+        <summary>Add custom</summary>
         <h3>Add a custom service</h3>
         <label className="field">Name<input value={custom.name} onChange={(event) => setCustom({ ...custom, name: event.target.value })} /></label>
         <label className="field">Transport
@@ -313,6 +357,7 @@ export function Connectors() {
           </>
         )}
         <button className="primary" type="button" onClick={() => void addCustom()}>Add connector</button>
+        </details>
       </div>
     </div>
   );
