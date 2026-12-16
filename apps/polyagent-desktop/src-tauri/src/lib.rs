@@ -583,7 +583,7 @@ async fn computer_call(
 
 fn spawn_computer_host(app: &tauri::AppHandle) -> Result<ComputerHost, String> {
     let script = host_script(app)?;
-    let key = keychain_get("e2b".into()).await?;
+    let key = entry("e2b")?.get_password().ok();
     let mut cmd = Command::new(node_binary());
     cmd.arg(&script)
         .current_dir(script.parent().unwrap_or(std::path::Path::new(".")))
