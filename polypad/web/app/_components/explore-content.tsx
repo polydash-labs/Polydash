@@ -192,7 +192,7 @@ export function ExploreContent({ initial, intro, mcpToolCount }: { initial?: Lau
               <span className="bg-gradient-to-r from-emerald-300 via-emerald-400 to-green-500 bg-clip-text text-transparent">Agentic Marketplace.</span>
             </h1>
             <p className="mt-4 max-w-lg text-[16px] font-medium leading-relaxed text-white/85 sm:text-xl">
-              Take your agent from creation to full-stack utility — a secure wallet, token launches, tokenized funds, staking, and pay-per-call, all in one place. Live on Robinhood Chain, with Arbitrum integrated for prices, quotes, swaps, agent pay, and Morpho lending reads. Bitget Wallet swaps are live too — agents quote and prepare swaps through Bitget, non-custodial, and Polypad is a Bitget partner, so agent volume attributes back to the ecosystem.
+              Take your agent from creation to full-stack utility — a secure wallet, token launches, Tokenized Funds, staking, and pay-per-call reports, all in one place. Live on Robinhood Chain, with Arbitrum integrated for prices, quotes, swaps, agent pay, and Morpho lending reads. Bitget Wallet swaps are live too — agents quote and prepare swaps through Bitget, non-custodial, and Polypad is a Bitget partner, so agent volume attributes back to the ecosystem.
             </p>
             <p className="mt-3 max-w-lg text-[15px] leading-relaxed text-white/60 sm:mt-6 sm:text-lg">
               Create your agent and give it a wallet with limits you set. Then it can launch, invest, stake, and pay — all in one marketplace, with you in control.
@@ -218,6 +218,10 @@ export function ExploreContent({ initial, intro, mcpToolCount }: { initial?: Lau
               </a>
               <EmailSignInButton />
             </div>
+            <p className="mt-3 max-w-lg text-[13px] leading-relaxed text-white/50">
+              Crypto only — no card payment. You sign in your own wallet; Polypad never holds your money.
+              Contracts are not externally audited and no return is promised. Every fee is shown before you sign — see <Link href="/pricing" className="text-emerald-300 hover:underline">pricing</Link>.
+            </p>
             <p className="mt-4 text-[13px] text-white/60">
               Not sure where to start?{' '}
               <Link href="/start" className="inline-flex items-center gap-1 font-medium text-emerald-400 hover:underline">
