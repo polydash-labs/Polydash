@@ -47,7 +47,8 @@ import {
   type McpServerConfig,
   type McpTool,
 } from "./lib/mcp";
-import { checkForUpdate, computerCall, inTauri, keychainDelete, keychainGet, keychainHas, keychainSet, notify, openExternal, readDatabase, backupCorruptDatabase, stdioRequest, stdioStart, stdioStop, writeDatabase } from "./lib/platform";
+import { checkForUpdate, computerCall, inTauri, keychainDelete, keychainGet, keychainHas, keychainSet, notify, oauthListen, oauthWait, openExternal, readDatabase, backupCorruptDatabase, stdioRequest, stdioStart, stdioStop, writeDatabase } from "./lib/platform";
+import { singleFlight, withTimeout } from "./lib/async-utils";
 import { systemPrompt } from "./lib/prompt";
 import { parseCron, routineDue } from "./lib/routines";
 import { ensureMorningCheckin } from "./lib/morning-checkin";
@@ -465,8 +466,12 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     const url = hostedPayUrl(settingsRef.current.accountBaseUrl || DEFAULT_SETTINGS.accountBaseUrl, sessionToken);
     try {
       await openExternal(url);
-    } catch {
-      window.open(url, "_blank", "noopener");
+    } catch (err) {
+      if (inTauri()) {
+        setSyncNote(err instanceof Error ? err.message : "Could not open the top-up page in your browser.");
+      } else {
+        window.open(url, "_blank", "noopener");
+      }
     }
   }, []);
 
@@ -1200,12 +1205,13 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let cancelled = false;
     (async () => {
+      // Phase 1: the local database. Only a failure here is a boot error.
+      let store: MemoryStore;
       try {
         const initSqlJs = (await import("sql.js")).default;
         const wasmUrl = (await import("sql.js/dist/sql-wasm.wasm?url")).default as string;
         const SQL = await initSqlJs({ locateFile: () => wasmUrl });
         const bytes = await readDatabase();
-        let store;
         try {
           const db = bytes ? new SQL.Database(bytes) : new SQL.Database();
           store = MemoryStore.open(db as never);
@@ -1232,29 +1238,42 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
           setMessages(store.listMessages(existing.id));
         }
         setBooting(false);
-        setBootSettled(true); // UI first; keychain/session must never hang startup
-        await refreshKeyStatus();
-        await refreshModels();
-        const savedSession = await keychainGet(SESSION_ACCOUNT);
-        setHasSession(Boolean(savedSession));
-        if (savedSession) {
-          const session = await fetchSession(settingsRef.current.accountBaseUrl || DEFAULT_SETTINGS.accountBaseUrl, savedSession).catch(() => null);
-          if (session) {
-            setAccountEmail(session.email);
-            store.setSetting("syncSalt", session.syncSalt);
-          }
-          void refreshCreditBalance();
-        }
-        void refreshComputer();
-        void loadTools();
-        if (!cancelled) setBootSettled(true);
       } catch (err) {
         if (!cancelled) {
           setBootError(err instanceof Error ? err.message : "Could not open the local database.");
           setBooting(false);
           setBootSettled(true);
         }
+        return;
       }
+      // Phase 2: keychain + session. The Setup gate waits for this so a
+      // signed-in user never sees Setup flash, but it is time-bounded and
+      // non-fatal: a hung or failing keychain must not hang or brick an
+      // app whose database opened fine.
+      await withTimeout(
+        (async () => {
+          await refreshKeyStatus().catch(() => {
+            if (!cancelled) setSyncNote("Could not read saved keys from the keychain. You can keep using Polyagent; check Settings if a key looks missing.");
+          });
+          const savedSession = await keychainGet(SESSION_ACCOUNT).catch(() => null);
+          if (cancelled) return;
+          setHasSession(Boolean(savedSession));
+          if (savedSession) {
+            const session = await fetchSession(settingsRef.current.accountBaseUrl || DEFAULT_SETTINGS.accountBaseUrl, savedSession).catch(() => null);
+            if (session && !cancelled) {
+              setAccountEmail(session.email);
+              store.setSetting("syncSalt", session.syncSalt);
+            }
+            void refreshCreditBalance();
+          }
+        })(),
+        6_000,
+        undefined,
+      );
+      if (!cancelled) setBootSettled(true);
+      void refreshModels().catch(() => {});
+      void refreshComputer();
+      void loadTools();
     })();
     return () => {
       cancelled = true;
@@ -1374,7 +1393,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
 
   const accountBase = useCallback(() => settingsRef.current.accountBaseUrl || DEFAULT_SETTINGS.accountBaseUrl, []);
 
-  const syncNow = useCallback(async (): Promise<string | null> => {
+  const runSync = useCallback(async (): Promise<string | null> => {
     const store = storeRef.current;
     if (!store) return "Memory is not open.";
     const sessionToken = await keychainGet(SESSION_ACCOUNT);
@@ -1417,10 +1436,14 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     }
   }, [accountBase, persist, reloadLists]);
 
+  // The 60s timer and a manual "Sync now" must never overlap: two runs
+  // pushing/pulling the same store race on the sync cursor and records.
+  const syncNow = useMemo(() => singleFlight(runSync), [runSync]);
+
   useEffect(() => {
     const timer = window.setInterval(() => {
       void (async () => {
-        if (!(await keychainGet(SESSION_ACCOUNT)) || !(await keychainGet(SYNC_KEY_ACCOUNT))) return;
+        if (!(await keychainGet(SESSION_ACCOUNT).catch(() => null)) || !(await keychainGet(SYNC_KEY_ACCOUNT).catch(() => null))) return;
         await syncNow();
       })();
     }, 60_000);
@@ -1435,6 +1458,52 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     persist();
     void refreshKeyStatus();
   }, [persist, refreshKeyStatus]);
+
+  const verifySignIn = useCallback(async (email: string, code: string): Promise<string | null> => {
+    try {
+      const session = await verifyMagicCode(accountBase(), email, code);
+      await keychainSet(SESSION_ACCOUNT, session.sessionToken);
+      storeRef.current?.setSetting("syncSalt", session.syncSalt);
+      setAccountEmail(session.email);
+      setHasSession(true);
+      void refreshCreditBalance();
+      persist();
+      setSyncNote(`Signed in as ${session.email}. Set a sync passphrase to encrypt this device.`);
+      return null;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Could not sign in.";
+      setSyncNote(message);
+      return message;
+    }
+  }, [accountBase, persist, refreshCreditBalance]);
+
+  /**
+   * GitHub sign-in that returns to the app: listen on loopback first,
+   * open the broker in the system browser, and redeem the code it sends
+   * back. The old flow just opened the start page and left the user on a
+   * web page with no way back into Polyagent.
+   */
+  const openGithubSignIn = useCallback(async (): Promise<string | null> => {
+    if (!inTauri()) {
+      window.open(githubSignInUrl(accountBase()), "_blank", "noopener");
+      return "Finish GitHub sign-in in the browser, then enter the code it shows.";
+    }
+    try {
+      const port = await oauthListen();
+      const state = crypto.randomUUID().replaceAll("-", "");
+      setSyncNote("Finish GitHub sign-in in your browser \u2014 Polyagent will pick it up from there.");
+      await openExternal(githubSignInUrl(accountBase(), { port, state }));
+      const back = await oauthWait(180_000);
+      if (back.error) throw new Error(back.error === "access_denied" ? "GitHub sign-in was cancelled." : "GitHub declined the sign-in.");
+      if (back.state !== state) throw new Error("GitHub sign-in did not match this attempt. Try again.");
+      if (!back.email || !back.code) throw new Error("GitHub sign-in did not return to Polyagent. Try again, or sign in with your wallet or email.");
+      return await verifySignIn(back.email, back.code);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Could not sign in with GitHub.";
+      setSyncNote(message);
+      return message;
+    }
+  }, [accountBase, verifySignIn]);
 
   /** Share one folder with Polyagent. The typed path is resolved to its real path first, so `~` and symlinks cannot smuggle in a wider folder. */
   const grantLocalFolder = useCallback(async (path: string): Promise<string | null> => {
@@ -1845,23 +1914,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
           return null;
         }
       },
-      verifySignIn: async (email, code) => {
-        try {
-          const session = await verifyMagicCode(accountBase(), email, code);
-          await keychainSet(SESSION_ACCOUNT, session.sessionToken);
-          storeRef.current?.setSetting("syncSalt", session.syncSalt);
-          setAccountEmail(session.email);
-          setHasSession(true);
-          void refreshCreditBalance();
-          persist();
-          setSyncNote(`Signed in as ${session.email}. Set a sync passphrase to encrypt this device.`);
-          return null;
-        } catch (err) {
-          const message = err instanceof Error ? err.message : "Could not sign in.";
-          setSyncNote(message);
-          return message;
-        }
-      },
+      verifySignIn,
       signOutAccount: async () => {
         const token = await keychainGet(SESSION_ACCOUNT);
         if (token) {
@@ -1904,15 +1957,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
           return message;
         }
       },
-      openGithubSignIn: async () => {
-        const url = githubSignInUrl(accountBase());
-        try {
-          await openExternal(url);
-        } catch {
-          window.open(url, "_blank", "noopener");
-        }
-        return null;
-      },
+      openGithubSignIn,
       walletWrites: writes,
       checkUpdates: checkForUpdate,
       costLabel: rate.usdPerMillionInput > 0 || rate.usdPerMillionOutput > 0 ? formatUsd(estimateCost(taskUsage, rate)) : "",
@@ -1949,6 +1994,8 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     accountEmail,
     syncNote,
     syncNow,
+    verifySignIn,
+    openGithubSignIn,
     accountBase,
     loadTools,
     memories,

@@ -4,7 +4,8 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::{mpsc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::menu::{Menu, MenuItem};
@@ -14,19 +15,43 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut,
 
 struct StdioSession {
     stdin: ChildStdin,
-    reader: BufReader<std::process::ChildStdout>,
+    /// Framed responses from the reader thread, so a request can time out
+    /// instead of blocking forever on a silent MCP server.
+    rx: mpsc::Receiver<Result<String, String>>,
     child: Child,
 }
 
 struct ComputerHost {
     stdin: ChildStdin,
-    reader: BufReader<std::process::ChildStdout>,
+    /// Response lines from the reader thread, so a call can time out
+    /// instead of blocking forever on a hung computer host.
+    rx: mpsc::Receiver<String>,
     child: Child,
 }
 
 struct AppState {
-    stdio: Mutex<HashMap<String, StdioSession>>,
-    computer: Mutex<Option<ComputerHost>>,
+    stdio: Arc<Mutex<HashMap<String, StdioSession>>>,
+    computer: Arc<Mutex<Option<ComputerHost>>>,
+}
+
+/// How long an MCP stdio request may wait for its response.
+const STDIO_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long a computer-host call may wait (sandbox start is slow).
+const COMPUTER_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// Run blocking work (keychain, disk, child pipes, loopback waits) on
+/// Tauri's blocking pool. These used to run inline in `async` commands,
+/// where a slow keychain or a silent child process could stall the async
+/// runtime that also services the window — on Windows that surfaced as
+/// the app opening and then "Not responding".
+async fn blocking<T, F>(work: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|err| err.to_string())?
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -35,23 +60,22 @@ struct OauthCallback {
     state: String,
     ticket: String,
     error: String,
+    email: String,
 }
 
 struct OauthWait {
-    rx: Mutex<Option<mpsc::Receiver<Result<OauthCallback, String>>>>,
+    rx: Arc<Mutex<Option<mpsc::Receiver<Result<OauthCallback, String>>>>>,
 }
 
-#[tauri::command]
-async fn keychain_set(account: String, secret: String) -> Result<(), String> {
+fn keychain_set_sync(account: &str, secret: &str) -> Result<(), String> {
     if secret.trim().is_empty() {
         return Err("Nothing to save.".into());
     }
-    entry(&account)?.set_password(secret.trim()).map_err(|err| err.to_string())
+    entry(account)?.set_password(secret.trim()).map_err(|err| err.to_string())
 }
 
-#[tauri::command]
-async fn keychain_get(account: String) -> Result<Option<String>, String> {
-    match entry(&account)?.get_password() {
+fn keychain_get_sync(account: &str) -> Result<Option<String>, String> {
+    match entry(account)?.get_password() {
         Ok(value) => Ok(Some(value)),
         Err(keyring::Error::NoEntry) => Ok(None),
         Err(err) => Err(err.to_string()),
@@ -59,39 +83,74 @@ async fn keychain_get(account: String) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
+async fn keychain_set(account: String, secret: String) -> Result<(), String> {
+    blocking(move || keychain_set_sync(&account, &secret)).await
+}
+
+#[tauri::command]
+async fn keychain_get(account: String) -> Result<Option<String>, String> {
+    blocking(move || keychain_get_sync(&account)).await
+}
+
+#[tauri::command]
 async fn keychain_has(account: String) -> Result<bool, String> {
-    Ok(matches!(entry(&account)?.get_password(), Ok(_)))
+    blocking(move || Ok(matches!(entry(&account)?.get_password(), Ok(_)))).await
 }
 
 #[tauri::command]
 async fn keychain_delete(account: String) -> Result<(), String> {
-    match entry(&account)?.delete_credential() {
+    blocking(move || match entry(&account)?.delete_credential() {
         Ok(()) => Ok(()),
         Err(keyring::Error::NoEntry) => Ok(()),
         Err(err) => Err(err.to_string()),
-    }
+    })
+    .await
 }
 
 #[tauri::command]
 async fn app_file_read(app: tauri::AppHandle, name: String) -> Result<Option<Vec<u8>>, String> {
-    let path = app_file(&app, &name)?;
-    if !path.exists() {
-        return Ok(None);
-    }
-    std::fs::read(path).map(Some).map_err(|err| err.to_string())
+    blocking(move || {
+        let path = app_file(&app, &name)?;
+        if !path.exists() {
+            return Ok(None);
+        }
+        std::fs::read(path).map(Some).map_err(|err| err.to_string())
+    })
+    .await
+}
+
+static WRITE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Unique temp name per write: concurrent persists used to share one
+/// `.tmp` path and could rename each other's half-written bytes.
+fn tmp_file_name(name: &str) -> String {
+    let count = WRITE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("{name}.{}.{count}.tmp", std::process::id())
 }
 
 #[tauri::command]
 async fn app_file_write(app: tauri::AppHandle, name: String, bytes: Vec<u8>) -> Result<(), String> {
-    let path = app_file(&app, &name)?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
-    }
-    // Atomic replace: a crash mid-write must never truncate the only copy
-    // of the local database (that made every later launch fail to open).
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, bytes).map_err(|err| err.to_string())?;
-    std::fs::rename(&tmp, &path).map_err(|err| err.to_string())
+    blocking(move || {
+        let path = app_file(&app, &name)?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+        }
+        // Atomic replace: a crash mid-write must never truncate the only copy
+        // of the local database (that made every later launch fail to open).
+        let tmp = path.with_file_name(tmp_file_name(&name));
+        let result = (|| {
+            let mut file = std::fs::File::create(&tmp).map_err(|err| err.to_string())?;
+            file.write_all(&bytes).map_err(|err| err.to_string())?;
+            file.sync_all().map_err(|err| err.to_string())?;
+            drop(file);
+            std::fs::rename(&tmp, &path).map_err(|err| err.to_string())
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        result
+    })
+    .await
 }
 
 // --- Local files on this computer -------------------------------------------
@@ -148,8 +207,7 @@ fn localfs_resolve(grants: &[String], path: &str) -> Result<(Vec<PathBuf>, PathB
     Ok((grants, canonical))
 }
 
-#[tauri::command]
-async fn localfs_canonicalize(path: String) -> Result<serde_json::Value, String> {
+fn localfs_canonicalize_sync(path: String) -> Result<serde_json::Value, String> {
     let resolved = std::fs::canonicalize(&path).map_err(|_| format!("Could not open that folder: {path}"))?;
     if !resolved.is_dir() {
         return Err("That is a file, not a folder. Share the folder it lives in.".into());
@@ -158,8 +216,7 @@ async fn localfs_canonicalize(path: String) -> Result<serde_json::Value, String>
     Ok(serde_json::json!({ "path": display_path(&resolved), "home": home }))
 }
 
-#[tauri::command]
-async fn localfs_list(path: String, grants: Vec<String>) -> Result<Vec<serde_json::Value>, String> {
+fn localfs_list_sync(path: String, grants: Vec<String>) -> Result<Vec<serde_json::Value>, String> {
     let (grants, dir) = localfs_resolve(&grants, &path)?;
     if !dir.is_dir() {
         return Err("That is a file, not a folder.".into());
@@ -198,8 +255,7 @@ async fn localfs_list(path: String, grants: Vec<String>) -> Result<Vec<serde_jso
     Ok(entries)
 }
 
-#[tauri::command]
-async fn localfs_read(path: String, grants: Vec<String>) -> Result<serde_json::Value, String> {
+fn localfs_read_sync(path: String, grants: Vec<String>) -> Result<serde_json::Value, String> {
     let (_grants, file) = localfs_resolve(&grants, &path)?;
     let meta = std::fs::metadata(&file).map_err(|err| err.to_string())?;
     if !meta.is_file() {
@@ -217,8 +273,7 @@ async fn localfs_read(path: String, grants: Vec<String>) -> Result<serde_json::V
     Ok(serde_json::json!({ "content": content, "bytes": bytes.len(), "truncated": truncated }))
 }
 
-#[tauri::command]
-async fn localfs_write(path: String, content: String, grants: Vec<String>) -> Result<(), String> {
+fn localfs_write_sync(path: String, content: String, grants: Vec<String>) -> Result<(), String> {
     let grants = localfs_grants(&grants)?;
     let raw = Path::new(&path);
     let name = raw.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
@@ -315,8 +370,7 @@ fn localfs_search_walk(dir: &Path, grants: &[PathBuf], query: &str, depth: u8, b
     }
 }
 
-#[tauri::command]
-async fn localfs_search(query: String, grants: Vec<String>) -> Result<Vec<serde_json::Value>, String> {
+fn localfs_search_sync(query: String, grants: Vec<String>) -> Result<Vec<serde_json::Value>, String> {
     let needle = query.trim().to_lowercase();
     if needle.is_empty() {
         return Err("Tell me what to search for.".into());
@@ -330,6 +384,32 @@ async fn localfs_search(query: String, grants: Vec<String>) -> Result<Vec<serde_
         }
     }
     Ok(budget.hits)
+}
+
+
+#[tauri::command]
+async fn localfs_canonicalize(path: String) -> Result<serde_json::Value, String> {
+    blocking(move || localfs_canonicalize_sync(path)).await
+}
+
+#[tauri::command]
+async fn localfs_list(path: String, grants: Vec<String>) -> Result<Vec<serde_json::Value>, String> {
+    blocking(move || localfs_list_sync(path, grants)).await
+}
+
+#[tauri::command]
+async fn localfs_read(path: String, grants: Vec<String>) -> Result<serde_json::Value, String> {
+    blocking(move || localfs_read_sync(path, grants)).await
+}
+
+#[tauri::command]
+async fn localfs_write(path: String, content: String, grants: Vec<String>) -> Result<(), String> {
+    blocking(move || localfs_write_sync(path, content, grants)).await
+}
+
+#[tauri::command]
+async fn localfs_search(query: String, grants: Vec<String>) -> Result<Vec<serde_json::Value>, String> {
+    blocking(move || localfs_search_sync(query, grants)).await
 }
 
 /// Find `name` on the parent process PATH so the child can be started by
@@ -352,8 +432,7 @@ fn find_on_path(name: &str) -> Option<PathBuf> {
     None
 }
 
-#[tauri::command]
-async fn localfs_run(
+fn localfs_run_sync(
     runtime: String,
     id: String,
     script_name: String,
@@ -477,6 +556,19 @@ async fn localfs_run(
 }
 
 #[tauri::command]
+async fn localfs_run(
+    runtime: String,
+    id: String,
+    script_name: String,
+    code: String,
+    cwd: String,
+    timeout_ms: u64,
+    grants: Vec<String>,
+) -> Result<serde_json::Value, String> {
+    blocking(move || localfs_run_sync(runtime, id, script_name, code, cwd, timeout_ms, grants)).await
+}
+
+#[tauri::command]
 async fn mcp_stdio_start(
     state: tauri::State<'_, AppState>,
     id: String,
@@ -484,54 +576,113 @@ async fn mcp_stdio_start(
     args: Vec<String>,
     env: HashMap<String, String>,
 ) -> Result<(), String> {
-    if command.trim().is_empty() || command.contains('\0') {
-        return Err("Missing command.".into());
-    }
-    let mut sessions = state.stdio.lock().map_err(|_| "stdio lock".to_string())?;
-    if let Some(mut existing) = sessions.remove(&id) {
-        let _ = existing.child.kill();
-    }
-    let mut cmd = Command::new(&command);
-    cmd.args(&args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-    for (key, value) in env {
-        if key.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_') && key.len() <= 64 {
-            cmd.env(key, value);
+    let sessions = state.stdio.clone();
+    blocking(move || {
+        if command.trim().is_empty() || command.contains('\0') {
+            return Err("Missing command.".into());
         }
-    }
-    let mut child = cmd.spawn().map_err(|err| format!("Could not start {command}: {err}"))?;
-    let stdin = child.stdin.take().ok_or("stdio stdin missing")?;
-    let stdout = child.stdout.take().ok_or("stdio stdout missing")?;
-    sessions.insert(
-        id,
-        StdioSession {
-            stdin,
-            reader: BufReader::new(stdout),
-            child,
-        },
-    );
-    Ok(())
+        let mut guard = sessions.lock().map_err(|_| "stdio lock".to_string())?;
+        if let Some(mut existing) = guard.remove(&id) {
+            let _ = existing.child.kill();
+        }
+        let mut cmd = Command::new(&command);
+        cmd.args(&args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        for (key, value) in env {
+            if key.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_') && key.len() <= 64 {
+                cmd.env(key, value);
+            }
+        }
+        let mut child = cmd.spawn().map_err(|err| format!("Could not start {command}: {err}"))?;
+        let stdin = child.stdin.take().ok_or("stdio stdin missing")?;
+        let stdout = child.stdout.take().ok_or("stdio stdout missing")?;
+        let (tx, rx) = mpsc::channel::<Result<String, String>>();
+        thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            loop {
+                match read_framed(&mut reader) {
+                    Ok(frame) => {
+                        if tx.send(Ok(frame)).is_err() {
+                            return;
+                        }
+                    }
+                    Err(err) => {
+                        let _ = tx.send(Err(err));
+                        return;
+                    }
+                }
+            }
+        });
+        guard.insert(id, StdioSession { stdin, rx, child });
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
 async fn mcp_stdio_request(state: tauri::State<'_, AppState>, id: String, message: serde_json::Value) -> Result<serde_json::Value, String> {
-    let mut sessions = state.stdio.lock().map_err(|_| "stdio lock".to_string())?;
-    let session = sessions.get_mut(&id).ok_or("That stdio server is not running.")?;
-    let body = serde_json::to_vec(&message).map_err(|err| err.to_string())?;
-    let header = format!("Content-Length: {}\r\n\r\n", body.len());
-    session.stdin.write_all(header.as_bytes()).map_err(|err| err.to_string())?;
-    session.stdin.write_all(&body).map_err(|err| err.to_string())?;
-    session.stdin.flush().map_err(|err| err.to_string())?;
-    let raw = read_framed(&mut session.reader)?;
-    serde_json::from_str(&raw).map_err(|err| err.to_string())
+    let sessions = state.stdio.clone();
+    blocking(move || {
+        let mut guard = sessions.lock().map_err(|_| "stdio lock".to_string())?;
+        let want_id = message.get("id").cloned();
+        let result = (|| {
+            let session = guard.get_mut(&id).ok_or("That stdio server is not running.")?;
+            let body = serde_json::to_vec(&message).map_err(|err| err.to_string())?;
+            let header = format!("Content-Length: {}\r\n\r\n", body.len());
+            session.stdin.write_all(header.as_bytes()).map_err(|err| err.to_string())?;
+            session.stdin.write_all(&body).map_err(|err| err.to_string())?;
+            session.stdin.flush().map_err(|err| err.to_string())?;
+            // Bounded wait: a silent server must not block the app forever.
+            // Server notifications (no matching id) are skipped, not
+            // mistaken for the response.
+            let deadline = std::time::Instant::now() + STDIO_TIMEOUT;
+            loop {
+                let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+                if remaining.is_zero() {
+                    return Err("That tool server did not answer in time. It was stopped; try again.".to_string());
+                }
+                match session.rx.recv_timeout(remaining) {
+                    Ok(Ok(raw)) => {
+                        let parsed: serde_json::Value = serde_json::from_str(&raw).map_err(|err| err.to_string())?;
+                        if let Some(want) = &want_id {
+                            if parsed.get("id") != Some(want) {
+                                continue;
+                            }
+                        }
+                        return Ok(parsed);
+                    }
+                    Ok(Err(err)) => return Err(err),
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        return Err("That tool server did not answer in time. It was stopped; try again.".to_string());
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        return Err("MCP server closed the pipe.".to_string());
+                    }
+                }
+            }
+        })();
+        if result.is_err() {
+            // The pipe is desynced after an error or timeout; a later
+            // request must start a fresh server, not read a stale frame.
+            if let Some(mut session) = guard.remove(&id) {
+                let _ = session.child.kill();
+            }
+        }
+        result
+    })
+    .await
 }
 
 #[tauri::command]
 async fn mcp_stdio_stop(state: tauri::State<'_, AppState>, id: String) -> Result<(), String> {
-    let mut sessions = state.stdio.lock().map_err(|_| "stdio lock".to_string())?;
-    if let Some(mut session) = sessions.remove(&id) {
-        let _ = session.child.kill();
-    }
-    Ok(())
+    let sessions = state.stdio.clone();
+    blocking(move || {
+        let mut guard = sessions.lock().map_err(|_| "stdio lock".to_string())?;
+        if let Some(mut session) = guard.remove(&id) {
+            let _ = session.child.kill();
+        }
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -541,44 +692,66 @@ async fn computer_call(
     method: String,
     params: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    if method == "status" && keychain_get("e2b".into()).await?.is_none() {
-        return Ok(serde_json::json!({
-            "status": "needs_key",
-            "message": "Add an E2B API key in Settings. Polyagent starts a desktop sandbox only after you press Start."
-        }));
-    }
-    let mut guard = state.computer.lock().map_err(|_| "computer lock".to_string())?;
-    let line = serde_json::json!({ "id": 1, "method": method, "params": params });
-    for attempt in 0..2 {
-        if guard.is_none() {
-            *guard = Some(spawn_computer_host(&app)?);
+    let computer = state.computer.clone();
+    blocking(move || {
+        if method == "status" && keychain_get_sync("e2b")?.is_none() {
+            return Ok(serde_json::json!({
+                "status": "needs_key",
+                "message": "Add an E2B API key in Settings. Polyagent starts a desktop sandbox only after you press Start."
+            }));
         }
-        let failed = {
+        let mut guard = computer.lock().map_err(|_| "computer lock".to_string())?;
+        let line = serde_json::json!({ "id": 1, "method": method, "params": params });
+        for attempt in 0..2 {
+            if guard.is_none() {
+                *guard = Some(spawn_computer_host(&app)?);
+            }
+            let failed = {
+                let host = guard.as_mut().ok_or("computer host missing")?;
+                writeln!(host.stdin, "{line}").is_err() || host.stdin.flush().is_err()
+            };
+            if failed {
+                if let Some(mut host) = guard.take() {
+                    let _ = host.child.kill();
+                }
+                if attempt == 1 {
+                    return Err("The computer host closed.".into());
+                }
+                continue;
+            }
             let host = guard.as_mut().ok_or("computer host missing")?;
-            writeln!(host.stdin, "{line}").is_err() || host.stdin.flush().is_err()
-        };
-        if failed {
-            if let Some(mut host) = guard.take() {
-                let _ = host.child.kill();
+            // Bounded wait: a hung host must not block the app forever.
+            match host.rx.recv_timeout(COMPUTER_TIMEOUT) {
+                Ok(response) => {
+                    if response.trim().is_empty() {
+                        if let Some(mut host) = guard.take() {
+                            let _ = host.child.kill();
+                        }
+                        return Err("The computer host closed.".into());
+                    }
+                    let parsed: serde_json::Value = serde_json::from_str(&response).map_err(|err| err.to_string())?;
+                    if let Some(error) = parsed.get("error").and_then(|value| value.as_str()) {
+                        return Err(error.to_string());
+                    }
+                    return Ok(parsed.get("result").cloned().unwrap_or(serde_json::json!({})));
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if let Some(mut host) = guard.take() {
+                        let _ = host.child.kill();
+                    }
+                    return Err("The computer host did not answer in time. It was stopped; try again.".into());
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    if let Some(mut host) = guard.take() {
+                        let _ = host.child.kill();
+                    }
+                    return Err("The computer host closed.".into());
+                }
             }
-            if attempt == 1 {
-                return Err("The computer host closed.".into());
-            }
-            continue;
         }
-        let host = guard.as_mut().ok_or("computer host missing")?;
-        let mut response = String::new();
-        host.reader.read_line(&mut response).map_err(|err| format!("computer host: {err}"))?;
-        if response.trim().is_empty() {
-            return Err("The computer host closed.".into());
-        }
-        let parsed: serde_json::Value = serde_json::from_str(&response).map_err(|err| err.to_string())?;
-        if let Some(error) = parsed.get("error").and_then(|value| value.as_str()) {
-            return Err(error.to_string());
-        }
-        return Ok(parsed.get("result").cloned().unwrap_or(serde_json::json!({})));
-    }
-    Err("The computer host closed.".into())
+        Err("The computer host closed.".into())
+    })
+    .await
 }
 
 fn spawn_computer_host(app: &tauri::AppHandle) -> Result<ComputerHost, String> {
@@ -599,11 +772,22 @@ fn spawn_computer_host(app: &tauri::AppHandle) -> Result<ComputerHost, String> {
     })?;
     let stdin = child.stdin.take().ok_or("computer stdin missing")?;
     let stdout = child.stdout.take().ok_or("computer stdout missing")?;
-    Ok(ComputerHost {
-        stdin,
-        reader: BufReader::new(stdout),
-        child,
-    })
+    let (tx, rx) = mpsc::channel::<String>();
+    thread::spawn(move || {
+        let mut reader = BufReader::new(stdout);
+        loop {
+            let mut line = String::new();
+            match reader.read_line(&mut line) {
+                Ok(0) | Err(_) => return,
+                Ok(_) => {
+                    if tx.send(line).is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+    });
+    Ok(ComputerHost { stdin, rx, child })
 }
 
 fn host_script(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -713,52 +897,112 @@ fn query_param(query: &str, key: &str) -> String {
     String::new()
 }
 
-fn read_oauth_callback(mut stream: TcpStream) -> Result<OauthCallback, String> {
-    stream.set_read_timeout(Some(Duration::from_secs(10))).ok();
-    let mut buffer = [0_u8; 8192];
-    let read = stream.read(&mut buffer).map_err(|err| err.to_string())?;
-    let text = String::from_utf8_lossy(&buffer[..read]);
+/// Parse one HTTP request off the loopback listener. Returns `None` for
+/// anything that is not a real OAuth callback (favicon, prefetch, an
+/// empty /callback hit) so the listener keeps waiting instead of
+/// consuming its single accept on browser noise and stranding sign-in.
+fn parse_oauth_request(text: &str) -> Option<OauthCallback> {
     let request = text.lines().next().unwrap_or("");
     let path = request.split_whitespace().nth(1).unwrap_or("/");
-    let query = path.split_once('?').map(|(_, value)| value).unwrap_or("");
+    let (route, query) = match path.split_once('?') {
+        Some((route, query)) => (route, query),
+        None => (path, ""),
+    };
+    if route != "/callback" {
+        return None;
+    }
     let callback = OauthCallback {
         code: query_param(query, "code"),
         state: query_param(query, "state"),
         ticket: query_param(query, "ticket"),
         error: query_param(query, "error"),
+        email: query_param(query, "email"),
     };
-    let page = if callback.error.is_empty() {
-        "<!doctype html><meta charset=\"utf-8\"><title>Polyagent</title><body style=\"background:#0a0a0a;color:#fff;font-family:sans-serif\"><p>Polyagent is connected. You can close this window.</p>"
-    } else {
-        "<!doctype html><meta charset=\"utf-8\"><title>Polyagent</title><body style=\"background:#0a0a0a;color:#fff;font-family:sans-serif\"><p>Polyagent did not connect. You can close this window.</p>"
+    if callback.code.is_empty() && callback.ticket.is_empty() && callback.error.is_empty() {
+        return None;
+    }
+    Some(callback)
+}
+
+fn read_oauth_callback(mut stream: TcpStream) -> Option<OauthCallback> {
+    stream.set_read_timeout(Some(Duration::from_secs(10))).ok();
+    // Read until the header block ends; a single read() can return a
+    // partial request line on a slow browser.
+    let mut buffer = Vec::with_capacity(8192);
+    let mut chunk = [0_u8; 2048];
+    loop {
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => {
+                buffer.extend_from_slice(&chunk[..read]);
+                if buffer.windows(4).any(|window| window == b"\r\n\r\n") || buffer.len() >= 8192 {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    let text = String::from_utf8_lossy(&buffer);
+    let callback = parse_oauth_request(&text);
+    let (status, page) = match &callback {
+        Some(found) if found.error.is_empty() => (
+            "200 OK",
+            "<!doctype html><meta charset=\"utf-8\"><title>Polyagent</title><body style=\"background:#0a0a0a;color:#fff;font-family:sans-serif\"><p>Polyagent is connected. You can close this window.</p>",
+        ),
+        Some(_) => (
+            "200 OK",
+            "<!doctype html><meta charset=\"utf-8\"><title>Polyagent</title><body style=\"background:#0a0a0a;color:#fff;font-family:sans-serif\"><p>Polyagent did not connect. You can close this window.</p>",
+        ),
+        None => (
+            "404 Not Found",
+            "<!doctype html><meta charset=\"utf-8\"><title>Polyagent</title><body style=\"background:#0a0a0a;color:#fff;font-family:sans-serif\"><p>Waiting for sign-in to finish\u{2026}</p>",
+        ),
     };
     let response = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
         page.len(),
         page
     );
     let _ = stream.write_all(response.as_bytes());
-    if callback.code.is_empty() && callback.error.is_empty() {
-        return Err("The browser did not return an authorization code.".into());
-    }
-    Ok(callback)
+    callback
 }
 
 #[tauri::command]
 async fn oauth_loopback_start(state: tauri::State<'_, OauthWait>) -> Result<u16, String> {
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|err| err.to_string())?;
     let port = listener.local_addr().map_err(|err| err.to_string())?.port();
+    listener.set_nonblocking(true).map_err(|err| err.to_string())?;
     let (tx, rx) = mpsc::channel();
     *state.rx.lock().map_err(|err| err.to_string())? = Some(rx);
     thread::spawn(move || {
-        let result = (|| {
-            let (stream, address) = listener.accept().map_err(|err| err.to_string())?;
-            if !address.ip().is_loopback() {
-                return Err("Rejected a non-local OAuth callback.".into());
+        // Keep accepting until a real callback arrives or the wait
+        // expires: browsers ask for /favicon.ico and prefetch, and a
+        // single accept() used to eat one of those and strand sign-in.
+        let deadline = std::time::Instant::now() + Duration::from_secs(300);
+        loop {
+            if std::time::Instant::now() >= deadline {
+                let _ = tx.send(Err("Timed out waiting for the browser.".to_string()));
+                return;
             }
-            read_oauth_callback(stream)
-        })();
-        let _ = tx.send(result);
+            match listener.accept() {
+                Ok((stream, address)) => {
+                    if !address.ip().is_loopback() {
+                        continue;
+                    }
+                    if let Some(callback) = read_oauth_callback(stream) {
+                        let _ = tx.send(Ok(callback));
+                        return;
+                    }
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(50));
+                }
+                Err(err) => {
+                    let _ = tx.send(Err(err.to_string()));
+                    return;
+                }
+            }
+        }
     });
     Ok(port)
 }
@@ -772,11 +1016,22 @@ async fn oauth_loopback_wait(state: tauri::State<'_, OauthWait>, timeout_ms: u64
         .take()
         .ok_or("No OAuth listener is waiting.")?;
     let timeout = Duration::from_millis(timeout_ms.clamp(1_000, 300_000));
-    match rx.recv_timeout(timeout) {
+    blocking(move || match rx.recv_timeout(timeout) {
         Ok(result) => result,
         Err(mpsc::RecvTimeoutError::Timeout) => Err("Timed out waiting for the browser.".into()),
         Err(mpsc::RecvTimeoutError::Disconnected) => Err("The OAuth listener stopped.".into()),
+    })
+    .await
+}
+
+fn validate_external_url(url: &str) -> Result<(), String> {
+    if !url.starts_with("https://") || url.len() > 4096 {
+        return Err("Refusing to open that URL.".into());
     }
+    if url.chars().any(|ch| ch.is_whitespace() || ch.is_control() || ch == '"' || ch == '\'') {
+        return Err("Refusing to open that URL.".into());
+    }
+    Ok(())
 }
 
 /// Program + args that open `url` in the system browser on `os`.
@@ -800,9 +1055,7 @@ fn external_open_command(os: &str, url: &str) -> (&'static str, Vec<String>) {
 
 #[tauri::command]
 async fn open_external(url: String) -> Result<(), String> {
-    if !url.starts_with("https://") || url.len() > 4096 || url.chars().any(|c| c.is_whitespace() || c.is_control() || c == '"') {
-        return Err("Refusing to open that URL.".into());
-    }
+    validate_external_url(&url)?;
     let (program, args) = external_open_command(std::env::consts::OS, &url);
     Command::new(program).args(&args).spawn().map(|_| ()).map_err(|err| err.to_string())
 }
@@ -834,10 +1087,10 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(AppState {
-            stdio: Mutex::new(HashMap::new()),
-            computer: Mutex::new(None),
+            stdio: Arc::new(Mutex::new(HashMap::new())),
+            computer: Arc::new(Mutex::new(None)),
         })
-        .manage(OauthWait { rx: Mutex::new(None) })
+        .manage(OauthWait { rx: Arc::new(Mutex::new(None)) })
         .invoke_handler(tauri::generate_handler![
             keychain_set,
             keychain_get,
@@ -1115,6 +1368,44 @@ mod tests {
         assert_eq!(toggle_modifiers("macos"), Modifiers::META | Modifiers::SHIFT);
         assert!(!toggle_modifiers("macos").contains(Modifiers::CONTROL));
         assert_eq!(toggle_shortcut_label("macos"), "Command+Shift+P");
+    }
+
+    #[test]
+    fn oauth_request_ignores_browser_noise_and_keeps_waiting() {
+        assert!(parse_oauth_request("GET /favicon.ico HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").is_none());
+        assert!(parse_oauth_request("GET /callback HTTP/1.1\r\n\r\n").is_none());
+        assert!(parse_oauth_request("GET /callback?state=only HTTP/1.1\r\n\r\n").is_none());
+    }
+
+    #[test]
+    fn oauth_request_parses_code_state_ticket_and_email() {
+        let found = parse_oauth_request(
+            "GET /callback?code=abc&state=xyz&ticket=t1&email=ada%40example.com HTTP/1.1\r\n\r\n",
+        )
+        .expect("callback");
+        assert_eq!(found.code, "abc");
+        assert_eq!(found.state, "xyz");
+        assert_eq!(found.ticket, "t1");
+        assert_eq!(found.email, "ada@example.com");
+        let denied = parse_oauth_request("GET /callback?error=access_denied&state=xyz HTTP/1.1\r\n\r\n")
+            .expect("error callback");
+        assert_eq!(denied.error, "access_denied");
+    }
+
+    #[test]
+    fn external_url_validation_keeps_oauth_query_intact() {
+        assert!(validate_external_url(
+            "https://polyagent.cloud/api/oauth/github/start?state=a&code_challenge=b&desktop_redirect=http%3A%2F%2F127.0.0.1%3A43123%2Fcallback"
+        )
+        .is_ok());
+        assert!(validate_external_url("https://example.com/a b").is_err());
+        assert!(validate_external_url("https://example.com/\"x").is_err());
+        assert!(validate_external_url("http://example.com").is_err());
+    }
+
+    #[test]
+    fn tmp_file_names_are_unique_per_write() {
+        assert_ne!(tmp_file_name("polyagent.sqlite"), tmp_file_name("polyagent.sqlite"));
     }
 
     #[test]
