@@ -653,7 +653,7 @@ export async function handleGoogleTool(
   env: Record<string, string | undefined> = {},
 ): Promise<Response> {
   if (!hostedGoogleEnabled(env)) {
-    return json({ error: "Hosted Google tools are not enabled. Set POLYAGENT_HOSTED_GOOGLE_ENABLED=1 to turn them on." }, 503);
+    return json({ status: "not_enabled", error: "Google tools in hosted chat are not turned on yet. Google sign-in works in the Polyagent desktop app." }, 503);
   }
   const auth = request.headers.get("authorization") ?? "";
   const accessToken = /^Bearer\s+(.+)$/.exec(auth)?.[1]?.trim() ?? "";

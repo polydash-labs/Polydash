@@ -267,6 +267,15 @@ function setupHtml(provider: string): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Setup needed</title></head><body style="margin:0;background:#0a0a0a;color:#fff;font-family:Inter,sans-serif"><main style="max-width:36rem;margin:4rem auto;padding:1rem"><h1>Setup needed</h1><p>Polyagent does not have a ${provider} OAuth client configured yet.</p></main></body></html>`;
 }
 
+// Hosted Google in web chat is deliberately off (flag-gated token
+// posture decision, see README). A browser that lands here gets the
+// same plain setup-needed treatment as an unconfigured provider —
+// not a 503 JSON naming an env var — and API callers get
+// status:"setup_needed". The desktop Google flow is untouched.
+function hostedGoogleOffHtml(): string {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Not turned on yet</title></head><body style="margin:0;background:#0a0a0a;color:#fff;font-family:Inter,sans-serif"><main style="max-width:36rem;margin:4rem auto;padding:1rem"><h1>Not turned on yet</h1><p>Google tools in hosted chat are not turned on yet. Google sign-in works in the Polyagent desktop app, where the token stays in your operating system keychain.</p><p><a href="/connectors" style="color:#7ee2a8">See connector status</a></p></main></body></html>`;
+}
+
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 }
@@ -309,7 +318,10 @@ export async function handleStart(request: Request, providerName: string, env: R
     // chat offers all three services, and its Drive/Calendar calls
     // would fail with 403 instead of working.
     if (!hostedGoogleEnabled(env)) {
-      return json({ error: "Hosted Google in web chat is not enabled. Set POLYAGENT_HOSTED_GOOGLE_ENABLED=1 to turn it on." }, 503);
+      if (wantsJson) {
+        return json({ status: "setup_needed", provider: providerName, hostedEnabled: false, error: "Google tools in hosted chat are not turned on yet. Google sign-in works in the Polyagent desktop app." });
+      }
+      return new Response(hostedGoogleOffHtml(), { status: 200, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
     }
     if (connectorName !== "google") return json({ error: "Web sign-in uses the combined Google connector." }, 400);
     if (!isAllowedWebRedirect(web, url.host)) return json({ error: "Redirect not allowed." }, 400);

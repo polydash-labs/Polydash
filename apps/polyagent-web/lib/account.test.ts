@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { MemoryAccountStore, getAccountStore, resetAccountStoreForTests, resolveBlobWrite } from "./account-store.ts";
-import { cleanupConflicts, deleteSyncedSecrets, pullBlobs, pushBlobs, issueDesktopCode, requestMagicLink, verifyCode } from "./account.ts";
+import { cleanupConflicts, deleteSyncedSecrets, githubStart, pullBlobs, pushBlobs, issueDesktopCode, requestMagicLink, verifyCode } from "./account.ts";
 
 // Dev delivery needs BOTH the flag AND a non-production NODE_ENV.
 const env = { POLYAGENT_AUTH_DEV: "1", NODE_ENV: "development" };
@@ -402,5 +402,19 @@ describe("sync conflict cleanup", () => {
     assert.equal(body.staleRemoved, 0);
     assert.deepEqual(body.notFound, [{ collection: "memories", id: "note-1", updatedAt: 5 }]);
     assert.equal((await pull(store, token, 0)).conflicts.length, 2);
+  });
+});
+
+describe("account GitHub sign-in when unconfigured", () => {
+  it("answers setup-needed, not a 503 naming env vars", async () => {
+    const store = new MemoryAccountStore();
+    const page = await githubStart(store, {}, new Request("https://polyagent.cloud/api/account/oauth/github/start"));
+    assert.equal(page.status, 200);
+    const text = await page.text();
+    assert.match(text, /not set up yet/i);
+    assert.doesNotMatch(text, /POLYAGENT_ACCOUNT_GITHUB/);
+    const api = await githubStart(store, {}, new Request("https://polyagent.cloud/api/account/oauth/github/start", { headers: { accept: "application/json" } }));
+    assert.equal(api.status, 200);
+    assert.equal((await api.json()).status, "setup_needed");
   });
 });
