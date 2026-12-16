@@ -34,9 +34,11 @@ export function Connectors() {
   useEffect(() => {
     let cancelled = false;
     void Promise.all(
-      agent.servers.map(async (server) => [server.id, await keychainHas(connectorKeyAccount(server.id))] as const),
+      agent.servers.map(async (server) => [server.id, await keychainHas(connectorKeyAccount(server.id)).catch(() => false)] as const),
     ).then((pairs) => {
-      if (!cancelled) setSecrets(Object.fromEntries(pairs));
+      // Merge, never replace: a slow check started before a sign-in
+      // finished must not erase the connected state that sign-in set.
+      if (!cancelled) setSecrets((current) => ({ ...Object.fromEntries(pairs), ...Object.fromEntries(Object.entries(current).filter(([, v]) => v)) }));
     });
     return () => {
       cancelled = true;
@@ -73,6 +75,9 @@ export function Connectors() {
   }, []);
 
   const added = new Set(agent.servers.map((server) => server.preset ?? server.id));
+  const googleServers = GOOGLE_PRESET_IDS.map((id) => agent.servers.find((item) => item.id === id)).filter(Boolean);
+  const googleConnected = googleServers.length === GOOGLE_PRESET_IDS.length && googleServers.every((item) => item!.enabled && secrets[item!.id]);
+  const googleAccount = googleServers.find((item) => item!.accountLabel)?.accountLabel ?? "";
 
   async function connect(server: McpServerConfig) {
     setFormError(null);
@@ -103,7 +108,9 @@ export function Connectors() {
         await agent.saveKey(connectorKeyAccount(target.id), JSON.stringify(outcome.secret));
         agent.saveServer({ ...target, enabled: true, accountLabel: outcome.account });
       }
-      setSecrets((current) => ({ ...current, ...Object.fromEntries(targets.map((t) => [t.id, true])) }));
+      const verified = await Promise.all(targets.map(async (t) => [t.id, await keychainHas(connectorKeyAccount(t.id)).catch(() => false)] as const));
+      if (verified.some(([, ok]) => !ok)) throw new Error("Signed in, but the token could not be saved to the keychain. Try Connect again.");
+      setSecrets((current) => ({ ...current, ...Object.fromEntries(verified) }));
       setSetup((current) => ({ ...current, [server.id]: false }));
       setInfo(`${server.name} connected${outcome.account ? ` as ${outcome.account}` : ""}.`);
       await agent.refreshTools();
@@ -208,8 +215,14 @@ export function Connectors() {
         {formError && <p className="error">{formError}</p>}
         {info && <p>{info}</p>}
         <div className="cards">
-          {!GOOGLE_PRESET_IDS.every((id) => added.has(id)) && (
-            <button className="card" type="button" disabled={busy !== null} onClick={() => { const servers = GOOGLE_PRESET_IDS.map((id) => serverFromPreset(presetById(id)!)); servers.forEach((item) => agent.saveServer(item)); void connect(servers[0]); }}>
+          {googleConnected ? (
+            <div className="card" aria-label="Google connected">
+              <strong>Google — Gmail, Drive &amp; Calendar</strong>
+              <span className="ok">✓ Connected{googleAccount ? ` as ${googleAccount}` : ""}</span>
+              <span>All three are connected below. No need to sign in again.</span>
+            </div>
+          ) : (
+            <button className="card" type="button" disabled={busy !== null} onClick={() => { const servers = GOOGLE_PRESET_IDS.map((id) => agent.servers.find((item) => item.id === id) ?? serverFromPreset(presetById(id)!)); servers.forEach((item) => agent.saveServer(item)); void connect(servers[0]); }}>
               <strong>Google — Gmail, Drive &amp; Calendar</strong>
               <span>One sign-in connects all three, read-only.</span>
               <span>{busy ? "Waiting for browser…" : "Connect"}</span>
@@ -250,13 +263,13 @@ export function Connectors() {
           <div className="panel" key={server.id}>
             <div className="row">
               <h3>{server.name}</h3>
-              <span className={status === "connected" ? "ok" : ""}>{setup[server.id] ? "Setup needed" : status === "connected" ? "Connected" : "Not connected"}</span>
+              <span className={status === "connected" ? "connected-pill" : ""}>{setup[server.id] ? "Setup needed" : status === "connected" ? `✓ Connected${server.accountLabel ? ` as ${server.accountLabel}` : ""}` : "Not connected"}</span>
             </div>
             <p>{preset?.blurb ?? `${server.transport} connector`}</p>
             {unavailable && <p>{unavailable}</p>}
             {brokerNotReady && !unavailable && <p>Not set up yet — Polyagent does not have this login configured.</p>}
             {setup[server.id] && <p>Not set up yet — Polyagent has no login configured for this service, and the service's own sign-in didn't work either. It needs setup on polyagent.cloud before it can connect.</p>}
-            {server.accountLabel && <p>{server.accountLabel}</p>}
+            {status === "connected" && <p className="ok">✓ This connector is connected and ready to use.</p>}
             <details className="details">
               <summary>Details</summary>
               <p className="mono">{server.transport === "stdio" ? server.command : server.url || "No remote address yet"}</p>
@@ -272,7 +285,7 @@ export function Connectors() {
                   {(server.auth === "apikey" || server.auth === "bearer") ? (
                     <button className="ghost" type="button" onClick={() => { setKeyDraftFor(server.id); setKeyDraft(""); }}>Replace key</button>
                   ) : (
-                    <button className="ghost" type="button" disabled={busy === server.id} onClick={() => void connect(server)}>Sign in again</button>
+                    <button className="ghost" type="button" disabled={busy === server.id} onClick={() => void connect(server)}>Reconnect</button>
                   )}
                   <button className="danger" type="button" onClick={() => void disconnect(server)}>Disconnect</button>
                 </>
