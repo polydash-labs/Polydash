@@ -2,16 +2,15 @@ import { pageMetadata } from "@/lib/page-metadata";
 
 export const metadata = pageMetadata(
   "Terms · Polyagent",
-  "Plain-language terms for Polyagent hosted chat, Poly credits, and the desktop app.",
+  "Plain-language terms for Polyagent hosted chat, Polyagent Chat Credits, and the desktop app.",
   "/terms",
 );
 
 /**
- * Plain-language terms built only from statements the site already
- * makes (pay page, privacy page, footer). No invented entity,
- * jurisdiction, arbitration, or refund promise: refunds stay
- * "unspent credits only, written policy first" until Jon/counsel
- * publish a real policy — this page says exactly that.
+ * Plain-language terms. Refund policy as stated Dec 15, 2026:
+ * credited Chat Credits are final; uncredited/held payments go to
+ * support with the transaction hash. No invented entity or
+ * jurisdiction.
  */
 export default function TermsPage() {
   return (
@@ -19,7 +18,7 @@ export default function TermsPage() {
       <h1>Terms</h1>
       <p>
         Last updated December 15, 2026. These are the plain-language terms
-        for Polyagent: hosted chat on polyagent.cloud, Poly credits, and
+        for Polyagent: hosted chat on polyagent.cloud, Polyagent Chat Credits, and
         the Polyagent desktop app. Polyagent is part of Polydash. If a
         statement here and a statement on the page where you pay ever
         disagree, the pay page is the one that describes that payment.
@@ -51,15 +50,18 @@ export default function TermsPage() {
         </li>
       </ul>
 
-      <h2>Poly credits</h2>
+      <h2 id="refunds">Polyagent Chat Credits and refunds</h2>
       <ul>
         <li>
-          Credits are an off-chain balance for hosted model usage. They
-          are not a token, not a deposit, and earn nothing.
+          Chat Credits are an off-chain balance for Polyagent chat only.
+          They are separate from Polypad Report Credits and cannot be
+          swapped for them. They are not a token, not a deposit, earn
+          nothing, cannot be transferred to another account or cashed
+          out, and currently have no expiry date.
         </li>
         <li>
           Top-ups are crypto only — ETH, USDG, or $Polydash on
-          Robinhood Chain. There is no card payment yet. All three need
+          Robinhood Chain. Crypto only — no card payment. All three need
           10 confirmations before they credit, and pricing follows the
           rules on the <a href="/credits/pay">top-up page</a>.
         </li>
@@ -70,9 +72,15 @@ export default function TermsPage() {
           address or on the wrong chain cannot be pulled back.
         </li>
         <li>
-          Refunds, if any, are unspent credits only and need a written
-          policy first. Until that policy is published here, do not top
-          up more than you plan to spend.
+          Refunds: a signed crypto transfer cannot be reversed, and
+          credited Chat Credits are final — they are not refundable to
+          crypto or cash. Top up only what you plan to spend. If a
+          payment was sent but not credited (held for review, wrong
+          amount, or a price-check failure), do not send it again;
+          contact Polyteam@dasheco.xyz with the transaction hash and
+          the account email or linked wallet, and it will be reviewed.
+          A payment sent to the wrong address or on the wrong chain
+          cannot be pulled back.
         </li>
         <li>
           Each hosted reply, search, voice clip, and image is metered

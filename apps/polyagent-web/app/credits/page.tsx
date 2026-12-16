@@ -3,8 +3,8 @@ import { CREDIT_PACKS } from "@/lib/credits/packs";
 import { pageMetadata } from "@/lib/page-metadata";
 
 export const metadata = pageMetadata(
-  "Poly credits · Polyagent",
-  "Poly credits pay for hosted chat — chatting without your own AI key. See your balance, top up, or check what you've used.",
+  "Polyagent Chat Credits · Polyagent",
+  "Polyagent Chat Credits pay for hosted chat — chatting without your own AI key. See your balance, top up, or check what you've used.",
   "/credits",
 );
 
@@ -17,9 +17,9 @@ export const metadata = pageMetadata(
 export default function CreditsPage() {
   return (
     <main className="prose">
-      <h1>Poly credits</h1>
+      <h1>Polyagent Chat Credits</h1>
       <p>
-        Poly credits pay for hosted chat — chatting without your own AI key. Top up with ETH,
+        Polyagent Chat Credits pay for hosted chat — chatting without your own AI key. Top up with ETH,
         USDG, or $Polydash on Robinhood Chain, and every hosted reply, search, transcription,
         read-aloud, image, or Polypad tool call draws from your balance.
       </p>
@@ -35,14 +35,14 @@ export default function CreditsPage() {
             <strong>{pack.name} · ${pack.dollars}</strong>
             <span>{pack.blurb}</span>
             <a className={pack.popular ? "btn btn-primary" : "btn"} href={`/credits/pay?amount=${pack.dollars}`}>
-              Buy ${pack.dollars} of credits
+              Buy ${pack.dollars} of Chat Credits
             </a>
           </div>
         ))}
       </div>
       <p>
         Pay from your own wallet with ETH, USDG, or $Polydash on Robinhood Chain — you sign
-        every payment; nothing is charged automatically. No card payment yet.{" "}
+        every payment; nothing is charged automatically. Crypto only — no card payment. Chat Credits are for Polyagent chat only (separate from Polypad Report Credits), cannot be transferred or cashed out, and currently have no expiry date.{" "}
         <a href="/credits/pay">Or top up any amount from $1 to $1,000 →</a>
       </p>
       <p>

@@ -98,7 +98,7 @@ function outcomeMessage(outcome: string, amountCents: number | undefined, reason
         case "unlinked_wallet":
           return "The wallet that sent this payment isn't linked to your account yet. Link it in step 1 above, then check again.";
         case "price_unavailable":
-          return "The price check couldn't run, so this payment is held for review. Nothing was credited yet.";
+          return "Held for review: the price check couldn't run, so no credits were added yet. Your payment is not lost — do not send it again. Keep the transaction hash and contact Polyteam@dasheco.xyz if it is still held after a few minutes.";
         case "below_minimum":
           return "This payment is below the minimum top-up, so it wasn't credited.";
         case "over_cap":
@@ -504,6 +504,26 @@ export default function PayClient() {
                   >
                     $Polydash on Robinhood Chain
                   </button>
+                </div>
+                <div className="send-box" aria-label="Review before you sign">
+                  <div>
+                    <p className="send-amount">Review before you sign</p>
+                    <p>You pay: <strong>{formatUsd(amount)}</strong> in {asset === "eth" ? "ETH" : asset === "usdg" ? "USDG" : "$Polydash"} on Robinhood Chain, from your linked wallet.</p>
+                    <p>
+                      You receive: <strong>{Math.round(amount * 100).toLocaleString()} Polyagent Chat Credits ({formatUsd(amount)})</strong>
+                      {asset === "usdg"
+                        ? " — exact, because $1 of USDG is $1 of credit."
+                        : " as the target — ETH and $Polydash are priced when the payment lands, so the final credits can differ a little."}
+                    </p>
+                    <p>Top-up fee: <strong>$0</strong>. Network fee: paid in ETH in your wallet and shown there before you confirm. Nothing is charged automatically, and there is no card payment.</p>
+                    <p>
+                      After 10 confirmations the credits land automatically. If the price moved too far or the
+                      price check cannot run, the payment is held for review instead — no credits yet, do not
+                      send again, and contact Polyteam@dasheco.xyz with the transaction hash if it stays held.
+                      Credited Chat Credits are final and cannot be transferred or cashed out; they are separate
+                      from Polypad Report Credits.
+                    </p>
+                  </div>
                 </div>
                 <CreditWalletPay
                   asset={asset}

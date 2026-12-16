@@ -2678,7 +2678,7 @@ export default function ChatClient() {
                   {(cost !== null || (meta.groupEnd && meta.time)) && (
                     <p className="msg-meta">
                       {cost !== null && (
-                        <span className="msg-cost" title="What this reply cost from your Poly credit balance">
+                        <span className="msg-cost" title="What this reply cost from your Polyagent Chat Credit balance">
                           Cost <strong>{formatCents(cost)}</strong>
                           {message.costCents !== undefined && message.imageCents !== undefined
                             ? ` (reply ${dollars(message.costCents)} · image ${dollars(message.imageCents)})`
@@ -2711,21 +2711,21 @@ export default function ChatClient() {
 
           {isLowBalance(balance.balanceCents) && !needsTopup && !(balance.trialEnabled && balance.trialGrantedAt == null && !trialHidden) && (
             <p className="notice">
-              Running low — <strong>{dollars(balance.balanceCents)}</strong> of Poly credits
-              left. Top up before a reply gets refused:{" "}
+              Running low — <strong>{dollars(balance.balanceCents)}</strong> of Polyagent Chat Credits
+              left (about {Math.max(0, Math.floor(balance.balanceCents))} short replies at about 1¢ each). Top up before a reply gets refused:{" "}
               <a href={topUpHref(token, DEFAULT_PACK_DOLLARS)}>
-                add ${DEFAULT_PACK_DOLLARS} of credits from your wallet
+                add ${DEFAULT_PACK_DOLLARS} of Chat Credits from your wallet
               </a>{" "}
               (ETH, USDG, or $Polydash — you sign it; nothing is charged automatically).
             </p>
           )}
           {needsTopup && (
             <p className="notice">
-              Your Poly credit balance is too low for this reply — nothing
+              Your Polyagent Chat Credit balance is too low for this reply — nothing
               was charged and your message is still here.{" "}
               {balance.trialEnabled && balance.trialGrantedAt == null
                 ? <>Claim the free $5 above, or <a href={topUpHref(token)}>top up your balance</a>, and then{" "}</>
-                : <><a href={topUpHref(token, DEFAULT_PACK_DOLLARS)}>Top up ${DEFAULT_PACK_DOLLARS} of credits</a> and then{" "}</>}
+                : <><a href={topUpHref(token, DEFAULT_PACK_DOLLARS)}>Top up ${DEFAULT_PACK_DOLLARS} of Chat Credits</a> and then{" "}</>}
               <button type="button" onClick={() => void send(lastFailed)} disabled={!lastFailed || streaming}>
                 try again
               </button>

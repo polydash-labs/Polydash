@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Pay for Poly credits from the connected crypto wallet — one tap,
+ * Pay for Polyagent Chat Credits from the connected crypto wallet — one tap,
  * the wallet shows its own confirmation, nothing auto-executes.
  * Sends ETH / USDG / $Polydash on Robinhood Chain to the treasury;
  * the existing watcher/submit flow credits the balance after
@@ -62,7 +62,7 @@ function buildTx(props: Props): { to: `0x${string}`; data?: `0x${string}`; value
 
 function label(props: Props): string {
   const asset = props.asset === "eth" ? "ETH" : props.asset === "usdg" ? "USDG" : "$Polydash";
-  return `Pay $${props.amountDollars.toFixed(2)} with ${asset} from your wallet`;
+  return `Sign and pay $${props.amountDollars.toFixed(2)} with ${asset} — receive ${Math.round(props.amountDollars * 100).toLocaleString()} Chat Credits`;
 }
 
 function usePay(props: Props) {

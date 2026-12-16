@@ -29,7 +29,7 @@ export default function UsagePage() {
       </p>
       <UsageClient />
       <p>
-        <a href="/credits/pay">Top up Poly credits →</a>
+        <a href="/credits/pay">Top up Polyagent Chat Credits →</a>
       </p>
     </main>
   );

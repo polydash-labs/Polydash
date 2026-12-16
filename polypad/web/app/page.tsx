@@ -14,8 +14,8 @@ import { EMERALD_CARD, KICKER, H2, SUB, CTA_PRIMARY } from '@/lib/ui/template';
 // Home keeps its title/description; share tags + canonical come from the site-wide SITE_SHARE values.
 export const metadata: Metadata = {
   ...pageMetadata({
-    title: 'Polypad: The premiere agentic marketplace — create your agent, give it a wallet, launch, invest, and pay on Robinhood Chain and Arbitrum',
-    description: 'The premiere agentic marketplace. Create your agent, give it a secure wallet, then launch, invest, stake, and pay per call — all on Robinhood Chain, with Arbitrum integrated: prices, quotes, swaps, agent pay, and Morpho lending reads live.',
+    title: 'Polypad: Create your agent, give it a wallet, launch, invest, and pay on Robinhood Chain and Arbitrum',
+    description: 'Create your agent, give it a secure wallet, then launch, invest, stake, and pay per call — all on Robinhood Chain, with Arbitrum integrated: prices, quotes, swaps, agent pay, and Morpho lending reads live.',
     path: '/',
   }),
   ...SITE_SHARE,
@@ -36,12 +36,12 @@ export default async function HomePage() {
           <p className={KICKER}>Tokenized Funds</p>
           <h2 className={H2}>Tokenized Funds: buy a share of one.</h2>
           <p className={SUB}>
-            Venture capital used to be a closed room. Now anyone can open a tokenized fund, raise from anyone, invest in public, and earn performance fees — with a live value per share and a live terminal proving every move.
+            Venture capital used to be a closed room. Now anyone can open a Tokenized Fund, raise from anyone, invest in public, and earn performance fees — with a live value per share and a live terminal proving every move.
           </p>
           <ul className="mt-8 grid gap-3 sm:grid-cols-3">
             <li className={EMERALD_CARD}>
               <p className="text-[13px] leading-relaxed text-white/70">
-                <span className="font-semibold text-white">Launch your tokenized fund</span> — pick a strategy, set your fee.
+                <span className="font-semibold text-white">Launch your Tokenized Fund</span> — pick a Strategy, set your fee.
               </p>
             </li>
             <li className={EMERALD_CARD}>
@@ -60,7 +60,7 @@ export default async function HomePage() {
               href="/funds/create"
               className={CTA_PRIMARY}
             >
-              Create your tokenized fund
+              Create your Tokenized Fund
             </Link>
             <Link
               href="/funds/0x7c1d31629ac68aebe83f230edbc7eacfc26285ef"
@@ -69,7 +69,7 @@ export default async function HomePage() {
               Buy a Polyfund share — 0.01 ETH
             </Link>
             <Link href="/funds" className="text-[13px] text-white/60 transition-colors hover:text-white">
-              See live tokenized funds
+              See live Tokenized Funds
             </Link>
           </div>
         </section>
