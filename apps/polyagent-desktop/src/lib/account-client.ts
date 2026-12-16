@@ -56,6 +56,14 @@ export async function deleteSyncedApiKeys(baseUrl: string, sessionToken: string,
   if (!response.ok) throw new Error(await readError(response));
 }
 
-export function githubSignInUrl(baseUrl: string): string {
-  return `${root(baseUrl)}/api/account/oauth/github/start`;
+export function githubSignInUrl(baseUrl: string, desktop?: { port: number; state: string }): string {
+  const url = new URL(`${root(baseUrl)}/api/account/oauth/github/start`);
+  if (desktop) {
+    // The broker returns the sign-in code to this loopback listener, so
+    // GitHub sign-in finishes in the app instead of stranding the user
+    // on a web page with a code to copy by hand.
+    url.searchParams.set("desktop_redirect", `http://127.0.0.1:${desktop.port}/callback`);
+    url.searchParams.set("desktop_state", desktop.state);
+  }
+  return url.toString();
 }

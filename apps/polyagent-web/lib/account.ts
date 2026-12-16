@@ -333,6 +333,24 @@ export async function cleanupConflicts(store: AccountStore, request: Request, no
   return json({ ok: true, keptLive, restored, staleRemoved, notFound });
 }
 
+/**
+ * Desktop loopback return for GitHub sign-in. The desktop app passes its
+ * 127.0.0.1 callback and its own state; both are bound into the OAuth
+ * state whose hash is stored, so the callback can only redirect to the
+ * exact loopback listener that started the flow — tampering with the
+ * state invalidates the stored hash.
+ */
+function desktopReturn(request: Request): { port: number; state: string } | null {
+  const incoming = new URL(request.url);
+  const redirect = incoming.searchParams.get("desktop_redirect") ?? "";
+  const state = incoming.searchParams.get("desktop_state") ?? "";
+  const match = /^http:\/\/127\.0\.0\.1:(\d{2,5})\/callback$/.exec(redirect);
+  if (!match || !/^[A-Za-z0-9_-]{8,64}$/.test(state)) return null;
+  const port = Number(match[1]);
+  if (port < 1024 || port > 65535) return null;
+  return { port, state };
+}
+
 export async function githubStart(store: AccountStore, env: Env, request: Request, now = Date.now()): Promise<Response> {
   const id = env.POLYAGENT_ACCOUNT_GITHUB_CLIENT_ID;
   const secret = env.POLYAGENT_ACCOUNT_GITHUB_CLIENT_SECRET;
@@ -347,7 +365,8 @@ export async function githubStart(store: AccountStore, env: Env, request: Reques
     }
     return html("GitHub account sign-in is not set up yet. Sign in with a crypto wallet or email instead — see polyagent.cloud/chat.");
   }
-  const state = token();
+  const desktop = desktopReturn(request);
+  const state = desktop ? `${token()}.${desktop.port}.${desktop.state}` : token();
   await store.putOauthState({ hash: await sha256Hex(state), expiresAt: now + 10 * 60 * 1000 });
   const redirectUri = new URL("/api/account/oauth/github/callback", publicOrigin(env, request)).toString();
   const url = new URL("https://github.com/login/oauth/authorize");
@@ -383,6 +402,14 @@ export async function githubCallback(store: AccountStore, env: Env, request: Req
   if (!email) return html("GitHub did not share a verified email.", 400);
   const plain = code();
   await store.putCode({ hash: await sha256Hex(normalizeCode(plain)), email, expiresAt: now + CODE_TTL_MS });
+  const parts = state.split(".");
+  if (parts.length === 3 && /^\d{2,5}$/.test(parts[1]) && /^[A-Za-z0-9_-]{8,64}$/.test(parts[2])) {
+    const back = new URL(`http://127.0.0.1:${parts[1]}/callback`);
+    back.searchParams.set("code", plain);
+    back.searchParams.set("email", email);
+    back.searchParams.set("state", parts[2]);
+    return Response.redirect(back, 302);
+  }
   return html(`Signed in as ${escapeHtml(email)}. Enter this code in Polyagent: ${escapeHtml(plain)}`);
 }
 

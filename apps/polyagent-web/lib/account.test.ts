@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { MemoryAccountStore, getAccountStore, resetAccountStoreForTests, resolveBlobWrite } from "./account-store.ts";
-import { cleanupConflicts, deleteSyncedSecrets, githubStart, pullBlobs, pushBlobs, issueDesktopCode, requestMagicLink, verifyCode } from "./account.ts";
+import { cleanupConflicts, deleteSyncedSecrets, githubCallback, githubStart, pullBlobs, pushBlobs, issueDesktopCode, requestMagicLink, verifyCode } from "./account.ts";
 
 // Dev delivery needs BOTH the flag AND a non-production NODE_ENV.
 const env = { POLYAGENT_AUTH_DEV: "1", NODE_ENV: "development" };
@@ -416,5 +416,58 @@ describe("account GitHub sign-in when unconfigured", () => {
     const api = await githubStart(store, {}, new Request("https://polyagent.cloud/api/account/oauth/github/start", { headers: { accept: "application/json" } }));
     assert.equal(api.status, 200);
     assert.equal((await api.json()).status, "setup_needed");
+  });
+});
+
+describe("github sign-in desktop return", () => {
+  const ghEnv = { POLYAGENT_ACCOUNT_GITHUB_CLIENT_ID: "cid", POLYAGENT_ACCOUNT_GITHUB_CLIENT_SECRET: "secret" };
+  const fetchImpl = (async (url: string) => {
+    if (String(url).includes("access_token")) return Response.json({ access_token: "gh-token" });
+    return Response.json([{ email: "ada@example.com", primary: true, verified: true }]);
+  }) as typeof fetch;
+
+  it("returns the sign-in code to the desktop loopback listener", async () => {
+    const store = new MemoryAccountStore();
+    const start = await githubStart(store, ghEnv, new Request(
+      "https://polyagent.cloud/api/account/oauth/github/start?desktop_redirect=http%3A%2F%2F127.0.0.1%3A43123%2Fcallback&desktop_state=desktop-state-1",
+    ), 1_000);
+    assert.equal(start.status, 302);
+    const state = new URL(start.headers.get("location") ?? "").searchParams.get("state") ?? "";
+    assert.ok(state.endsWith(".43123.desktop-state-1"));
+    const callback = await githubCallback(store, ghEnv, new Request(
+      `https://polyagent.cloud/api/account/oauth/github/callback?code=gh-code&state=${encodeURIComponent(state)}`,
+    ), fetchImpl, 2_000);
+    assert.equal(callback.status, 302);
+    const back = new URL(callback.headers.get("location") ?? "");
+    assert.equal(back.origin, "http://127.0.0.1:43123");
+    assert.equal(back.searchParams.get("state"), "desktop-state-1");
+    assert.equal(back.searchParams.get("email"), "ada@example.com");
+    const code = back.searchParams.get("code") ?? "";
+    assert.match(code, /^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+    // The returned code actually signs the desktop in.
+    const verified = await verifyCode(store, post({ email: "ada@example.com", code }), 3_000);
+    assert.equal(verified.status, 200);
+  });
+
+  it("refuses a non-loopback desktop redirect and falls back to the manual code page", async () => {
+    const store = new MemoryAccountStore();
+    const start = await githubStart(store, ghEnv, new Request(
+      "https://polyagent.cloud/api/account/oauth/github/start?desktop_redirect=https%3A%2F%2Fevil.example%2Fcallback&desktop_state=desktop-state-1",
+    ), 1_000);
+    const state = new URL(start.headers.get("location") ?? "").searchParams.get("state") ?? "";
+    assert.equal(state.includes("evil"), false);
+    assert.equal(state.split(".").length, 1);
+    const callback = await githubCallback(store, ghEnv, new Request(
+      `https://polyagent.cloud/api/account/oauth/github/callback?code=gh-code&state=${encodeURIComponent(state)}`,
+    ), fetchImpl, 2_000);
+    assert.equal(callback.status, 200);
+    assert.match(await callback.text(), /Enter this code in Polyagent/);
+  });
+
+  it("explains in plain words when GitHub sign-in is not configured", async () => {
+    const store = new MemoryAccountStore();
+    const start = await githubStart(store, {}, new Request("https://polyagent.cloud/api/account/oauth/github/start"), 1_000);
+    assert.equal(start.status, 200);
+    assert.match(await start.text(), /not set up/);
   });
 });

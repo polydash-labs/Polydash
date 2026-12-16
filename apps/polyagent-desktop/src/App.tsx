@@ -81,7 +81,14 @@ export function App() {
     }
   }, [theme]);
   if (agent.booting || !agent.bootSettled) return <div className="boot">Opening your local database…</div>;
-  if (agent.bootError) return <div className="boot">{agent.bootError}</div>;
+  if (agent.bootError) {
+    return (
+      <div className="boot">
+        <p>{agent.bootError}</p>
+        <button className="primary" type="button" onClick={() => window.location.reload()}>Try again</button>
+      </div>
+    );
+  }
   // First run: no API key saved and no hosted sign-in yet.
   const needsSetup =
     !agent.setupDone && !agent.hasSession && agent.keyStatus[agent.provider.keyAccount] !== true;
@@ -1363,7 +1370,7 @@ function Settings() {
         {agent.accountEmail ? <p className="ok">Signed in as {agent.accountEmail}.</p> : <p>Not signed in. Everything on this screen still stays on this computer.</p>}
         <div className="row">
           <a className="primary" href="https://polyagent.cloud/desktop-signin" target="_blank" rel="noreferrer">Connect wallet to sign in</a>
-          <button className="ghost" type="button" onClick={() => void agent.openGithubSignIn()}>GitHub</button>
+          <button className="ghost" type="button" onClick={() => void agent.openGithubSignIn().then((err) => setAccountError(err))}>GitHub</button>
         </div>
         <p>Connect your crypto wallet (or use email) on polyagent.cloud, then paste the account ID and code it shows below.</p>
         <label className="field">Account ID or email (from the web page)
@@ -1478,7 +1485,7 @@ function Settings() {
       </div>
       <div className="panel">
         <h3>Updates</h3>
-        <p>The installed app checks the Polyagent updater manifest. If that file is not published yet, the check stays quiet.</p>
+        <p>The installed app checks for a new version and, if one is available, downloads and installs it, then restarts.</p>
         <button className="ghost" type="button" onClick={() => { void agent.checkUpdates().then(setUpdate).catch((error: Error) => setUpdate(error.message)); }}>Check for updates</button>
         {update && <p>{update}</p>}
       </div>

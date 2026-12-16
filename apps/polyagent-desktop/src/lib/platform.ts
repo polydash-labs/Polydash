@@ -1,4 +1,6 @@
 import { COMPUTER_SETUP_MESSAGE } from "./computer";
+import { PersistQueue } from "./persist-queue";
+import { runUpdateCheck } from "./updater";
 
 const previewKeys = new Map<string, string>();
 
@@ -51,7 +53,7 @@ export async function readDatabase(): Promise<Uint8Array | null> {
   return bytes ? Uint8Array.from(bytes) : null;
 }
 
-export async function writeDatabase(bytes: Uint8Array): Promise<void> {
+async function writeDatabaseNow(bytes: Uint8Array): Promise<void> {
   if (!inTauri()) {
     let binary = "";
     const size = 0x8000;
@@ -62,6 +64,14 @@ export async function writeDatabase(bytes: Uint8Array): Promise<void> {
     return;
   }
   await invoke("app_file_write", { name: "polyagent.sqlite", bytes: Array.from(bytes) });
+}
+
+// One write at a time, latest snapshot wins: concurrent persist() calls
+// used to race, and a slow older write could roll the database backwards.
+const databaseWrites = new PersistQueue(writeDatabaseNow);
+
+export function writeDatabase(bytes: Uint8Array): Promise<void> {
+  return databaseWrites.enqueue(bytes);
 }
 
 export async function backupCorruptDatabase(bytes: Uint8Array): Promise<void> {
@@ -95,7 +105,7 @@ export async function oauthListen(): Promise<number> {
   return invoke<number>("oauth_loopback_start");
 }
 
-export async function oauthWait(timeoutMs: number): Promise<{ code: string; state: string; ticket: string; error: string }> {
+export async function oauthWait(timeoutMs: number): Promise<{ code: string; state: string; ticket: string; error: string; email: string }> {
   if (!inTauri()) throw new Error("Connect from the installed Polyagent app so the browser can return here.");
   return invoke("oauth_loopback_wait", { timeoutMs });
 }
@@ -129,14 +139,14 @@ export async function notify(title: string, body: string): Promise<void> {
 
 export async function checkForUpdate(): Promise<string> {
   if (!inTauri()) return "Updates are checked in the installed app.";
-  try {
-    const { check } = await import("@tauri-apps/plugin-updater");
-    const update = await check();
-    if (!update) return "No update is available.";
-    return `Version ${update.version} is available. Installers are on the Polyagent GitHub release.`;
-  } catch {
-    // A missing polyagent-stable/latest.json is not a failure the user needs to see.
-    console.warn("Update check did not complete.");
-    return "No update is available.";
-  }
+  const { check } = await import("@tauri-apps/plugin-updater");
+  const { relaunch } = await import("@tauri-apps/plugin-process");
+  return runUpdateCheck({
+    check: async () => {
+      const update = await check();
+      if (!update) return null;
+      return { version: update.version, downloadAndInstall: () => update.downloadAndInstall() };
+    },
+    relaunch,
+  });
 }
