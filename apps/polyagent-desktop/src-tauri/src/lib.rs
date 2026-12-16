@@ -22,6 +22,7 @@ struct StdioSession {
 }
 
 struct ComputerHost {
+    key_fingerprint: Option<u64>,
     stdin: ChildStdin,
     /// Response lines from the reader thread, so a call can time out
     /// instead of blocking forever on a hung computer host.
@@ -701,6 +702,15 @@ async fn computer_call(
             }));
         }
         let mut guard = computer.lock().map_err(|_| "computer lock".to_string())?;
+        // The host captures E2B_API_KEY at spawn. If the key was saved or
+        // changed after the host started, respawn so Start actually uses it.
+        let current_key = keychain_get_sync("e2b")?;
+        let current_fp = current_key.as_deref().map(key_fingerprint);
+        if let Some(host) = guard.as_ref() {
+            if host.key_fingerprint != current_fp {
+                if let Some(mut old) = guard.take() { let _ = old.child.kill(); }
+            }
+        }
         let line = serde_json::json!({ "id": 1, "method": method, "params": params });
         for attempt in 0..2 {
             if guard.is_none() {
@@ -754,6 +764,14 @@ async fn computer_call(
     .await
 }
 
+fn key_fingerprint(secret: &str) -> u64 {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    secret.hash(&mut hasher);
+    hasher.finish()
+}
+
 fn spawn_computer_host(app: &tauri::AppHandle) -> Result<ComputerHost, String> {
     let script = host_script(app)?;
     let key = entry("e2b")?.get_password().ok();
@@ -764,7 +782,7 @@ fn spawn_computer_host(app: &tauri::AppHandle) -> Result<ComputerHost, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .env_remove("E2B_API_KEY");
-    if let Some(secret) = key {
+    if let Some(secret) = &key {
         cmd.env("E2B_API_KEY", secret);
     }
     let mut child = cmd.spawn().map_err(|err| {
@@ -787,7 +805,7 @@ fn spawn_computer_host(app: &tauri::AppHandle) -> Result<ComputerHost, String> {
             }
         }
     });
-    Ok(ComputerHost { stdin, rx, child })
+    Ok(ComputerHost { key_fingerprint: key.as_deref().map(key_fingerprint), stdin, rx, child })
 }
 
 fn host_script(app: &tauri::AppHandle) -> Result<PathBuf, String> {

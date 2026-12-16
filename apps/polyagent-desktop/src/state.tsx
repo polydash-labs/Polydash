@@ -758,7 +758,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       // with Poly credits. The proxy is chosen per turn, so adding a
       // key in Settings switches the next turn back to direct provider
       // calls with no restart.
-      const useHosted = provider.id === "xai" && !(await keychainHas(provider.keyAccount));
+      const useHosted = !(await keychainHas(provider.keyAccount)) && Boolean(await keychainGet(SESSION_ACCOUNT).catch(() => null));
       usedHosted = useHosted;
       // Hosted turns only offer read-only Polypad and local REST tools to
       // the model. Anything non-read-only is never sent, so it can never be
@@ -836,8 +836,9 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
         complete: async (chat, toolsForModel) => {
           streamed = "";
           const tryModel = async (modelToUse: string): Promise<CompletionChunk> => {
-            if (provider.id === "xai") {
-              return xaiCompleter(modelToUse)(chat, useHosted ? hostedToolDefs : toolsForModel);
+            if (provider.id === "xai" || useHosted) {
+              const hostedModel = useHosted && provider.id !== "xai" && !HOSTED_MODELS.includes(modelToUse) ? HOSTED_MODELS[0] : modelToUse;
+              return xaiCompleter(hostedModel)(chat, useHosted ? hostedToolDefs : toolsForModel);
             }
             return completeChat({
               provider,
@@ -1555,7 +1556,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     const rateEstimated = !customRate && tableRate != null;
     const writes = walletWritesEnabled(readWalletBuildFlag(import.meta.env), settings.walletWrites);
     // Hosted chat: hosted provider (OpenAI proxy), no BYO key in the keychain, signed in.
-    const hostedMode = provider.id === "xai" && keyStatus[provider.keyAccount] !== true && hasSession;
+    const hostedMode = keyStatus[provider.keyAccount] !== true && hasSession;
     return {
       booting,
       bootError,
@@ -1858,18 +1859,30 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       grantLocalFolder,
       revokeLocalFolder,
       startComputer: async () => {
-        const current = await computer.status();
-        if (current.status === "needs_key") {
-          setComputerStatus(current);
-          setError(current.message);
-          return;
+        try {
+          setComputerStatus({ status: "stopped", message: "Starting your cloud computer…" });
+          const current = await computer.status();
+          if (current.status === "needs_key") {
+            setComputerStatus(current);
+            setError(current.message);
+            return;
+          }
+          const decision = classifyToolCall({ name: "computer_start" });
+          const allowed = await ask("computer_start", {}, decision);
+          if (!allowed) { setComputerStatus(current); return; }
+          const started = await computer.start();
+          setComputerStatus(started);
+          if (started.status === "error" || started.status === "needs_key") setError(started.message);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : "Could not start the cloud computer.";
+          setComputerStatus({ status: "error", message });
+          setError(message);
         }
-        const decision = classifyToolCall({ name: "computer_start" });
-        const allowed = await ask("computer_start", {}, decision);
-        if (!allowed) return;
-        setComputerStatus(await computer.start());
       },
-      stopComputer: async () => setComputerStatus(await computer.stop()),
+      stopComputer: async () => {
+        try { setComputerStatus(await computer.stop()); }
+        catch (err) { const message = err instanceof Error ? err.message : "Could not stop the cloud computer."; setComputerStatus({ status: "error", message }); setError(message); }
+      },
       computerShell: async (command) => {
         const decision = classifyToolCall({ name: "computer_shell", arguments: { command } });
         const allowed = await ask("computer_shell", { command }, decision);
