@@ -923,7 +923,7 @@ export function CreditsContent({ isAdmin }: { isAdmin: boolean }) {
       <Section title="Buy credits">
         <div id="buy-credits" className="scroll-mt-6">
           <p className="text-[13px] leading-relaxed text-white/60">
-            Out of starter credits? Buy more — with a card, or with ETH or POLYDASH, crypto you
+            Out of starter credits? Buy more with ETH or POLYDASH, crypto you
             already hold. 100 credits = $1. With crypto, you send the payment yourself, then paste
             the transaction hash (the long 0x… code your wallet shows after you send) and sign a
             message to prove the wallet that paid is yours. We check the payment on-chain before
@@ -1086,48 +1086,7 @@ export function CreditsContent({ isAdmin }: { isAdmin: boolean }) {
             </div>
           )}
 
-          {/* Pay by card — no crypto needed */}
-          <div className="mt-6 rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-            <p className="text-[14px] font-semibold text-white">No crypto? Pay by card</p>
-            <p className="mt-1 text-[13px] leading-relaxed text-white/60">
-              Pick a pack and pay with a card — the credits land in the same place, right after
-              the payment clears. $25 buys 2,500 credits, $50 buys 5,000, $100 buys 10,000. No
-              extra fee on top. If you filled in a Pro key above, the credits land on that key
-              instead of your wallet.
-            </p>
-            <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Card packs">
-              {([
-                { amountCents: 2500, label: '$25 — 2,500 credits' },
-                { amountCents: 5000, label: '$50 — 5,000 credits' },
-                { amountCents: 10000, label: '$100 — 10,000 credits' },
-              ] as const).map((pack) => (
-                <Button
-                  key={pack.amountCents}
-                  type="button"
-                  onClick={() => void submitCardCheckout(pack.amountCents)}
-                  disabled={cardBusy || signing || !isConnected}
-                >
-                  {cardBusy || signing ? 'Waiting…' : pack.label}
-                </Button>
-              ))}
-            </div>
-            {!isConnected && (
-              <p className="mt-2 text-[12px] text-white/50">Connect your wallet above first — the credits need somewhere to land.</p>
-            )}
-            {cardStep && <p className="mt-2 text-[13px] text-white/60" role="status">{cardStep}</p>}
-            {cardError && <p className="mt-2 text-[13px] text-white/80" role="alert">{cardError}</p>}
-            {cardResult && (
-              <div className="mt-3 rounded-xl bg-[#00E676]/10 p-3 text-[13px] leading-relaxed text-white" role="status">
-                <p>
-                  Done — we credited {usd(cardResult.amountCents)} in Poly credits for your card payment.
-                  Your new balance is {usd(cardResult.balanceAfterCents)}.
-                </p>
-                <p className="mt-1 text-white/70">
-                  A payment buys credits once — a duplicate charge would tell you it was already credited.
-                </p>
-              </div>
-            )}
-          </div>
+          <p className="mt-6 text-[13px] text-white/60">Crypto only — pay with ETH or POLYDASH from your wallet. No card checkout, no subscription.</p>
         </div>
       </Section>
 
@@ -1140,7 +1099,7 @@ export function CreditsContent({ isAdmin }: { isAdmin: boolean }) {
 
       <GlossaryBox
         terms={[
-          { term: 'Top-up', def: 'Buying more Poly credits — with a card ($25, $50, or $100 packs), or by paying ETH or POLYDASH, which we check on-chain before the credits land. 100 credits = $1.' },
+          { term: 'Top-up', def: 'Buying more Poly credits ($25, $50, or $100 packs) by paying ETH or POLYDASH, which we check on-chain before the credits land. 100 credits = $1.' },
           { term: 'Poly credits', def: 'Free credits from Polypad that pay for pay-per-call reports. 100 credits = $1. They have no cash value and cannot be cashed out.' },
           { term: 'Pro API key', def: 'A key starting with pp_live_ that identifies your agent to Polypad. It buys higher API limits. You get one free from /agents/accounts — it is shown once, so save it.' },
           { term: 'Token report', def: 'A one-page report on a token: price, liquidity, holders, and risks. Costs $0.01 per report, paid with Poly credits or on-chain.' },
