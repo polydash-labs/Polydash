@@ -50,7 +50,7 @@ export default function PayPage() {
         <li>
           Credits are an off-chain balance for hosted model usage. A chain transfer does not
           reverse; refunds, if any, are unspent credits only and need a written policy first.
-          See the <a href="/privacy">privacy page</a> for what hosted mode sees.
+          See the <a href="/terms">terms</a> for credits and refunds, and the <a href="/privacy">privacy page</a> for what hosted mode sees.
         </li>
       </ul>
     </main>

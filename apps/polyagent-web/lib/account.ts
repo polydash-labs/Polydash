@@ -337,7 +337,15 @@ export async function githubStart(store: AccountStore, env: Env, request: Reques
   const id = env.POLYAGENT_ACCOUNT_GITHUB_CLIENT_ID;
   const secret = env.POLYAGENT_ACCOUNT_GITHUB_CLIENT_SECRET;
   if (!id || !secret) {
-    return json({ error: "GitHub sign-in is not configured. Set POLYAGENT_ACCOUNT_GITHUB_CLIENT_ID and POLYAGENT_ACCOUNT_GITHUB_CLIENT_SECRET." }, 503);
+    // No account GitHub OAuth app is configured in production and no
+    // UI links here; answer like the connector broker does for an
+    // unconfigured provider (plain setup-needed page for browsers,
+    // status JSON for API callers) instead of a 503 naming env vars.
+    const wantsJson = (request.headers.get("accept") ?? "").includes("application/json");
+    if (wantsJson) {
+      return json({ status: "setup_needed", provider: "github", error: "GitHub account sign-in is not set up yet. Sign in with a crypto wallet or email instead." });
+    }
+    return html("GitHub account sign-in is not set up yet. Sign in with a crypto wallet or email instead — see polyagent.cloud/chat.");
   }
   const state = token();
   await store.putOauthState({ hash: await sha256Hex(state), expiresAt: now + 10 * 60 * 1000 });
@@ -353,7 +361,7 @@ export async function githubStart(store: AccountStore, env: Env, request: Reques
 export async function githubCallback(store: AccountStore, env: Env, request: Request, fetchImpl: typeof fetch = fetch, now = Date.now()): Promise<Response> {
   const id = env.POLYAGENT_ACCOUNT_GITHUB_CLIENT_ID;
   const secret = env.POLYAGENT_ACCOUNT_GITHUB_CLIENT_SECRET;
-  if (!id || !secret) return html("GitHub sign-in is not configured.", 503);
+  if (!id || !secret) return html("GitHub account sign-in is not set up yet. Sign in with a crypto wallet or email instead — see polyagent.cloud/chat.");
   const incoming = new URL(request.url);
   const codeValue = incoming.searchParams.get("code") ?? "";
   const state = incoming.searchParams.get("state") ?? "";

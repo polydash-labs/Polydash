@@ -70,7 +70,9 @@ describe("hosted google flag", () => {
       {},
     );
     assert.equal(off.status, 503);
-    assert.match(await off.text(), /POLYAGENT_HOSTED_GOOGLE_ENABLED/);
+    const offText = await off.text();
+    assert.match(offText, /not turned on yet/i);
+    assert.doesNotMatch(offText, /POLYAGENT_HOSTED_GOOGLE_ENABLED/);
     assert.equal(calls.length, 0);
     const on = await handleGoogleTool(
       new Request("https://polyagent.cloud/api/google/tools", {

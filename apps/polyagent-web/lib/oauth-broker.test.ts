@@ -621,8 +621,20 @@ describe("hosted google web sign-in", () => {
       env,
       1_000,
     );
-    assert.equal(off.status, 503);
-    assert.match(await off.text(), /POLYAGENT_HOSTED_GOOGLE_ENABLED/);
+    // Browser gets a plain not-turned-on page, not a 503 naming an
+    // env var; API callers get status:"setup_needed".
+    assert.equal(off.status, 200);
+    const offText = await off.text();
+    assert.match(offText, /not turned on yet/i);
+    assert.doesNotMatch(offText, /POLYAGENT_HOSTED_GOOGLE_ENABLED/);
+    const offJson = await handleStart(
+      new Request(`https://polyagent.cloud/api/oauth/google/start?state=state-value-1&code_challenge=${challenge}&connector=google&web_redirect=${webRedirect}`, { headers: { Accept: "application/json" } }),
+      "google",
+      env,
+      1_000,
+    );
+    assert.equal(offJson.status, 200);
+    assert.equal((await offJson.json()).status, "setup_needed");
     const desktop = await handleStart(
       new Request(`https://polyagent.cloud/api/oauth/google/start?state=state-value-1&code_challenge=${challenge}&connector=gmail&desktop_redirect=http://127.0.0.1:43123/callback`),
       "google",

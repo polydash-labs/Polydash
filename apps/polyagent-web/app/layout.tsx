@@ -50,6 +50,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             {children}
             <footer className="site">
               <span>Polyagent is part of Polydash. Live on Arbitrum and Robinhood Chain. Contracts are unaudited.</span>
+              <a href="/terms">Terms</a>
+              <a href="/privacy">Privacy</a>
               <a href="https://polyagent.cloud">polyagent.cloud</a>
             </footer>
           </div>
