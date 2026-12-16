@@ -1,6 +1,6 @@
 [package]
 name = "polyagent"
-version = "0.1.7"
+version = "0.1.8"
 description = "Polyagent desktop"
 authors = ["Polydash"]
 edition = "2021"
