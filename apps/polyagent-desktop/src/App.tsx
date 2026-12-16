@@ -393,6 +393,11 @@ function Chat() {
   }
   function submit() {
     if (agent.busy) return;
+    if (!canChat) {
+      setAttachError("Sign in with Poly credits or add an API key in Settings, then press Send again. Your message is still here.");
+      agent.setView("settings");
+      return;
+    }
     const next = text;
     const images = attachments;
     const files = documents;
@@ -672,7 +677,7 @@ function Chat() {
             {agent.busy ? (
               <button className="stop" type="button" onClick={agent.stop}>Stop</button>
             ) : (
-              <button className="primary" type="submit" disabled={(!text.trim() && attachments.length === 0 && documents.length === 0) || (draw && !text.trim()) || !canChat}>{draw ? "Draw" : "Send"}</button>
+              <button className="primary" type="submit" disabled={(!text.trim() && attachments.length === 0 && documents.length === 0) || (draw && !text.trim())}>{draw ? "Draw" : "Send"}</button>
             )}
           </div>
         </form>
