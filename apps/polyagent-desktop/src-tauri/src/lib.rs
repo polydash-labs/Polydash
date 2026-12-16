@@ -541,7 +541,7 @@ async fn computer_call(
     method: String,
     params: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    if method == "status" && keychain_get("e2b".into())?.is_none() {
+    if method == "status" && keychain_get("e2b".into()).await?.is_none() {
         return Ok(serde_json::json!({
             "status": "needs_key",
             "message": "Add an E2B API key in Settings. Polyagent starts a desktop sandbox only after you press Start."
@@ -583,7 +583,7 @@ async fn computer_call(
 
 fn spawn_computer_host(app: &tauri::AppHandle) -> Result<ComputerHost, String> {
     let script = host_script(app)?;
-    let key = keychain_get("e2b".into())?;
+    let key = keychain_get("e2b".into()).await?;
     let mut cmd = Command::new(node_binary());
     cmd.arg(&script)
         .current_dir(script.parent().unwrap_or(std::path::Path::new(".")))
