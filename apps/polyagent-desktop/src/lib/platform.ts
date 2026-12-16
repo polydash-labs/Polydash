@@ -64,6 +64,11 @@ export async function writeDatabase(bytes: Uint8Array): Promise<void> {
   await invoke("app_file_write", { name: "polyagent.sqlite", bytes: Array.from(bytes) });
 }
 
+export async function backupCorruptDatabase(bytes: Uint8Array): Promise<void> {
+  if (!inTauri()) return;
+  await invoke("app_file_write", { name: `polyagent.sqlite.corrupt-${Date.now()}`, bytes: Array.from(bytes) });
+}
+
 export async function computerCall(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
   if (!inTauri()) {
     if (method === "status" || method === "start") {

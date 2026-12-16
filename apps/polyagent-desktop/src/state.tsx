@@ -47,7 +47,7 @@ import {
   type McpServerConfig,
   type McpTool,
 } from "./lib/mcp";
-import { checkForUpdate, computerCall, inTauri, keychainDelete, keychainGet, keychainHas, keychainSet, notify, openExternal, readDatabase, stdioRequest, stdioStart, stdioStop, writeDatabase } from "./lib/platform";
+import { checkForUpdate, computerCall, inTauri, keychainDelete, keychainGet, keychainHas, keychainSet, notify, openExternal, readDatabase, backupCorruptDatabase, stdioRequest, stdioStart, stdioStop, writeDatabase } from "./lib/platform";
 import { systemPrompt } from "./lib/prompt";
 import { parseCron, routineDue } from "./lib/routines";
 import { ensureMorningCheckin } from "./lib/morning-checkin";
@@ -1205,8 +1205,15 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
         const wasmUrl = (await import("sql.js/dist/sql-wasm.wasm?url")).default as string;
         const SQL = await initSqlJs({ locateFile: () => wasmUrl });
         const bytes = await readDatabase();
-        const db = bytes ? new SQL.Database(bytes) : new SQL.Database();
-        const store = MemoryStore.open(db as never);
+        let store;
+        try {
+          const db = bytes ? new SQL.Database(bytes) : new SQL.Database();
+          store = MemoryStore.open(db as never);
+        } catch {
+          // Corrupt local DB must not brick startup: preserve it, start fresh.
+          if (bytes) await backupCorruptDatabase(bytes).catch(() => {});
+          store = MemoryStore.open(new SQL.Database() as never);
+        }
         ensurePolypad(store);
         ensureMorningCheckin(store);
         if (cancelled) return;
@@ -1225,6 +1232,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
           setMessages(store.listMessages(existing.id));
         }
         setBooting(false);
+        setBootSettled(true); // UI first; keychain/session must never hang startup
         await refreshKeyStatus();
         await refreshModels();
         const savedSession = await keychainGet(SESSION_ACCOUNT);

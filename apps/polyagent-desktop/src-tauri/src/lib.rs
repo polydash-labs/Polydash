@@ -42,7 +42,7 @@ struct OauthWait {
 }
 
 #[tauri::command]
-fn keychain_set(account: String, secret: String) -> Result<(), String> {
+async fn keychain_set(account: String, secret: String) -> Result<(), String> {
     if secret.trim().is_empty() {
         return Err("Nothing to save.".into());
     }
@@ -50,7 +50,7 @@ fn keychain_set(account: String, secret: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn keychain_get(account: String) -> Result<Option<String>, String> {
+async fn keychain_get(account: String) -> Result<Option<String>, String> {
     match entry(&account)?.get_password() {
         Ok(value) => Ok(Some(value)),
         Err(keyring::Error::NoEntry) => Ok(None),
@@ -59,12 +59,12 @@ fn keychain_get(account: String) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-fn keychain_has(account: String) -> Result<bool, String> {
-    Ok(keychain_get(account)?.is_some())
+async fn keychain_has(account: String) -> Result<bool, String> {
+    Ok(matches!(entry(&account)?.get_password(), Ok(_)))
 }
 
 #[tauri::command]
-fn keychain_delete(account: String) -> Result<(), String> {
+async fn keychain_delete(account: String) -> Result<(), String> {
     match entry(&account)?.delete_credential() {
         Ok(()) => Ok(()),
         Err(keyring::Error::NoEntry) => Ok(()),
@@ -73,7 +73,7 @@ fn keychain_delete(account: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn app_file_read(app: tauri::AppHandle, name: String) -> Result<Option<Vec<u8>>, String> {
+async fn app_file_read(app: tauri::AppHandle, name: String) -> Result<Option<Vec<u8>>, String> {
     let path = app_file(&app, &name)?;
     if !path.exists() {
         return Ok(None);
@@ -82,12 +82,16 @@ fn app_file_read(app: tauri::AppHandle, name: String) -> Result<Option<Vec<u8>>,
 }
 
 #[tauri::command]
-fn app_file_write(app: tauri::AppHandle, name: String, bytes: Vec<u8>) -> Result<(), String> {
+async fn app_file_write(app: tauri::AppHandle, name: String, bytes: Vec<u8>) -> Result<(), String> {
     let path = app_file(&app, &name)?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
     }
-    std::fs::write(path, bytes).map_err(|err| err.to_string())
+    // Atomic replace: a crash mid-write must never truncate the only copy
+    // of the local database (that made every later launch fail to open).
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, bytes).map_err(|err| err.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|err| err.to_string())
 }
 
 // --- Local files on this computer -------------------------------------------
@@ -145,7 +149,7 @@ fn localfs_resolve(grants: &[String], path: &str) -> Result<(Vec<PathBuf>, PathB
 }
 
 #[tauri::command]
-fn localfs_canonicalize(path: String) -> Result<serde_json::Value, String> {
+async fn localfs_canonicalize(path: String) -> Result<serde_json::Value, String> {
     let resolved = std::fs::canonicalize(&path).map_err(|_| format!("Could not open that folder: {path}"))?;
     if !resolved.is_dir() {
         return Err("That is a file, not a folder. Share the folder it lives in.".into());
@@ -155,7 +159,7 @@ fn localfs_canonicalize(path: String) -> Result<serde_json::Value, String> {
 }
 
 #[tauri::command]
-fn localfs_list(path: String, grants: Vec<String>) -> Result<Vec<serde_json::Value>, String> {
+async fn localfs_list(path: String, grants: Vec<String>) -> Result<Vec<serde_json::Value>, String> {
     let (grants, dir) = localfs_resolve(&grants, &path)?;
     if !dir.is_dir() {
         return Err("That is a file, not a folder.".into());
@@ -195,7 +199,7 @@ fn localfs_list(path: String, grants: Vec<String>) -> Result<Vec<serde_json::Val
 }
 
 #[tauri::command]
-fn localfs_read(path: String, grants: Vec<String>) -> Result<serde_json::Value, String> {
+async fn localfs_read(path: String, grants: Vec<String>) -> Result<serde_json::Value, String> {
     let (_grants, file) = localfs_resolve(&grants, &path)?;
     let meta = std::fs::metadata(&file).map_err(|err| err.to_string())?;
     if !meta.is_file() {
@@ -214,7 +218,7 @@ fn localfs_read(path: String, grants: Vec<String>) -> Result<serde_json::Value, 
 }
 
 #[tauri::command]
-fn localfs_write(path: String, content: String, grants: Vec<String>) -> Result<(), String> {
+async fn localfs_write(path: String, content: String, grants: Vec<String>) -> Result<(), String> {
     let grants = localfs_grants(&grants)?;
     let raw = Path::new(&path);
     let name = raw.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
@@ -312,7 +316,7 @@ fn localfs_search_walk(dir: &Path, grants: &[PathBuf], query: &str, depth: u8, b
 }
 
 #[tauri::command]
-fn localfs_search(query: String, grants: Vec<String>) -> Result<Vec<serde_json::Value>, String> {
+async fn localfs_search(query: String, grants: Vec<String>) -> Result<Vec<serde_json::Value>, String> {
     let needle = query.trim().to_lowercase();
     if needle.is_empty() {
         return Err("Tell me what to search for.".into());
@@ -349,7 +353,7 @@ fn find_on_path(name: &str) -> Option<PathBuf> {
 }
 
 #[tauri::command]
-fn localfs_run(
+async fn localfs_run(
     runtime: String,
     id: String,
     script_name: String,
@@ -473,8 +477,8 @@ fn localfs_run(
 }
 
 #[tauri::command]
-fn mcp_stdio_start(
-    state: tauri::State<AppState>,
+async fn mcp_stdio_start(
+    state: tauri::State<'_, AppState>,
     id: String,
     command: String,
     args: Vec<String>,
@@ -509,7 +513,7 @@ fn mcp_stdio_start(
 }
 
 #[tauri::command]
-fn mcp_stdio_request(state: tauri::State<AppState>, id: String, message: serde_json::Value) -> Result<serde_json::Value, String> {
+async fn mcp_stdio_request(state: tauri::State<'_, AppState>, id: String, message: serde_json::Value) -> Result<serde_json::Value, String> {
     let mut sessions = state.stdio.lock().map_err(|_| "stdio lock".to_string())?;
     let session = sessions.get_mut(&id).ok_or("That stdio server is not running.")?;
     let body = serde_json::to_vec(&message).map_err(|err| err.to_string())?;
@@ -522,7 +526,7 @@ fn mcp_stdio_request(state: tauri::State<AppState>, id: String, message: serde_j
 }
 
 #[tauri::command]
-fn mcp_stdio_stop(state: tauri::State<AppState>, id: String) -> Result<(), String> {
+async fn mcp_stdio_stop(state: tauri::State<'_, AppState>, id: String) -> Result<(), String> {
     let mut sessions = state.stdio.lock().map_err(|_| "stdio lock".to_string())?;
     if let Some(mut session) = sessions.remove(&id) {
         let _ = session.child.kill();
@@ -531,9 +535,9 @@ fn mcp_stdio_stop(state: tauri::State<AppState>, id: String) -> Result<(), Strin
 }
 
 #[tauri::command]
-fn computer_call(
+async fn computer_call(
     app: tauri::AppHandle,
-    state: tauri::State<AppState>,
+    state: tauri::State<'_, AppState>,
     method: String,
     params: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
@@ -656,7 +660,7 @@ fn read_framed(reader: &mut impl BufRead) -> Result<String, String> {
 }
 
 fn app_file(app: &tauri::AppHandle, name: &str) -> Result<PathBuf, String> {
-    if name != "polyagent.sqlite" {
+    if name != "polyagent.sqlite" && !name.starts_with("polyagent.sqlite.corrupt-") {
         return Err("Unknown file.".into());
     }
     let dir = app.path().app_data_dir().map_err(|err| err.to_string())?;
@@ -741,7 +745,7 @@ fn read_oauth_callback(mut stream: TcpStream) -> Result<OauthCallback, String> {
 }
 
 #[tauri::command]
-fn oauth_loopback_start(state: tauri::State<OauthWait>) -> Result<u16, String> {
+async fn oauth_loopback_start(state: tauri::State<'_, OauthWait>) -> Result<u16, String> {
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|err| err.to_string())?;
     let port = listener.local_addr().map_err(|err| err.to_string())?.port();
     let (tx, rx) = mpsc::channel();
@@ -760,7 +764,7 @@ fn oauth_loopback_start(state: tauri::State<OauthWait>) -> Result<u16, String> {
 }
 
 #[tauri::command]
-fn oauth_loopback_wait(state: tauri::State<OauthWait>, timeout_ms: u64) -> Result<OauthCallback, String> {
+async fn oauth_loopback_wait(state: tauri::State<'_, OauthWait>, timeout_ms: u64) -> Result<OauthCallback, String> {
     let rx = state
         .rx
         .lock()
@@ -776,7 +780,7 @@ fn oauth_loopback_wait(state: tauri::State<OauthWait>, timeout_ms: u64) -> Resul
 }
 
 #[tauri::command]
-fn open_external(url: String) -> Result<(), String> {
+async fn open_external(url: String) -> Result<(), String> {
     if !url.starts_with("https://") || url.len() > 4096 {
         return Err("Refusing to open that URL.".into());
     }
