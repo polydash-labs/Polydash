@@ -49,13 +49,17 @@ async fn keychain_set(account: String, secret: String) -> Result<(), String> {
     entry(&account)?.set_password(secret.trim()).map_err(|err| err.to_string())
 }
 
-#[tauri::command]
-async fn keychain_get(account: String) -> Result<Option<String>, String> {
-    match entry(&account)?.get_password() {
+fn keychain_get_inner(account: &str) -> Result<Option<String>, String> {
+    match entry(account)?.get_password() {
         Ok(value) => Ok(Some(value)),
         Err(keyring::Error::NoEntry) => Ok(None),
         Err(err) => Err(err.to_string()),
     }
+}
+
+#[tauri::command]
+async fn keychain_get(account: String) -> Result<Option<String>, String> {
+    keychain_get_inner(&account)
 }
 
 #[tauri::command]
@@ -541,7 +545,7 @@ async fn computer_call(
     method: String,
     params: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    if method == "status" && keychain_get("e2b".into())?.is_none() {
+    if method == "status" && keychain_get_inner("e2b")?.is_none() {
         return Ok(serde_json::json!({
             "status": "needs_key",
             "message": "Add an E2B API key in Settings. Polyagent starts a desktop sandbox only after you press Start."
@@ -583,7 +587,7 @@ async fn computer_call(
 
 fn spawn_computer_host(app: &tauri::AppHandle) -> Result<ComputerHost, String> {
     let script = host_script(app)?;
-    let key = keychain_get("e2b".into())?;
+    let key = keychain_get_inner("e2b")?;
     let mut cmd = Command::new(node_binary());
     cmd.arg(&script)
         .current_dir(script.parent().unwrap_or(std::path::Path::new(".")))
