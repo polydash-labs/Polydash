@@ -49,17 +49,13 @@ async fn keychain_set(account: String, secret: String) -> Result<(), String> {
     entry(&account)?.set_password(secret.trim()).map_err(|err| err.to_string())
 }
 
-fn keychain_get_inner(account: &str) -> Result<Option<String>, String> {
-    match entry(account)?.get_password() {
+#[tauri::command]
+async fn keychain_get(account: String) -> Result<Option<String>, String> {
+    match entry(&account)?.get_password() {
         Ok(value) => Ok(Some(value)),
         Err(keyring::Error::NoEntry) => Ok(None),
         Err(err) => Err(err.to_string()),
     }
-}
-
-#[tauri::command]
-async fn keychain_get(account: String) -> Result<Option<String>, String> {
-    keychain_get_inner(&account)
 }
 
 #[tauri::command]
@@ -545,7 +541,7 @@ async fn computer_call(
     method: String,
     params: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    if method == "status" && keychain_get_inner("e2b")?.is_none() {
+    if method == "status" && keychain_get("e2b".into()).await?.is_none() {
         return Ok(serde_json::json!({
             "status": "needs_key",
             "message": "Add an E2B API key in Settings. Polyagent starts a desktop sandbox only after you press Start."
@@ -587,7 +583,7 @@ async fn computer_call(
 
 fn spawn_computer_host(app: &tauri::AppHandle) -> Result<ComputerHost, String> {
     let script = host_script(app)?;
-    let key = keychain_get_inner("e2b")?;
+    let key = entry("e2b")?.get_password().ok();
     let mut cmd = Command::new(node_binary());
     cmd.arg(&script)
         .current_dir(script.parent().unwrap_or(std::path::Path::new(".")))
@@ -792,7 +788,8 @@ async fn oauth_loopback_wait(state: tauri::State<'_, OauthWait>, timeout_ms: u64
 /// GitHub connect arrived at the broker with `state` but no
 /// `code_challenge`, hence "Missing PKCE challenge or state."
 /// rundll32's FileProtocolHandler takes the URL as one argument
-/// with no shell in between.
+/// with no shell in between. This one opener serves every
+/// connector (broker + MCP-native), so fixing it fixes them all.
 fn external_open_command(os: &str, url: &str) -> (&'static str, Vec<String>) {
     match os {
         "windows" => ("rundll32", vec!["url.dll,FileProtocolHandler".into(), url.into()]),
@@ -1107,8 +1104,6 @@ mod tests {
 
     #[test]
     fn windows_opener_keeps_oauth_query_string_intact() {
-        // Regression: cmd /C start split this URL at the first &,
-        // dropping code_challenge (Missing PKCE challenge or state).
         let url = "https://polyagent.cloud/api/oauth/github/start?state=abc&code_challenge=xyz&connector=github&desktop_redirect=http%3A%2F%2F127.0.0.1%3A1234%2Fcallback";
         let (program, args) = external_open_command("windows", url);
         assert_eq!(program, "rundll32");
