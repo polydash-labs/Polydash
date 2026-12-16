@@ -41,13 +41,13 @@ describe("connectors page catalog", () => {
     assert.match(spotify?.detail ?? "", /always ask you first/);
   });
 
-  it("marks Notion and Vercel as native-first login, nothing else", () => {
+  it("marks Notion, Vercel, and Linear as native-first login, nothing else", () => {
     // Notion and Vercel sign in through the service's own MCP login
     // first; the broker is only their fallback, so a missing broker
     // client must never make their card read "Not set up yet".
     assert.deepEqual(
       CONNECTORS.filter((item) => item.nativeFirst).map((item) => item.id),
-      ["notion", "vercel"],
+      ["notion", "vercel", "linear"],
     );
     for (const item of CONNECTORS) {
       if (item.nativeFirst) assert.equal(item.connect.kind, "broker");
