@@ -114,7 +114,7 @@ export default async function DlmmPage() {
               {toolCount} MCP tools · 8 DLMM tools
             </span>
             <Link href="/agents" className="rounded-full bg-emerald-500 px-4 py-1.5 text-[13px] font-semibold text-black hover:bg-emerald-400">
-              Use it from your agent
+              Create your pool — ask your agent
             </Link>
           </div>
           {!cfg.deployed && (
@@ -126,6 +126,7 @@ export default async function DlmmPage() {
           )}
         </section>
 
+        {cfg.deployed && (<section className="mx-auto max-w-6xl px-5 py-6"><div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/[0.06] p-6 flex flex-wrap items-center justify-between gap-4"><div><h2 className="text-xl font-bold">Seed the first pool for your token</h2><p className="mt-1 text-sm text-white/65">Tell your agent: “Create a DLMM pool.” Pool creators and liquidity providers earn 95% of the ~0.25% swap fee on trades through their bins; 5% of the fee goes to Polypad. Fees are never promised. Not financial advice.</p></div><Link href="/agents" className="rounded-full bg-emerald-500 px-5 py-2.5 text-sm font-bold text-black hover:bg-emerald-400">Create a DLMM pool →</Link></div></section>)}
         {/* Live pools, read from the factory on-chain */}
         {cfg.deployed && (
           <section className="mx-auto max-w-6xl px-5 py-10">

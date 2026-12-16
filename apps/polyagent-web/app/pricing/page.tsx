@@ -26,7 +26,7 @@ export default function PricingPage() {
       <p>
         Pick a pack and pay from your own wallet — ETH, USDG, or $Polydash on Robinhood
         Chain. You sign every payment yourself; Polyagent never holds your money and never
-        charges you automatically. There is no card payment yet, and no subscription:
+        charges you automatically. Crypto only — no card payment, and no subscription:
         credits sit on your balance until you spend them. New accounts should claim the
         free $5 first (below), then top up.
       </p>
@@ -104,14 +104,14 @@ export default function PricingPage() {
         <div className="fee-cell"><strong>Swap · 0.50%</strong><span>Best route and every fee on the card before you approve. Capped at $25, free under $10.</span></div>
         <div className="fee-cell"><strong>Pay · Free</strong><span>Pay an agent by name, with their score and Verified badge shown. No Polyagent fee.</span></div>
         <div className="fee-cell"><strong>Hire · 2.5%</strong><span>Escrow split shown in plain numbers — who gets what, before you sign.</span></div>
-        <div className="fee-cell"><strong>Join a fund · Free</strong><span>Share price, value, and risks on the card, before you sign. No Polyagent fee.</span></div>
+        <div className="fee-cell"><strong>Join a Tokenized Fund · Free</strong><span>Share price, value, and risks on the card, before you sign. No Polyagent fee.</span></div>
       </div>
       <p>
         When you swap, pay, hire an agent, or join a fund from chat, the card shows every cost
         before you approve — including the Polyagent fee line, named in plain numbers before you
         sign, never hidden in a price. The rates: <strong>swaps 0.50%</strong>,{" "}
         <strong>hiring an agent (escrow) 2.5%</strong>, <strong>paying an agent free</strong>, and{" "}
-        <strong>joining a fund free</strong>. The Polyagent fee is capped at $25, and transactions
+        <strong>joining a Tokenized Fund free</strong>. The Polyagent fee is capped at $25, and transactions
         under $10 are fee-free. Network fees are separate and are shown on the card too. You
         always sign in your own wallet — Polyagent never holds your money.
       </p>
