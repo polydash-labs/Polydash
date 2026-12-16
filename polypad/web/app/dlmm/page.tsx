@@ -44,6 +44,34 @@ function BinBars({ shape }: { shape: LiquidityShape }) {
   );
 }
 
+function reserveAmount(display: unknown): number {
+  const n = Number(String(display).split(' ')[0]);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/** Human price from reserves: 1 X ≈ n Y (and the reverse when tiny). */
+function humanPrice(pool: Record<string, unknown>): string | null {
+  const x = reserveAmount(pool.reserveXDisplay);
+  const y = reserveAmount(pool.reserveYDisplay);
+  if (x <= 0 || y <= 0) return null;
+  const yPerX = y / x;
+  const fmt = (n: number) => n >= 1000
+    ? n.toLocaleString('en-US', { maximumFractionDigits: 0 })
+    : n.toLocaleString('en-US', { maximumFractionDigits: 6 });
+  return yPerX >= 0.000001
+    ? `1 ${String(pool.symbolX)} \u2248 ${fmt(yPerX)} ${String(pool.symbolY)}`
+    : `1 ${String(pool.symbolY)} \u2248 ${fmt(1 / yPerX)} ${String(pool.symbolX)}`;
+}
+
+/** Tiny pools move a lot on small trades — say so in plain words. */
+function lowLiquidity(pool: Record<string, unknown>): boolean {
+  const x = reserveAmount(pool.reserveXDisplay);
+  const y = reserveAmount(pool.reserveYDisplay);
+  const wethSide = String(pool.symbolX) === 'WETH' ? x : String(pool.symbolY) === 'WETH' ? y : null;
+  const usdgSide = String(pool.symbolX) === 'USDG' ? x : String(pool.symbolY) === 'USDG' ? y : null;
+  return (wethSide !== null && wethSide < 0.1) || (usdgSide !== null && usdgSide < 100);
+}
+
 function fmtReserve(display: unknown): string {
   const [amount, symbol] = String(display).split(' ');
   const n = Number(amount);
@@ -126,7 +154,7 @@ export default async function DlmmPage() {
           )}
         </section>
 
-        {cfg.deployed && (<section className="mx-auto max-w-6xl px-5 py-6"><div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/[0.06] p-6 flex flex-wrap items-center justify-between gap-4"><div><h2 className="text-xl font-bold">Seed the first pool for your token</h2><p className="mt-1 text-sm text-white/65">Tell your agent: “Create a DLMM pool.” Pool creators and liquidity providers earn 95% of the ~0.25% swap fee on trades through their bins; 5% of the fee goes to Polypad. Fees are never promised. Not financial advice.</p></div><Link href="/agents" className="rounded-full bg-emerald-500 px-5 py-2.5 text-sm font-bold text-black hover:bg-emerald-400">Create a DLMM pool →</Link></div></section>)}
+        {cfg.deployed && (<section className="mx-auto max-w-6xl px-5 py-6"><div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/[0.06] p-6 flex flex-wrap items-center justify-between gap-4"><div><h2 className="text-xl font-bold">Seed the first pool for your token</h2><p className="mt-1 text-sm text-white/65">Tell your agent: “Create a DLMM pool.” The base swap fee is about 0.25% and can rise when prices move fast — it is not capped at 0.25%, so check the exact fee on the quote before you sign. Example at 0.25%: a $100 trade pays a $0.25 fee; liquidity providers get $0.2375 (95% of the fee) and Polypad gets $0.0125 (5% of the fee = 0.0125% of the trade). Fees are never promised. DLMM contracts are not externally audited (in-house Warden review only), Polypad never holds your funds, and you sign in your own wallet. Not financial advice.</p></div><Link href="/agents" className="rounded-full bg-emerald-500 px-5 py-2.5 text-sm font-bold text-black hover:bg-emerald-400">Create a DLMM pool →</Link></div></section>)}
         {/* Live pools, read from the factory on-chain */}
         {cfg.deployed && (
           <section className="mx-auto max-w-6xl px-5 py-10">
@@ -153,9 +181,16 @@ export default async function DlmmPage() {
                     </div>
                     <dl className="mt-4 space-y-1.5 text-sm text-white/70">
                       <div className="flex justify-between gap-4"><dt>Reserves</dt><dd className="text-right text-white">{fmtReserve(pool.reserveXDisplay)} + {fmtReserve(pool.reserveYDisplay)}</dd></div>
-                      <div className="flex justify-between gap-4"><dt>Current bin</dt><dd className="text-white">{String(pool.activeId)}</dd></div>
+                      {humanPrice(pool) && (<div className="flex justify-between gap-4"><dt>Price (from reserves)</dt><dd className="text-right text-white">{humanPrice(pool)}</dd></div>)}
                       <div className="flex justify-between gap-4"><dt>Pool</dt><dd className="break-all text-right font-mono text-[12px] text-emerald-300">{String(pool.pool)}</dd></div>
                     </dl>
+                    {lowLiquidity(pool) && (
+                      <p className="mt-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-[13px] leading-relaxed text-amber-200" role="alert">
+                        Low liquidity: this pool is tiny (see reserves above), so even a small trade can move the
+                        price a lot and you may receive much less than the quoted price. Check the minimum you
+                        receive before you sign. Contracts are not externally audited.
+                      </p>
+                    )}
                     <p className="mt-3 text-[13px] leading-relaxed text-white/50">{String(pool.fee)}</p>
                   </div>
                 ))}
@@ -171,7 +206,7 @@ export default async function DlmmPage() {
             {[
               ['Each bin is a price shelf', 'A pool is a row of bins, each priced a fixed step from the next — for example 0.25% apart. The bin at the current price is the active bin.'],
               ['Your range is your bet', 'Bins below the price hold the quote token, bins above hold the other token. While the price trades inside your range, your bins earn fees. Outside it, they wait.'],
-              ['Shape is strategy', 'Spread evenly, concentrate at the price, or load the edges. One parameter — Spot, Curve, or Bid-Ask — and the server authors the exact bin distribution.'],
+              ['Shape is your Strategy', 'Spread evenly, concentrate at the price, or load the edges. One parameter — Spot, Curve, or Bid-Ask — and the server authors the exact bin distribution.'],
             ].map(([title, body]) => (
               <div key={title} className="rounded-2xl border border-emerald-500/20 bg-emerald-500/[0.04] p-5">
                 <h3 className="font-semibold text-emerald-300">{title}</h3>
@@ -229,7 +264,7 @@ export default async function DlmmPage() {
               <p className="mt-2 text-sm leading-relaxed text-white/70">
                 A Tokenized Fund Strategy can allocate to a DLMM bin range the same way it allocates
                 to any asset: a published thesis, a 2-day public wait, and holders can exit during
-                the wait. Liquidity provision becomes a fund Strategy, with the same guardrails.
+                the wait. Liquidity provision becomes a Tokenized Fund Strategy, with the same guardrails.
               </p>
               <Link href="/funds" className="mt-4 inline-block text-sm font-semibold text-emerald-300 hover:text-emerald-200">
                 Explore Tokenized Funds →

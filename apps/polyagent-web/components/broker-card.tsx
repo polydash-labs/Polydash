@@ -11,7 +11,7 @@ const LABELS: Record<BrokerCard["type"], string> = {
   quote: "Swap",
   pay: "Pay",
   escrow: "Hire an agent",
-  fund: "Join fund",
+  fund: "Join a Tokenized Fund",
   receipt: "Receipt",
   agent_setup: "Agent setup",
   action: "Transaction",
@@ -211,7 +211,7 @@ export function BrokerCardView({
           <>
             <div><dt>You put in escrow</dt><dd>${card.fields.amount_usd}</dd></div>
             <div><dt>Agent receives</dt><dd>${card.fields.agent_receives_usd}</dd></div>
-            <div><dt>Escrow fee (2.5%)</dt><dd>${card.fields.escrow_fee_usd}</dd></div>
+            <div><dt>Escrow fee (2.5%, from agent payout)</dt><dd>${card.fields.escrow_fee_usd}</dd></div>
             {card.fields.deadline && (
               <div><dt>Deadline</dt><dd>{card.fields.deadline}</dd></div>
             )}

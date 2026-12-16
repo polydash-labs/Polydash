@@ -3,11 +3,11 @@ import { CREDIT_PACKS } from "@/lib/credits/packs";
 
 export const metadata = pageMetadata(
   "Pricing · Polyagent",
-  "What hosted chat costs in Poly credits — 1 Polycredit is 1 cent — plus search, voice, and image prices, and the free $5 trial for new accounts.",
+  "What hosted chat costs in Polyagent Chat Credits — 1 Chat Credit is 1 cent — plus search, voice, and image prices, and the free $5 trial for new accounts.",
   "/pricing",
 );
 
-// Hosted chat is metered in Poly credits: 1 cent = 1 Polycredit.
+// Hosted chat is metered in Polyagent Chat Credits: 1 cent = 1 Chat Credit.
 // Prices below are OpenAI's published list prices (developers.openai.com/api/docs/pricing/,
 // checked Dec 12, 2026). The server reserves an estimate before the reply
 // and settles the exact cost after, rounded up to whole cents. The cost
@@ -17,17 +17,17 @@ export default function PricingPage() {
     <main className="prose">
       <h1>Pricing</h1>
       <p>
-        Hosted chat runs on OpenAI and is paid for with Poly credits — 1 Polycredit is 1 cent.
+        Hosted chat runs on OpenAI and is paid for with Polyagent Chat Credits — 1 Chat Credit is 1 cent.
         Bring-your-own-key chat in the desktop app is different: you pay your own provider
         directly and Polyagent charges nothing for it.
       </p>
 
-      <h2>Buy Poly credits</h2>
+      <h2>Buy Polyagent Chat Credits</h2>
       <p>
         Pick a pack and pay from your own wallet — ETH, USDG, or $Polydash on Robinhood
         Chain. You sign every payment yourself; Polyagent never holds your money and never
-        charges you automatically. Crypto only — no card payment, and no subscription:
-        credits sit on your balance until you spend them. New accounts should claim the
+        charges you automatically. Crypto only — no card payment and no subscription:
+        Chat Credits sit on your account until you spend them. They are for Polyagent chat only — separate from Polypad Report Credits, not transferable to another account, no cash value, and currently no expiry date. Credited top-ups are final (see refunds in the terms). New accounts should claim the
         free $5 first (below), then top up.
       </p>
       <div className="pack-grid">
@@ -37,7 +37,7 @@ export default function PricingPage() {
             <strong>{pack.name} · ${pack.dollars}</strong>
             <span>{pack.blurb}</span>
             <a className={pack.popular ? "btn btn-primary" : "btn"} href={`/credits/pay?amount=${pack.dollars}`}>
-              Buy ${pack.dollars} of credits
+              Buy ${pack.dollars} of Chat Credits
             </a>
           </div>
         ))}
@@ -45,6 +45,14 @@ export default function PricingPage() {
       <p>
         Want a different amount? <a href="/credits/pay">Top up any amount from $1 to $1,000</a>.
       </p>
+
+      <h2>What a reply costs — plain examples</h2>
+      <ul>
+        <li><strong>Short question, short answer (default model): about 1¢</strong> — so $5 of free trial is about 500 short replies, and a $25 pack is about 2,500.</li>
+        <li><strong>Long answer (about 4,000 tokens): about 4¢</strong> on the default model, about 16¢ on Max power, about 1¢ on the economy model.</li>
+        <li><strong>Web search: 1¢ per search</strong>, plus the reply that uses it. <strong>Image: about 4.2¢ each.</strong></li>
+        <li>The exact cost is shown under every reply, and a failed reply costs nothing. If your balance cannot cover a reply, it is refused before it runs — you are never charged into debt.</li>
+      </ul>
 
       <h2>Chat</h2>
       <ul>
@@ -92,7 +100,7 @@ export default function PricingPage() {
 
       <h2>Free trial</h2>
       <p>
-        New accounts get <strong>$5 in free Poly credits, once</strong>. Sign in and claim it from
+        New accounts get <strong>$5 in free Polyagent Chat Credits, once</strong> (about 500 short replies). Sign in and claim it from
         the chat page or your credits page — the &ldquo;Get your free $5&rdquo; button shows next
         to your balance until you claim it, even if you topped up first.{" "}
         <a href="/chat">Open chat</a>
@@ -101,18 +109,17 @@ export default function PricingPage() {
       <div className="fee-panel">
       <h2>Transaction cards</h2>
       <div className="fee-grid">
-        <div className="fee-cell"><strong>Swap · 0.50%</strong><span>Best route and every fee on the card before you approve. Capped at $25, free under $10.</span></div>
+        <div className="fee-cell"><strong>Swap · 0.50%</strong><span>Example: $100 swap = $0.50 fee. Free under $10, capped at $25. Exact fee and minimum received on the card before you sign.</span></div>
         <div className="fee-cell"><strong>Pay · Free</strong><span>Pay an agent by name, with their score and Verified badge shown. No Polyagent fee.</span></div>
-        <div className="fee-cell"><strong>Hire · 2.5%</strong><span>Escrow split shown in plain numbers — who gets what, before you sign.</span></div>
+        <div className="fee-cell"><strong>Hire · 2.5% escrow fee</strong><span>Jobs start at $10 — escrow is not free under $10. Example: you lock $50, the agent receives $48.75; the $1.25 fee comes out of the agent payout. Any Polyagent fee is a separate card line, capped at $25.</span></div>
         <div className="fee-cell"><strong>Join a Tokenized Fund · Free</strong><span>Share price, value, and risks on the card, before you sign. No Polyagent fee.</span></div>
       </div>
       <p>
-        When you swap, pay, hire an agent, or join a fund from chat, the card shows every cost
+        When you swap, pay, hire an agent, or join a Tokenized Fund from chat, the card shows every cost
         before you approve — including the Polyagent fee line, named in plain numbers before you
         sign, never hidden in a price. The rates: <strong>swaps 0.50%</strong>,{" "}
         <strong>hiring an agent (escrow) 2.5%</strong>, <strong>paying an agent free</strong>, and{" "}
-        <strong>joining a Tokenized Fund free</strong>. The Polyagent fee is capped at $25, and transactions
-        under $10 are fee-free. Network fees are separate and are shown on the card too. You
+        <strong>joining a Tokenized Fund free</strong>. The Polyagent fee is capped at $25. Swaps under $10 have no Polyagent fee; escrow jobs start at $10 and the 2.5% escrow fee always applies to the agent payout. Network fees are separate and are shown on the card too. You
         always sign in your own wallet — Polyagent never holds your money.
       </p>
 

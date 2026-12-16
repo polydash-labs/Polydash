@@ -22,20 +22,20 @@ export const CREDIT_PACKS: CreditPack[] = [
     id: "starter",
     name: "Starter",
     dollars: 10,
-    blurb: "1,000 Poly credits. About 1,000 short replies on the default model.",
+    blurb: "1,000 Polyagent Chat Credits ($10). About 1,000 short replies on the default model at about 1\u00a2 each.",
   },
   {
     id: "plus",
     name: "Plus",
     dollars: 25,
-    blurb: "2,500 Poly credits. Weeks of everyday chat, search, and broker cards.",
+    blurb: "2,500 Polyagent Chat Credits ($25). About 2,500 short replies, or fewer long/research replies — exact cost shown under every reply.",
     popular: true,
   },
   {
     id: "power",
     name: "Power",
     dollars: 50,
-    blurb: "5,000 Poly credits. For heavy research, voice, images, and Max-power replies.",
+    blurb: "5,000 Polyagent Chat Credits ($50). For heavy research, voice, images, and Max-power replies at about 4\u00a2 per short reply.",
   },
 ];
 
