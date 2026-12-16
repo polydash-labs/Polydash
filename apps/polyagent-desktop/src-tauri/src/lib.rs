@@ -779,19 +779,31 @@ async fn oauth_loopback_wait(state: tauri::State<'_, OauthWait>, timeout_ms: u64
     }
 }
 
+/// Program + args that open `url` in the system browser on `os`.
+///
+/// Windows must NOT go through `cmd /C start`: cmd re-parses its
+/// command line, so an `&` in the URL (every OAuth start URL has
+/// several query params) splits it into separate commands and the
+/// browser only ever receives the part before the first `&` —
+/// GitHub connect arrived at the broker with `state` but no
+/// `code_challenge`, hence "Missing PKCE challenge or state."
+/// rundll32's FileProtocolHandler takes the URL as one argument
+/// with no shell in between.
+fn external_open_command(os: &str, url: &str) -> (&'static str, Vec<String>) {
+    match os {
+        "windows" => ("rundll32", vec!["url.dll,FileProtocolHandler".into(), url.into()]),
+        "macos" => ("open", vec![url.into()]),
+        _ => ("xdg-open", vec![url.into()]),
+    }
+}
+
 #[tauri::command]
 async fn open_external(url: String) -> Result<(), String> {
-    if !url.starts_with("https://") || url.len() > 4096 {
+    if !url.starts_with("https://") || url.len() > 4096 || url.chars().any(|c| c.is_whitespace() || c.is_control() || c == '"') {
         return Err("Refusing to open that URL.".into());
     }
-    let result = if cfg!(target_os = "windows") {
-        Command::new("cmd").args(["/C", "start", "", &url]).spawn()
-    } else if cfg!(target_os = "macos") {
-        Command::new("open").arg(&url).spawn()
-    } else {
-        Command::new("xdg-open").arg(&url).spawn()
-    };
-    result.map(|_| ()).map_err(|err| err.to_string())
+    let (program, args) = external_open_command(std::env::consts::OS, &url);
+    Command::new(program).args(&args).spawn().map(|_| ()).map_err(|err| err.to_string())
 }
 
 const APP_IDENTIFIER: &str = "family.polypad.polyagent";
@@ -1087,6 +1099,16 @@ mod tests {
         assert!(!toggle_modifiers("windows").contains(Modifiers::META));
         assert_eq!(toggle_shortcut_label("windows"), "Ctrl+Shift+P");
         assert_eq!(toggle_shortcut_label("linux"), "Ctrl+Shift+P");
+    }
+
+    #[test]
+    fn windows_opener_keeps_oauth_query_string_intact() {
+        // Regression: cmd /C start split this URL at the first &,
+        // dropping code_challenge (Missing PKCE challenge or state).
+        let url = "https://polyagent.cloud/api/oauth/github/start?state=abc&code_challenge=xyz&connector=github&desktop_redirect=http%3A%2F%2F127.0.0.1%3A1234%2Fcallback";
+        let (program, args) = external_open_command("windows", url);
+        assert_eq!(program, "rundll32");
+        assert_eq!(args, vec!["url.dll,FileProtocolHandler".to_string(), url.to_string()]);
     }
 
     #[test]

@@ -212,8 +212,8 @@ It is not `releases/latest`, because this repository also publishes contract rel
 Push a tag when `src-tauri/tauri.conf.json` `version` matches it:
 
 ```bash
-git tag polyagent-v0.1.8
-git push origin polyagent-v0.1.8
+git tag polyagent-v0.1.9
+git push origin polyagent-v0.1.9
 ```
 
 Or run the **Polyagent release** workflow with `workflow_dispatch`. It builds, on `tauri-apps/tauri-action`:

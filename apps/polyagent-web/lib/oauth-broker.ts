@@ -297,6 +297,16 @@ export async function handleStart(request: Request, providerName: string, env: R
   const desktop = url.searchParams.get("desktop_redirect") ?? "";
   const web = url.searchParams.get("web_redirect") ?? "";
   if (!/^[A-Za-z0-9_-]{8,128}$/.test(state) || !/^[A-Za-z0-9_-]{43,128}$/.test(challenge)) {
+    // A browser landing here means the link was cut short — old
+    // Windows desktop builds opened it through cmd, which split the
+    // URL at the first & and dropped code_challenge. Say that in
+    // plain words instead of raw JSON; API callers still get JSON.
+    if (!wantsJson) {
+      return new Response(
+        `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Connect from the app</title></head><body style="margin:0;background:#0a0a0a;color:#fff;font-family:Inter,sans-serif"><main style="max-width:36rem;margin:4rem auto;padding:1rem"><h1>This connect link was cut short</h1><p>Update Polyagent to the latest version, then connect ${providerName} again from Connectors in the desktop app.</p><p><a style="color:#34d399" href="https://polyagent.cloud/#download">Get the latest Polyagent</a></p></main></body></html>`,
+        { status: 400, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } },
+      );
+    }
     return json({ error: "Missing PKCE challenge or state." }, 400);
   }
   if (!connectorName) return json({ error: "Unknown connector." }, 400);

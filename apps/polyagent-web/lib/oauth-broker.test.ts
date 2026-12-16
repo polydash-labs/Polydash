@@ -48,6 +48,19 @@ describe("oauth broker", () => {
     assert.equal(pkceMatches(verifier, "not-the-challenge"), false);
   });
 
+  it("explains a cut-short connect link to browsers, JSON to API callers", async () => {
+    // Old Windows builds split the start URL at the first &, so the
+    // browser arrived with state only and no code_challenge.
+    const url = "https://polyagent.cloud/api/oauth/github/start?state=abcdefghij";
+    const page = await handleStart(new Request(url, { headers: { Accept: "text/html" } }), "github", env);
+    assert.equal(page.status, 400);
+    assert.match(page.headers.get("content-type") ?? "", /text\/html/);
+    assert.match(await page.text(), /cut short/);
+    const api = await handleStart(new Request(url, { headers: { Accept: "application/json" } }), "github", env);
+    assert.equal(api.status, 400);
+    assert.match(await api.text(), /Missing PKCE/);
+  });
+
   it("rejects a foreign redirect and an expired ticket", () => {
     assert.equal(isAllowedDesktopRedirect("http://127.0.0.1:43123/callback"), true);
     assert.equal(isAllowedDesktopRedirect("polyagent://oauth/callback"), true);
