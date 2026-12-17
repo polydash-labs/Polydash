@@ -35,7 +35,7 @@ const PARAMS: Record<SignAction, string[]> = {
   'morpho-withdraw-collateral': ['mid', 'amt', 'all', 'ch'],
   'morpho-close': ['mid', 'ch'],
   'pay-agent': ['to', 'amt', 'n', 'ch', 'tk'],
-  settle: ['inv', 'sym', 'mode'],
+  settle: ['inv', 'sym', 'mode', 'ch'],
   'earn-lock': ['job'],
   'earn-claim': ['job'],
   // Staking amounts ride as decimals (token units), not base units — the
@@ -626,9 +626,14 @@ export function parseSignLink(sp: URLSearchParams): ParsedLink {
       const sym = get('sym');
       if (!sym || !/^[A-Za-z.]{1,10}$/.test(sym)) return bad('sym');
       const mode = get('mode');
-      if (mode !== undefined && mode !== 'direct' && mode !== 'usdg') return bad('mode');
+      if (mode !== undefined && mode !== 'direct' && mode !== 'usdg' && mode !== 'stablecoin' && mode !== 'usdc') return bad('mode');
+      const ch = get('ch');
+      if (ch !== undefined && ch !== 'hood' && ch !== 'arbitrum') return bad('ch');
+      if (ch === 'arbitrum') chain = 'arbitrum';
       path = 'settle-pay';
-      Object.assign(body, { invoice: inv, symbol: sym.toUpperCase(), nonUsPerson: true, confirmLarge: true }, mode !== undefined ? { mode } : {});
+      // Symbol case matters on Arbitrum (rNVDA / NVDAx); Hood symbols are
+      // plain tickers and uppercase safely.
+      Object.assign(body, { invoice: inv, symbol: ch === 'arbitrum' ? sym : sym.toUpperCase(), nonUsPerson: true, confirmLarge: true }, mode !== undefined ? { mode } : {}, ch !== undefined ? { chain: ch } : {});
       break;
     }
     case 'earn-lock': {

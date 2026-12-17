@@ -30,3 +30,31 @@ test('attestation is required; non-US geo + attestation passes', () => {
   assertSettleAllowed(meta('DE'), { nonUsPerson: true });
   assertSettleAllowed(meta(null), { nonUsPerson: true });
 });
+
+import { arbSymbolKind, tokenBaseForUsd, ARB_RTOKENS } from './settle-arbitrum';
+
+test('arbitrum symbol kinds: rToken, xStock, bare ticker, unknown refused', () => {
+  assert.deepEqual(arbSymbolKind('rNVDA'), { kind: 'rtoken', symbol: 'rNVDA' });
+  assert.deepEqual(arbSymbolKind('NVDA'), { kind: 'rtoken', symbol: 'rNVDA' });
+  assert.deepEqual(arbSymbolKind('nvdax'), { kind: 'xstock', symbol: 'NVDAx' });
+  assert.throws(() => arbSymbolKind('DOGE'), /Unknown Arbitrum stock token/);
+  assert.throws(() => arbSymbolKind(''), /symbol is required/);
+  for (const [sym, t] of Object.entries(ARB_RTOKENS)) {
+    assert.match(t.address, /^0x[0-9a-f]{40}$/, sym);
+  }
+});
+
+test('tokenBaseForUsd rounds up and respects decimals', () => {
+  // $250 at $125 = exactly 2 tokens (18dp)
+  assert.equal(tokenBaseForUsd(250, 125, 18), 2n * 10n ** 18n);
+  // $100 at $127.15 = 0.7865... rounds up, never short
+  const got = tokenBaseForUsd(100, 127.15, 18);
+  assert.ok(got * 12715n >= 100n * 100n * 10n ** 18n);
+  assert.ok((got - 1n) * 12715n < 100n * 100n * 10n ** 18n);
+});
+
+test('invoice chain round-trips; legacy invoice has no chain', () => {
+  const arb = { ...inv, chain: 'arbitrum' as const };
+  assert.deepEqual(decodeInvoice(encodeInvoice(arb)), arb);
+  assert.equal(decodeInvoice(encodeInvoice(inv)).chain, undefined);
+});

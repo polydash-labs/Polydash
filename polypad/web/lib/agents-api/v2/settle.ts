@@ -36,6 +36,8 @@ import { ApiError, assertNotFeeWallet, bodyGuard, reqAddress, unitsDisplay, type
 import { finishPrepared, validReturnUrl } from './prepared';
 import { erc20Abi } from './abis';
 import { prepareStockTokenTrade, resolveStockAsset, rhjPrice } from './stock-tokens';
+import { prepareSettleArbitrum } from './settle-arbitrum';
+import { resolveChain } from './chains';
 
 export const SETTLE_MAX_USD = 25_000;
 export const SETTLE_CONFIRM_USD = 1_000;
@@ -52,6 +54,8 @@ export type SettleInvoice = {
   memo: string;
   createdAt: string;
   dueAt: string | null;
+  /** Chain the invoice is payable on. Absent on pre-Arbitrum invoices = hood. */
+  chain?: 'hood' | 'arbitrum';
 };
 
 function checksum(payload: string): string {
@@ -87,7 +91,7 @@ export function decodeInvoice(code: unknown): SettleInvoice {
 export function assertSettleAllowed(meta: Meta, input: Record<string, unknown>): void {
   const country = (meta.country ?? '').toUpperCase();
   if (country && SETTLE_BLOCKED_COUNTRIES.has(country)) {
-    throw new ApiError(403, 'settle_region_restricted', 'Polypad Settle is not available in the United States or its territories. Robinhood Stock Tokens are restricted for US persons.');
+    throw new ApiError(403, 'settle_region_restricted', 'Polypad Settle is not available in the United States or its territories. Tokenized stocks are restricted for US persons.');
   }
   if (input.nonUsPerson !== true) {
     throw new ApiError(403, 'settle_attestation_required', 'Settle is for non-US persons only. Resend with "nonUsPerson": true to attest the payer is not a US person and is outside the United States.', { field: 'nonUsPerson' });
@@ -110,6 +114,7 @@ export async function createSettleInvoice(_ctx: Ctx, rawInput: Record<string, un
   const amountUsd = reqAmountUsd(input);
   const memo = typeof input.memo === 'string' ? input.memo.trim().slice(0, 140) : '';
   const dueDays = typeof input.dueDays === 'number' && input.dueDays > 0 && input.dueDays <= 90 ? Math.floor(input.dueDays) : null;
+  const chain = resolveChain(input).slug;
   const now = new Date();
   const inv: SettleInvoice = {
     v: 1,
@@ -119,6 +124,7 @@ export async function createSettleInvoice(_ctx: Ctx, rawInput: Record<string, un
     memo,
     createdAt: now.toISOString(),
     dueAt: dueDays ? new Date(now.getTime() + dueDays * 86_400_000).toISOString() : null,
+    chain,
   };
   const code = encodeInvoice(inv);
   return {
@@ -126,7 +132,7 @@ export async function createSettleInvoice(_ctx: Ctx, rawInput: Record<string, un
     invoice: inv,
     invoiceCode: code,
     payUrl: `https://polypad.family/settle?invoice=${encodeURIComponent(code)}`,
-    note: 'Send the payUrl (or the invoiceCode) to the paying agent. It pays from a Robinhood Stock Token with polypad_settle_prepare. Non-US persons only. Unaudited; Polypad never holds the funds.',
+    note: `Send the payUrl (or the invoiceCode) to the paying agent. It pays from a tokenized stock on ${chain === 'arbitrum' ? 'Arbitrum One (Reality rTokens / Backed xStocks)' : 'Robinhood Chain (Robinhood Stock Tokens)'} with polypad_settle_prepare. Non-US persons only. Unaudited; Polypad never holds the funds.`,
   };
 }
 
@@ -147,7 +153,15 @@ export async function prepareSettle(ctx: Ctx, rawInput: Record<string, unknown>,
   if (inv.amountUsd > SETTLE_CONFIRM_USD && input.confirmLarge !== true) {
     throw new ApiError(400, 'confirm_large_required', `This invoice is above $${SETTLE_CONFIRM_USD}. Ask the user to confirm the amount, then resend with "confirmLarge": true.`, { field: 'confirmLarge' });
   }
-  const mode = input.mode === 'usdg' ? 'usdg' : 'direct';
+  const chain = resolveChain(input.chain !== undefined ? input : { chain: inv.chain ?? 'hood' }).slug;
+  if (inv.chain && inv.chain !== chain) {
+    throw new ApiError(400, 'invalid_params', `This invoice was created for ${inv.chain === 'arbitrum' ? 'Arbitrum One' : 'Robinhood Chain'} — pay it there, or ask the payee for a fresh invoice on the other chain.`, { field: 'chain' });
+  }
+  if (chain === 'arbitrum') {
+    const arbMode = input.mode === 'stablecoin' || input.mode === 'usdc' || input.mode === 'usdg' ? 'stablecoin' : 'direct';
+    return prepareSettleArbitrum(ctx, input, meta, inv, from, arbMode);
+  }
+  const mode = input.mode === 'usdg' || input.mode === 'stablecoin' || input.mode === 'usdc' ? 'usdg' : 'direct';
   const asset = await resolveStockAsset(ctx, input.symbol);
   const price = await rhjPrice(ctx, asset.symbol);
   if (price.isTradingHalt) {
