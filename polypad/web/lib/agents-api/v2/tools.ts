@@ -43,6 +43,7 @@ import {
   wormholeEnabled,
 } from './wormhole';
 import { isPayAgentTool, payAgentEnabled, preparePayAgent } from './pay-agent';
+import { createSettleInvoice, prepareSettle } from './settle';
 import { claimEarnJob, createEarnJob, isEarnPrepareTool, listEarnJobs } from './agent-earn';
 import { listStakePositions, prepareClaim, prepareCreatePool, prepareStake, prepareUnstake } from './agent-staking';
 import { PAY_TOKENS } from '@/lib/agents/pay-tokens';
@@ -854,6 +855,37 @@ export const TOOLS: Tool[] = [
       ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
     }, ['from', 'recipient']),
     handler: async (ctx, i, m) => preparePayAgent(ctx, i, m),
+  },
+  {
+    name: 'polypad_settle_create_invoice',
+    title: 'Create a Settle invoice (pay from Stock Tokens)',
+    description: 'Polypad Settle: create a USD invoice an agent can pay directly from a Robinhood Stock Token position on Robinhood Chain — no selling first, no custody. Returns a stateless invoice code and a pay link to send the payer. NON-US PERSONS ONLY: Stock Tokens are restricted for US persons, US geo is refused, and nonUsPerson:true attestation is required. At most $25,000. Unaudited.',
+    kind: 'prepare', method: 'POST', path: 'prepare/settle-invoice',
+    inputSchema: obj({
+      payee: str('Wallet address that receives payment (0x...).'),
+      amountUsd: num('Invoice amount in USD, 1 to 25,000.', { minimum: 1, maximum: 25000 }),
+      memo: str('Optional memo shown to the payer, up to 140 characters.'),
+      dueDays: int('Optional days until due, 1 to 90.', { minimum: 1, maximum: 90 }),
+      nonUsPerson: bool('Required true: attest the parties are not US persons and are outside the United States.'),
+      ref: REF,
+    }, ['payee', 'amountUsd', 'nonUsPerson']),
+    handler: async (ctx, i, m) => createSettleInvoice(ctx, i, m),
+  },
+  {
+    name: 'polypad_settle_prepare',
+    title: 'Pay a Settle invoice from a Stock Token',
+    description: 'Pay a Polypad Settle invoice from a Robinhood Stock Token. mode direct (default): one unsigned transfer of the stock token itself to the payee, quantity set at the live Robinhood bid. mode usdg: sell that quantity for USDG first (sell prepare returned alongside), then transfer the invoice amount in USDG. Returns unsigned transaction(s) + signing link; never signs, never holds funds. NON-US PERSONS ONLY: US geo refused, nonUsPerson:true required. Above $1,000 needs confirmLarge. Unaudited.',
+    kind: 'prepare', method: 'POST', path: 'prepare/settle-pay',
+    inputSchema: obj({
+      from: FROM,
+      invoice: str('The invoice code from polypad_settle_create_invoice.'),
+      symbol: str('Stock token to pay from, e.g. NVDA, AAPL, TSLA.'),
+      mode: str('"direct" (payee gets the stock token) or "usdg" (sell first, payee gets dollars). Default direct.', { enum: ['direct', 'usdg'] }),
+      nonUsPerson: bool('Required true: attest the payer is not a US person and is outside the United States.'),
+      confirmLarge: CONFIRM,
+      ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
+    }, ['from', 'invoice', 'symbol', 'nonUsPerson']),
+    handler: async (ctx, i, m) => prepareSettle(ctx, i, m),
   },
   {
     name: 'polypad_agent_verification_status',

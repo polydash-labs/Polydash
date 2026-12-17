@@ -3,7 +3,7 @@
  * Every value is validated again by the API; this only rejects links that are clearly malformed.
  */
 import { payTokenSymbols } from '@/lib/agents/pay-tokens';
-export const SIGN_ACTIONS = ['buy', 'sell', 'swap', 'nft-buy', 'nft-mint', 'nft-create', 'fund-create', 'fund-mint', 'fund-mint-from-earnings', 'fund-redeem', 'token-launch', 'longbow-supply', 'longbow-borrow', 'longbow-repay', 'longbow-add-collateral', 'longbow-withdraw-collateral', 'longbow-close', 'longbow-multiply', 'longbow-stake-bow', 'longbow-claim-rebate', 'morpho-supply', 'morpho-borrow', 'morpho-repay', 'morpho-add-collateral', 'morpho-withdraw-collateral', 'morpho-close', 'pay-agent', 'earn-lock', 'earn-claim', 'stake-stake', 'stake-unstake', 'stake-claim', 'stake-create-pool', 'liquidity-create-pool', 'liquidity-add', 'liquidity-remove', 'liquidity-claim-fees'] as const;
+export const SIGN_ACTIONS = ['buy', 'sell', 'swap', 'nft-buy', 'nft-mint', 'nft-create', 'fund-create', 'fund-mint', 'fund-mint-from-earnings', 'fund-redeem', 'token-launch', 'longbow-supply', 'longbow-borrow', 'longbow-repay', 'longbow-add-collateral', 'longbow-withdraw-collateral', 'longbow-close', 'longbow-multiply', 'longbow-stake-bow', 'longbow-claim-rebate', 'morpho-supply', 'morpho-borrow', 'morpho-repay', 'morpho-add-collateral', 'morpho-withdraw-collateral', 'morpho-close', 'pay-agent', 'settle', 'earn-lock', 'earn-claim', 'stake-stake', 'stake-unstake', 'stake-claim', 'stake-create-pool', 'liquidity-create-pool', 'liquidity-add', 'liquidity-remove', 'liquidity-claim-fees'] as const;
 export type SignAction = (typeof SIGN_ACTIONS)[number];
 
 const COMMON = ['v', 'a', 'f', 'ref', 'c', 'h', 'r'];
@@ -35,6 +35,7 @@ const PARAMS: Record<SignAction, string[]> = {
   'morpho-withdraw-collateral': ['mid', 'amt', 'all', 'ch'],
   'morpho-close': ['mid', 'ch'],
   'pay-agent': ['to', 'amt', 'n', 'ch', 'tk'],
+  settle: ['inv', 'sym', 'mode'],
   'earn-lock': ['job'],
   'earn-claim': ['job'],
   // Staking amounts ride as decimals (token units), not base units — the
@@ -612,6 +613,22 @@ export function parseSignLink(sp: URLSearchParams): ParsedLink {
         if (!payTokenSymbols(chainId).some((s) => s.toLowerCase() === tk.toLowerCase())) return bad('tk');
       }
       Object.assign(body, { recipient: to, amount: amt }, n !== undefined ? { note: n } : {}, ch !== undefined ? { chain: ch } : {}, tk !== undefined ? { token: tk.toUpperCase() } : {});
+      break;
+    }
+    case 'settle': {
+      // path stays 'settle-pay' -> POST /api/agents/v2/prepare/settle-pay.
+      // The invoice code carries payee + amount; the API re-checks the
+      // checksum, the non-US gate (geo + attestation below), balance,
+      // and price at rebuild time. Attestation is asserted by the
+      // signer opening this link outside the US — geo still refuses US.
+      const inv = get('inv');
+      if (!inv || inv.length > 600 || !/^[A-Za-z0-9_.-]+$/.test(inv)) return bad('inv');
+      const sym = get('sym');
+      if (!sym || !/^[A-Za-z.]{1,10}$/.test(sym)) return bad('sym');
+      const mode = get('mode');
+      if (mode !== undefined && mode !== 'direct' && mode !== 'usdg') return bad('mode');
+      path = 'settle-pay';
+      Object.assign(body, { invoice: inv, symbol: sym.toUpperCase(), nonUsPerson: true, confirmLarge: true }, mode !== undefined ? { mode } : {});
       break;
     }
     case 'earn-lock': {
