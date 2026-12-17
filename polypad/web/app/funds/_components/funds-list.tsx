@@ -97,7 +97,7 @@ function toFundSummary(f: Phase3Summary & { raiseDeadline?: number }): FundSumma
     raised: f.raised,
     vaultStatus: f.status,
     raiseDeadline: f.raiseDeadline ?? 0,
-    status: fundStatus(f.status, f.publicOpen),
+    status: fundStatus(f.status, f.publicOpen, f.raiseDeadline),
     balance: 0n,
     generation: 2,
   };
