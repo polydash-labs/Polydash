@@ -107,7 +107,8 @@ export function hwmExample(feeBps: number): { rule: string; example: string } {
   return { rule, example };
 }
 
-export function p3StatusText(status: number, publicOpen: boolean): { label: string; explain: string } {
+export function p3StatusText(status: number, publicOpen: boolean, raiseDeadlineSec?: number): { label: string; explain: string } {
+  if (status === P3_STATUS.Raising && raiseDeadlineSec && raiseDeadlineSec * 1000 <= Date.now()) return { label: 'Raise closed', explain: 'The raise deadline has passed. New shares are no longer for sale.' };
   if (status === P3_STATUS.Failed) return { label: 'Refund available — get your money back', explain: 'The raise missed its goal in time. Holders can return their shares and get their ETH back (fees are not refunded).' };
   if (status === P3_STATUS.Investing) return { label: 'Investing your money', explain: 'The raise is over. The manager can trade only inside the locked strategy.' };
   if (status === P3_STATUS.RaisingClosed) return { label: 'Closed', explain: 'The raise is full. The manager can start investing once their shares are bought.' };

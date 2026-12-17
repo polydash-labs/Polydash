@@ -59,7 +59,7 @@ export function V3FundsSection() {
 }
 
 function V3Row({ fund }: { fund: V3FundSummary }) {
-  const status = p3StatusText(fund.status, fund.publicOpen);
+  const status = p3StatusText(fund.status, fund.publicOpen, fund.raiseDeadline);
   const nowSec = Math.floor(Date.now() / 1000);
   const daysLeft = fund.raiseDeadline > nowSec ? Math.max(0, Math.floor((fund.raiseDeadline - nowSec) / 86_400)) : 0;
   const sharesLeft = fund.maxSupply > fund.totalMinted ? fund.maxSupply - fund.totalMinted : 0n;
@@ -81,9 +81,11 @@ function V3Row({ fund }: { fund: V3FundSummary }) {
             Strategy #{fund.templateId} (LP-Dividend)
           </p>
           <p className="mt-1 text-[12px] text-white/45">
-            {fund.raiseDeadline > 0 && (
+            {fund.raiseDeadline > 0 && (fund.raiseDeadline * 1000 <= Date.now() ? (
+              <>Raise closed <SafeDate date={new Date(fund.raiseDeadline * 1000)} options={{ dateStyle: 'medium', timeStyle: 'short' }} timeZone="America/Los_Angeles" /> PT<span className="mx-2 text-white/25">·</span></>
+            ) : (
               <>{daysLeft} {daysLeft === 1 ? 'day' : 'days'} left · {sharesLeft.toString()} shares left · Raise ends <SafeDate date={new Date(fund.raiseDeadline * 1000)} options={{ dateStyle: 'medium', timeStyle: 'short' }} timeZone="America/Los_Angeles" /> PT<span className="mx-2 text-white/25">·</span></>
-            )}
+            ))}
             Manager <span className="font-mono">{short(fund.manager)}</span>
           </p>
           <Progress value={ratioPercent(fund.raised, fund.raiseCap)} className="mt-3 h-1.5 bg-white/10" />
