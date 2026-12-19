@@ -232,7 +232,7 @@ function routePreviewFixture() {
     reasons: ['simple request'],
     fallbacks: ['openai/gpt-5-nano', 'google/gemini-2.5-flash-lite'],
     approx_input_tokens: 9,
-    models: { fast: 'openai/gpt-4o-mini', mid: 'openai/gpt-4.1', top: 'anthropic/claude-sonnet-5.5' },
+    models: { fast: 'openai/gpt-6-luna', mid: 'openai/gpt-6-sol', top: 'anthropic/claude-sonnet-5.5' },
     top_model: 'anthropic/claude-sonnet-5.5',
     estimate: { assumed_output_tokens: 500, model_usd: 0.000101, top_model_usd: 0.005018, saved_pct: 98 },
     fee_usd: 0.0002,
@@ -453,14 +453,14 @@ test('raetoRoutePreview posts the messages and returns the router decision', asy
 test('raetoRoutePreview passes models, floor and maxTokens through', async () => {
   fetchImpl = async (call) => {
     const body = JSON.parse(String((call.init as Record<string, unknown>).body)) as Record<string, unknown>;
-    assert.deepEqual(body.models, { fast: 'gpt-4o-mini', mid: 'gpt-4.1', top: 'o3' });
+    assert.deepEqual(body.models, { fast: 'gpt-6-luna', mid: 'gpt-6-sol', top: 'o3' });
     assert.equal(body.floor, 'mid');
     assert.equal(body.max_tokens, 500);
     return json(200, routePreviewFixture());
   };
   await raetoRoutePreview(ctx(), {
     messages: [{ role: 'user', content: 'Summarize this ticket in one line' }],
-    models: { fast: 'gpt-4o-mini', mid: 'gpt-4.1', top: 'o3' },
+    models: { fast: 'gpt-6-luna', mid: 'gpt-6-sol', top: 'o3' },
     floor: 'mid',
     maxTokens: 500,
   });

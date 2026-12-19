@@ -261,7 +261,7 @@ async function rhjPricesAll(ctx: Ctx): Promise<Map<string, RhjQuote>> {
 }
 
 /** One live quote (cached 15s). The docs ask callers to use /{symbol} when one symbol is enough. */
-async function rhjPrice(ctx: Ctx, symbol: string): Promise<RhjQuote> {
+export async function rhjPrice(ctx: Ctx, symbol: string): Promise<RhjQuote> {
   const out = asObj(await cached(ctx, `stock-tokens:rhj-price:${symbol}`, 15_000, () => rhjFetchJson(`${RHJ_BASE}/prices/${symbol}`)));
   const rows = arrOf(out, ['quotes']);
   const q = rows.length ? parseRhjQuote(asObj(rows[0])) : null;

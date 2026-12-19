@@ -148,7 +148,9 @@ const PROVIDER_MODELS: Record<Provider, string[]> = {
   // the second fallback: Google's docs name 3.5 Flash-Lite and 3.8 Flash
   // as the two models for new projects.
   gemini: ['gemini-3.8-flash', 'gemini-3.5-flash-lite'],
-  openai: ['gpt-4o-mini', 'gpt-4.1-mini'],
+  // gpt-4o-mini/gpt-4.1-mini retire Jan 14, 2027; OpenAI names
+  // gpt-6-luna ($0.10/$0.50 per 1M, cheaper) as the replacement.
+  openai: ['gpt-6-luna'],
   anthropic: ['claude-haiku-4-5'],
 };
 
@@ -175,7 +177,7 @@ async function askGemini(prompt: string, model: string, maxTokens: number): Prom
 async function askOpenai(prompt: string, model: string, maxTokens: number): Promise<{ text: string; usage: Obj }> {
   const key = process.env.OPENAI_API_KEY as string;
   const out = asObj(await postJson('https://api.openai.com/v1/chat/completions', 'OpenAI', 'model_unavailable', {
-    model, max_tokens: maxTokens, messages: [{ role: 'user', content: prompt }],
+    model, reasoning_effort: 'none', max_completion_tokens: maxTokens, messages: [{ role: 'user', content: prompt }],
   }, { authorization: `Bearer ${key}` }));
   const choices = arrOf(out, ['choices']);
   const first = asObj(choices[0]);

@@ -103,7 +103,7 @@ async function main(): Promise<void> {
   results.push(await attempt('polypad_meta_ads', () => metaAds(ctx, { adAccountId: '123', action: 'insights' }), { code: 'meta_ads_not_configured' }));
   // Locally this env-gates (no keys on the VM). NOTE: Production's Vercel
   // env already carries OPENAI_API_KEY, so the live tool answers via OpenAI
-  // — verified live Nov 29 (17 tokens, gpt-4o-mini). Gemini/Anthropic unset.
+  // — verified live Nov 29 (17 tokens, then gpt-4o-mini; now gpt-6-luna). Gemini/Anthropic unset.
   results.push(await attempt('polypad_model_ask', () => modelAsk(ctx, { prompt: 'Hello' }), { code: 'model_not_configured' }));
   results.push(await attempt('polypad_slack_search', () => slackSearch(ctx, { q: 'launch' }), { code: 'slack_not_configured' }));
   results.push(await attempt('polypad_notion_search', () => notionSearch(ctx, { q: 'roadmap' }), { code: 'notion_not_configured' }));

@@ -2362,7 +2362,7 @@
       "post": {
         "operationId": "polypad_agent_chat",
         "summary": "Business agent chat",
-        "description": "Run a business agent chat completion through Polypad: send a system prompt and messages, get the assistant reply. Only allowlisted business API keys can call it — every call is metered as API usage. The model is fixed (gpt-4o-mini) and the caller never sees the OpenAI key. Prompt and reply content is never logged.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500), `tool_not_available` (403), `quota` (429), `agent_chat_unavailable` (503). Meanings and fixes are on /docs/tools.",
+        "description": "Run a business agent chat completion through Polypad: send a system prompt and messages, get the assistant reply. Only allowlisted business API keys can call it — every call is metered as API usage. The model is fixed (gpt-6-luna) and the caller never sees the OpenAI key. Prompt and reply content is never logged.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500), `tool_not_available` (403), `quota` (429), `agent_chat_unavailable` (503). Meanings and fixes are on /docs/tools.",
         "tags": [
           "Business"
         ],
@@ -6878,7 +6878,7 @@
             "required": false,
             "schema": {
               "type": "string",
-              "description": "Model within the provider's cheap tier (e.g. gemini-3.8-flash, gpt-4o-mini, claude-haiku-4-5). Defaults to the cheapest."
+              "description": "Model within the provider's cheap tier (e.g. gemini-3.8-flash, gpt-6-luna, claude-haiku-4-5). Defaults to the cheapest."
             }
           },
           {
