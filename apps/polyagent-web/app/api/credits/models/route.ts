@@ -11,7 +11,7 @@ export function OPTIONS() {
 
 /**
  * Models the hosted chat proxy may serve, from
- * POLYAGENT_CREDITS_ALLOWED_MODELS (default: gpt-6.2-sol, gpt-6.3-astra Max power, gpt-4o-mini). Public
+ * POLYAGENT_CREDITS_ALLOWED_MODELS (default: gpt-6.2-sol, gpt-6.3-astra Max power, gpt-6-luna economy). Public
  * config — no auth needed; the chat page's model picker reads this.
  * Also reports hands-free realtime voice availability and its
  * per-minute rate, so the chat page shows the voice panel only when

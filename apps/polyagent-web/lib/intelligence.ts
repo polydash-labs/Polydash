@@ -66,7 +66,7 @@ export interface RouteDecision {
  * - Coding / complex / research intent gets medium reasoning.
  * - Only the default model (Sol) auto-upgrades to Max power (Astra)
  *   for coding/complex work, and only with a disclosed notice
- *   (~4¢/reply vs ~1¢). A deliberate economy (mini) or Max power
+ *   (~4¢/reply vs ~1¢). A deliberate economy (Luna) or Max power
  *   pick is never overridden.
  */
 export function routeTurn(opts: {

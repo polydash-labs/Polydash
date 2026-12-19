@@ -17,8 +17,12 @@
  * $0.10 cached / $10.00 output per 1M tokens — verified Dec 12, 2026
  * against OpenAI's pricing docs; product decision Dec 12-13, 2026).
  * GPT-6.3 Astra (gpt-6.3-astra, $8.00 / $0.40 / $40.00) is the
- * "Max power" picker option; gpt-4o-mini stays as the economy option
- * ($0.15 / $0.075 / $0.60). Per-model rates live in MODEL_PRICING
+ * "Max power" picker option; GPT-6 Luna (gpt-6-luna, $0.10 / $0.01
+ * cached / $0.50) is the economy option since Dec 19, 2026 — it
+ * replaced gpt-4o-mini ahead of that model's Jan 14, 2027 shutdown,
+ * and is OpenAI's named replacement for the retiring GPT-4 family.
+ * (gpt-5-mini was the first candidate but shut down Dec 11, 2026.)
+ * Per-model rates live in MODEL_PRICING
  * below (code, so metering is correct per model with no env change);
  * the POLYAGENT_CREDITS_*_USD_PER_MILLION env vars remain the fallback
  * for a model added via POLYAGENT_CREDITS_ALLOWED_MODELS that is not
@@ -66,19 +70,22 @@ export const LOW_BALANCE_ERROR = "Your Poly credit balance is too low for this r
 export const DEFAULT_MODEL = "gpt-6.2-sol";
 /** "Max power" picker option (OpenAI $8.00 / $0.40 cached / $40.00 per 1M). */
 export const MAX_POWER_MODEL = "gpt-6.3-astra";
-/** Economy option on the hosted allowlist (OpenAI $0.15 / $0.60 per 1M). */
-export const ECONOMY_MODEL = "gpt-4o-mini";
+/** Economy option on the hosted allowlist (OpenAI $0.10 / $0.50 per 1M). */
+export const ECONOMY_MODEL = "gpt-6-luna";
 
 /**
  * OpenAI list prices per 1M tokens (input / cached input / output),
  * verified Dec 12, 2026. Metering reads this table per model, so a
- * Sol reply, an Astra reply, and a mini reply each settle at their
+ * Sol reply, an Astra reply, and a Luna reply each settle at their
  * own rate. gpt-5.2 stays priced (retired from the picker Dec 13,
- * 2026) so an env allowlist that still names it meters correctly.
+ * 2026) and gpt-4o-mini stays priced (economy until Dec 19, 2026;
+ * shuts down Jan 14, 2027) so an env allowlist that still names
+ * either meters correctly until it is updated.
  */
 export const MODEL_PRICING: Record<string, { inputUsdPerMillion: number; cachedInputUsdPerMillion: number; outputUsdPerMillion: number }> = {
   "gpt-6.2-sol": { inputUsdPerMillion: 2.0, cachedInputUsdPerMillion: 0.1, outputUsdPerMillion: 10.0 },
   "gpt-6.3-astra": { inputUsdPerMillion: 8.0, cachedInputUsdPerMillion: 0.4, outputUsdPerMillion: 40.0 },
+  "gpt-6-luna": { inputUsdPerMillion: 0.1, cachedInputUsdPerMillion: 0.01, outputUsdPerMillion: 0.5 },
   "gpt-4o-mini": { inputUsdPerMillion: 0.15, cachedInputUsdPerMillion: 0.075, outputUsdPerMillion: 0.6 },
   "gpt-5.2": { inputUsdPerMillion: 1.75, cachedInputUsdPerMillion: 0.175, outputUsdPerMillion: 14.0 },
 };
@@ -86,7 +93,7 @@ export const MODEL_PRICING: Record<string, { inputUsdPerMillion: number; cachedI
 /**
  * Models the hosted proxy may serve, from
  * POLYAGENT_CREDITS_ALLOWED_MODELS (comma-separated). Default:
- * GPT-6.2 Sol (default), GPT-6.3 Astra (Max power), gpt-4o-mini
+ * GPT-6.2 Sol (default), GPT-6.3 Astra (Max power), GPT-6 Luna
  * (economy). The default model is Sol when it is on the list.
  */
 export function allowedModels(env: Env): { models: string[]; default: string } {
@@ -115,8 +122,9 @@ export type ReasoningEffort = "none" | "low" | "medium" | "high";
  * token burn is unbounded against a fixed reserve).
  *
  * Model guard, because a wrong effort 400s the whole turn:
- *  - non-reasoning models (gpt-4o-mini economy) reject `reasoning` —
- *    omit the field.
+ *  - non-reasoning models (the pre-GPT-5 line, e.g. the retired
+ *    gpt-4o-mini economy pick) reject `reasoning` — omit the field.
+ *    The current economy pick, gpt-6-luna, accepts "none".
  *  - "none" exists only on some models (gpt-5.1, gpt-5.2, gpt-6-sol,
  *    gpt-6-luna, gpt-6.1-terra). The GPT-6.2/6.3 line chosen as
  *    default + Max power (gpt-6.2-sol, gpt-6.3-astra, Dec 12, 2026)
@@ -1058,7 +1066,7 @@ export async function runHostedChatStream(
           // Interactive chat is latency-first: explicit effort "none"
           // unless the client asked for deeper (research mode sends
           // "medium"). See reasoningEffortFor for the model guard —
-          // gpt-4o-mini gets no reasoning field at all.
+          // pre-GPT-5 models get no reasoning field at all.
           ...(reasoningEffortFor(model, body.reasoning ?? "none")
             ? { reasoning: { effort: reasoningEffortFor(model, body.reasoning ?? "none") } }
             : {}),

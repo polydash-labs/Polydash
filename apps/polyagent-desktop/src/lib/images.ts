@@ -41,6 +41,7 @@ export function modelAcceptsImages(providerId: string, model: string): boolean {
       name.startsWith("gpt-4o") ||
       name.startsWith("gpt-4.1") ||
       name.startsWith("gpt-5") ||
+      name.startsWith("gpt-6") ||
       name.startsWith("o1") ||
       name.startsWith("o3") ||
       name.startsWith("o4") ||
@@ -48,7 +49,7 @@ export function modelAcceptsImages(providerId: string, model: string): boolean {
     );
   }
   if (providerId === "openrouter") {
-    return /(?:^|\/)(?:grok|gpt-4o|gpt-4\.1|gpt-5|claude|gemini)/.test(name) || name.includes("vision");
+    return /(?:^|\/)(?:grok|gpt-4o|gpt-4\.1|gpt-5|gpt-6|claude|gemini)/.test(name) || name.includes("vision");
   }
   return true;
 }
