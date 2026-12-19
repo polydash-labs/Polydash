@@ -3420,7 +3420,7 @@
     {
       "name": "polypad_agent_chat",
       "title": "Business agent chat",
-      "description": "Run a business agent chat completion through Polypad: send a system prompt and messages, get the assistant reply. Only allowlisted business API keys can call it — every call is metered as API usage. The model is fixed (gpt-4o-mini) and the caller never sees the OpenAI key. Prompt and reply content is never logged.",
+      "description": "Run a business agent chat completion through Polypad: send a system prompt and messages, get the assistant reply. Only allowlisted business API keys can call it — every call is metered as API usage. The model is fixed (gpt-6-luna) and the caller never sees the OpenAI key. Prompt and reply content is never logged.",
       "group": "Business",
       "visible": true,
       "kind": "read",
@@ -9267,7 +9267,7 @@
           "field": "model",
           "type": "string",
           "required": false,
-          "description": "Model within the provider's cheap tier (e.g. gemini-3.8-flash, gpt-4o-mini, claude-haiku-4-5). Defaults to the cheapest."
+          "description": "Model within the provider's cheap tier (e.g. gemini-3.8-flash, gpt-6-luna, claude-haiku-4-5). Defaults to the cheapest."
         },
         {
           "field": "maxTokens",

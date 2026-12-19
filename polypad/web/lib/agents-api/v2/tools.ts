@@ -517,7 +517,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_agent_chat',
     title: 'Business agent chat',
-    description: 'Run a business agent chat completion through Polypad: send a system prompt and messages, get the assistant reply. Only allowlisted business API keys can call it — every call is metered as API usage. The model is fixed (gpt-4o-mini) and the caller never sees the OpenAI key. Prompt and reply content is never logged.',
+    description: 'Run a business agent chat completion through Polypad: send a system prompt and messages, get the assistant reply. Only allowlisted business API keys can call it — every call is metered as API usage. The model is fixed (gpt-6-luna) and the caller never sees the OpenAI key. Prompt and reply content is never logged.',
     kind: 'read', method: 'POST', path: 'agent-chat',
     requiresAllowlistedKey: true,
     inputSchema: obj({
@@ -1418,7 +1418,7 @@ export const TOOLS: Tool[] = [
     inputSchema: obj({
       prompt: str('What to ask the model, in plain words. At most 4,000 characters.'),
       provider: str('auto, gemini, openai, or anthropic. Default auto (cheapest configured first).', { enum: ['auto', 'gemini', 'openai', 'anthropic'] }),
-      model: str('Model within the provider\'s cheap tier (e.g. gemini-3.8-flash, gpt-4o-mini, claude-haiku-4-5). Defaults to the cheapest.'),
+      model: str('Model within the provider\'s cheap tier (e.g. gemini-3.8-flash, gpt-6-luna, claude-haiku-4-5). Defaults to the cheapest.'),
       maxTokens: int('Max output tokens, 1 to 2,000. Default 512.', { minimum: 1, maximum: 2000 }),
     }, ['prompt']),
     handler: async (ctx, i) => modelAsk(ctx, i),
