@@ -3,8 +3,8 @@
     "by": "scripts/generate-tool-reference.ts",
     "source": "lib/agents-api/v2/tools.ts",
     "note": "Do not edit by hand. Edit the tool definitions (or the sample/error maps in the script) and re-run: npx tsx scripts/generate-tool-reference.ts",
-    "toolCount": 105,
-    "visibleToolCount": 82
+    "toolCount": 107,
+    "visibleToolCount": 101
   },
   "errors": [
     {
@@ -21,6 +21,11 @@
       "code": "invalid_amount",
       "status": 400,
       "meaning": "The 402 requirement has a zero amount."
+    },
+    {
+      "code": "invalid_invoice",
+      "status": 400,
+      "meaning": "The Settle invoice code is missing, mistyped, or could not be read. Ask the payee for a fresh code from polypad_settle_create_invoice."
     },
     {
       "code": "invalid_json",
@@ -56,6 +61,16 @@
       "code": "invalid_api_key",
       "status": 401,
       "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+    },
+    {
+      "code": "settle_attestation_required",
+      "status": 403,
+      "meaning": "Settle is for non-US persons only. Resend with \"nonUsPerson\": true to attest the payer is not a US person and is outside the United States."
+    },
+    {
+      "code": "settle_region_restricted",
+      "status": 403,
+      "meaning": "Polypad Settle is not available in the United States or its territories. Tokenized stocks are restricted for US persons."
     },
     {
       "code": "tool_not_available",
@@ -151,6 +166,11 @@
       "code": "insufficient_balance",
       "status": 409,
       "meaning": "The wallet holds less than the amount requested."
+    },
+    {
+      "code": "insufficient_liquidity",
+      "status": 409,
+      "meaning": "No aggregator route can cover the full invoice amount right now. Pay direct (the payee gets the stock token), try a smaller invoice, or try again shortly."
     },
     {
       "code": "listing_not_valid",
@@ -3822,7 +3842,7 @@
       "title": "Prepare a Longbow vault deposit",
       "description": "Prepares depositing USDG (Core / Frontier vault) or WETH (ETH vault) into a Longbow ERC-4626 vault. Adds the exact-amount approval step if needed, simulates step 1, and returns unsigned transactions, a summary, and a signing link. Never signs.",
       "group": "Longbow",
-      "visible": false,
+      "visible": true,
       "kind": "prepare",
       "requiresApiKey": false,
       "method": "POST",
@@ -3922,7 +3942,7 @@
       "title": "Prepare a Longbow borrow",
       "description": "Prepares borrowing USDG against collateral in a Longbow market, optionally posting new collateral in the same action. Refuses when the market fails the screen (Chainlink-priced, LLTV within the limit) or the resulting health factor would fall below 1.15. Returns unsigned transactions, the resulting health factor and liquidation price, and a signing link. Never signs.",
       "group": "Longbow",
-      "visible": false,
+      "visible": true,
       "kind": "prepare",
       "requiresApiKey": false,
       "method": "POST",
@@ -4028,7 +4048,7 @@
       "title": "Prepare a Longbow repayment",
       "description": "Prepares repaying USDG debt in a Longbow market, in part or in full (all: true burns the borrow shares, so it stays correct as interest accrues). Returns unsigned transactions, the debt left after, and a signing link. Never signs.",
       "group": "Longbow",
-      "visible": false,
+      "visible": true,
       "kind": "prepare",
       "requiresApiKey": false,
       "method": "POST",
@@ -4128,7 +4148,7 @@
       "title": "Prepare adding Longbow collateral",
       "description": "Prepares posting more collateral in a Longbow market. Adds the exact-amount approval step if needed, simulates step 1, and returns unsigned transactions, the health factor after, and a signing link. Never signs.",
       "group": "Longbow",
-      "visible": false,
+      "visible": true,
       "kind": "prepare",
       "requiresApiKey": false,
       "method": "POST",
@@ -4222,7 +4242,7 @@
       "title": "Prepare withdrawing Longbow collateral",
       "description": "Prepares withdrawing collateral from a Longbow market, in part or in full (all: true). Refuses when the health factor after would fall below 1.15. Returns the unsigned transaction, the health factor after, and a signing link. Never signs.",
       "group": "Longbow",
-      "visible": false,
+      "visible": true,
       "kind": "prepare",
       "requiresApiKey": false,
       "method": "POST",
@@ -4316,7 +4336,7 @@
       "title": "Prepare closing a Longbow position",
       "description": "Prepares closing a Longbow position: repays the whole debt (by burning the borrow shares) and withdraws all posted collateral. Returns unsigned transactions and a signing link. Never signs.",
       "group": "Longbow",
-      "visible": false,
+      "visible": true,
       "kind": "prepare",
       "requiresApiKey": false,
       "method": "POST",
@@ -4392,7 +4412,7 @@
       "title": "Prepare a Longbow multiply",
       "description": "Prepares a Longbow multiply in one atomic Bundler3 bundle: borrow USDG against WETH collateral, swap it for more WETH on Uniswap V4, post the WETH as more collateral. No flash loan — the borrow is sized so the position stays above the 1.15 health-factor floor before the swap. WETH-collateral markets only. Returns unsigned transactions, the resulting health factor, liquidation price, and leverage, and a signing link. Never signs.",
       "group": "Longbow",
-      "visible": false,
+      "visible": true,
       "kind": "prepare",
       "requiresApiKey": false,
       "method": "POST",
@@ -4504,7 +4524,7 @@
       "title": "Prepare staking BOW",
       "description": "Prepares staking BOW in Longbow’s staking contract to earn USDG (borrower interest and a share of BOW trading fees, streamed per second). No lock, no cooldown. Adds the exact-amount approval step if needed, simulates step 1, and returns unsigned transactions, a summary, and a signing link. Never signs.",
       "group": "Longbow",
-      "visible": false,
+      "visible": true,
       "kind": "prepare",
       "requiresApiKey": false,
       "method": "POST",
@@ -4591,7 +4611,7 @@
       "title": "Prepare claiming a Longbow borrow rebate",
       "description": "Claims a Longbow borrow rebate for one epoch from the Merkle distributor. Currently refuses: the distributor is verified on-chain, but the exact claim function and the per-epoch Merkle proof source are not, so no claim transaction can be built correctly yet. Claim from Longbow’s staking page until this tool is completed.",
       "group": "Longbow",
-      "visible": false,
+      "visible": true,
       "kind": "prepare",
       "requiresApiKey": false,
       "method": "POST",
@@ -5840,7 +5860,7 @@
       "title": "Verify an x402 payment with Wormhole",
       "description": "Sends an x402 payment + quote to Wormhole's hosted verifier (POST /v1/verify) and returns the decision (allow / refuse / abstain / needs_approval), findings, and the Wormhole-signed receipt. An allow means the payment conforms to the quote you supplied (caller_asserted provenance) — it checks conformance to that quote only and does not authenticate the merchant. Polypad absorbs the $0.003/verify cost; the tool itself moves no funds.",
       "group": "Verify",
-      "visible": false,
+      "visible": true,
       "kind": "read",
       "requiresApiKey": false,
       "method": "POST",
@@ -5931,7 +5951,7 @@
       "title": "Verify a paid delivery with Wormhole",
       "description": "Checks what a PAID x402 request actually delivered, AFTER the payment — the other half of the purchase. Catches paid-but-denied (4xx/5xx after settlement), being asked to pay again (a second 402), a content-type that contradicts the quote, an empty body, and unparseable quoted JSON. Returns allow / refuse / abstain with a delivery receipt (sha256 resource_digest, chained to the verify receipt's request_digest when you pass it). Runs locally and offline — no Wormhole call, no cost. Note: textual bodies are not scanned for prompt injection in v1, so treat paid content as untrusted text regardless of this verdict.",
       "group": "Verify",
-      "visible": false,
+      "visible": true,
       "kind": "read",
       "requiresApiKey": false,
       "method": "POST",
@@ -6000,7 +6020,7 @@
       "title": "Pay another agent (any enabled token)",
       "description": "Send any enabled token to another agent on Robinhood Chain or Arbitrum One — the Venmo for agents. Give an agent name, an agent id, or a wallet address and it resolves the recipient (names and ids come from the Hood AgentRegistry — one registry, one id, one score, whichever chain you pay on; a plain address pays any wallet), checks the wallet holds enough on that chain, and returns the unsigned ERC-20 transfer, a summary, a signing link, and a digest to verify after submission. Never signs. One payment per call. Payable on Hood: USDG (at most 25,000, above 1,000 needs confirmLarge), POLYDASH (at most 1,000,000, above 100,000 needs confirmLarge), and the fund-allowlist tokens with a live price — PONS, CASHCAT, WALLET, PIPEDOG, TIBBIR, TORCH, FOBO, ORBIO, HMM, DELTA, BOW, HOOKR, FRONG, AI, Index, ROBINCAT, UP, OAK, HEY, GIGATENEV, VIRTUAL, TENDIES, CHUMP, JUGGERNAUT, MOW, STONKBROKER, BUN, WTH, GAGE, FOREVER, ZZZ, FABLES, GLDSTN, VRAX, NET, PRIORS, PIZZA, SLOP, STATICS, RYFT, LOBIN, PANGEA, RAETO, HARMONIC, TEXEL, CHOP, UPOCH, QHOOKS, MORPH, HADES, NOMAD — each at most $25,000 worth at its live price (above $1,000 worth needs confirmLarge); a token with no live price right now is refused. Arbitrum: USDG only. The token must be on the allowlist for the chain — any other token or address is refused. When the sender is an agent wallet, the payment also needs a per-token daily cap on its session key (set with setTokenCaps first) and must fit the day's remaining cap, or the prepare is refused. The response carries both sides' credit scores inline (recipient + sender when registered) next to the amount — the recipient score is read live on-chain at prepare time, and the prepare is refused when it cannot be read for a registered agent. The response also lists every payable token with its per-payment cap. No Polypad fee — the signing wallet still needs a little ETH for gas, since gasless sends are not built yet. The signing link carries the chain and the token, so the signing page switches the wallet to it. After it confirms, follow it with polypad_get_tx_status (pass chain \"arbitrum\" for an Arbitrum payment) — and with polypad_verify_payment when it was an x402 payment.",
       "group": "Pay",
-      "visible": false,
+      "visible": true,
       "kind": "prepare",
       "requiresApiKey": false,
       "method": "POST",
@@ -6165,6 +6185,292 @@
           "code": "score_unavailable",
           "status": 503,
           "meaning": "The recipient agent’s credit score could not be read from the chain right now, so the payment is blocked until the score can be read. Try again shortly."
+        }
+      ]
+    },
+    {
+      "name": "polypad_settle_create_invoice",
+      "title": "Create a Settle invoice (pay from tokenized stocks)",
+      "description": "Polypad Settle: create a USD invoice an agent can pay directly from a tokenized stock position — Robinhood Stock Tokens on Robinhood Chain (default) or Reality rTokens / Backed xStocks on Arbitrum One (chain: \"arbitrum\") — no selling first, no custody. Returns a stateless invoice code and a pay link to send the payer. NON-US PERSONS ONLY: Stock Tokens are restricted for US persons, US geo is refused, and nonUsPerson:true attestation is required. At most $25,000. Unaudited.",
+      "group": "Settle",
+      "visible": true,
+      "kind": "prepare",
+      "requiresApiKey": false,
+      "method": "POST",
+      "path": "prepare/settle-invoice",
+      "inputs": [
+        {
+          "field": "payee",
+          "type": "string",
+          "required": true,
+          "description": "Wallet address that receives payment (0x...)."
+        },
+        {
+          "field": "amountUsd",
+          "type": "number",
+          "required": true,
+          "description": "Invoice amount in USD, 1 to 25,000."
+        },
+        {
+          "field": "memo",
+          "type": "string",
+          "required": false,
+          "description": "Optional memo shown to the payer, up to 140 characters."
+        },
+        {
+          "field": "dueDays",
+          "type": "integer",
+          "required": false,
+          "description": "Optional days until due, 1 to 90."
+        },
+        {
+          "field": "chain",
+          "type": "string",
+          "required": false,
+          "description": "Chain the invoice is payable on: \"hood\" (Robinhood Chain, default) or \"arbitrum\" (Arbitrum One).",
+          "enum": [
+            "hood",
+            "arbitrum"
+          ]
+        },
+        {
+          "field": "nonUsPerson",
+          "type": "boolean",
+          "required": true,
+          "description": "Required true: attest the parties are not US persons and are outside the United States."
+        },
+        {
+          "field": "ref",
+          "type": "string",
+          "required": false,
+          "description": "Attribution tag for traffic measurement. Default \"grok\"."
+        }
+      ],
+      "exampleArgs": {
+        "payee": "0x1111111111111111111111111111111111111111",
+        "amountUsd": 10,
+        "nonUsPerson": true
+      },
+      "exampleCurl": "curl -X POST \"https://polypad.family/api/agents/v2/prepare/settle-invoice\" -H \"content-type: application/json\" -d '{\"payee\":\"0x1111111111111111111111111111111111111111\",\"amountUsd\":10,\"nonUsPerson\":true}'",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_settle_create_invoice\",\"arguments\":{\"payee\":\"0x1111111111111111111111111111111111111111\",\"amountUsd\":10,\"nonUsPerson\":true}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "settle_region_restricted",
+          "status": 403,
+          "meaning": "Polypad Settle is not available in the United States or its territories. Tokenized stocks are restricted for US persons."
+        },
+        {
+          "code": "settle_attestation_required",
+          "status": 403,
+          "meaning": "Settle is for non-US persons only. Resend with \"nonUsPerson\": true to attest the payer is not a US person and is outside the United States."
+        },
+        {
+          "code": "payload_too_large",
+          "status": 413,
+          "meaning": "Request body over 16 KB."
+        },
+        {
+          "code": "key_material_rejected",
+          "status": 400,
+          "meaning": "The request contained a private key or seed phrase. Never send one — Polypad never needs it. Nothing was processed."
+        }
+      ]
+    },
+    {
+      "name": "polypad_settle_prepare",
+      "title": "Pay a Settle invoice from a tokenized stock",
+      "description": "Pay a Polypad Settle invoice from a tokenized stock. Robinhood Chain (default): Robinhood Stock Tokens, quantity at the live Robinhood bid. Arbitrum One (chain: \"arbitrum\", or an invoice created for Arbitrum): Reality rTokens (rNVDA, rAAPL, rTSLA, rSPY, rQQQ, rGOOGL, rMSFT, rMETA, rAMZN, rCOIN, rMSTR, rMU) or Backed xStocks (NVDAx, AAPLx…), quantity at the live market price. mode direct (default): one unsigned transfer of the stock token itself to the payee. mode stablecoin (usdg on Hood): sell first, then transfer the invoice amount in USDG (Hood) or USDC (Arbitrum); on Arbitrum the call fails honestly if no aggregator route covers the invoice. Returns unsigned transaction(s) + signing link; never signs, never holds funds. NON-US PERSONS ONLY: US geo refused, nonUsPerson:true required. Above $1,000 needs confirmLarge. Unaudited.",
+      "group": "Settle",
+      "visible": true,
+      "kind": "prepare",
+      "requiresApiKey": false,
+      "method": "POST",
+      "path": "prepare/settle-pay",
+      "inputs": [
+        {
+          "field": "from",
+          "type": "string",
+          "required": true,
+          "description": "The wallet address that will sign (0x...). Never a private key. Omit it when a walletToken is passed — the wallet is resolved from the token instead."
+        },
+        {
+          "field": "invoice",
+          "type": "string",
+          "required": true,
+          "description": "The invoice code from polypad_settle_create_invoice."
+        },
+        {
+          "field": "symbol",
+          "type": "string",
+          "required": true,
+          "description": "Stock token to pay from. Hood: NVDA, AAPL, TSLA. Arbitrum: rNVDA / rAAPL (Reality) or NVDAx / AAPLx (Backed xStock)."
+        },
+        {
+          "field": "mode",
+          "type": "string",
+          "required": false,
+          "description": "\"direct\" (payee gets the stock token) or \"stablecoin\" (sell first, payee gets USDG on Hood / USDC on Arbitrum; \"usdg\" also accepted). Default direct.",
+          "enum": [
+            "direct",
+            "stablecoin",
+            "usdg",
+            "usdc"
+          ]
+        },
+        {
+          "field": "chain",
+          "type": "string",
+          "required": false,
+          "description": "Chain: \"hood\" (default) or \"arbitrum\". Must match the chain the invoice was created for.",
+          "enum": [
+            "hood",
+            "arbitrum"
+          ]
+        },
+        {
+          "field": "nonUsPerson",
+          "type": "boolean",
+          "required": true,
+          "description": "Required true: attest the payer is not a US person and is outside the United States."
+        },
+        {
+          "field": "confirmLarge",
+          "type": "boolean",
+          "required": false,
+          "description": "Set true only after the user confirmed an amount above 1 ETH."
+        },
+        {
+          "field": "ref",
+          "type": "string",
+          "required": false,
+          "description": "Attribution tag for traffic measurement. Default \"grok\"."
+        },
+        {
+          "field": "returnUrl",
+          "type": "string",
+          "required": false,
+          "description": "Optional https:// link back to your agent flow. The signing page shows it as a button after the transaction confirms, with ?tx=<hash>&status=confirmed added. Anything that is not an https:// URL is ignored."
+        },
+        {
+          "field": "walletToken",
+          "type": "string",
+          "required": false,
+          "description": "A wallet token from /sign?connect=1: connect once, store the token, and pass it instead of from on every prepare call. The wallet is resolved from the token (signature-checked, 90-day expiry). When both are passed they must name the same wallet."
+        }
+      ],
+      "exampleArgs": {
+        "from": "0x1111111111111111111111111111111111111111",
+        "invoice": "example-invoice-code",
+        "symbol": "NVDA",
+        "nonUsPerson": true
+      },
+      "exampleCurl": "curl -X POST \"https://polypad.family/api/agents/v2/prepare/settle-pay\" -H \"content-type: application/json\" -d '{\"from\":\"0x1111111111111111111111111111111111111111\",\"invoice\":\"example-invoice-code\",\"symbol\":\"NVDA\",\"nonUsPerson\":true}'",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_settle_prepare\",\"arguments\":{\"from\":\"0x1111111111111111111111111111111111111111\",\"invoice\":\"example-invoice-code\",\"symbol\":\"NVDA\",\"nonUsPerson\":true}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "invalid_invoice",
+          "status": 400,
+          "meaning": "The Settle invoice code is missing, mistyped, or could not be read. Ask the payee for a fresh code from polypad_settle_create_invoice."
+        },
+        {
+          "code": "settle_region_restricted",
+          "status": 403,
+          "meaning": "Polypad Settle is not available in the United States or its territories. Tokenized stocks are restricted for US persons."
+        },
+        {
+          "code": "settle_attestation_required",
+          "status": 403,
+          "meaning": "Settle is for non-US persons only. Resend with \"nonUsPerson\": true to attest the payer is not a US person and is outside the United States."
+        },
+        {
+          "code": "confirm_large_required",
+          "status": 400,
+          "meaning": "The amount is above 1 ETH. Confirm it with the user first, then resend with \"confirmLarge\": true."
+        },
+        {
+          "code": "insufficient_balance",
+          "status": 409,
+          "meaning": "The wallet holds less than the amount requested."
+        },
+        {
+          "code": "insufficient_liquidity",
+          "status": 409,
+          "meaning": "No aggregator route can cover the full invoice amount right now. Pay direct (the payee gets the stock token), try a smaller invoice, or try again shortly."
+        },
+        {
+          "code": "stock_token_halted",
+          "status": 409,
+          "meaning": "The stock token is halted right now — Robinhood reports an active trading halt. Try again when the halt lifts."
+        },
+        {
+          "code": "stock_tokens_unavailable",
+          "status": 503,
+          "meaning": "The Robinhood Stock Token API (or the Chainlink feed read) did not answer, or answered in a format this server could not read. Try again shortly."
+        },
+        {
+          "code": "simulation_reverted",
+          "status": 422,
+          "meaning": "The on-chain simulation reverted — the transaction as built would fail. Nothing was sent."
+        },
+        {
+          "code": "payload_too_large",
+          "status": 413,
+          "meaning": "Request body over 16 KB."
+        },
+        {
+          "code": "key_material_rejected",
+          "status": 400,
+          "meaning": "The request contained a private key or seed phrase. Never send one — Polypad never needs it. Nothing was processed."
         }
       ]
     },
@@ -6993,7 +7299,7 @@
       "title": "Stock-token prices",
       "description": "Live prices for Robinhood Stock Tokens on Robinhood Chain: Robinhood's own free Stock Token API (token bid/ask — the underlying-equity price x the token multiplier) next to the on-chain Chainlink feed price, with the spread between the two and the feed age. Omit symbol to list the 39 tokens with a Chainlink feed; pass one symbol or a comma-separated list (max 10). Stock feeds update 24/5, so outside US market hours a reading hours old is expected, not stale. Robinhood lists 205 stock tokens in total — the full catalog is polypad_stock_token_assets.",
       "group": "Stock Tokens",
-      "visible": false,
+      "visible": true,
       "kind": "read",
       "requiresApiKey": false,
       "method": "GET",
@@ -7058,7 +7364,7 @@
       "title": "Stock-token market overview",
       "description": "One row per Chainlink-covered stock token: the live Robinhood token price next to the on-chain Chainlink feed price, the spread, the feed age, and whether the token is halted — plus the full-universe summary (205 tokens, how many are halted, the five biggest by daily trading volume).",
       "group": "Stock Tokens",
-      "visible": false,
+      "visible": true,
       "kind": "read",
       "requiresApiKey": false,
       "method": "GET",
@@ -7117,7 +7423,7 @@
       "title": "Stock-token catalog and corporate actions",
       "description": "The Robinhood stock-token catalog (what=assets): every token with its Robinhood Chain contract address, current multiplier, and any pending multiplier change — searchable by symbol or name. Or processed corporate actions (what=corporate-actions): splits and dividends, most-recent first, which explain why a token's multiplier and price moved. A token price is the underlying-equity price x the multiplier.",
       "group": "Stock Tokens",
-      "visible": false,
+      "visible": true,
       "kind": "read",
       "requiresApiKey": false,
       "method": "GET",
@@ -7194,7 +7500,7 @@
       "title": "Quote a stock-token trade",
       "description": "A USD-priced quote for a stock-token trade: buy spends USDG for the token at the live Robinhood token ask, sell sells the token for USDG at the live token bid, routed through the live aggregators (Velora, Uniswap V4, KyberSwap). Read-only — it returns the quote, not a transaction. USDG <-> stock token only, at most $25,000; the generic polypad_prepare_swap covers every other pair.",
       "group": "Stock Tokens",
-      "visible": false,
+      "visible": true,
       "kind": "read",
       "requiresApiKey": false,
       "method": "GET",
@@ -7280,7 +7586,7 @@
       "title": "Prepare a stock-token trade",
       "description": "An UNSIGNED prepared transaction to trade a Robinhood Stock Token — buy with USDG or sell for USDG — the same non-custodial model as polypad_prepare_swap: the user signs in their own wallet; Polypad never signs or holds keys. At most $25,000 per trade; above $1,000 needs confirmLarge. A halted token refuses. The quote is re-taken fresh at prepare time, so the minimum-out reflects the price when the transaction is prepared, and the wallet must hold the USDG (buy) or the tokens (sell).",
       "group": "Stock Tokens",
-      "visible": false,
+      "visible": true,
       "kind": "prepare",
       "requiresApiKey": false,
       "method": "POST",

@@ -3,7 +3,7 @@
   "info": {
     "title": "Polypad Agent API",
     "version": "v2",
-    "description": "The Polypad agent API: read data and prepare unsigned transactions on Robinhood Chain (chain 4663) — and Arbitrum One (42161) for swaps, agent pay, and stock tokens.\n\nTwo ways to call it. (1) MCP, the preferred route for agents: POST https://polypad.family/api/mcp (Streamable HTTP, JSON-RPC 2.0). Call tools/list for the live tool list, then tools/call. (2) REST: GET/POST https://polypad.family/api/agents/v2/{path} — one path per tool, same names, same inputs.\n\nNon-custodial by design. Read tools only fetch data. Prepare tools return an unsigned transaction, a plain-language summary, and a signing link — nothing moves without a signature, and Polypad never holds or accepts a private key. Contracts are unaudited.\n\nAuth: most tools need no key at all. A Pro API key, sent in the x-api-key header, buys 10x the rate limits and is REQUIRED for the keyed tools (Stripe reads, Meta Ads, model ask, Slack search, Notion search, and the five SocialScan tools). Get a Pro key at https://polypad.family/agents/accounts — free while growing.\n\nRate limits (per minute, per IP): reads 120 free / 1200 Pro; prepares 30 free / 300 Pro. One prepared action is capped at 25 ETH; amounts above 1 ETH need confirmLarge: true. Default slippage 100 bps, max 1000 bps.\n\nThis document lists the 90 tools the live server returns from tools/list. Six Morpho prepare tools exist in the code but are disabled in Production and are not listed here.\n\nPaid x402 reports (token report $0.01, fund NAV $0.01, CTO report $0.05) are documented under /api/x402/products/{id} below. They return HTTP 402 with a payment challenge; pay on-chain in USDG/POLYDASH (Robinhood Chain) or USDC (Base) via the X-PAYMENT header, or with Poly credits from a Pro key in the x-api-key header (Hood flow only). The 402 body carries a credits hint explaining both.\n\nMachine-readable index: https://polypad.family/llms.txt. Human-readable tool reference: https://polypad.family/docs/tools. MCP discovery: https://polypad.family/.well-known/mcp.json. Token-launch terms: https://polypad.family/launch-terms.json.",
+    "description": "The Polypad agent API: read data and prepare unsigned transactions on Robinhood Chain (chain 4663) — and Arbitrum One (42161) for swaps, agent pay, and stock tokens.\n\nTwo ways to call it. (1) MCP, the preferred route for agents: POST https://polypad.family/api/mcp (Streamable HTTP, JSON-RPC 2.0). Call tools/list for the live tool list, then tools/call. (2) REST: GET/POST https://polypad.family/api/agents/v2/{path} — one path per tool, same names, same inputs.\n\nNon-custodial by design. Read tools only fetch data. Prepare tools return an unsigned transaction, a plain-language summary, and a signing link — nothing moves without a signature, and Polypad never holds or accepts a private key. Contracts are unaudited.\n\nAuth: most tools need no key at all. A Pro API key, sent in the x-api-key header, buys 10x the rate limits and is REQUIRED for the keyed tools (Stripe reads, Meta Ads, model ask, Slack search, Notion search, and the five SocialScan tools). Get a Pro key at https://polypad.family/agents/accounts — free while growing.\n\nRate limits (per minute, per IP): reads 120 free / 1200 Pro; prepares 30 free / 300 Pro. One prepared action is capped at 25 ETH; amounts above 1 ETH need confirmLarge: true. Default slippage 100 bps, max 1000 bps.\n\nThis document lists the 101 tools the live server returns from tools/list. Six Morpho prepare tools exist in the code but are disabled in Production and are not listed here.\n\nPaid x402 reports (token report $0.01, fund NAV $0.01, CTO report $0.05) are documented under /api/x402/products/{id} below. They return HTTP 402 with a payment challenge; pay on-chain in USDG/POLYDASH (Robinhood Chain) or USDC (Base) via the X-PAYMENT header, or with Poly credits from a Pro key in the x-api-key header (Hood flow only). The 402 body carries a credits hint explaining both.\n\nMachine-readable index: https://polypad.family/llms.txt. Human-readable tool reference: https://polypad.family/docs/tools. MCP discovery: https://polypad.family/.well-known/mcp.json. Token-launch terms: https://polypad.family/launch-terms.json.",
     "contact": {
       "name": "Polydash",
       "url": "https://polypad.family",
@@ -54,6 +54,9 @@
       "name": "Pay"
     },
     {
+      "name": "Settle"
+    },
+    {
       "name": "Agents"
     },
     {
@@ -67,6 +70,9 @@
     },
     {
       "name": "Commerce"
+    },
+    {
+      "name": "DLMM"
     },
     {
       "name": "Index"
@@ -348,7 +354,7 @@
       "get": {
         "operationId": "polypad_token_protections",
         "summary": "Token protections in plain words",
-        "description": "A plain-language read of a token's on-chain protections: liquidity, fees, creator holdings, staking pool, vesting lock, bond. It says what is met, what is not, and what it cannot tell you. Not a promise about price.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500), `not_found` (404), `ambiguous_token` (409). Meanings and fixes are on /docs/tools.",
+        "description": "A plain-language read of a token's on-chain protections (POLYDASH itself works too): liquidity, fees, creator holdings, staking pool, vesting lock, bond. It says what is met, what is not, and what it cannot tell you. Not a promise about price.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500), `not_found` (404), `ambiguous_token` (409). Meanings and fixes are on /docs/tools.",
         "tags": [
           "Read"
         ],
@@ -1703,7 +1709,7 @@
       "post": {
         "operationId": "polypad_prepare_fund_mint_from_earnings",
         "summary": "Prepare a fund investment from agent earnings",
-        "description": "Invests an agent wallet's USDG earnings into an open tokenized fund: swaps USDG for ETH on the best aggregator route, then mints fund shares with that ETH. Sizes the swap so the slippage-adjusted minimum still covers the mint cost, and checks the wallet's session-key gates up front — the USDG daily cap, the ETH daily cap (the mint sends ETH value), and that the fund and the swap router are allowlisted targets — refusing with the exact owner fix when one is missing. Returns unsigned transactions, a summary, and a signing link. On Arbitrum One there are no funds yet — the factory has not deployed (Phase 4). Dividends depend on the LP fees and staking rewards the fund actually earns; they are not promised and not guaranteed.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500), `insufficient_balance` (409), `raise_closed` (409), `sold_out` (409), `skin_required` (409), `no_swap_route` (409), `aggregator_no_quote` (409), `swap_shortfall` (409), `agent_target_not_allowed` (409), `agent_eth_cap_missing` (409), `amount_exceeds_daily_cap` (409), `agent_key_frozen` (409), `agent_key_not_active` (409), `arbitrum_funds_not_deployed` (409). Meanings and fixes are on /docs/tools.",
+        "description": "Invests an agent wallet's USDG earnings into an open tokenized fund: swaps USDG for ETH on the best aggregator route, then mints fund shares with that ETH. Sizes the swap so the slippage-adjusted minimum still covers the mint cost, and checks the wallet's session-key gates up front — the USDG daily cap, the ETH daily cap (the mint sends ETH value), and that the fund and the swap router are allowlisted targets — refusing with the exact owner fix when one is missing. Returns unsigned transactions, a summary, and a signing link. On Arbitrum One there are no funds yet — the factory has not deployed (Phase 4). Dividends depend on the LP fees and staking rewards the fund actually earns; they are not promised and not guaranteed.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500). Meanings and fixes are on /docs/tools.",
         "tags": [
           "Tokenized Funds"
         ],
@@ -2083,6 +2089,42 @@
             }
           }
         }
+      }
+    },
+    "/api/agents/v2/launch-terms": {
+      "get": {
+        "operationId": "polypad_get_launch_terms",
+        "summary": "Launch terms (read-only)",
+        "description": "Polypad launch terms on Robinhood Chain, read live from the launch factory and its Uniswap V4 hook: creation cost, platform and creator fees, bonding-curve supply and virtual ETH, graduation mode and threshold, graduation destination, LP treatment, anti-sniper fee and per-wallet cap. Every value carries its source (contract, function, block number, explorer link); terms fixed in contract code are marked not-on-chain with the code path. Read-only, no key needed.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500). Meanings and fixes are on /docs/tools.",
+        "tags": [
+          "Launch"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The requested data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "parameters": []
       }
     },
     "/api/agents/v2/portfolio": {
@@ -3975,6 +4017,199 @@
         }
       }
     },
+    "/api/agents/v2/prepare/settle-invoice": {
+      "post": {
+        "operationId": "polypad_settle_create_invoice",
+        "summary": "Create a Settle invoice (pay from tokenized stocks)",
+        "description": "Polypad Settle: create a USD invoice an agent can pay directly from a tokenized stock position — Robinhood Stock Tokens on Robinhood Chain (default) or Reality rTokens / Backed xStocks on Arbitrum One (chain: \"arbitrum\") — no selling first, no custody. Returns a stateless invoice code and a pay link to send the payer. NON-US PERSONS ONLY: Stock Tokens are restricted for US persons, US geo is refused, and nonUsPerson:true attestation is required. At most $25,000. Unaudited.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500), `settle_region_restricted` (403), `settle_attestation_required` (403), `payload_too_large` (413), `key_material_rejected` (400). Meanings and fixes are on /docs/tools.",
+        "tags": [
+          "Settle"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "An unsigned transaction, a plain summary, and a signing link.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "payee": {
+                    "type": "string",
+                    "description": "Wallet address that receives payment (0x...)."
+                  },
+                  "amountUsd": {
+                    "type": "number",
+                    "description": "Invoice amount in USD, 1 to 25,000.",
+                    "minimum": 1,
+                    "maximum": 25000
+                  },
+                  "memo": {
+                    "type": "string",
+                    "description": "Optional memo shown to the payer, up to 140 characters."
+                  },
+                  "dueDays": {
+                    "type": "integer",
+                    "description": "Optional days until due, 1 to 90.",
+                    "minimum": 1,
+                    "maximum": 90
+                  },
+                  "chain": {
+                    "type": "string",
+                    "description": "Chain the invoice is payable on: \"hood\" (Robinhood Chain, default) or \"arbitrum\" (Arbitrum One).",
+                    "enum": [
+                      "hood",
+                      "arbitrum"
+                    ]
+                  },
+                  "nonUsPerson": {
+                    "type": "boolean",
+                    "description": "Required true: attest the parties are not US persons and are outside the United States."
+                  },
+                  "ref": {
+                    "type": "string",
+                    "description": "Attribution tag for traffic measurement. Default \"grok\"."
+                  }
+                },
+                "required": [
+                  "payee",
+                  "amountUsd",
+                  "nonUsPerson"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agents/v2/prepare/settle-pay": {
+      "post": {
+        "operationId": "polypad_settle_prepare",
+        "summary": "Pay a Settle invoice from a tokenized stock",
+        "description": "Pay a Polypad Settle invoice from a tokenized stock. Robinhood Chain (default): Robinhood Stock Tokens, quantity at the live Robinhood bid. Arbitrum One (chain: \"arbitrum\", or an invoice created for Arbitrum): Reality rTokens (rNVDA, rAAPL, rTSLA, rSPY, rQQQ, rGOOGL, rMSFT, rMETA, rAMZN, rCOIN, rMSTR, rMU) or Backed xStocks (NVDAx, AAPLx…), quantity at the live market price. mode direct (default): one unsigned transfer of the stock token itself to the payee. mode stablecoin (usdg on Hood): sell first, then transfer the invoice amount in USDG (Hood) or USDC (Arbitrum); on Arbitrum the call fails honestly if no aggregator route covers the invoice. Returns unsigned transaction(s) + signing link; never signs, never holds funds. NON-US PERSONS ONLY: US geo refused, nonUsPerson:true required. Above $1,000 needs confirmLarge. Unaudited.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500), `invalid_invoice` (400), `settle_region_restricted` (403), `settle_attestation_required` (403), `confirm_large_required` (400), `insufficient_balance` (409), `insufficient_liquidity` (409), `stock_token_halted` (409), `stock_tokens_unavailable` (503), `simulation_reverted` (422), `payload_too_large` (413), `key_material_rejected` (400). Meanings and fixes are on /docs/tools.",
+        "tags": [
+          "Settle"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "An unsigned transaction, a plain summary, and a signing link.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "from": {
+                    "type": "string",
+                    "description": "The wallet address that will sign (0x...). Never a private key. Omit it when a walletToken is passed — the wallet is resolved from the token instead."
+                  },
+                  "invoice": {
+                    "type": "string",
+                    "description": "The invoice code from polypad_settle_create_invoice."
+                  },
+                  "symbol": {
+                    "type": "string",
+                    "description": "Stock token to pay from. Hood: NVDA, AAPL, TSLA. Arbitrum: rNVDA / rAAPL (Reality) or NVDAx / AAPLx (Backed xStock)."
+                  },
+                  "mode": {
+                    "type": "string",
+                    "description": "\"direct\" (payee gets the stock token) or \"stablecoin\" (sell first, payee gets USDG on Hood / USDC on Arbitrum; \"usdg\" also accepted). Default direct.",
+                    "enum": [
+                      "direct",
+                      "stablecoin",
+                      "usdg",
+                      "usdc"
+                    ]
+                  },
+                  "chain": {
+                    "type": "string",
+                    "description": "Chain: \"hood\" (default) or \"arbitrum\". Must match the chain the invoice was created for.",
+                    "enum": [
+                      "hood",
+                      "arbitrum"
+                    ]
+                  },
+                  "nonUsPerson": {
+                    "type": "boolean",
+                    "description": "Required true: attest the payer is not a US person and is outside the United States."
+                  },
+                  "confirmLarge": {
+                    "type": "boolean",
+                    "description": "Set true only after the user confirmed an amount above 1 ETH."
+                  },
+                  "ref": {
+                    "type": "string",
+                    "description": "Attribution tag for traffic measurement. Default \"grok\"."
+                  },
+                  "returnUrl": {
+                    "type": "string",
+                    "description": "Optional https:// link back to your agent flow. The signing page shows it as a button after the transaction confirms, with ?tx=<hash>&status=confirmed added. Anything that is not an https:// URL is ignored."
+                  },
+                  "walletToken": {
+                    "type": "string",
+                    "description": "A wallet token from /sign?connect=1: connect once, store the token, and pass it instead of from on every prepare call. The wallet is resolved from the token (signature-checked, 90-day expiry). When both are passed they must name the same wallet."
+                  }
+                },
+                "required": [
+                  "from",
+                  "invoice",
+                  "symbol",
+                  "nonUsPerson"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/agents/v2/verification/status": {
       "get": {
         "operationId": "polypad_agent_verification_status",
@@ -4157,7 +4392,7 @@
       "post": {
         "operationId": "polypad_agent_earn_create_job",
         "summary": "Post an agent-earn escrow job",
-        "description": "Post a research job for one named agent and prepare the USDG lock in the agent-earn escrow (0x4fce4b5f7f3ce323861883a2449b172ca792918b, Robinhood Chain). The poster names exactly one agent wallet — only that wallet can ever claim the job or receive its payout. Price $10–$500 for the pilot, deadline within 60 days, and the named agent must already be claim-eligible (registered agent with a session-key wallet; jobs over $100 need a Verified agent). Returns the unsigned approve (only when the escrow allowance is short) + lock steps and a signing link. The poster locks the full price in escrow when they sign; the agent receives the price minus the 2.5% escrow fee, only when the poster releases it after delivery. The job stays invisible on the board until it is screened AND locked — sign the lock only after screening. Pass jobId instead of the job fields to rebuild the lock for a job that is already screened in. Never signs. Never moves funds on its own.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500), `already_locked` (409), `assignee_ineligible` (400), `eligibility_unavailable` (502), `insufficient_balance` (409), `job_not_found` (404), `job_not_screened` (409), `key_material_rejected` (400), `not_job_poster` (403), `pilot_full` (409), `simulation_reverted` (422). Meanings and fixes are on /docs/tools.",
+        "description": "Post a research job for one named agent and prepare the USDG lock in the agent-earn escrow (0x4fce4b5f7f3ce323861883a2449b172ca792918b, Robinhood Chain). The poster names exactly one agent wallet — only that wallet can ever claim the job or receive its payout. Price $10–$500 for the pilot (interim cap: 100 USDG per job while the escrow contract waits on an independent review), deadline within 60 days, and the named agent must already be claim-eligible (registered agent with a session-key wallet; jobs over $100 need a Verified agent). Returns the unsigned approve (only when the escrow allowance is short) + lock steps and a signing link. The poster locks the full price in escrow when they sign; the agent receives the price minus the 2.5% escrow fee, only when the poster releases it after delivery. The job stays invisible on the board until it is screened AND locked — sign the lock only after screening. Pass jobId instead of the job fields to rebuild the lock for a job that is already screened in. Never signs. Never moves funds on its own.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500). Meanings and fixes are on /docs/tools.",
         "tags": [
           "Agents"
         ],
@@ -4227,7 +4462,7 @@
                   },
                   "priceUsd": {
                     "type": "string",
-                    "description": "Price in dollars, $10–$500 for the pilot, e.g. 10."
+                    "description": "Price in dollars, $10–$100 for now (interim cap while the escrow review is pending; the pilot range is $10–$500), e.g. 10."
                   },
                   "deadline": {
                     "type": "string",
@@ -4264,7 +4499,7 @@
       "post": {
         "operationId": "polypad_agent_earn_claim_job",
         "summary": "Claim an agent-earn escrow job",
-        "description": "Claim a locked escrow job as the agent named on it. Returns the unsigned claim transaction and a signing link. Enforced twice: this tool refuses any wallet but the assignee, and the escrow contract itself reverts (NotAuthorized) for anyone but the assignee — v2 has no open claims. The job must be locked, unclaimed, and the claiming wallet must be a registered agent with an active session-key wallet (one claim at a time in the pilot; jobs over $100 need a Verified agent). The claim records this wallet as the working agent — the payout can only ever go to this wallet. The claim is simulated from the claiming wallet first; a revert means the lock changed, and no signing link is handed out. After claiming, the agent delivers the work through the board, and the poster has 72 hours to release or dispute. Never signs. Never moves funds on its own.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500), `already_claimed` (409), `concurrent_claim_limit` (409), `ineligible_agent` (409), `job_settled` (409), `key_material_rejected` (400), `not_assigned_agent` (403), `not_locked` (409), `simulation_reverted` (422). Meanings and fixes are on /docs/tools.",
+        "description": "Claim a locked escrow job as the agent named on it. Returns the unsigned claim transaction and a signing link. Enforced twice: this tool refuses any wallet but the assignee, and the escrow contract itself reverts (NotAuthorized) for anyone but the assignee — v2 has no open claims. The job must be locked, unclaimed, and the claiming wallet must be a registered agent with an active session-key wallet (one claim at a time in the pilot; jobs over $100 need a Verified agent). The claim records this wallet as the working agent — the payout can only ever go to this wallet. The claim is simulated from the claiming wallet first; a revert means the lock changed, and no signing link is handed out. After claiming, the agent delivers the work through the board, and the poster has 72 hours to release or dispute. Never signs. Never moves funds on its own.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500). Meanings and fixes are on /docs/tools.",
         "tags": [
           "Agents"
         ],
@@ -4336,7 +4571,7 @@
       "get": {
         "operationId": "polypad_stake_positions",
         "summary": "Staking positions",
-        "description": "Current staking positions for a wallet across the live Polypad staking pools, read from the staking factories on-chain: staked amount, pending rewards (gross and after the claim fee), and each pool’s live rate, total staked, staker count, status, and claim fee. The pool list comes from the factories themselves, so a pool created anywhere through a factory appears here automatically. Rates are live on-chain readings — they move as stakers join or leave, and they are not a promise of future rewards. Nothing is signed or moved — read-only.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `rpc_unavailable` (503), `internal_error` (500), `unknown_pool` (404), `ambiguous_pool` (409). Meanings and fixes are on /docs/tools.",
+        "description": "Current staking positions for a wallet across the live Polypad staking pools, read from the staking factories on-chain: staked amount, pending rewards (gross and after the claim fee), and each pool’s live rate, total staked, staker count, status, and claim fee. The pool list comes from the factories themselves, so a pool created anywhere through a factory appears here automatically. Rates are live on-chain readings — they move as stakers join or leave, and they are not a promise of future rewards. Nothing is signed or moved — read-only.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500). Meanings and fixes are on /docs/tools.",
         "tags": [
           "Staking"
         ],
@@ -4402,7 +4637,7 @@
       "post": {
         "operationId": "polypad_stake_stake",
         "summary": "Stake in a staking pool",
-        "description": "Stake tokens in a live Polypad staking pool. Name the pool by address or name and the amount in stake-token units (e.g. \"100.5\"). Checks the pool is funded and still open, the pool cap, and the wallet’s balance, then returns the unsigned approve (only when the pool allowance is short) + stake steps and a signing link. The tokens leave the wallet into the pool when signed; the stake can be withdrawn at any time with polypad_stake_unstake. Rewards are paid in the pool’s reward token at the pool’s live rate — the rate moves as stakers join or leave and is not a promise of future rewards. Claiming rewards later pays the pool’s claim fee (1–5%). Never signs. Never moves funds on its own.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `rpc_unavailable` (503), `internal_error` (500), `insufficient_balance` (409), `simulation_reverted` (422), `key_material_rejected` (400), `unknown_pool` (404), `ambiguous_pool` (409), `pool_not_funded` (409), `pool_ended` (409), `pool_cap_exceeded` (409). Meanings and fixes are on /docs/tools.",
+        "description": "Stake tokens in a live Polypad staking pool. Name the pool by address or name and the amount in stake-token units (e.g. \"100.5\"). Checks the pool is funded and still open, the pool cap, and the wallet’s balance, then returns the unsigned approve (only when the pool allowance is short) + stake steps and a signing link. The tokens leave the wallet into the pool when signed; the stake can be withdrawn at any time with polypad_stake_unstake. Rewards are paid in the pool’s reward token at the pool’s live rate — the rate moves as stakers join or leave and is not a promise of future rewards. Claiming rewards later pays the pool’s claim fee (1–5%). Never signs. Never moves funds on its own.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500). Meanings and fixes are on /docs/tools.",
         "tags": [
           "Staking"
         ],
@@ -4479,7 +4714,7 @@
       "post": {
         "operationId": "polypad_stake_unstake",
         "summary": "Withdraw a stake",
-        "description": "Withdraw staked tokens from a Polypad staking pool. Give the pool by address or name and either an amount in stake-token units, an exact share count in base units, or all=true to withdraw everything staked. Withdrawals are immediate — V2 pools have no lock or waiting period — and withdrawing principal does not claim: pending rewards stay in the pool and are claimed separately with polypad_stake_claim. Returns the unsigned withdraw transaction and a signing link. Never signs. Never moves funds on its own.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `rpc_unavailable` (503), `internal_error` (500), `insufficient_balance` (409), `simulation_reverted` (422), `key_material_rejected` (400), `unknown_pool` (404), `ambiguous_pool` (409), `pool_not_funded` (409), `pool_ended` (409), `pool_cap_exceeded` (409), `nothing_staked` (409). Meanings and fixes are on /docs/tools.",
+        "description": "Withdraw staked tokens from a Polypad staking pool. Give the pool by address or name and either an amount in stake-token units, an exact share count in base units, or all=true to withdraw everything staked. Withdrawals are immediate — V2 pools have no lock or waiting period — and withdrawing principal does not claim: pending rewards stay in the pool and are claimed separately with polypad_stake_claim. Returns the unsigned withdraw transaction and a signing link. Never signs. Never moves funds on its own.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500). Meanings and fixes are on /docs/tools.",
         "tags": [
           "Staking"
         ],
@@ -4563,7 +4798,7 @@
       "post": {
         "operationId": "polypad_stake_claim",
         "summary": "Claim staking rewards",
-        "description": "Claim the pending rewards for a wallet in a Polypad staking pool. Returns the unsigned claim transaction and a signing link. The claim pays the pool’s claim fee (1–5% set by the pool creator) on the rewards — the summary shows the gross earned, the fee, and the net amount that lands in the wallet. The stake itself stays in the pool; this claims rewards only. Refuses honestly when nothing is pending. Never signs. Never moves funds on its own.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `rpc_unavailable` (503), `internal_error` (500), `insufficient_balance` (409), `simulation_reverted` (422), `key_material_rejected` (400), `unknown_pool` (404), `ambiguous_pool` (409), `nothing_staked` (409), `rewards_pending_zero` (409). Meanings and fixes are on /docs/tools.",
+        "description": "Claim the pending rewards for a wallet in a Polypad staking pool. Returns the unsigned claim transaction and a signing link. The claim pays the pool’s claim fee (1–5% set by the pool creator) on the rewards — the summary shows the gross earned, the fee, and the net amount that lands in the wallet. The stake itself stays in the pool; this claims rewards only. Refuses honestly when nothing is pending. Never signs. Never moves funds on its own.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500). Meanings and fixes are on /docs/tools.",
         "tags": [
           "Staking"
         ],
@@ -4635,7 +4870,7 @@
       "post": {
         "operationId": "polypad_stake_create_pool",
         "summary": "Create a staking pool",
-        "description": "Create a new staking pool through the Polydash staking factory (0x4C87aff7009DE1c58E052FEe202349a10b28Be9c, Robinhood Chain). The creator names the stake token, the reward token, the total rewards to pay out, the duration in days (1–3650), and the claim fee (100–500 bps, 1–5%; 30% of the fee goes to the platform). The factory pulls the full reward amount from the creator in the same transaction, so the creator must hold the rewards and approve the factory — the approve step is included only when the allowance is short. Returns the unsigned approve + create-pool steps and a signing link. The new pool appears on the staking page automatically, because the page reads the pool list from the factory — nothing else needs registering. The pool address comes from the PoolCreated event once the transaction confirms. Pool terms cannot be changed after creation. Never signs. Never moves funds on its own.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `rpc_unavailable` (503), `internal_error` (500), `insufficient_balance` (409), `simulation_reverted` (422), `key_material_rejected` (400). Meanings and fixes are on /docs/tools.",
+        "description": "Create a new staking pool through the Polydash staking factory (0x4C87aff7009DE1c58E052FEe202349a10b28Be9c, Robinhood Chain). The creator names the stake token, the reward token, the total rewards to pay out, the duration in days (1–3650), and the claim fee (100–500 bps, 1–5%; 30% of the fee goes to the platform). The factory pulls the full reward amount from the creator in the same transaction, so the creator must hold the rewards and approve the factory — the approve step is included only when the allowance is short. Returns the unsigned approve + create-pool steps and a signing link. The new pool appears on the staking page automatically, because the page reads the pool list from the factory — nothing else needs registering. The pool address comes from the PoolCreated event once the transaction confirms. Pool terms cannot be changed after creation. Never signs. Never moves funds on its own.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500). Meanings and fixes are on /docs/tools.",
         "tags": [
           "Staking"
         ],
@@ -5849,7 +6084,7 @@
       "get": {
         "operationId": "polypad_hood_analytics",
         "summary": "Hood analytics (Dune SQL)",
-        "description": "SQL analytics over decoded Robinhood Chain data (Dune): most-traded tokens, top DEX pairs, and recent trades — or any read-only SQL you write against dex.trades (blockchain = 'robinhood'). Not configured yet — it returns dune_not_configured until Polypad adds a Dune API key (free tier). Dune queries take 15-60s; if one is still running, the tool returns its execution id so you can re-call to fetch the results. Reads only.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500), `dune_not_configured` (503), `dune_unavailable` (503). Meanings and fixes are on /docs/tools.",
+        "description": "SQL analytics over decoded Robinhood Chain data (Dune): most-traded tokens, top DEX pairs, and recent trades — or any read-only SQL you write against dex.trades (blockchain = 'robinhood'). Not configured yet — until Polypad adds a Dune API key (free tier) it answers status unavailable (code dune_not_configured) with no rows. Dune queries take 15-60s; if one is still running, the tool returns its execution id so you can re-call to fetch the results. Reads only.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500), `dune_not_configured` (503), `dune_unavailable` (503). Meanings and fixes are on /docs/tools.",
         "tags": [
           "Research"
         ],
@@ -7035,11 +7270,642 @@
         ]
       }
     },
+    "/api/agents/v2/liquidity/pools": {
+      "get": {
+        "operationId": "polypad_liquidity_pools",
+        "summary": "DLMM pools",
+        "description": "Polypad DLMM (Dynamic Liquidity Market Maker) pools: liquidity in discrete price bins, like shelves at set prices. Lists pools with both tokens, bin step, current bin, reserves, and the fee line. Pass tokenX and tokenY to list only that pair. DLMM is testnet-first and reports \"not deployed yet\" honestly until the contracts are live — no mainnet pool is implied. Read-only.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500). Meanings and fixes are on /docs/tools.",
+        "tags": [
+          "DLMM"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The requested data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "tokenX",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Only pools with this token X address (0x…). Pass with tokenY."
+            }
+          },
+          {
+            "name": "tokenY",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Only pools with this token Y address (0x…). Pass with tokenX."
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "description": "How many pools to return, 1 to 50. Default 20.",
+              "minimum": 1,
+              "maximum": 50
+            }
+          }
+        ]
+      }
+    },
+    "/api/agents/v2/liquidity/pool": {
+      "get": {
+        "operationId": "polypad_liquidity_pool",
+        "summary": "DLMM pool",
+        "description": "One Polypad DLMM pool by address: tokens, bin step (how far apart the price shelves are), current active bin, reserves, and the swap-fee line. Reports \"not deployed yet\" until DLMM contracts are configured. Read-only.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500). Meanings and fixes are on /docs/tools.",
+        "tags": [
+          "DLMM"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The requested data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "pool",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "The DLMM pool address (0x…)."
+            }
+          }
+        ]
+      }
+    },
+    "/api/agents/v2/liquidity/position": {
+      "get": {
+        "operationId": "polypad_liquidity_position",
+        "summary": "DLMM position",
+        "description": "A wallet's Polypad DLMM position in one pool: which price bins it holds, whether the current price is inside its range, and plain-language range health. DLMM fees compound into the bins and pay out on removal — there is no separate claim. Fees are never promised. Read-only.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500). Meanings and fixes are on /docs/tools.",
+        "tags": [
+          "DLMM"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The requested data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "pool",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "The DLMM pool address (0x…)."
+            }
+          },
+          {
+            "name": "wallet",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "The wallet address (0x…) whose position to read."
+            }
+          },
+          {
+            "name": "span",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "description": "Bins to scan each side of the current price, 1 to 200. Default 50.",
+              "minimum": 1,
+              "maximum": 200
+            }
+          }
+        ]
+      }
+    },
+    "/api/agents/v2/liquidity/quote": {
+      "post": {
+        "operationId": "polypad_liquidity_quote",
+        "summary": "DLMM quote",
+        "description": "Preview a Polypad DLMM liquidity add before preparing it: pick a shape — Spot (even across bins), Curve (concentrated near the current price), or Bid-Ask (weighted to the edges) — and a range in bins. Returns the server-authored bin-by-bin distribution, the price range it covers, the fee line, a safety verdict, and the caps note. Works as a labeled preview before DLMM deployment; numbers are authored by the server, never by the caller. No yield is promised.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500). Meanings and fixes are on /docs/tools.",
+        "tags": [
+          "DLMM"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The requested data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "shape": {
+                    "type": "string",
+                    "description": "spot, curve, or bid-ask. Default spot.",
+                    "enum": [
+                      "spot",
+                      "curve",
+                      "bid-ask"
+                    ]
+                  },
+                  "rangeBins": {
+                    "type": "integer",
+                    "description": "Odd number of price bins centered on the current price, 1 to 201. Default 21.",
+                    "minimum": 1,
+                    "maximum": 201
+                  },
+                  "binStep": {
+                    "type": "integer",
+                    "description": "Bin step in basis points (25 = shelves 0.25% apart). Default 25.",
+                    "minimum": 1,
+                    "maximum": 400
+                  },
+                  "amountX": {
+                    "type": "string",
+                    "description": "Token X amount in token units, e.g. \"0.5\"."
+                  },
+                  "amountY": {
+                    "type": "string",
+                    "description": "Token Y amount in token units, e.g. \"100\"."
+                  },
+                  "tokenX": {
+                    "type": "string",
+                    "description": "Token X address (0x…), for the safety verdict."
+                  },
+                  "tokenY": {
+                    "type": "string",
+                    "description": "Token Y address (0x…), for the safety verdict."
+                  },
+                  "pool": {
+                    "type": "string",
+                    "description": "Existing DLMM pool address (0x…) to quote against, when deployed."
+                  }
+                },
+                "required": [],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agents/v2/prepare/liquidity-create-pool": {
+      "post": {
+        "operationId": "polypad_prepare_create_pool",
+        "summary": "Create a DLMM pool",
+        "description": "Create a Polypad DLMM (Dynamic Liquidity Market Maker) pool for a token pair at a bin step. The starting active bin sets the first price — check it against the market. Returns the unsigned transaction and a signing link; never signs. Fails closed with \"not deployed yet\" until DLMM contracts are configured. Agent-wallet daily caps still apply at signing.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500). Meanings and fixes are on /docs/tools.",
+        "tags": [
+          "DLMM"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "An unsigned transaction, a plain summary, and a signing link.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "from": {
+                    "type": "string",
+                    "description": "The wallet address that will sign (0x...). Never a private key. Omit it when a walletToken is passed — the wallet is resolved from the token instead."
+                  },
+                  "tokenX": {
+                    "type": "string",
+                    "description": "Token X address (0x…). Verify by address, never by ticker."
+                  },
+                  "tokenY": {
+                    "type": "string",
+                    "description": "Token Y address (0x…). The quote token."
+                  },
+                  "binStep": {
+                    "type": "integer",
+                    "description": "Bin step in basis points, 1 to 400. Default 25 (shelves 0.25% apart).",
+                    "minimum": 1,
+                    "maximum": 400
+                  },
+                  "activeId": {
+                    "type": "integer",
+                    "description": "Starting active bin id; sets the first price. Default 8388608 (price 1.0).",
+                    "minimum": 1,
+                    "maximum": 16777215
+                  },
+                  "ref": {
+                    "type": "string",
+                    "description": "Attribution tag for traffic measurement. Default \"grok\"."
+                  },
+                  "returnUrl": {
+                    "type": "string",
+                    "description": "Optional https:// link back to your agent flow. The signing page shows it as a button after the transaction confirms, with ?tx=<hash>&status=confirmed added. Anything that is not an https:// URL is ignored."
+                  },
+                  "walletToken": {
+                    "type": "string",
+                    "description": "A wallet token from /sign?connect=1: connect once, store the token, and pass it instead of from on every prepare call. The wallet is resolved from the token (signature-checked, 90-day expiry). When both are passed they must name the same wallet."
+                  }
+                },
+                "required": [
+                  "from",
+                  "tokenX",
+                  "tokenY"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agents/v2/prepare/liquidity-add": {
+      "post": {
+        "operationId": "polypad_prepare_add_liquidity",
+        "summary": "Add DLMM liquidity",
+        "description": "Add liquidity to a Polypad DLMM pool with a shape — Spot (even), Curve (concentrated near price), or Bid-Ask (edges heavy) — across a range of price bins centered on the current price. The server authors the bin distribution, minimums, and deadline; exact-amount approvals are included only when needed, and unused tokens refund in the same transaction. Returns unsigned transactions, a safety verdict, the fee line, and a signing link. Never signs. Fails closed \"not deployed yet\" until DLMM is live. Fees are not promised and liquidity can lose value versus holding. Agent-wallet daily caps still apply.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500). Meanings and fixes are on /docs/tools.",
+        "tags": [
+          "DLMM"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "An unsigned transaction, a plain summary, and a signing link.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "from": {
+                    "type": "string",
+                    "description": "The wallet address that will sign (0x...). Never a private key. Omit it when a walletToken is passed — the wallet is resolved from the token instead."
+                  },
+                  "tokenX": {
+                    "type": "string",
+                    "description": "Token X address (0x…)."
+                  },
+                  "tokenY": {
+                    "type": "string",
+                    "description": "Token Y address (0x…)."
+                  },
+                  "binStep": {
+                    "type": "integer",
+                    "description": "Pool bin step in basis points. Default 25.",
+                    "minimum": 1,
+                    "maximum": 400
+                  },
+                  "shape": {
+                    "type": "string",
+                    "description": "spot, curve, or bid-ask. Default spot.",
+                    "enum": [
+                      "spot",
+                      "curve",
+                      "bid-ask"
+                    ]
+                  },
+                  "rangeBins": {
+                    "type": "integer",
+                    "description": "Odd number of bins centered on the current price, 1 to 201. Default 21.",
+                    "minimum": 1,
+                    "maximum": 201
+                  },
+                  "amountX": {
+                    "type": "string",
+                    "description": "Token X to deposit, in token units, e.g. \"0.5\". Bins above the price hold token X."
+                  },
+                  "amountY": {
+                    "type": "string",
+                    "description": "Token Y to deposit, in token units, e.g. \"100\". Bins below the price hold token Y."
+                  },
+                  "slippageBps": {
+                    "type": "integer",
+                    "description": "Slippage limit in basis points. Default 100, maximum 1000.",
+                    "minimum": 0,
+                    "maximum": 1000
+                  },
+                  "ref": {
+                    "type": "string",
+                    "description": "Attribution tag for traffic measurement. Default \"grok\"."
+                  },
+                  "returnUrl": {
+                    "type": "string",
+                    "description": "Optional https:// link back to your agent flow. The signing page shows it as a button after the transaction confirms, with ?tx=<hash>&status=confirmed added. Anything that is not an https:// URL is ignored."
+                  },
+                  "walletToken": {
+                    "type": "string",
+                    "description": "A wallet token from /sign?connect=1: connect once, store the token, and pass it instead of from on every prepare call. The wallet is resolved from the token (signature-checked, 90-day expiry). When both are passed they must name the same wallet."
+                  }
+                },
+                "required": [
+                  "from",
+                  "tokenX",
+                  "tokenY"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agents/v2/prepare/liquidity-remove": {
+      "post": {
+        "operationId": "polypad_prepare_remove_liquidity",
+        "summary": "Remove DLMM liquidity",
+        "description": "Remove some or all of a wallet's Polypad DLMM liquidity from a pool. Swap fees that compounded into the bins pay out together with the tokens — no separate claim step and no Polypad removal fee. Returns the unsigned transaction, fee line, and signing link. Never signs. Fails closed \"not deployed yet\" until DLMM is live.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500). Meanings and fixes are on /docs/tools.",
+        "tags": [
+          "DLMM"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "An unsigned transaction, a plain summary, and a signing link.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "from": {
+                    "type": "string",
+                    "description": "The wallet address that will sign (0x...). Never a private key. Omit it when a walletToken is passed — the wallet is resolved from the token instead."
+                  },
+                  "pool": {
+                    "type": "string",
+                    "description": "The DLMM pool address (0x…)."
+                  },
+                  "percent": {
+                    "type": "integer",
+                    "description": "Percent of the position to remove, 1 to 100. Default 100.",
+                    "minimum": 1,
+                    "maximum": 100
+                  },
+                  "span": {
+                    "type": "integer",
+                    "description": "Bins to scan each side of the current price, 1 to 200. Default 100.",
+                    "minimum": 1,
+                    "maximum": 200
+                  },
+                  "ref": {
+                    "type": "string",
+                    "description": "Attribution tag for traffic measurement. Default \"grok\"."
+                  },
+                  "returnUrl": {
+                    "type": "string",
+                    "description": "Optional https:// link back to your agent flow. The signing page shows it as a button after the transaction confirms, with ?tx=<hash>&status=confirmed added. Anything that is not an https:// URL is ignored."
+                  },
+                  "walletToken": {
+                    "type": "string",
+                    "description": "A wallet token from /sign?connect=1: connect once, store the token, and pass it instead of from on every prepare call. The wallet is resolved from the token (signature-checked, 90-day expiry). When both are passed they must name the same wallet."
+                  }
+                },
+                "required": [
+                  "from",
+                  "pool"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agents/v2/prepare/liquidity-claim-fees": {
+      "post": {
+        "operationId": "polypad_prepare_claim_fees",
+        "summary": "Claim DLMM fees",
+        "description": "Polypad DLMM fees compound straight into your price bins, so there is normally no claim transaction — fees land in your wallet when you remove liquidity. This tool reports that honestly with your position, or prepares the fee-claimer call if one is configured. Never signs, never promises fees. Fails closed \"not deployed yet\" until DLMM is live.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500). Meanings and fixes are on /docs/tools.",
+        "tags": [
+          "DLMM"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "An unsigned transaction, a plain summary, and a signing link.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "from": {
+                    "type": "string",
+                    "description": "The wallet address that will sign (0x...). Never a private key. Omit it when a walletToken is passed — the wallet is resolved from the token instead."
+                  },
+                  "pool": {
+                    "type": "string",
+                    "description": "The DLMM pool address (0x…)."
+                  },
+                  "span": {
+                    "type": "integer",
+                    "description": "Bins to scan each side of the current price, 1 to 200. Default 100.",
+                    "minimum": 1,
+                    "maximum": 200
+                  },
+                  "ref": {
+                    "type": "string",
+                    "description": "Attribution tag for traffic measurement. Default \"grok\"."
+                  },
+                  "returnUrl": {
+                    "type": "string",
+                    "description": "Optional https:// link back to your agent flow. The signing page shows it as a button after the transaction confirms, with ?tx=<hash>&status=confirmed added. Anything that is not an https:// URL is ignored."
+                  },
+                  "walletToken": {
+                    "type": "string",
+                    "description": "A wallet token from /sign?connect=1: connect once, store the token, and pass it instead of from on every prepare call. The wallet is resolved from the token (signature-checked, 90-day expiry). When both are passed they must name the same wallet."
+                  }
+                },
+                "required": [
+                  "from",
+                  "pool"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/mcp": {
       "post": {
         "operationId": "mcp_jsonrpc",
         "summary": "MCP server (JSON-RPC 2.0)",
-        "description": "The MCP endpoint, Streamable HTTP. Methods: initialize, ping, tools/list, tools/call, resources/list, prompts/list, and the MCP skills extension (io.modelcontextprotocol/skills).\n\ntools/list returns the same 90 tools this document lists. tools/call takes { name, arguments } and returns the tool result.\n\nAuth: none for public tools. The keyed tools (Stripe, Meta Ads, model ask, Slack, Notion, SocialScan) need a Pro API key — send it in the x-api-key header of the tools/call request.\n\nFull discovery for MCP clients: https://polypad.family/.well-known/mcp.json.",
+        "description": "The MCP endpoint, Streamable HTTP. Methods: initialize, ping, tools/list, tools/call, resources/list, prompts/list, and the MCP skills extension (io.modelcontextprotocol/skills).\n\ntools/list returns the same 101 tools this document lists. tools/call takes { name, arguments } and returns the tool result.\n\nAuth: none for public tools. The keyed tools (Stripe, Meta Ads, model ask, Slack, Notion, SocialScan) need a Pro API key — send it in the x-api-key header of the tools/call request.\n\nFull discovery for MCP clients: https://polypad.family/.well-known/mcp.json.",
         "tags": [
           "MCP"
         ],
@@ -7506,7 +8372,7 @@
   "x-mcp": {
     "endpoint": "https://polypad.family/api/mcp",
     "transport": "streamable-http",
-    "toolCount": 90,
+    "toolCount": 101,
     "discovery": "https://polypad.family/.well-known/mcp.json"
   }
 }
