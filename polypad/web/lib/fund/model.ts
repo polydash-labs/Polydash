@@ -176,9 +176,12 @@ export function utf8Size(value: string): number {
   return new TextEncoder().encode(value).length;
 }
 
-export function fundStatus(vaultStatus: number, publicOpen: boolean): FundStatus {
+export function fundStatus(vaultStatus: number, publicOpen: boolean, raiseDeadlineSec?: number): FundStatus {
   if (vaultStatus === 2) return 'investing';
   if (vaultStatus !== 0) return 'closed';
+  // Deadline passed while the vault still reads Raising (e.g. the Polyfund,
+  // closed Dec 16, 2026): the raise is over, not open.
+  if (raiseDeadlineSec && raiseDeadlineSec * 1000 <= Date.now()) return 'closed';
   if (!publicOpen) return 'waiting';
   return 'open';
 }

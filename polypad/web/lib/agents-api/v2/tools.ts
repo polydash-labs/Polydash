@@ -43,6 +43,7 @@ import {
   wormholeEnabled,
 } from './wormhole';
 import { isPayAgentTool, payAgentEnabled, preparePayAgent } from './pay-agent';
+import { createSettleInvoice, prepareSettle } from './settle';
 import { claimEarnJob, createEarnJob, isEarnPrepareTool, listEarnJobs } from './agent-earn';
 import { listStakePositions, prepareClaim, prepareCreatePool, prepareStake, prepareUnstake } from './agent-staking';
 import { PAY_TOKENS } from '@/lib/agents/pay-tokens';
@@ -854,6 +855,39 @@ export const TOOLS: Tool[] = [
       ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
     }, ['from', 'recipient']),
     handler: async (ctx, i, m) => preparePayAgent(ctx, i, m),
+  },
+  {
+    name: 'polypad_settle_create_invoice',
+    title: 'Create a Settle invoice (pay from tokenized stocks)',
+    description: 'Polypad Settle: create a USD invoice an agent can pay directly from a tokenized stock position — Robinhood Stock Tokens on Robinhood Chain (default) or Reality rTokens / Backed xStocks on Arbitrum One (chain: "arbitrum") — no selling first, no custody. Returns a stateless invoice code and a pay link to send the payer. NON-US PERSONS ONLY: Stock Tokens are restricted for US persons, US geo is refused, and nonUsPerson:true attestation is required. At most $25,000. Unaudited.',
+    kind: 'prepare', method: 'POST', path: 'prepare/settle-invoice',
+    inputSchema: obj({
+      payee: str('Wallet address that receives payment (0x...).'),
+      amountUsd: num('Invoice amount in USD, 1 to 25,000.', { minimum: 1, maximum: 25000 }),
+      memo: str('Optional memo shown to the payer, up to 140 characters.'),
+      dueDays: int('Optional days until due, 1 to 90.', { minimum: 1, maximum: 90 }),
+      chain: str('Chain the invoice is payable on: "hood" (Robinhood Chain, default) or "arbitrum" (Arbitrum One).', { enum: ['hood', 'arbitrum'] }),
+      nonUsPerson: bool('Required true: attest the parties are not US persons and are outside the United States.'),
+      ref: REF,
+    }, ['payee', 'amountUsd', 'nonUsPerson']),
+    handler: async (ctx, i, m) => createSettleInvoice(ctx, i, m),
+  },
+  {
+    name: 'polypad_settle_prepare',
+    title: 'Pay a Settle invoice from a tokenized stock',
+    description: 'Pay a Polypad Settle invoice from a tokenized stock. Robinhood Chain (default): Robinhood Stock Tokens, quantity at the live Robinhood bid. Arbitrum One (chain: "arbitrum", or an invoice created for Arbitrum): Reality rTokens (rNVDA, rAAPL, rTSLA, rSPY, rQQQ, rGOOGL, rMSFT, rMETA, rAMZN, rCOIN, rMSTR, rMU) or Backed xStocks (NVDAx, AAPLx…), quantity at the live market price. mode direct (default): one unsigned transfer of the stock token itself to the payee. mode stablecoin (usdg on Hood): sell first, then transfer the invoice amount in USDG (Hood) or USDC (Arbitrum); on Arbitrum the call fails honestly if no aggregator route covers the invoice. Returns unsigned transaction(s) + signing link; never signs, never holds funds. NON-US PERSONS ONLY: US geo refused, nonUsPerson:true required. Above $1,000 needs confirmLarge. Unaudited.',
+    kind: 'prepare', method: 'POST', path: 'prepare/settle-pay',
+    inputSchema: obj({
+      from: FROM,
+      invoice: str('The invoice code from polypad_settle_create_invoice.'),
+      symbol: str('Stock token to pay from. Hood: NVDA, AAPL, TSLA. Arbitrum: rNVDA / rAAPL (Reality) or NVDAx / AAPLx (Backed xStock).'),
+      mode: str('"direct" (payee gets the stock token) or "stablecoin" (sell first, payee gets USDG on Hood / USDC on Arbitrum; "usdg" also accepted). Default direct.', { enum: ['direct', 'stablecoin', 'usdg', 'usdc'] }),
+      chain: str('Chain: "hood" (default) or "arbitrum". Must match the chain the invoice was created for.', { enum: ['hood', 'arbitrum'] }),
+      nonUsPerson: bool('Required true: attest the payer is not a US person and is outside the United States.'),
+      confirmLarge: CONFIRM,
+      ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
+    }, ['from', 'invoice', 'symbol', 'nonUsPerson']),
+    handler: async (ctx, i, m) => prepareSettle(ctx, i, m),
   },
   {
     name: 'polypad_agent_verification_status',

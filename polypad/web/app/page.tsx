@@ -66,7 +66,7 @@ export default async function HomePage() {
               href="/funds/0x7c1d31629ac68aebe83f230edbc7eacfc26285ef"
               className="text-[13px] font-medium text-emerald-400 transition-colors hover:text-emerald-300"
             >
-              Buy a Polyfund share — 0.01 ETH
+              The Polyfund raise has closed — view the fund
             </Link>
             <Link href="/funds" className="text-[13px] text-white/60 transition-colors hover:text-white">
               See live Tokenized Funds

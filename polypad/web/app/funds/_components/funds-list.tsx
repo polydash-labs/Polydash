@@ -49,10 +49,9 @@ import { V2FundsSection } from './v2-funds-section';
 const FUND_PLACEHOLDER_LOGO = '/polydash-mark-white.png';
 import { V3FundsSection } from './v3-funds-section';
 
-/** The Polyfund — the live raise featured under the hero. */
+/** The Polyfund — featured under the hero; its raise closed Dec 16, 2026. */
 const POLYFUND_ADDRESS = '0x7c1d31629ac68aebe83f230edbc7eacfc26285ef';
 /** Fallback raise end (Dec 16, 2026) used only until the live deadline loads. */
-const POLYFUND_RAISE_END = new Date('2026-12-16T22:20:00-08:00').getTime();
 
 const usd0 = (v: number) => v.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
 
@@ -98,7 +97,7 @@ function toFundSummary(f: Phase3Summary & { raiseDeadline?: number }): FundSumma
     raised: f.raised,
     vaultStatus: f.status,
     raiseDeadline: f.raiseDeadline ?? 0,
-    status: fundStatus(f.status, f.publicOpen),
+    status: fundStatus(f.status, f.publicOpen, f.raiseDeadline),
     balance: 0n,
     generation: 2,
   };
@@ -168,9 +167,6 @@ export function FundsList({ initialWire, initialTvl }: { initialWire?: FundsList
   const showMore = true;
 
   const polyfund = v3Funds?.find((f) => f.address.toLowerCase() === POLYFUND_ADDRESS);
-  const polyfundDeadlineMs = polyfund && polyfund.raiseDeadline > 0 ? polyfund.raiseDeadline * 1000 : POLYFUND_RAISE_END;
-  // Whole days remaining, same rounding as the fund card.
-  const polyfundDaysLeft = Math.max(0, Math.floor((polyfundDeadlineMs - Date.now()) / 86_400_000));
 
   const sharesSold = useMemo(() => allFunds.reduce((a, f) => a + Number(f.totalMinted), 0), [allFunds]);
 
@@ -191,9 +187,9 @@ export function FundsList({ initialWire, initialTvl }: { initialWire?: FundsList
       note: 'NFT shares held across all tokenized funds.',
     },
     {
-      value: String(polyfundDaysLeft),
-      label: 'Days left in the Polyfund raise',
-      note: 'Polydash Growth Fund · 0.01 ETH per share · 200 shares.',
+      value: polyfund ? `${polyfund.totalMinted.toString()} / ${polyfund.maxSupply.toString()}` : '2 / 200',
+      label: 'Polyfund shares sold — raise closed',
+      note: 'Polydash Growth Fund · raise closed Dec 16, 2026.',
     },
   ];
 
@@ -242,11 +238,11 @@ export function FundsList({ initialWire, initialTvl }: { initialWire?: FundsList
         </section>
       )}
 
-      {/* 2 · Featured — the live Polyfund raise */}
+      {/* 2 · Featured — the Polyfund, raise closed */}
       {!isArbitrum && !isFiltering && (polyfund || v3Funds === undefined) && (
         <section className="mx-auto max-w-6xl px-4 sm:px-6 pt-14 sm:pt-20">
           <div className={EMERALD_CARD_STRONG}>
-            <p className={KICKER}>Featured — the live raise</p>
+            <p className={KICKER}>Featured — raise closed Dec 16, 2026</p>
             <div className="mt-2 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <h2 className="text-[18px] font-semibold text-white">Polydash Growth Fund (the Polyfund)</h2>
@@ -255,11 +251,11 @@ export function FundsList({ initialWire, initialTvl }: { initialWire?: FundsList
                   <span className="mx-2 text-white/25">·</span>
                   {polyfund ? `${formatFundEth(polyfund.mintPrice)} ETH per share` : '0.01 ETH per share'}
                   <span className="mx-2 text-white/25">·</span>
-                  {polyfundDaysLeft} {polyfundDaysLeft === 1 ? 'day' : 'days'} left
+                  raise closed — new shares are no longer for sale
                 </p>
               </div>
               <Link href={`/funds/${POLYFUND_ADDRESS}`} className={`${CTA_PRIMARY} shrink-0`}>
-                Buy a share
+                View the fund
               </Link>
             </div>
           </div>
@@ -288,7 +284,7 @@ export function FundsList({ initialWire, initialTvl }: { initialWire?: FundsList
           <SectionHead
             kicker="The LP-dividend flywheel"
             title="Mint a share. The vault does the work."
-            sub="The Polyfund is an LP-Dividend Tokenized Fund (Strategy #6): your ETH goes into the vault, the vault puts it to work, and the fees and rewards it earns flow back to share holders as dividends."
+            sub="The Polyfund is an LP-Dividend Tokenized Fund (Strategy #6). Its raise closed Dec 16, 2026 — this is how the Strategy works for funds that are open: ETH goes into the vault, the vault puts it to work, and the fees and rewards it earns flow back to share holders as dividends."
           />
           <FlowDiagram
             layers={[

@@ -112,7 +112,7 @@ async function readFund(
     raised: readField(vaultRes[1], 0n),
     vaultStatus,
     raiseDeadline,
-    status: fundStatus(vaultStatus, publicOpen),
+    status: fundStatus(vaultStatus, publicOpen, raiseDeadline),
     balance,
     generation,
   };
