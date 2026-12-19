@@ -131,7 +131,7 @@ interface Balance {
 function modelLabel(modelId: string): string {
   if (modelId === "gpt-6.2-sol") return "GPT-6.2 Sol (default · ~1¢ a reply)";
   if (modelId === "gpt-6.3-astra") return "GPT-6.3 Astra (Max power · ~4¢ a reply)";
-  if (modelId === "gpt-4o-mini") return "GPT-4o-mini (cheaper)";
+  if (modelId === "gpt-6-luna") return "GPT-6 Luna (economy · cheapest)";
   return modelId;
 }
 
@@ -311,7 +311,7 @@ export default function ChatClient() {
   const [token, setToken] = useState("");
   const [balance, setBalance] = useState<Balance | null>(null);
   const [loadError, setLoadError] = useState("");
-  const [models, setModels] = useState<string[]>(["gpt-6.2-sol", "gpt-6.3-astra", "gpt-4o-mini"]);
+  const [models, setModels] = useState<string[]>(["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6-luna"]);
   const [model, setModel] = useState("gpt-6.2-sol");
   // Live search rides on the hosted OpenAI key and is billed per search
   // on top of the reply (see lib/credits/hosted.ts). Auto by default:
@@ -1849,7 +1849,7 @@ export default function ChatClient() {
       // fastest reasoning effort ("none"; the server maps it to "low"
       // on models that reject none, like GPT-6.2 Sol), Research mode
       // runs "medium". The server validates this and drops the field
-      // for models that reject it (gpt-4o-mini).
+      // for models that reject it (the pre-GPT-5 line).
       reasoning: route.reasoning,
       tools: [...POLYPAD_READONLY_TOOL_DEFS, ...(google ? GOOGLE_HOSTED_TOOL_DEFS : [])],
     };

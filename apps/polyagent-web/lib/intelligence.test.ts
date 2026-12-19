@@ -42,9 +42,9 @@ test("eval: explain fund deeply is complex and upgrades", () => {
 });
 
 test("routing never overrides a deliberate economy or Max power pick", () => {
-  const mini = routeTurn({ text: "Debug this python bug", selectedModel: "gpt-4o-mini", mode: "chat" });
-  assert.equal(mini.model, "gpt-4o-mini");
-  assert.equal(mini.reasoning, "medium");
+  const luna = routeTurn({ text: "Debug this python bug", selectedModel: "gpt-6-luna", mode: "chat" });
+  assert.equal(luna.model, "gpt-6-luna");
+  assert.equal(luna.reasoning, "medium");
   const astra = routeTurn({ text: "hello", selectedModel: "gpt-6.3-astra", mode: "chat" });
   assert.equal(astra.model, "gpt-6.3-astra");
   assert.equal(astra.reasoning, "none");

@@ -67,16 +67,16 @@ export default function PricingPage() {
           reply costs about 4¢. Pick it in the model picker in chat for the hardest questions.
         </li>
         <li>
-          <strong>gpt-4o-mini (economy)</strong> — $0.15 per 1M input tokens, $0.60 per 1M output
-          tokens. Cached input is $0.075 per 1M tokens. Pick it in the model picker in chat when
+          <strong>GPT-6 Luna (economy)</strong> — $0.10 per 1M input tokens, $0.50 per 1M output
+          tokens. Cached input is $0.01 per 1M tokens. Pick it in the model picker in chat when
           you want the cheapest replies.
         </li>
       </ul>
       <p>
         Long replies cost more on the bigger models because output tokens are the expensive
-        part — a 4,000-token reply is about 1¢ on mini, about 4¢ on Sol, and about 16¢ on
-        Astra. Sol and Astra are reasoning models: their hidden reasoning tokens are billed as
-        output tokens, so they count toward the reply&apos;s cost.
+        part — a 4,000-token reply is about 1¢ on Luna, about 4¢ on Sol, and about 16¢ on
+        Astra. Sol, Astra, and Luna are reasoning models: their hidden reasoning tokens are
+        billed as output tokens, so they count toward the reply&apos;s cost.
       </p>
       <p>
         Cached input is billed at the cached rate above, per model.

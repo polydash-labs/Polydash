@@ -66,9 +66,9 @@ const COMPLETED = JSON.stringify({
 });
 
 describe("hosted model allowlist (GET /api/credits/models)", () => {
-  it("defaults to GPT-6.2 Sol, GPT-6.3 Astra Max power, gpt-4o-mini economy", () => {
+  it("defaults to GPT-6.2 Sol, GPT-6.3 Astra Max power, GPT-6 Luna economy", () => {
     assert.deepEqual(allowedModels({}), {
-      models: ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-4o-mini"],
+      models: ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6-luna"],
       default: "gpt-6.2-sol",
     });
   });
@@ -82,12 +82,12 @@ describe("hosted model allowlist (GET /api/credits/models)", () => {
 
   it("falls back to the first listed model when Sol is not listed", () => {
     assert.deepEqual(
-      allowedModels({ POLYAGENT_CREDITS_ALLOWED_MODELS: "gpt-4o-mini" }),
-      { models: ["gpt-4o-mini"], default: "gpt-4o-mini" },
+      allowedModels({ POLYAGENT_CREDITS_ALLOWED_MODELS: "gpt-6-luna" }),
+      { models: ["gpt-6-luna"], default: "gpt-6-luna" },
     );
   });
 
-  it("per-model pricing: Sol, Astra, and mini each meter at their own rate", () => {
+  it("per-model pricing: Sol, Astra, and Luna each meter at their own rate", () => {
     const env = { POLYAGENT_CREDITS_INPUT_USD_PER_MILLION: "1.75", POLYAGENT_CREDITS_OUTPUT_USD_PER_MILLION: "14" };
     // Table wins over the legacy env rates for known models.
     assert.equal(hostedPricing(env, "gpt-6.2-sol").inputUsdPerMillion, 2.0);
@@ -96,6 +96,11 @@ describe("hosted model allowlist (GET /api/credits/models)", () => {
     assert.equal(hostedPricing(env, "gpt-6.3-astra").inputUsdPerMillion, 8.0);
     assert.equal(hostedPricing(env, "gpt-6.3-astra").outputUsdPerMillion, 40.0);
     assert.equal(hostedPricing(env, "gpt-6.3-astra").cachedInputUsdPerMillion, 0.4);
+    assert.equal(hostedPricing(env, "gpt-6-luna").inputUsdPerMillion, 0.1);
+    assert.equal(hostedPricing(env, "gpt-6-luna").outputUsdPerMillion, 0.5);
+    assert.equal(hostedPricing(env, "gpt-6-luna").cachedInputUsdPerMillion, 0.01);
+    // gpt-4o-mini (economy until Dec 19, 2026) stays priced so an env
+    // allowlist still naming it meters correctly until Jan 14, 2027.
     assert.equal(hostedPricing(env, "gpt-4o-mini").outputUsdPerMillion, 0.6);
     // Unknown allowlisted model falls back to the env rates.
     assert.equal(hostedPricing(env, "gpt-4o").inputUsdPerMillion, 1.75);
@@ -821,9 +826,12 @@ describe("reasoning effort per mode (Dec 12, 2026 latency pass)", () => {
     assert.equal(reasoningEffortFor("gpt-5.2", "xhigh"), undefined);
     assert.equal(reasoningEffortFor("gpt-5.2", "banana"), undefined);
     assert.equal(reasoningEffortFor("gpt-5.2", undefined), undefined);
-    // gpt-4o-mini rejects the reasoning field entirely.
+    // Pre-GPT-5 models reject the reasoning field entirely.
     assert.equal(reasoningEffortFor("gpt-4o-mini", "none"), undefined);
     assert.equal(reasoningEffortFor("gpt-4o-mini", "medium"), undefined);
+    // The economy pick (GPT-6 Luna) accepts "none" — fast chat stays fast.
+    assert.equal(reasoningEffortFor("gpt-6-luna", "none"), "none");
+    assert.equal(reasoningEffortFor("gpt-6-luna", "medium"), "medium");
     // GPT-6.2/6.3 (Jon's new default + Max power, Dec 12) reject "none"
     // with a 400 and default to medium: fast chat maps to "low", their
     // fastest setting — never omit (that would ride medium) or 400.
@@ -873,18 +881,19 @@ describe("reasoning effort per mode (Dec 12, 2026 latency pass)", () => {
     assert.deepEqual(sent.reasoning, { effort: "medium" });
   });
 
-  it("omits reasoning for the economy model instead of 400ing the turn", async () => {
+  it("sends the fastest effort (none) for the economy model", async () => {
     const { store, userId } = await fundedStore();
     let sent: Record<string, unknown> = {};
     const result = await runHostedChatStream(
       store, ENV, userId,
-      { messages: [{ role: "user", content: "hello" }], model: "gpt-4o-mini", requestId: "req-effort-mini-1" },
+      { messages: [{ role: "user", content: "hello" }], model: "gpt-6-luna", requestId: "req-effort-luna-1" },
       sseFetch([COMPLETED], (body) => { sent = body; }),
       NOW,
     );
     assert.equal(result.ok, true);
     if (!result.ok) return;
     await collectEvents(result.stream);
-    assert.equal("reasoning" in sent, false);
+    assert.equal(sent.model, "gpt-6-luna");
+    assert.deepEqual(sent.reasoning, { effort: "none" });
   });
 });
