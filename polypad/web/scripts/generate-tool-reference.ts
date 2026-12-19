@@ -6,7 +6,12 @@
  * The /docs/tools page renders from that JSON, so the reference can never
  * drift from the code: if a tool changes, re-run this script.
  *
- *   npx tsx scripts/generate-tool-reference.ts
+ *   LONGBOW_PREPARE_ENABLED=true WORMHOLE_VERIFY_ENABLED=true \
+ *     PAY_AGENT_ENABLED=true STOCK_TOKENS_ENABLED=true \
+ *     npm run docs:tools
+ *
+ * The env flags must match Production (Morpho prepares stay off) so the
+ * per-tool `visible` flags match what tools/list returns live.
  *
  * Do NOT edit the JSON by hand — edit the tool definitions (or the sample /
  * error maps in this file) and re-run.
@@ -96,6 +101,8 @@ const GROUPS: Record<string, string> = {
   polypad_verify_payment: 'Verify',
   polypad_verify_delivery: 'Verify',
   polypad_pay_agent: 'Pay',
+  polypad_settle_create_invoice: 'Settle',
+  polypad_settle_prepare: 'Settle',
   polypad_agent_verification_status: 'Agents',
   polypad_agent_verify_stake: 'Agents',
   polypad_stock_token_prices: 'Stock Tokens',
@@ -236,6 +243,10 @@ const KNOWN_ERRORS: Record<string, { status: number; meaning: string }> = {
   notion_not_configured: { status: 503, meaning: 'Notion search is not configured yet — Polypad needs a Notion integration token (NOTION_API_KEY).' },
   notion_unavailable: { status: 503, meaning: 'Notion did not answer. Try again shortly.' },
   ambiguous_project: { status: 409, meaning: 'More than one project matches. Use the project slug.' },
+  invalid_invoice: { status: 400, meaning: 'The Settle invoice code is missing, mistyped, or could not be read. Ask the payee for a fresh code from polypad_settle_create_invoice.' },
+  settle_region_restricted: { status: 403, meaning: 'Polypad Settle is not available in the United States or its territories. Tokenized stocks are restricted for US persons.' },
+  settle_attestation_required: { status: 403, meaning: 'Settle is for non-US persons only. Resend with "nonUsPerson": true to attest the payer is not a US person and is outside the United States.' },
+  insufficient_liquidity: { status: 409, meaning: 'No aggregator route can cover the full invoice amount right now. Pay direct (the payee gets the stock token), try a smaller invoice, or try again shortly.' },
 };
 
 /** Errors every tool can return, whatever it does. */
@@ -266,6 +277,8 @@ const TOOL_ERRORS: Record<string, string[]> = {
   polypad_verify_payment: ['wormhole_verify_disabled', 'wormhole_budget_exceeded', 'wormhole_rate_limited', 'wormhole_unavailable'],
   polypad_verify_delivery: ['wormhole_verify_disabled'],
   polypad_pay_agent: ['pay_agent_disabled', 'agent_not_found', 'ambiguous_agent', 'amount_too_large', 'confirm_large_required', 'insufficient_balance', 'simulation_reverted', 'payload_too_large', 'key_material_rejected', 'price_unavailable', 'score_unavailable'],
+  polypad_settle_create_invoice: ['settle_region_restricted', 'settle_attestation_required', 'payload_too_large', 'key_material_rejected'],
+  polypad_settle_prepare: ['invalid_invoice', 'settle_region_restricted', 'settle_attestation_required', 'confirm_large_required', 'insufficient_balance', 'insufficient_liquidity', 'stock_token_halted', 'stock_tokens_unavailable', 'simulation_reverted', 'payload_too_large', 'key_material_rejected'],
   polypad_morpho_markets: ['morpho_unavailable'],
   polypad_morpho_market: ['not_found', 'ambiguous_market', 'morpho_unavailable'],
   polypad_morpho_position: ['not_found', 'ambiguous_market', 'morpho_unavailable'],
@@ -360,6 +373,9 @@ const SAMPLES: Record<string, unknown> = {
   agentMark: true,
   ref: 'grok',
   recipient: 'Quant Trader',
+  payee: EXAMPLE_WALLET,
+  invoice: 'example-invoice-code',
+  nonUsPerson: true,
   amountUsd: '10',
   side: 'buy',
   what: 'assets',
@@ -392,7 +408,9 @@ const SAMPLES: Record<string, unknown> = {
   entryPriceUsd: 60000,
 };
 
-function sampleFor(field: string, schema: Record<string, unknown>): unknown {
+function sampleFor(field: string, schema: Record<string, unknown>, toolName?: string): unknown {
+  if (toolName?.startsWith('polypad_settle_') && field === 'symbol') return 'NVDA';
+  if (toolName === 'polypad_settle_create_invoice' && field === 'amountUsd') return 10;
   if (field in SAMPLES) return SAMPLES[field];
   const s = schema as { enum?: unknown[]; minimum?: number; type?: string };
   if (Array.isArray(s.enum) && s.enum.length > 0) return s.enum[0];
@@ -416,7 +434,7 @@ function main() {
     const required = new Set(t.inputSchema.required ?? []);
     const exampleArgs: Record<string, unknown> = {};
     for (const field of Object.keys(props)) {
-      if (required.has(field)) exampleArgs[field] = sampleFor(field, props[field]);
+      if (required.has(field)) exampleArgs[field] = sampleFor(field, props[field], t.name);
     }
 
     const errorCodes = [...new Set([...UNIVERSAL_ERRORS, ...(TOOL_ERRORS[t.name] ?? [])])];
