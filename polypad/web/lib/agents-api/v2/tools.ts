@@ -1452,7 +1452,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_liquidity_pools',
     title: 'DLMM pools',
-    description: 'Polypad DLMM (Dynamic Liquidity Market Maker) pools: liquidity in discrete price bins, like shelves at set prices. Lists pools with both tokens, bin step, current bin, reserves, and the fee line. Pass tokenX and tokenY to list only that pair. DLMM is testnet-first and reports "not deployed yet" honestly until the contracts are live — no mainnet pool is implied. Read-only.',
+    description: 'Polypad DLMM (Dynamic Liquidity Market Maker) pools: liquidity in discrete price bins, like shelves at set prices. Lists pools with both tokens, bin step, current bin, reserves, and the fee line. Pass tokenX and tokenY to list only that pair. DLMM is live on Robinhood Chain mainnet since Dec 15, 2026. Read-only.',
     kind: 'read', method: 'GET', path: 'liquidity/pools',
     inputSchema: obj({
       tokenX: str('Only pools with this token X address (0x…). Pass with tokenY.'),
@@ -1464,7 +1464,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_liquidity_pool',
     title: 'DLMM pool',
-    description: 'One Polypad DLMM pool by address: tokens, bin step (how far apart the price shelves are), current active bin, reserves, and the swap-fee line. Reports "not deployed yet" until DLMM contracts are configured. Read-only.',
+    description: 'One Polypad DLMM pool by address: tokens, bin step (how far apart the price shelves are), current active bin, reserves, and the swap-fee line. DLMM is live on Robinhood Chain mainnet since Dec 15, 2026. Read-only.',
     kind: 'read', method: 'GET', path: 'liquidity/pool',
     inputSchema: obj({ pool: str('The DLMM pool address (0x…).') }, ['pool']),
     handler: async (ctx, i) => getLiquidityPool(ctx, i),
@@ -1484,7 +1484,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_liquidity_quote',
     title: 'DLMM quote',
-    description: 'Preview a Polypad DLMM liquidity add before preparing it: pick a shape — Spot (even across bins), Curve (concentrated near the current price), or Bid-Ask (weighted to the edges) — and a range in bins. Returns the server-authored bin-by-bin distribution, the price range it covers, the fee line, a safety verdict, and the caps note. Works as a labeled preview before DLMM deployment; numbers are authored by the server, never by the caller. No yield is promised.',
+    description: 'Preview a Polypad DLMM liquidity add before preparing it: pick a shape — Spot (even across bins), Curve (concentrated near the current price), or Bid-Ask (weighted to the edges) — and a range in bins. Returns the server-authored bin-by-bin distribution, the price range it covers, the fee line, a safety verdict, and the caps note. DLMM is live on Robinhood Chain mainnet since Dec 15, 2026; numbers are authored by the server, never by the caller. No yield is promised.',
     kind: 'read', method: 'POST', path: 'liquidity/quote',
     inputSchema: obj({
       shape: str('spot, curve, or bid-ask. Default spot.', { enum: ['spot', 'curve', 'bid-ask'] }),
@@ -1501,7 +1501,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_prepare_create_pool',
     title: 'Create a DLMM pool',
-    description: 'Create a Polypad DLMM (Dynamic Liquidity Market Maker) pool for a token pair at a bin step. The starting active bin sets the first price — check it against the market. Returns the unsigned transaction and a signing link; never signs. Fails closed with "not deployed yet" until DLMM contracts are configured. Agent-wallet daily caps still apply at signing.',
+    description: 'Create a Polypad DLMM (Dynamic Liquidity Market Maker) pool for a token pair at a bin step. The starting active bin sets the first price — check it against the market. Returns the unsigned transaction and a signing link; never signs. DLMM is live on Robinhood Chain mainnet (since Dec 15, 2026); prepares fail closed if contracts are not configured. Agent-wallet daily caps still apply at signing.',
     kind: 'prepare', method: 'POST', path: 'prepare/liquidity-create-pool',
     inputSchema: obj({
       from: FROM,
@@ -1516,7 +1516,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_prepare_add_liquidity',
     title: 'Add DLMM liquidity',
-    description: 'Add liquidity to a Polypad DLMM pool with a shape — Spot (even), Curve (concentrated near price), or Bid-Ask (edges heavy) — across a range of price bins centered on the current price. The server authors the bin distribution, minimums, and deadline; exact-amount approvals are included only when needed, and unused tokens refund in the same transaction. Returns unsigned transactions, a safety verdict, the fee line, and a signing link. Never signs. Fails closed "not deployed yet" until DLMM is live. Fees are not promised and liquidity can lose value versus holding. Agent-wallet daily caps still apply.',
+    description: 'Add liquidity to a Polypad DLMM pool with a shape — Spot (even), Curve (concentrated near price), or Bid-Ask (edges heavy) — across a range of price bins centered on the current price. The server authors the bin distribution, minimums, and deadline; exact-amount approvals are included only when needed, and unused tokens refund in the same transaction. Returns unsigned transactions, a safety verdict, the fee line, and a signing link. Never signs. DLMM is live on Robinhood Chain mainnet (since Dec 15, 2026); prepares fail closed if contracts are not configured. Fees are not promised and liquidity can lose value versus holding. Agent-wallet daily caps still apply.',
     kind: 'prepare', method: 'POST', path: 'prepare/liquidity-add',
     inputSchema: obj({
       from: FROM,
@@ -1535,7 +1535,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_prepare_remove_liquidity',
     title: 'Remove DLMM liquidity',
-    description: 'Remove some or all of a wallet\'s Polypad DLMM liquidity from a pool. Swap fees that compounded into the bins pay out together with the tokens — no separate claim step and no Polypad removal fee. Returns the unsigned transaction, fee line, and signing link. Never signs. Fails closed "not deployed yet" until DLMM is live.',
+    description: 'Remove some or all of a wallet\'s Polypad DLMM liquidity from a pool. Swap fees that compounded into the bins pay out together with the tokens — no separate claim step and no Polypad removal fee. Returns the unsigned transaction, fee line, and signing link. Never signs. DLMM is live on Robinhood Chain mainnet (since Dec 15, 2026); prepares fail closed if contracts are not configured.',
     kind: 'prepare', method: 'POST', path: 'prepare/liquidity-remove',
     inputSchema: obj({
       from: FROM,
@@ -1549,7 +1549,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_prepare_claim_fees',
     title: 'Claim DLMM fees',
-    description: 'Polypad DLMM fees compound straight into your price bins, so there is normally no claim transaction — fees land in your wallet when you remove liquidity. This tool reports that honestly with your position, or prepares the fee-claimer call if one is configured. Never signs, never promises fees. Fails closed "not deployed yet" until DLMM is live.',
+    description: 'Polypad DLMM fees compound straight into your price bins, so there is normally no claim transaction — fees land in your wallet when you remove liquidity. This tool reports that honestly with your position, or prepares the fee-claimer call if one is configured. Never signs, never promises fees. DLMM is live on Robinhood Chain mainnet (since Dec 15, 2026); prepares fail closed if contracts are not configured.',
     kind: 'prepare', method: 'POST', path: 'prepare/liquidity-claim-fees',
     inputSchema: obj({
       from: FROM,

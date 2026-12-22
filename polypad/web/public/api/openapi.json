@@ -7274,7 +7274,7 @@
       "get": {
         "operationId": "polypad_liquidity_pools",
         "summary": "DLMM pools",
-        "description": "Polypad DLMM (Dynamic Liquidity Market Maker) pools: liquidity in discrete price bins, like shelves at set prices. Lists pools with both tokens, bin step, current bin, reserves, and the fee line. Pass tokenX and tokenY to list only that pair. DLMM is testnet-first and reports \"not deployed yet\" honestly until the contracts are live — no mainnet pool is implied. Read-only.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500). Meanings and fixes are on /docs/tools.",
+        "description": "Polypad DLMM (Dynamic Liquidity Market Maker) pools: liquidity in discrete price bins, like shelves at set prices. Lists pools with both tokens, bin step, current bin, reserves, and the fee line. Pass tokenX and tokenY to list only that pair. DLMM is live on Robinhood Chain mainnet since Dec 15, 2026. Read-only.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500). Meanings and fixes are on /docs/tools.",
         "tags": [
           "DLMM"
         ],
@@ -7340,7 +7340,7 @@
       "get": {
         "operationId": "polypad_liquidity_pool",
         "summary": "DLMM pool",
-        "description": "One Polypad DLMM pool by address: tokens, bin step (how far apart the price shelves are), current active bin, reserves, and the swap-fee line. Reports \"not deployed yet\" until DLMM contracts are configured. Read-only.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500). Meanings and fixes are on /docs/tools.",
+        "description": "One Polypad DLMM pool by address: tokens, bin step (how far apart the price shelves are), current active bin, reserves, and the swap-fee line. DLMM is live on Robinhood Chain mainnet since Dec 15, 2026. Read-only.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500). Meanings and fixes are on /docs/tools.",
         "tags": [
           "DLMM"
         ],
@@ -7452,7 +7452,7 @@
       "post": {
         "operationId": "polypad_liquidity_quote",
         "summary": "DLMM quote",
-        "description": "Preview a Polypad DLMM liquidity add before preparing it: pick a shape — Spot (even across bins), Curve (concentrated near the current price), or Bid-Ask (weighted to the edges) — and a range in bins. Returns the server-authored bin-by-bin distribution, the price range it covers, the fee line, a safety verdict, and the caps note. Works as a labeled preview before DLMM deployment; numbers are authored by the server, never by the caller. No yield is promised.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500). Meanings and fixes are on /docs/tools.",
+        "description": "Preview a Polypad DLMM liquidity add before preparing it: pick a shape — Spot (even across bins), Curve (concentrated near the current price), or Bid-Ask (weighted to the edges) — and a range in bins. Returns the server-authored bin-by-bin distribution, the price range it covers, the fee line, a safety verdict, and the caps note. DLMM is live on Robinhood Chain mainnet since Dec 15, 2026; numbers are authored by the server, never by the caller. No yield is promised.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500). Meanings and fixes are on /docs/tools.",
         "tags": [
           "DLMM"
         ],
@@ -7542,7 +7542,7 @@
       "post": {
         "operationId": "polypad_prepare_create_pool",
         "summary": "Create a DLMM pool",
-        "description": "Create a Polypad DLMM (Dynamic Liquidity Market Maker) pool for a token pair at a bin step. The starting active bin sets the first price — check it against the market. Returns the unsigned transaction and a signing link; never signs. Fails closed with \"not deployed yet\" until DLMM contracts are configured. Agent-wallet daily caps still apply at signing.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500). Meanings and fixes are on /docs/tools.",
+        "description": "Create a Polypad DLMM (Dynamic Liquidity Market Maker) pool for a token pair at a bin step. The starting active bin sets the first price — check it against the market. Returns the unsigned transaction and a signing link; never signs. DLMM is live on Robinhood Chain mainnet (since Dec 15, 2026); prepares fail closed if contracts are not configured. Agent-wallet daily caps still apply at signing.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500). Meanings and fixes are on /docs/tools.",
         "tags": [
           "DLMM"
         ],
@@ -7631,7 +7631,7 @@
       "post": {
         "operationId": "polypad_prepare_add_liquidity",
         "summary": "Add DLMM liquidity",
-        "description": "Add liquidity to a Polypad DLMM pool with a shape — Spot (even), Curve (concentrated near price), or Bid-Ask (edges heavy) — across a range of price bins centered on the current price. The server authors the bin distribution, minimums, and deadline; exact-amount approvals are included only when needed, and unused tokens refund in the same transaction. Returns unsigned transactions, a safety verdict, the fee line, and a signing link. Never signs. Fails closed \"not deployed yet\" until DLMM is live. Fees are not promised and liquidity can lose value versus holding. Agent-wallet daily caps still apply.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500). Meanings and fixes are on /docs/tools.",
+        "description": "Add liquidity to a Polypad DLMM pool with a shape — Spot (even), Curve (concentrated near price), or Bid-Ask (edges heavy) — across a range of price bins centered on the current price. The server authors the bin distribution, minimums, and deadline; exact-amount approvals are included only when needed, and unused tokens refund in the same transaction. Returns unsigned transactions, a safety verdict, the fee line, and a signing link. Never signs. DLMM is live on Robinhood Chain mainnet (since Dec 15, 2026); prepares fail closed if contracts are not configured. Fees are not promised and liquidity can lose value versus holding. Agent-wallet daily caps still apply.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500). Meanings and fixes are on /docs/tools.",
         "tags": [
           "DLMM"
         ],
@@ -7743,7 +7743,7 @@
       "post": {
         "operationId": "polypad_prepare_remove_liquidity",
         "summary": "Remove DLMM liquidity",
-        "description": "Remove some or all of a wallet's Polypad DLMM liquidity from a pool. Swap fees that compounded into the bins pay out together with the tokens — no separate claim step and no Polypad removal fee. Returns the unsigned transaction, fee line, and signing link. Never signs. Fails closed \"not deployed yet\" until DLMM is live.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500). Meanings and fixes are on /docs/tools.",
+        "description": "Remove some or all of a wallet's Polypad DLMM liquidity from a pool. Swap fees that compounded into the bins pay out together with the tokens — no separate claim step and no Polypad removal fee. Returns the unsigned transaction, fee line, and signing link. Never signs. DLMM is live on Robinhood Chain mainnet (since Dec 15, 2026); prepares fail closed if contracts are not configured.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500). Meanings and fixes are on /docs/tools.",
         "tags": [
           "DLMM"
         ],
@@ -7827,7 +7827,7 @@
       "post": {
         "operationId": "polypad_prepare_claim_fees",
         "summary": "Claim DLMM fees",
-        "description": "Polypad DLMM fees compound straight into your price bins, so there is normally no claim transaction — fees land in your wallet when you remove liquidity. This tool reports that honestly with your position, or prepares the fee-claimer call if one is configured. Never signs, never promises fees. Fails closed \"not deployed yet\" until DLMM is live.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500). Meanings and fixes are on /docs/tools.",
+        "description": "Polypad DLMM fees compound straight into your price bins, so there is normally no claim transaction — fees land in your wallet when you remove liquidity. This tool reports that honestly with your position, or prepares the fee-claimer call if one is configured. Never signs, never promises fees. DLMM is live on Robinhood Chain mainnet (since Dec 15, 2026); prepares fail closed if contracts are not configured.\n\nNo key needed. Send a Pro API key in the x-api-key header for 10x the rate limits.\n\nErrors: `invalid_params` (400), `invalid_api_key` (401), `rate_limited` (429), `rpc_unavailable` (503), `internal_error` (500). Meanings and fixes are on /docs/tools.",
         "tags": [
           "DLMM"
         ],

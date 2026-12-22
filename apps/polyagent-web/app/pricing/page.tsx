@@ -133,7 +133,7 @@ export default function PricingPage() {
       </div>
 
       <p>
-        Prices are OpenAI&apos;s published list prices as of Dec 12, 2026. If OpenAI changes a
+        Prices are OpenAI&apos;s published list prices as of Dec 19, 2026. If OpenAI changes a
         price, the server meters at the new rate and this page is updated to match.
       </p>
     </main>

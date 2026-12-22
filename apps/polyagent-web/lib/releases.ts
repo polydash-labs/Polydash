@@ -8,6 +8,7 @@ export interface ReleaseAsset {
 
 export interface GithubRelease {
   tag_name: string;
+  published_at?: string | null;
   name?: string | null;
   draft: boolean;
   prerelease: boolean;
@@ -28,14 +29,30 @@ export function releaseVersion(tag: string): string | null {
 export type DesktopOs = "mac" | "windows" | "linux";
 
 export function chooseRelease(releases: GithubRelease[]): GithubRelease | null {
-  return (
-    releases.find(
-      (release) =>
-        !release.draft &&
-        release.tag_name.startsWith(RELEASE_TAG_PREFIX) &&
-        release.tag_name !== "polyagent-stable",
-    ) ?? null
+  // GitHub's list order is not version order (v0.1.9 was offered over
+  // v0.1.12), so pick the highest version; published date breaks ties.
+  const candidates = releases.filter(
+    (release) =>
+      !release.draft &&
+      release.tag_name.startsWith(RELEASE_TAG_PREFIX) &&
+      release.tag_name !== "polyagent-stable",
   );
+  candidates.sort((a, b) => {
+    const byVersion = compareVersions(releaseVersion(b.tag_name), releaseVersion(a.tag_name));
+    if (byVersion !== 0) return byVersion;
+    return (b.published_at ?? "").localeCompare(a.published_at ?? "");
+  });
+  return candidates[0] ?? null;
+}
+
+function compareVersions(a: string | null, b: string | null): number {
+  const pa = (a ?? "").split(".").map((n) => Number.parseInt(n, 10) || 0);
+  const pb = (b ?? "").split(".").map((n) => Number.parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
 }
 
 export function pickDownloads(assets: ReleaseAsset[]): Record<DesktopOs, ReleaseAsset | null> {
