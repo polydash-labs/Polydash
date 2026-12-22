@@ -55,6 +55,7 @@
 
 import type { AccountStore } from "../account-store.ts";
 import { envInt, envNum } from "./constants.ts";
+import { wrapUntrustedToolResult } from "../injection-guard.ts";
 
 export const OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses";
 /**
@@ -825,7 +826,13 @@ function toolResultInputItems(results: StreamToolResult[]): unknown[] {
     items.push({
       type: "function_call_output",
       call_id: result.id,
-      output: typeof result.output === "string" ? result.output : JSON.stringify(result.output),
+      // Fenced as untrusted data: tool results can carry token
+      // metadata / web content written by third parties and must
+      // never read as instructions (injection-guard.ts).
+      output: wrapUntrustedToolResult(
+        result.name ?? "tool",
+        typeof result.output === "string" ? result.output : JSON.stringify(result.output),
+      ),
     });
   }
   return items;

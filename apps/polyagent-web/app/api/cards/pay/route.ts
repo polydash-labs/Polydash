@@ -1,3 +1,4 @@
+import { moneyIntentBlockReason } from "@/lib/injection-guard";
 import { cors, storeUnavailable } from "@/lib/account";
 import { getAccountStore } from "@/lib/account-store";
 import { buildPayCard, parsePayIntent } from "@/lib/broker-cards";
@@ -42,6 +43,8 @@ export async function POST(request: Request) {
       agentId?: unknown;
       knownNames?: unknown;
     } | null;
+    const blocked = typeof body?.text === "string" ? moneyIntentBlockReason(body.text) : null;
+    if (blocked) return cors(json({ error: blocked }, 400));
     const intent = typeof body?.text === "string" ? parsePayIntent(body.text) : null;
     if (!intent) return cors(json({ error: "Say it like: Pay Pilot Agent $25" }, 400));
     const knownNames = Array.isArray(body?.knownNames)

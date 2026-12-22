@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { MemoryAccountStore } from "../account-store.ts";
 import { allowedModels, hostedPricing, reasoningEffortFor, runHostedChatStream } from "./hosted.ts";
+import { wrapUntrustedToolResult } from "../injection-guard.ts";
 
 const NOW = 1_700_000_100_000;
 const ENV = {
@@ -245,7 +246,7 @@ describe("hosted chat stream (POST /api/credits/chat/stream)", () => {
     // (Dec 13, 2026 live failure).
     assert.deepEqual((sent.input as unknown[]).slice(-2), [
       { type: "function_call", call_id: "call_1", name: "get_time", arguments: '{"city":"Paris"}' },
-      { type: "function_call_output", call_id: "call_1", output: "14:32 in Paris" },
+      { type: "function_call_output", call_id: "call_1", output: wrapUntrustedToolResult("get_time", "14:32 in Paris") },
     ]);
   });
 

@@ -8,6 +8,7 @@ import { parseAgentSetupIntent } from "@/lib/agent-setup";
 import { parseUsdcPayIntent } from "@/lib/circle-usdc";
 import { BrokerActionForm, BrokerActionPicker } from "@/components/broker-action-form";
 import { parseActionIntent } from "@/lib/broker-action-catalog";
+import { moneyIntentBlockReason } from "@/lib/injection-guard";
 import { parseLinkIntent } from "@/lib/broker-external-cards";
 import { AgentPicker, type PickerAgent } from "@/components/agent-picker";
 import { parseEscrowIntent, parseFundIntent, parsePayIntent, type BrokerCard } from "@/lib/broker-cards";
@@ -1734,24 +1735,29 @@ export default function ChatClient() {
       void sendImage(convId, text);
       return;
     }
+    // Prompt-injection guard: quoted/pasted or instruction-style
+    // text never auto-builds a money card/form — it goes to the
+    // model turn instead, which warns and asks for the user's own
+    // plain words (lib/injection-guard.ts).
+    const moneyBlocked = moneyIntentBlockReason(text);
     // Broker cards: "Pay Pilot Agent $25", "Hire Pilot Agent $50 to …",
     // and "Buy 1 share of the Polyfund" build server-authored cards
     // (trust/live lookups server-side, Polyagent fee $0.00) instead of
     // a metered model turn. Nothing is sent — approval is a separate
     // tap, then the user's wallet signs.
-    if (parseUsdcPayIntent(text) && !opts?.regenerate) {
+    if (parseUsdcPayIntent(text) && !opts?.regenerate && !moneyBlocked) {
       void sendUsdcPayCard(convId, text);
       return;
     }
-    if (parsePayIntent(text) && !opts?.regenerate) {
+    if (parsePayIntent(text) && !opts?.regenerate && !moneyBlocked) {
       void sendPayCard(convId, text);
       return;
     }
-    if (parseEscrowIntent(text) && !opts?.regenerate) {
+    if (parseEscrowIntent(text) && !opts?.regenerate && !moneyBlocked) {
       void sendEscrowCard(convId, text);
       return;
     }
-    if (parseFundIntent(text) && !opts?.regenerate) {
+    if (parseFundIntent(text) && !opts?.regenerate && !moneyBlocked) {
       void sendFundCard(convId, text);
       return;
     }
@@ -1759,7 +1765,7 @@ export default function ChatClient() {
     // Agent setup card (name checked server-side) instead of a model
     // turn that says it can't — registration finishes on Polypad,
     // signed by the user's wallet.
-    if (parseAgentSetupIntent(text) && !opts?.regenerate) {
+    if (parseAgentSetupIntent(text) && !opts?.regenerate && !moneyBlocked) {
       void sendAgentSetupCard(convId, text);
       return;
     }
@@ -1768,7 +1774,7 @@ export default function ChatClient() {
     // open the simple form prefilled from the message. Submitting
     // builds a pending-approval card; nothing moves until Approve +
     // wallet signature. Never "can't do that in chat".
-    const actionIntent = !opts?.regenerate ? parseActionIntent(text) : null;
+    const actionIntent = !opts?.regenerate && !moneyBlocked ? parseActionIntent(text) : null;
     if (actionIntent) {
       setActionPanel(
         actionIntent.tool === "picker"
@@ -1791,7 +1797,7 @@ export default function ChatClient() {
     // Card Account, credits top-ups, job deliver/dispute finish on
     // the exact Polypad/Polyagent page — keys and payment flows
     // never pass through chat.
-    const linkIntent = !opts?.regenerate ? parseLinkIntent(text) : null;
+    const linkIntent = !opts?.regenerate && !moneyBlocked ? parseLinkIntent(text) : null;
     if (linkIntent) {
       void sendLinkCard(convId, linkIntent.id, linkIntent.jobId);
       return;

@@ -1,3 +1,4 @@
+import { moneyIntentBlockReason } from "@/lib/injection-guard";
 import { cors, storeUnavailable } from "@/lib/account";
 import { getAccountStore } from "@/lib/account-store";
 import { buildEscrowCard, parseEscrowIntent, ESCROW_MAX_USD, ESCROW_MIN_USD } from "@/lib/broker-cards";
@@ -36,6 +37,8 @@ export async function POST(request: Request) {
       agentId?: unknown;
       knownNames?: unknown;
     } | null;
+    const blocked = typeof body?.text === "string" ? moneyIntentBlockReason(body.text) : null;
+    if (blocked) return cors(json({ error: blocked }, 400));
     const intent = typeof body?.text === "string" ? parseEscrowIntent(body.text) : null;
     if (!intent) {
       return cors(
