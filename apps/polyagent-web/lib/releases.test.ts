@@ -41,6 +41,20 @@ describe("releases", () => {
     );
   });
 
+  it("picks the highest version regardless of list order", () => {
+    const rel = (tag: string, published_at: string): GithubRelease => ({
+      tag_name: tag, draft: false, prerelease: false, published_at,
+      html_url: `https://github.com/polydash-labs/Polydash/releases/tag/${tag}`, assets: [],
+    });
+    // GitHub returned v0.1.9 first while v0.1.12 existed (Dec 21, 2026).
+    const chosen = chooseRelease([
+      rel("polyagent-v0.1.9", "2026-12-10T00:00:00Z"),
+      rel("polyagent-v0.1.12", "2026-12-16T06:49:00Z"),
+      rel("polyagent-v0.1.10", "2026-12-12T00:00:00Z"),
+    ]);
+    assert.equal(chosen?.tag_name, "polyagent-v0.1.12");
+  });
+
   it("reads the version from the release tag", () => {
     assert.equal(releaseVersion("polyagent-v0.1.1"), "0.1.1");
     assert.equal(releaseVersion("polyagent-v0.1.0"), "0.1.0");

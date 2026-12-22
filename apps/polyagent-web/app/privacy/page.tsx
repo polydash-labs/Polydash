@@ -51,9 +51,9 @@ export default function PrivacyPage() {
         desktop app, where their tokens stay in your OS keychain.
       </p>
       <p>
-        Payments and paid jobs are never executed from hosted chat. The
-        model can draft one with the exact amount and fee; approving it
-        happens in the desktop app with your wallet.
+        Payments and paid jobs in hosted chat are prepared as cards with
+        the exact amount and fee. Nothing moves until you approve and sign
+        in your own wallet; Polyagent never holds your money or your keys.
       </p>
 
       <h2>The desktop app</h2>

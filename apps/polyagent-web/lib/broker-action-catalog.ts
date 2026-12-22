@@ -722,7 +722,7 @@ export const BROKER_ACTIONS: BrokerActionDef[] = [
     warnings: () => ["Only the wallet named on the job can claim it — any other wallet is refused."],
   },
   // Polypad DLMM (Dynamic Liquidity Market Maker): liquidity in discrete
-  // price bins. Testnet-first; prepares fail closed "not deployed yet"
+  // price bins. Live on Robinhood Chain mainnet since Dec 15, 2026; prepares fail closed if unconfigured
   // until the DLMM contracts are configured, and the card says so.
   {
     tool: "polypad_prepare_add_liquidity",
@@ -731,7 +731,7 @@ export const BROKER_ACTIONS: BrokerActionDef[] = [
     blurb: "Put tokens into price bins in a DLMM pool. Pick a shape: Spot (even), Curve (near the price), or Bid-Ask (at the edges).",
     verdict: "caution",
     trustReason:
-      "DLMM is testnet-first and not deployed yet — preparing will refuse honestly until it is live. Liquidity can lose value versus holding, and swap fees are never promised. Check both token addresses, never just the tickers.",
+      "DLMM is live on Robinhood Chain mainnet since Dec 15, 2026. Liquidity can lose value versus holding, and swap fees are never promised. Check both token addresses, never just the tickers.",
     fields: [
       { name: "tokenX", label: "Token X (address)", kind: "address", required: true, placeholder: "0x…", help: "Bins above the current price hold token X." },
       { name: "tokenY", label: "Token Y (address)", kind: "address", required: true, placeholder: "0x…", help: "Bins below the current price hold token Y." },
@@ -749,7 +749,7 @@ export const BROKER_ACTIONS: BrokerActionDef[] = [
     hero: (a) => `Add DLMM liquidity — ${s(a, "shape") || "spot"} shape, ${s(a, "rangeBins") || "21"} bins`,
     warnings: (a) => [
       `Shape ${s(a, "shape") || "spot"} across ${s(a, "rangeBins") || "21"} bins at ${s(a, "binStep") || "25"} bps. Fee line: the pool's base swap fee (set by its bin-step preset) is shared with liquidity providers, a protocol share goes to Polypad, and fees compound into your bins. Fees are never promised.`,
-      "DLMM is not deployed yet (testnet first). Approving prepares nothing until it is live — the prepare will refuse and nothing will be sent.",
+      "DLMM is live on Robinhood Chain mainnet since Dec 15, 2026. Approving prepares an unsigned transaction; nothing moves until you sign in your wallet.",
       "Your agent wallet's daily cap still applies at signing.",
     ],
     validateExtra: (a) => {
@@ -766,7 +766,7 @@ export const BROKER_ACTIONS: BrokerActionDef[] = [
     blurb: "Start a new DLMM pool for a token pair. The starting bin sets the first price.",
     verdict: "caution",
     trustReason:
-      "Creating a pool sets its first price — a wrong starting bin invites arbitrage against the first liquidity. DLMM is not deployed yet, so preparing refuses until it is live.",
+      "Creating a pool sets its first price — a wrong starting bin invites arbitrage against the first liquidity. DLMM is live on Robinhood Chain mainnet since Dec 15, 2026.",
     fields: [
       { name: "tokenX", label: "Token X (address)", kind: "address", required: true, placeholder: "0x…" },
       { name: "tokenY", label: "Token Y (address)", kind: "address", required: true, placeholder: "0x…" },
@@ -776,7 +776,7 @@ export const BROKER_ACTIONS: BrokerActionDef[] = [
     hero: (a) => `Create a DLMM pool (${s(a, "binStep") || "25"} bps bins)`,
     warnings: () => [
       "Fee line: the bin-step preset sets the base swap fee; a protocol share goes to Polypad, the rest to liquidity providers. Fees are never promised.",
-      "DLMM is not deployed yet (testnet first) — preparing will refuse and nothing will be sent.",
+      "DLMM is live on Robinhood Chain mainnet since Dec 15, 2026. Nothing moves until you sign in your wallet.",
     ],
   },
   {
@@ -793,7 +793,7 @@ export const BROKER_ACTIONS: BrokerActionDef[] = [
     hero: (a) => `Remove ${s(a, "percent") || "100"}% of your DLMM liquidity`,
     warnings: () => [
       "Fee line: compounded swap fees pay out with your tokens. No separate claim, no removal fee.",
-      "DLMM is not deployed yet (testnet first) — preparing will refuse and nothing will be sent.",
+      "DLMM is live on Robinhood Chain mainnet since Dec 15, 2026. Nothing moves until you sign in your wallet.",
     ],
   },
   {
@@ -809,7 +809,7 @@ export const BROKER_ACTIONS: BrokerActionDef[] = [
     hero: () => "Check your DLMM fees (they compound into your bins)",
     warnings: () => [
       "Fee line: no claim fee and no claim transaction — fees are already in your bins and land in your wallet on removal.",
-      "DLMM is not deployed yet (testnet first) — preparing will refuse and nothing will be sent.",
+      "DLMM is live on Robinhood Chain mainnet since Dec 15, 2026. Nothing moves until you sign in your wallet.",
     ],
   },
 ];
