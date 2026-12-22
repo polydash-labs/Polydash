@@ -164,19 +164,21 @@ The output gives, per wallet: the Safe tx fields, the data, the nonce and the
 **3a. Pinned bytecode (review round 2, P1).** The script no longer trusts the signer's working tree or
 compiler. Both expected hashes are constants in the script, and `foundry.toml` pins solc `=0.8.38` for
 `PolypadSessionKeyModuleV3.sol`, `PolypadAgent4337ModuleV3.sol` and `DeploySessionKeyV3.s.sol` (other files keep
-following their own pragma; several use older exact pragmas). Built with forge 1.9.0, solc 0.8.38, optimizer 200
-runs, evm cancun, `bytecode_hash = "ipfs"`, V3 compiled by the deploy script's no-IR compilation unit:
+following their own pragma; several use older exact pragmas). Built with solc 0.8.38, optimizer 200
+runs, evm cancun, no-IR, `bytecode_hash = "None"` (repinned Dec 21, 2026 — with ipfs metadata the
+runtime hash depended on each build context's source set, so test/deploy/rebuild never agreed;
+the code body is byte-for-byte the reviewed build, only the 41-byte metadata trailer is gone):
 
 | Item | Value |
 |---|---|
-| V3 runtime code hash (`PINNED_V3_RUNTIME_HASH`) | `0x4856b0fcc1cf1ce85577c4a32ee2619a6422cc4e655d5d9d99f037b3f49cc890` |
-| 4337V3 runtime code hash, 10 immutable words zeroed (`PINNED_4337V3_MASKED_HASH`) | `0xe33f7b23471e51987814dcfd1d497108554209eb99b61b1f2194ea7d6b715c72` |
-| 4337V3 runtime code length | 8,865 bytes |
+| V3 runtime code hash (`PINNED_V3_RUNTIME_HASH`) | `0x8c92e972478b719a1abbc217698d430e07be9c907e8edb25b0bd3fe7a2883af1` |
+| 4337V3 runtime code hash, 10 immutable words zeroed (`PINNED_4337V3_MASKED_HASH`) | `0x6c83892caa9e24e2a643f2bf13ba8a776d1f2b467889770e2d3b847c0eb8ffdb` |
+| 4337V3 runtime code length | 8,824 bytes |
 | Immutable word offsets, EntryPoint (6) | 413, 1166, 1498, 2249, 2492, 4043 |
 | Immutable word offsets, V3 address (4) | 680, 4326, 4601, 4794 |
 
 These replace the b5a7bd7 values (V3 0xaca3d8e3…, 4337V3 0x7e5bf476…), because round 2 changes both contracts.
-The source includes metadata, so ANY edit to either contract file, even a comment, changes the hashes. If a
+With no metadata hash, comment-only edits no longer change the hashes; any code edit does. If a
 contract changes after review, recompute and re-review:
 `forge script script/agent-wallet/DeploySessionKeyV3.s.sol --sig "expectedV3RuntimeHash()"` for V3, and for 4337V3
 zero the `immutableReferences` words of `out/PolypadAgent4337ModuleV3.sol/PolypadAgent4337ModuleV3.json`

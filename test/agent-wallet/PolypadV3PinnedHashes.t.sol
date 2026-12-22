@@ -10,11 +10,11 @@ import {DeploySessionKeyV3} from "../../script/agent-wallet/DeploySessionKeyV3.s
 ///         docs/security/session-key-v3.md, and the change is re-reviewed.
 contract PolypadV3PinnedHashesTest is Test {
     bytes32 internal constant PINNED_V3_RUNTIME_HASH =
-        0x4856b0fcc1cf1ce85577c4a32ee2619a6422cc4e655d5d9d99f037b3f49cc890;
+        0x8c92e972478b719a1abbc217698d430e07be9c907e8edb25b0bd3fe7a2883af1;
     // The out/ artifact's deployedBytecode has its immutable words zeroed, which is exactly the masked form.
     bytes32 internal constant PINNED_4337V3_MASKED_HASH =
-        0xe33f7b23471e51987814dcfd1d497108554209eb99b61b1f2194ea7d6b715c72;
-    uint256 internal constant PINNED_4337V3_CODE_LENGTH = 8865;
+        0x6c83892caa9e24e2a643f2bf13ba8a776d1f2b467889770e2d3b847c0eb8ffdb;
+    uint256 internal constant PINNED_4337V3_CODE_LENGTH = 8824;
 
     function test_pinnedHashes_matchBuild() public {
         assertEq(new DeploySessionKeyV3().expectedV3RuntimeHash(), PINNED_V3_RUNTIME_HASH, "V3 hash");

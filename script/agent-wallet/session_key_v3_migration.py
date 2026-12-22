@@ -81,14 +81,16 @@ MULTISEND_CALL_ONLY = "0x9641d764fc13c8B624c04430C7356C1C7C8102e2"  # v1.4.1
 SENTINEL = "0x0000000000000000000000000000000000000001"
 ZERO = "0x0000000000000000000000000000000000000000"
 FALLBACK_SLOT = "0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5"
-# Reviewed bytecode (forge 1.9.0, solc 0.8.38, optimizer 200 runs, evm cancun, via_ir=false in the deploy
-# script's compilation unit, bytecode_hash=ipfs). Recompute with the commands in docs/security/session-key-v3.md
+# Reviewed bytecode (solc 0.8.38, optimizer 200 runs, evm cancun, via_ir=false, bytecode_hash=None —
+# repinned Dec 21, 2026: ipfs metadata made the runtime hash depend on the build context's source
+# set, so no single pin could match test, deploy and rebuild; code body is unchanged, only the
+# 41-byte metadata trailer is gone). Recompute with the commands in docs/security/session-key-v3.md
 # if ANY source under src/agent-wallet/PolypadSessionKeyModuleV3.sol or PolypadAgent4337ModuleV3.sol changes.
-PINNED_V3_RUNTIME_HASH = "0x4856b0fcc1cf1ce85577c4a32ee2619a6422cc4e655d5d9d99f037b3f49cc890"
-PINNED_4337V3_MASKED_HASH = "0xe33f7b23471e51987814dcfd1d497108554209eb99b61b1f2194ea7d6b715c72"
+PINNED_V3_RUNTIME_HASH = "0x8c92e972478b719a1abbc217698d430e07be9c907e8edb25b0bd3fe7a2883af1"
+PINNED_4337V3_MASKED_HASH = "0x6c83892caa9e24e2a643f2bf13ba8a776d1f2b467889770e2d3b847c0eb8ffdb"
 PINNED_4337V3_ENTRYPOINT_OFFSETS = [413, 1166, 1498, 2249, 2492, 4043]  # immutable SUPPORTED_ENTRYPOINT
 PINNED_4337V3_V3_OFFSETS = [680, 4326, 4601, 4794]  # immutable SESSION_KEY_MODULE
-PINNED_4337V3_CODE_LENGTH = 8865
+PINNED_4337V3_CODE_LENGTH = 8824
 V2_DEPLOY_BLOCK = 121006488
 LOG_CHUNK = 9_000_000
 
