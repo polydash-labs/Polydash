@@ -2,19 +2,28 @@
  * Hosted routine runner.
  *
  * Called by GET /api/routines/run (Vercel Cron) and by the per-routine
- * "Run now" endpoint. Each run is one text-only hosted chat turn through
+ * "Run now" endpoint. Each run is one hosted chat turn through
  * runHostedChat — the same engine, the same reserve-then-settle metering
  * as a chat reply — with NO tools offered, so a routine can never spend,
- * sign, post, or send anything unattended. A prompt that asks for an
- * approval-class action (see classifyRoutinePrompt in lib/routines.ts)
- * still runs, but its result is stored as a DRAFT for the user to
- * approve in chat; the action itself is never executed.
+ * sign, post, or send anything unattended. A routine with research on
+ * runs a hosted research turn instead (lib/credits/research.ts): web
+ * search plus the read-only Polypad tools, each round reserve-settled
+ * the same way, approval-class tools still never offered. A prompt that
+ * asks for an approval-class action (see classifyRoutinePrompt in
+ * lib/routines.ts) still runs, but its result is stored as a DRAFT for
+ * the user to approve in chat; the action itself is never executed.
+ * A routine with email delivery on gets its done/draft result emailed
+ * to the account's verified email address (lib/routines/email.ts) —
+ * best-effort, never a run failure, never to any other address.
  *
  * Outcome map:
  * - runHostedChat ok → status "done" (or "draft" when the prompt needs
  *   approval), cost + balance recorded, failure count reset.
  * - 402 → status "skipped_no_balance", no OpenAI call was made, NOT a
- *   failure. The routine tries again at its next scheduled time.
+ *   failure. The routine tries again at its next scheduled time. (A
+ *   research run that runs out of credits mid-way, after earlier
+ *   rounds already settled, is a "failed" run instead — but still not
+ *   counted toward the auto-pause.)
  * - 503 (not configured: no OpenAI key / no pricing) → status "failed"
  *   with a plain note, but NOT counted toward the auto-pause: the
  *   routine did nothing wrong, the server is unconfigured.
@@ -25,10 +34,15 @@
  *
  * Every run is stored as a polyagent_routine_runs row: what ran, what
  * it cost, what it produced. Nothing is spent, signed, posted, or sent
- * here — ever.
+ * here — ever. Email is the one send, and only to the account's own
+ * verified address, only for done/draft runs the user asked to be
+ * emailed about.
  */
 import type { AccountStore } from "../account-store.ts";
 import { runHostedChat } from "../credits/hosted.ts";
+import { runHostedResearchTurn } from "../credits/research.ts";
+import { handlePolypadToolBody } from "../polypad-tools.ts";
+import { deliverRoutineResultEmail } from "./email.ts";
 import {
   classifyRoutinePrompt,
   clipResult,
@@ -85,6 +99,9 @@ export async function executeRoutineRun(
   const input = classification.requiresApproval
     ? `Draft only — do not take any action yourself, just prepare the result for me to approve:\n\n${routine.prompt}`
     : routine.prompt;
+  if (routine.research) {
+    return executeResearchRoutineRun(store, env, routine, input, classification, fetchImpl, now, limits);
+  }
   const requestId = `routine_${routine.id}_${now}_${Math.random().toString(36).slice(2, 8)}`;
   const result = await runHostedChat(
     store,
@@ -160,6 +177,173 @@ export async function executeRoutineRun(
 }
 
 /**
+ * A research routine run: web search + read-only Polypad tools, driven
+ * by runHostedResearchTurn. The tool executor is the server-side
+ * Polypad route handler, which refuses any non-read-only tool before
+ * any call is made — an approval-class tool the model asks for comes
+ * back as a plain refusal the model can report, never an execution.
+ * Sources the search cited are appended to the stored result so the
+ * inbox shows them. Same outcome map as the text-only path.
+ */
+async function executeResearchRoutineRun(
+  store: AccountStore,
+  env: Record<string, string | undefined>,
+  routine: RoutineRecord,
+  input: string,
+  classification: ReturnType<typeof classifyRoutinePrompt>,
+  fetchImpl: typeof fetch,
+  now: number,
+  limits: RoutineLimits,
+): Promise<RunOutcome> {
+  const requestIdBase = `routine_${routine.id}_${now}_${Math.random().toString(36).slice(2, 8)}`;
+  const result = await runHostedResearchTurn(
+    store,
+    env,
+    routine.userId,
+    {
+      prompt: input,
+      requestIdBase,
+      toolExecutor: async (call) => {
+        const handled = await handlePolypadToolBody({ tool: call.name, arguments: call.arguments }, fetchImpl);
+        if (!handled.ok) return { output: handled.error };
+        return { output: handled.summary ? `${handled.result}\n\nPlain summary: ${handled.summary}` : handled.result };
+      },
+    },
+    fetchImpl,
+    now,
+  );
+  if (result.ok) {
+    let resultText = clipResult(result.text, limits.maxResultChars);
+    if (result.citations.length > 0) {
+      const sources = result.citations.map((c) => `- ${c.url}`).join("\n");
+      resultText = clipResult(`${result.text}\n\nSources:\n${sources}`, limits.maxResultChars);
+    }
+    const researchNote = `Researched with ${result.webCalls} web search${result.webCalls === 1 ? "" : "es"}`
+      + (result.toolCallsMade > 0 ? ` and ${result.toolCallsMade} Polypad lookup${result.toolCallsMade === 1 ? "" : "s"}` : "")
+      + `. Cost ${dollars(result.costCents)}.`;
+    if (classification.requiresApproval) {
+      return {
+        status: "draft",
+        needsApproval: true,
+        resultText,
+        note: `Draft ready — ${classification.reason} It did not run the action. Open the chat to approve it, or edit the routine. ${researchNote}`,
+        costCents: result.costCents,
+        balanceAfterCents: result.balanceAfterCents,
+        countsAsFailure: false,
+        pauseAfter: false,
+      };
+    }
+    return {
+      status: "done",
+      needsApproval: false,
+      resultText,
+      note: `Ran on schedule. ${researchNote}`,
+      costCents: result.costCents,
+      balanceAfterCents: result.balanceAfterCents,
+      countsAsFailure: false,
+      pauseAfter: false,
+    };
+  }
+  if (result.status === 402 && result.costCents === 0) {
+    return {
+      status: "skipped_no_balance",
+      needsApproval: false,
+      resultText: null,
+      note: "No Poly credits — the routine did not run. Top up and it will run at its next scheduled time. Nothing was charged.",
+      costCents: 0,
+      balanceAfterCents: result.balanceAfterCents,
+      countsAsFailure: false,
+      pauseAfter: false,
+    };
+  }
+  if (result.status === 402) {
+    // Earlier rounds already settled, then the balance ran out.
+    return {
+      status: "failed",
+      needsApproval: false,
+      resultText: null,
+      note: `Ran out of Poly credits part-way through the research (${dollars(result.costCents)} spent). Top up and it will run at its next scheduled time. This does not count against the routine.`,
+      costCents: result.costCents,
+      balanceAfterCents: result.balanceAfterCents,
+      countsAsFailure: false,
+      pauseAfter: false,
+    };
+  }
+  if (result.status === 503) {
+    return {
+      status: "failed",
+      needsApproval: false,
+      resultText: null,
+      note: `Did not run: ${result.error ?? "Hosted chat is not set up yet."} Nothing was charged, and this does not count against the routine.`,
+      costCents: result.costCents,
+      balanceAfterCents: result.balanceAfterCents,
+      countsAsFailure: false,
+      pauseAfter: false,
+    };
+  }
+  return {
+    status: "failed",
+    needsApproval: false,
+    resultText: null,
+    note: `Did not run: ${result.error ?? "The hosted reply failed."} ${dollars(result.costCents)} was spent on the rounds that ran.`,
+    costCents: result.costCents,
+    balanceAfterCents: result.balanceAfterCents,
+    countsAsFailure: true,
+    pauseAfter: false,
+  };
+}
+
+/**
+ * Store a run row, emailing its result first when the routine asked
+ * for email delivery. The email is built from the outcome (the run id
+ * is assigned by the store afterwards and never appears in the mail),
+ * so the note can say what happened with the email before the row is
+ * written. Email never fails the run: deliverRoutineResultEmail
+ * reports every outcome as a note suffix.
+ */
+async function storeRunWithEmail(
+  store: AccountStore,
+  env: Record<string, string | undefined>,
+  routine: RoutineRecord,
+  outcome: RunOutcome & { note: string | null },
+  startedAt: number,
+  finishedAt: number,
+  fetchImpl: typeof fetch,
+): Promise<RoutineRunRecord> {
+  const suffix = await deliverRoutineResultEmail(
+    store,
+    env,
+    routine,
+    {
+      id: "pending",
+      routineId: routine.id,
+      userId: routine.userId,
+      status: outcome.status,
+      needsApproval: outcome.needsApproval,
+      resultText: outcome.resultText,
+      note: outcome.note,
+      costCents: outcome.costCents,
+      balanceAfterCents: outcome.balanceAfterCents,
+      startedAt,
+      finishedAt,
+    },
+    fetchImpl,
+  );
+  return store.createRoutineRun({
+    routineId: routine.id,
+    userId: routine.userId,
+    status: outcome.status,
+    needsApproval: outcome.needsApproval,
+    resultText: outcome.resultText,
+    note: suffix ? `${outcome.note ?? ""}${suffix}` : outcome.note,
+    costCents: outcome.costCents,
+    balanceAfterCents: outcome.balanceAfterCents,
+    startedAt,
+    finishedAt,
+  });
+}
+
+/**
  * Run every routine due now (one cron tick). Claims due routines first
  * — the claim advances each nextRunAt, so a second concurrent tick
  * cannot run the same routine twice — then executes them one at a time.
@@ -200,18 +384,7 @@ export async function runDueRoutines(
     const note = pauseAfter
       ? `${outcome.note ?? "Did not run."} Paused after ${failures} failed runs in a row — resume it from Routines when the problem is fixed.`
       : outcome.note;
-    await store.createRoutineRun({
-      routineId: routine.id,
-      userId: routine.userId,
-      status: outcome.status,
-      needsApproval: outcome.needsApproval,
-      resultText: outcome.resultText,
-      note,
-      costCents: outcome.costCents,
-      balanceAfterCents: outcome.balanceAfterCents,
-      startedAt,
-      finishedAt: now,
-    });
+    await storeRunWithEmail(store, env, routine, { ...outcome, note }, startedAt, now, fetchImpl);
     await store.updateRoutine(routine.userId, routine.id, {
       consecutiveFailures: failures,
       lastRunAt: now,
@@ -257,18 +430,7 @@ export async function runOneRoutineNow(
   const note = pauseAfter
     ? `${outcome.note ?? "Did not run."} Paused after ${failures} failed runs in a row — resume it from Routines when the problem is fixed.`
     : outcome.note;
-  const run = await store.createRoutineRun({
-    routineId: routine.id,
-    userId: routine.userId,
-    status: outcome.status,
-    needsApproval: outcome.needsApproval,
-    resultText: outcome.resultText,
-    note,
-    costCents: outcome.costCents,
-    balanceAfterCents: outcome.balanceAfterCents,
-    startedAt: now,
-    finishedAt: now,
-  });
+  const run = await storeRunWithEmail(store, env, routine, { ...outcome, note }, now, now, fetchImpl);
   await store.updateRoutine(userId, routine.id, {
     consecutiveFailures: failures,
     lastRunAt: now,

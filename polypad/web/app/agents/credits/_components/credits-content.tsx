@@ -605,12 +605,12 @@ export function CreditsContent({ isAdmin }: { isAdmin: boolean }) {
     <div className="mx-auto max-w-container space-y-5 px-5 py-6 sm:px-8 sm:py-10">
       {/* Hero — big white fun card. Free $25 starter front and center. */}
       <div className="overflow-hidden rounded-3xl bg-white p-6 text-black shadow-2xl sm:p-8">
-        <p className="text-[12px] font-bold tracking-widest text-neutral-500 uppercase">✦ Poly credits</p>
+        <p className="text-[12px] font-bold tracking-widest text-neutral-500 uppercase">✦ Polypad Report Credits</p>
         <p className="mt-2 text-4xl leading-none font-extrabold tracking-tight sm:text-6xl">
-          Get your free <span className="text-[#00a651]">$25</span> today!!
+          Claim your free <span className="text-[#00a651]">$25</span> starter balance
         </p>
         <p className="mt-3 max-w-2xl text-[15px] leading-relaxed text-neutral-600">
-          Free starter credits for pay-per-call agent tools — a token report, a fund NAV check, or
+          Free starter credits for pay-per-call agent tools — a token report, a Tokenized Fund value check, or
           a CTO report. That&apos;s 2,500 token reports or 500 CTO reports, free. No crypto needed.
           One $25 starter per wallet, good for 6 months.
         </p>
@@ -665,7 +665,7 @@ export function CreditsContent({ isAdmin }: { isAdmin: boolean }) {
             <p className="mt-2 text-[15px] font-semibold text-white">Spend on agent tools</p>
             <p className="mt-1 text-[13px] leading-relaxed text-white/60">
               Every pay-per-call report takes its price from your credits first — $0.01 for a token
-              report or fund NAV, $0.05 for a CTO report.
+              report or Tokenized Fund value check, $0.05 for a CTO report.
             </p>
           </div>
         </div>
@@ -749,7 +749,7 @@ export function CreditsContent({ isAdmin }: { isAdmin: boolean }) {
         )}
         {balance && (
           <div className="mt-4 overflow-hidden rounded-3xl bg-white p-5 text-black shadow-xl sm:p-6">
-            <p className="text-[12px] font-bold tracking-widest text-neutral-500 uppercase">Your Poly credits</p>
+            <p className="text-[12px] font-bold tracking-widest text-neutral-500 uppercase">Your Polypad Report Credits</p>
             <p className="mt-1 text-5xl font-extrabold tracking-tight sm:text-6xl">{usd(balance.balanceCents)}</p>
             {balance.key?.revoked && (
               <p className="mt-1 text-[13px] text-neutral-700">This Pro key is revoked — history only, it can no longer spend.</p>
@@ -763,7 +763,7 @@ export function CreditsContent({ isAdmin }: { isAdmin: boolean }) {
             </p>
             {!balance.expired && balance.availableCents > 0 && (
               <p className="mt-2 text-[13px] leading-relaxed text-neutral-700">
-                That buys about <span className="font-bold text-black">{buysAt1c.toLocaleString()} token reports or fund NAV checks</span> at
+                That buys about <span className="font-bold text-black">{buysAt1c.toLocaleString()} token reports or Tokenized Fund value checks</span> at
                 $0.01 each, or about <span className="font-bold text-black">{buysCto.toLocaleString()} CTO reports</span> at
                 $0.05 each. <Link href="/x402" className="font-semibold text-[#00a651] hover:underline">See pay-per-call →</Link>
               </p>
@@ -869,9 +869,9 @@ export function CreditsContent({ isAdmin }: { isAdmin: boolean }) {
         {claimError && <p className="mt-3 text-[13px] text-white/80" role="alert">{claimError}</p>}
         {claimResult && (
           <p className="mt-3 rounded-xl bg-[#00E676]/10 p-3 text-[13px] leading-relaxed text-white" role="status">
-            Done — your balance is now {usd(claimResult.balanceCents)} in Poly credits
+            Done — your balance is now {usd(claimResult.balanceCents)} in Polypad Report Credits
             {claimResult.expiresAt ? `, good until ${fmtDate(claimResult.expiresAt)}` : ''}. Try a
-            token report or a fund NAV check — it costs $0.01.
+            token report or a Tokenized Fund value check — it costs $0.01.
           </p>
         )}
       </Section>
@@ -920,10 +920,10 @@ export function CreditsContent({ isAdmin }: { isAdmin: boolean }) {
       </Section>
 
       {/* Buy credits */}
-      <Section title="Buy credits">
+      <Section title="Buy Polypad Report Credits">
         <div id="buy-credits" className="scroll-mt-6">
           <p className="text-[13px] leading-relaxed text-white/60">
-            Out of starter credits? Buy more — with a card, or with ETH or POLYDASH, crypto you
+            Out of starter credits? Buy $25 (2,500 credits), $50 (5,000 credits), or $100 (10,000 credits) worth — or any amount — with ETH or POLYDASH, crypto you
             already hold. 100 credits = $1. With crypto, you send the payment yourself, then paste
             the transaction hash (the long 0x… code your wallet shows after you send) and sign a
             message to prove the wallet that paid is yours. We check the payment on-chain before
@@ -1073,7 +1073,7 @@ export function CreditsContent({ isAdmin }: { isAdmin: boolean }) {
           {topupResult && (
             <div className="mt-3 rounded-xl bg-[#00E676]/10 p-3 text-[13px] leading-relaxed text-white" role="status">
               <p>
-                Done — we credited {usd(topupResult.amountCents)} in Poly credits for your {topupResult.asset} payment.
+                Done — we credited {usd(topupResult.amountCents)} in Polypad Report Credits for your {topupResult.asset} payment.
                 Your new balance is {usd(topupResult.balanceAfterCents)}.
               </p>
               {topupResult.matchedCents > 0 && (
@@ -1086,48 +1086,7 @@ export function CreditsContent({ isAdmin }: { isAdmin: boolean }) {
             </div>
           )}
 
-          {/* Pay by card — no crypto needed */}
-          <div className="mt-6 rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-            <p className="text-[14px] font-semibold text-white">No crypto? Pay by card</p>
-            <p className="mt-1 text-[13px] leading-relaxed text-white/60">
-              Pick a pack and pay with a card — the credits land in the same place, right after
-              the payment clears. $25 buys 2,500 credits, $50 buys 5,000, $100 buys 10,000. No
-              extra fee on top. If you filled in a Pro key above, the credits land on that key
-              instead of your wallet.
-            </p>
-            <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Card packs">
-              {([
-                { amountCents: 2500, label: '$25 — 2,500 credits' },
-                { amountCents: 5000, label: '$50 — 5,000 credits' },
-                { amountCents: 10000, label: '$100 — 10,000 credits' },
-              ] as const).map((pack) => (
-                <Button
-                  key={pack.amountCents}
-                  type="button"
-                  onClick={() => void submitCardCheckout(pack.amountCents)}
-                  disabled={cardBusy || signing || !isConnected}
-                >
-                  {cardBusy || signing ? 'Waiting…' : pack.label}
-                </Button>
-              ))}
-            </div>
-            {!isConnected && (
-              <p className="mt-2 text-[12px] text-white/50">Connect your wallet above first — the credits need somewhere to land.</p>
-            )}
-            {cardStep && <p className="mt-2 text-[13px] text-white/60" role="status">{cardStep}</p>}
-            {cardError && <p className="mt-2 text-[13px] text-white/80" role="alert">{cardError}</p>}
-            {cardResult && (
-              <div className="mt-3 rounded-xl bg-[#00E676]/10 p-3 text-[13px] leading-relaxed text-white" role="status">
-                <p>
-                  Done — we credited {usd(cardResult.amountCents)} in Poly credits for your card payment.
-                  Your new balance is {usd(cardResult.balanceAfterCents)}.
-                </p>
-                <p className="mt-1 text-white/70">
-                  A payment buys credits once — a duplicate charge would tell you it was already credited.
-                </p>
-              </div>
-            )}
-          </div>
+          <p className="mt-6 text-[13px] text-white/60">Crypto only — pay with ETH or POLYDASH from your wallet on Robinhood Chain. No card payment, no subscription. Report Credits cannot be transferred or cashed out, expire on the date shown on your balance, and credited credits are final — crypto payments cannot be reversed. Contracts are not externally audited; check the amount and address in your wallet before you send.</p>
         </div>
       </Section>
 
@@ -1140,22 +1099,22 @@ export function CreditsContent({ isAdmin }: { isAdmin: boolean }) {
 
       <GlossaryBox
         terms={[
-          { term: 'Top-up', def: 'Buying more Poly credits — with a card ($25, $50, or $100 packs), or by paying ETH or POLYDASH, which we check on-chain before the credits land. 100 credits = $1.' },
-          { term: 'Poly credits', def: 'Free credits from Polypad that pay for pay-per-call reports. 100 credits = $1. They have no cash value and cannot be cashed out.' },
+          { term: 'Top-up', def: 'Buying more Polypad Report Credits ($25, $50, or $100 packs) by paying ETH or POLYDASH, which we check on-chain before the credits land. 100 credits = $1.' },
+          { term: 'Polypad Report Credits', def: 'Credits that pay for Polypad reports only — separate from Polyagent Chat Credits. 100 credits = $1. They have no cash value, cannot be transferred or cashed out, and expire on the date shown on your balance.' },
           { term: 'Pro API key', def: 'A key starting with pp_live_ that identifies your agent to Polypad. It buys higher API limits. You get one free from /agents/accounts — it is shown once, so save it.' },
-          { term: 'Token report', def: 'A one-page report on a token: price, liquidity, holders, and risks. Costs $0.01 per report, paid with Poly credits or on-chain.' },
+          { term: 'Token report', def: 'A one-page report on a token: price, liquidity, holders, and risks. Costs $0.01 per report, paid with Polypad Report Credits or on-chain.' },
           { term: 'CTO report', def: 'A report on a token launch: the launch details plus a plain-English check of the contract and the team. Costs $0.05 per report.' },
-          { term: 'NAV', def: 'The value of one Tokenized Fund share right now — the fund’s total value divided by the number of shares. A fund NAV check costs $0.01.' },
+          { term: 'NAV', def: 'The value of one Tokenized Fund share right now — the fund’s total value divided by the number of shares. A Tokenized Fund value check costs $0.01.' },
           { term: 'Expiry', def: 'The date your credits stop working. Starter credits expire 6 months after you claim them. Unused credits after expiry are gone.' },
-          { term: 'Starter balance', def: 'The free $25 in Poly credits every new wallet can claim once. It lasts 6 months from the day you claim it.' },
-          { term: 'Pay-per-call', def: 'Paying a small fixed price for one report at a time — $0.01 for a token report or fund NAV, $0.05 for a CTO report — instead of a monthly subscription.' },
+          { term: 'Starter balance', def: 'The free $25 in Polypad Report Credits every new wallet can claim once. It lasts 6 months from the day you claim it.' },
+          { term: 'Pay-per-call', def: 'Paying a small fixed price for one report at a time — $0.01 for a token report or Tokenized Fund value check, $0.05 for a CTO report — instead of a monthly subscription.' },
         ]}
       />
 
       {/* Admin-only section */}
       {isAdmin && (
         <section className="rounded-2xl border border-amber-400/40 bg-amber-400/[0.05] p-4 sm:p-5">
-          <h2 className="text-[15px] font-medium text-white">Admin — Poly credits</h2>
+          <h2 className="text-[15px] font-medium text-white">Admin — Polypad Report Credits</h2>
           <p className="mt-1 text-[12px] leading-relaxed text-white/50">
             Only visible to the Polypad admin. Grant credits and see what Polypad owes in
             outstanding credits.

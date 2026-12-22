@@ -232,7 +232,7 @@ function routePreviewFixture() {
     reasons: ['simple request'],
     fallbacks: ['openai/gpt-5-nano', 'google/gemini-2.5-flash-lite'],
     approx_input_tokens: 9,
-    models: { fast: 'openai/gpt-4o-mini', mid: 'openai/gpt-4.1', top: 'anthropic/claude-sonnet-5.5' },
+    models: { fast: 'openai/gpt-6-luna', mid: 'openai/gpt-6-sol', top: 'anthropic/claude-sonnet-5.5' },
     top_model: 'anthropic/claude-sonnet-5.5',
     estimate: { assumed_output_tokens: 500, model_usd: 0.000101, top_model_usd: 0.005018, saved_pct: 98 },
     fee_usd: 0.0002,
@@ -453,14 +453,14 @@ test('raetoRoutePreview posts the messages and returns the router decision', asy
 test('raetoRoutePreview passes models, floor and maxTokens through', async () => {
   fetchImpl = async (call) => {
     const body = JSON.parse(String((call.init as Record<string, unknown>).body)) as Record<string, unknown>;
-    assert.deepEqual(body.models, { fast: 'gpt-4o-mini', mid: 'gpt-4.1', top: 'o3' });
+    assert.deepEqual(body.models, { fast: 'gpt-6-luna', mid: 'gpt-6-sol', top: 'o3' });
     assert.equal(body.floor, 'mid');
     assert.equal(body.max_tokens, 500);
     return json(200, routePreviewFixture());
   };
   await raetoRoutePreview(ctx(), {
     messages: [{ role: 'user', content: 'Summarize this ticket in one line' }],
-    models: { fast: 'gpt-4o-mini', mid: 'gpt-4.1', top: 'o3' },
+    models: { fast: 'gpt-6-luna', mid: 'gpt-6-sol', top: 'o3' },
     floor: 'mid',
     maxTokens: 500,
   });
@@ -565,7 +565,7 @@ test('raetoRoutePreview upstream 500 becomes raeto_unavailable', async () => {
 test('registry: the three Raeto tools exist, are visible keyless reads', () => {
   process.env.WORMHOLE_VERIFY_ENABLED = 'true';
   process.env.PAY_AGENT_ENABLED = 'true';
-  assert.equal(TOOLS.length, 97); // +1 polypad_get_launch_terms (Dec 5, 2026)
+  assert.equal(TOOLS.length, 107); // registry incl. flag-gated + owner-only; +2 Settle tools (Dec 19, 2026 resync)
   const trust = TOOLS.find((x) => x.name === 'polypad_raeto_trust_check');
   assert.ok(trust, 'polypad_raeto_trust_check must exist in TOOLS');
   assert.equal(trust?.kind, 'read');
@@ -585,7 +585,7 @@ test('registry: the three Raeto tools exist, are visible keyless reads', () => {
   for (const name of ['polypad_raeto_trust_check', 'polypad_raeto_models', 'polypad_raeto_route_preview']) {
     assert.equal(visibleTools().some((x) => x.name === name), true, `${name} must be visible (keyless, no flag)`);
   }
-  assert.equal(visibleToolCount(), 73); // lockdown: -4 owner-only tools, +1 launch terms
+  assert.equal(visibleToolCount(), 83); // public count in this test's env (Wormhole + pay-agent on; Longbow/stock-token prepares still flag-hidden, 4 owner-only excluded)
 });
 
 test('runTool: polypad_raeto_trust_check answers through the registry with a stubbed upstream', async () => {

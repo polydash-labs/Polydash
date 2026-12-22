@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type postgres from "postgres";
 import { nextRunAt, type RoutineRecord, type RoutineRunRecord, type RoutineRunStatus, type RoutineSchedule } from "./routines.ts";
+import type { BrokerCard } from "./broker-cards.ts";
 
 /**
  * Account, ciphertext, and Polyagent credits storage.
@@ -163,8 +164,9 @@ export interface AdminStats {
 
 /** What kind of hosted API call a usage row is. "chat" covers the JSON
  *  and streaming chat turns (search rides inside the chat row);
- *  "tool" is one read-only Polypad tool call from a hosted turn. */
-export type HostedCallKind = "chat" | "transcribe" | "speak" | "image" | "tool";
+ *  "tool" is one read-only Polypad tool call from a hosted turn;
+ *  "realtime" is one hands-free voice session (billed per minute). */
+export type HostedCallKind = "chat" | "transcribe" | "speak" | "image" | "tool" | "realtime";
 
 /** Per-call usage detail, recorded at settle time. Token counts are
  *  null where the call is not token-metered (voice and image bill a
@@ -221,14 +223,36 @@ export interface AccountStore {
   listBlobs(userId: string, since: number): Promise<CipherRow[]>;
   /** Losing versions kept by resolveBlobWrite, most recent first (cap 100). */
   listConflicts(userId: string): Promise<ConflictRow[]>;
+  /**
+   * Delete one kept conflict row — the owner chose the live version
+   * (see POST /api/sync/conflicts/cleanup, action "keep-live").
+   * Returns false when no such row exists.
+   */
+  deleteConflict(userId: string, collection: string, id: string, updatedAt: number): Promise<boolean>;
+  /**
+   * Promote a kept conflict row to the live blob — the owner chose the
+   * losing version (action "restore"). The displaced live version, if
+   * any and different, is kept as a new conflict row, so a restore
+   * never silently drops a version either. Returns false when no such
+   * conflict row exists.
+   */
+  restoreConflict(userId: string, collection: string, id: string, updatedAt: number, now?: number): Promise<boolean>;
+  /**
+   * Delete stale conflict rows: recorded before `now - olderThanMs`
+   * (only when olderThanMs > 0), or superseded — the live row has
+   * since moved past the version that beat them
+   * (live.updatedAt > supersededByUpdatedAt), so the loser is doubly
+   * stale. Returns how many rows were removed.
+   */
+  cleanupStaleConflicts(userId: string, olderThanMs: number, now?: number): Promise<number>;
   deleteCollection(userId: string, collection: string): Promise<void>;
 
   // --- Hosted routines (lib/routines.ts) ---
-  createRoutine(input: { userId: string; name: string; prompt: string; schedule: RoutineSchedule; now: number }): Promise<RoutineRecord>;
+  createRoutine(input: { userId: string; name: string; prompt: string; schedule: RoutineSchedule; research?: boolean; emailResults?: boolean; now: number }): Promise<RoutineRecord>;
   listRoutines(userId: string): Promise<RoutineRecord[]>;
   getRoutine(userId: string, id: string): Promise<RoutineRecord | null>;
   /** Patch any subset; returns null when the routine does not exist. */
-  updateRoutine(userId: string, id: string, patch: Partial<Pick<RoutineRecord, "name" | "prompt" | "schedule" | "enabled" | "paused" | "consecutiveFailures" | "lastRunAt" | "nextRunAt">> & { updatedAt?: number }): Promise<RoutineRecord | null>;
+  updateRoutine(userId: string, id: string, patch: Partial<Pick<RoutineRecord, "name" | "prompt" | "schedule" | "research" | "emailResults" | "enabled" | "paused" | "consecutiveFailures" | "lastRunAt" | "nextRunAt">> & { updatedAt?: number }): Promise<RoutineRecord | null>;
   /** Deletes the routine and its run history. */
   deleteRoutine(userId: string, id: string): Promise<void>;
   createRoutineRun(input: { routineId: string; userId: string; status: RoutineRunStatus; needsApproval: boolean; resultText: string | null; note: string | null; costCents: number; balanceAfterCents: number | null; startedAt: number; finishedAt: number }): Promise<RoutineRunRecord>;
@@ -297,6 +321,13 @@ export interface AccountStore {
    *  transaction as the debit, never as a separate write. */
   settleCredits(userId: string, requestId: string, actualCents: number, reserveCents: number, now: number, usage?: HostedCallUsage): Promise<{ ok: boolean; balanceAfterCents: number }>;
   releaseReserve(userId: string, requestId: string, reserveCents: number, now: number): Promise<void>;
+  /** Release reserves still unsettled after `olderThanMs` (the serverless
+   *  instance died mid-reply before settle/release could run, so the hold
+   *  would otherwise sit on the balance forever). Returns how many
+   *  reserves were released and the total cents returned. Idempotent:
+   *  a settled reserve is never touched, and a late settle after a sweep
+   *  no-ops because the row is already settled. */
+  sweepStaleReserves(olderThanMs: number, now: number): Promise<{ released: number; cents: number }>;
   /** Log one successful read-only Polypad tool call from a hosted turn.
    *  Tool calls are free, so the row costs 0 — it is a record of the
    *  call, not a charge. A failed or refused tool is not recorded. */
@@ -310,6 +341,23 @@ export interface AccountStore {
   totalBonusCents(userId: string): Promise<number>;
   listLedger(userId: string, limit?: number): Promise<CreditLedgerRow[]>;
   adminStats(): Promise<AdminStats>;
+  /**
+   * Broker cards, server-side (Phase 3): a card the user may sign is
+   * stored under their account before signing, so approval, prepare,
+   * and receipt verification all read the server's copy — amounts and
+   * recipients can never be edited by the client at signing time.
+   */
+  putBrokerCard(userId: string, card: BrokerCard, now: number): Promise<void>;
+  getBrokerCard(userId: string, cardId: string): Promise<BrokerCard | null>;
+  /** Recent stored cards, newest first (daily-cap accounting). */
+  listBrokerCards(userId: string, limit?: number): Promise<BrokerCard[]>;
+  /**
+   * Serialize a short check-and-reserve critical section per user
+   * (daily-cap accounting). Postgres: transaction-scoped advisory
+   * lock, so it holds across serverless instances. Memory: promise
+   * chain. Keep fn short — never hold across a network transfer.
+   */
+  withBrokerCardLock<T>(userId: string, fn: () => Promise<T>): Promise<T>;
 }
 
 export class MemoryAccountStore implements AccountStore {
@@ -329,6 +377,7 @@ export class MemoryAccountStore implements AccountStore {
   hostedRequests = new Map<string, { userId: string; reserveCents: number; settled: boolean; usage?: HostedCallUsage; costCents?: number; createdAt: number }>();
   routines = new Map<string, RoutineRecord>();
   routineRuns: RoutineRunRecord[] = [];
+  brokerCards = new Map<string, BrokerCard>();
 
   async putUser(user: AccountUser): Promise<void> {
     this.users.set(user.id, user);
@@ -431,6 +480,52 @@ export class MemoryAccountStore implements AccountStore {
       .map(({ userId: _userId, ...row }) => row);
   }
 
+  async deleteConflict(userId: string, collection: string, id: string, updatedAt: number): Promise<boolean> {
+    const before = this.conflicts.length;
+    this.conflicts = this.conflicts.filter(
+      (row) => !(row.userId === userId && row.collection === collection && row.id === id && row.updatedAt === updatedAt),
+    );
+    return this.conflicts.length < before;
+  }
+
+  async restoreConflict(userId: string, collection: string, id: string, updatedAt: number, now = Date.now()): Promise<boolean> {
+    const conflict = this.conflicts.find(
+      (row) => row.userId === userId && row.collection === collection && row.id === id && row.updatedAt === updatedAt,
+    );
+    if (!conflict) return false;
+    const key = `${userId}\n${collection}\n${id}`;
+    const live = this.blobs.get(key);
+    if (live && !(live.nonce === conflict.nonce && live.ciphertext === conflict.ciphertext)) {
+      // The restore displaces the live version — keep it as a conflict
+      // row, superseded by the restored version, like any other loss.
+      const displaced: ConflictRow & { userId: string } = {
+        collection, id, nonce: live.nonce, ciphertext: live.ciphertext,
+        updatedAt: live.updatedAt, supersededByUpdatedAt: conflict.updatedAt, recordedAt: now, userId,
+      };
+      const already = this.conflicts.some(
+        (item) => item.userId === userId && item.collection === collection && item.id === id
+          && item.updatedAt === displaced.updatedAt && item.nonce === displaced.nonce,
+      );
+      if (!already) this.conflicts.push(displaced);
+    }
+    this.blobs.set(key, { collection, id, nonce: conflict.nonce, ciphertext: conflict.ciphertext, updatedAt: conflict.updatedAt, userId });
+    this.conflicts = this.conflicts.filter((row) => row !== conflict);
+    return true;
+  }
+
+  async cleanupStaleConflicts(userId: string, olderThanMs: number, now = Date.now()): Promise<number> {
+    const cutoff = now - olderThanMs;
+    const before = this.conflicts.length;
+    this.conflicts = this.conflicts.filter((row) => {
+      if (row.userId !== userId) return true;
+      if (olderThanMs > 0 && row.recordedAt < cutoff) return false;
+      const live = this.blobs.get(`${userId}\n${row.collection}\n${row.id}`);
+      if (live && live.updatedAt > row.supersededByUpdatedAt) return false;
+      return true;
+    });
+    return before - this.conflicts.length;
+  }
+
   async deleteCollection(userId: string, collection: string): Promise<void> {
     for (const [key, row] of this.blobs) {
       if (row.userId === userId && row.collection === collection) this.blobs.delete(key);
@@ -439,13 +534,15 @@ export class MemoryAccountStore implements AccountStore {
 
   // --- Hosted routines (memory) ---
 
-  async createRoutine(input: { userId: string; name: string; prompt: string; schedule: RoutineSchedule; now: number }): Promise<RoutineRecord> {
+  async createRoutine(input: { userId: string; name: string; prompt: string; schedule: RoutineSchedule; research?: boolean; emailResults?: boolean; now: number }): Promise<RoutineRecord> {
     const record: RoutineRecord = {
       id: `rtn_${randomUUID().replace(/-/g, "").slice(0, 16)}`,
       userId: input.userId,
       name: input.name,
       prompt: input.prompt,
       schedule: { ...input.schedule },
+      research: input.research === true,
+      emailResults: input.emailResults === true,
       enabled: true,
       paused: false,
       consecutiveFailures: 0,
@@ -764,6 +861,18 @@ export class MemoryAccountStore implements AccountStore {
     });
   }
 
+  async sweepStaleReserves(olderThanMs: number, now: number): Promise<{ released: number; cents: number }> {
+    let released = 0;
+    let cents = 0;
+    for (const [requestId, req] of this.hostedRequests) {
+      if (req.settled || req.createdAt > now - olderThanMs) continue;
+      await this.releaseReserve(req.userId, requestId, req.reserveCents, now);
+      released += 1;
+      cents += req.reserveCents;
+    }
+    return { released, cents };
+  }
+
   async recordHostedToolCall(userId: string, toolName: string, now: number): Promise<void> {
     const requestId = `tool_${userId}_${now}_${Math.random().toString(36).slice(2, 10)}`;
     this.hostedRequests.set(requestId, {
@@ -820,6 +929,32 @@ export class MemoryAccountStore implements AccountStore {
 
   async listLedger(userId: string, limit = 100): Promise<CreditLedgerRow[]> {
     return this.ledger.filter((r) => r.userId === userId).slice(-limit).reverse();
+  }
+
+  async putBrokerCard(userId: string, card: BrokerCard, _now: number): Promise<void> {
+    this.brokerCards.set(`${userId}:${card.card_id}`, JSON.parse(JSON.stringify(card)) as BrokerCard);
+  }
+
+  async getBrokerCard(userId: string, cardId: string): Promise<BrokerCard | null> {
+    const card = this.brokerCards.get(`${userId}:${cardId}`);
+    return card ? (JSON.parse(JSON.stringify(card)) as BrokerCard) : null;
+  }
+  async listBrokerCards(userId: string, limit = 100): Promise<BrokerCard[]> {
+    return [...this.brokerCards.entries()]
+      .filter(([key]) => key.startsWith(`${userId}:`))
+      .map(([, card]) => JSON.parse(JSON.stringify(card)) as BrokerCard)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))
+      .slice(0, limit);
+  }
+
+  private brokerCardLocks = new Map<string, Promise<unknown>>();
+  async withBrokerCardLock<T>(userId: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.brokerCardLocks.get(userId) ?? Promise.resolve();
+    let release!: () => void;
+    const mine = new Promise<void>((r) => { release = r; });
+    this.brokerCardLocks.set(userId, prev.then(() => mine));
+    await prev;
+    try { return await fn(); } finally { release(); }
   }
 
   async adminStats(): Promise<AdminStats> {
@@ -988,6 +1123,8 @@ CREATE TABLE IF NOT EXISTS polyagent_routines (
   updated_at BIGINT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS polyagent_routines_due_idx ON polyagent_routines (next_run_at) WHERE enabled AND NOT paused;
+ALTER TABLE polyagent_routines ADD COLUMN IF NOT EXISTS research BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE polyagent_routines ADD COLUMN IF NOT EXISTS email_results BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE TABLE IF NOT EXISTS polyagent_routine_runs (
   id TEXT PRIMARY KEY,
   routine_id TEXT NOT NULL,
@@ -1002,6 +1139,20 @@ CREATE TABLE IF NOT EXISTS polyagent_routine_runs (
   finished_at BIGINT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS polyagent_routine_runs_user_idx ON polyagent_routine_runs (user_id, started_at DESC);
+-- Broker transaction cards (Phase 3): server-side copy of every card
+-- the user may sign, so signing reads amounts/recipients from here,
+-- never from the client. Payload is the card JSON.
+CREATE TABLE IF NOT EXISTS polyagent_broker_cards (
+  user_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  type TEXT NOT NULL,
+  state TEXT NOT NULL,
+  payload JSONB NOT NULL,
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL,
+  PRIMARY KEY (user_id, id)
+);
+CREATE INDEX IF NOT EXISTS polyagent_broker_cards_user_idx ON polyagent_broker_cards (user_id, updated_at DESC);
 CREATE INDEX IF NOT EXISTS polyagent_routine_runs_routine_idx ON polyagent_routine_runs (routine_id, started_at DESC);
 `;
 
@@ -1192,6 +1343,70 @@ export async function createPostgresStore(
         recordedAt: Number(row.recordedAt),
       }));
     },
+    async deleteConflict(userId, collection, id, updatedAt) {
+      const rows = await sql<Array<{ n: number }>>`
+        DELETE FROM polyagent_blob_conflicts
+        WHERE user_id = ${userId} AND collection = ${collection} AND id = ${id} AND updated_at = ${updatedAt}
+        RETURNING 1 AS n
+      `;
+      return rows.length > 0;
+    },
+    async restoreConflict(userId, collection, id, updatedAt, now = Date.now()) {
+      return sql.begin(async (tx) => {
+        const found = await tx<Array<{ nonce: string; ciphertext: string }>>`
+          SELECT nonce, ciphertext FROM polyagent_blob_conflicts
+          WHERE user_id = ${userId} AND collection = ${collection} AND id = ${id} AND updated_at = ${updatedAt}
+          FOR UPDATE
+        `;
+        const conflict = found[0];
+        if (!conflict) return false;
+        const live = await tx<Array<{ nonce: string; ciphertext: string; updatedAt: number | string }>>`
+          SELECT nonce, ciphertext, updated_at AS "updatedAt" FROM polyagent_blobs
+          WHERE user_id = ${userId} AND collection = ${collection} AND id = ${id}
+          FOR UPDATE
+        `;
+        const current = live[0];
+        if (current && !(current.nonce === conflict.nonce && current.ciphertext === conflict.ciphertext)) {
+          // Keep the displaced live version as a conflict row, like any
+          // other loss — a restore never silently drops a version.
+          await tx`
+            INSERT INTO polyagent_blob_conflicts (user_id, collection, id, nonce, ciphertext, updated_at, superseded_by_updated_at, recorded_at)
+            VALUES (${userId}, ${collection}, ${id}, ${current.nonce}, ${current.ciphertext}, ${Number(current.updatedAt)}, ${updatedAt}, ${now})
+            ON CONFLICT (user_id, collection, id, updated_at) DO NOTHING
+          `;
+        }
+        await tx`
+          INSERT INTO polyagent_blobs (user_id, collection, id, nonce, ciphertext, updated_at)
+          VALUES (${userId}, ${collection}, ${id}, ${conflict.nonce}, ${conflict.ciphertext}, ${updatedAt})
+          ON CONFLICT (user_id, collection, id) DO UPDATE
+            SET nonce = EXCLUDED.nonce, ciphertext = EXCLUDED.ciphertext, updated_at = EXCLUDED.updated_at
+        `;
+        await tx`
+          DELETE FROM polyagent_blob_conflicts
+          WHERE user_id = ${userId} AND collection = ${collection} AND id = ${id} AND updated_at = ${updatedAt}
+        `;
+        return true;
+      });
+    },
+    async cleanupStaleConflicts(userId, olderThanMs, now = Date.now()) {
+      // One statement, so the age rule and the superseded rule apply
+      // atomically. olderThanMs 0 disables the age rule (only the
+      // superseded rule runs); the handler validates the range.
+      const rows = await sql<Array<{ n: number }>>`
+        DELETE FROM polyagent_blob_conflicts c
+        WHERE c.user_id = ${userId}
+          AND (
+            (${olderThanMs} > 0 AND c.recorded_at < ${now - olderThanMs})
+            OR EXISTS (
+              SELECT 1 FROM polyagent_blobs b
+              WHERE b.user_id = c.user_id AND b.collection = c.collection AND b.id = c.id
+                AND b.updated_at > c.superseded_by_updated_at
+            )
+          )
+        RETURNING 1 AS n
+      `;
+      return rows.length;
+    },
     async deleteCollection(userId, collection) {
       await sql`DELETE FROM polyagent_blobs WHERE user_id = ${userId} AND collection = ${collection}`;
     },
@@ -1365,6 +1580,34 @@ export async function createPostgresStore(
       `;
       return rows.map((r) => ({ userId: r.userId, address: r.address, linkedAt: Number(r.linkedAt) }));
     },
+    async putBrokerCard(userId, card, now) {
+      await sql`
+        INSERT INTO polyagent_broker_cards (user_id, id, type, state, payload, created_at, updated_at)
+        VALUES (${userId}, ${card.card_id}, ${card.type}, ${card.state}, ${JSON.stringify(card)}, ${now}, ${now})
+        ON CONFLICT (user_id, id) DO UPDATE SET
+          type = EXCLUDED.type, state = EXCLUDED.state,
+          payload = EXCLUDED.payload, updated_at = EXCLUDED.updated_at
+      `;
+    },
+    async getBrokerCard(userId, cardId) {
+      const rows = await sql<Array<{ payload: BrokerCard }>>`
+        SELECT payload FROM polyagent_broker_cards WHERE user_id = ${userId} AND id = ${cardId}
+      `;
+      return rows[0]?.payload ?? null;
+    },
+    async listBrokerCards(userId, limit = 100) {
+      const rows = await sql<Array<{ payload: BrokerCard }>>`
+        SELECT payload FROM polyagent_broker_cards
+        WHERE user_id = ${userId} ORDER BY updated_at DESC LIMIT ${limit}
+      `;
+      return rows.map((r) => r.payload);
+    },
+    async withBrokerCardLock(userId, fn) {
+      return sql.begin(async (tx) => {
+        await tx`SELECT pg_advisory_xact_lock(hashtext(${`polyagent-broker-cards:${userId}`}))`;
+        return fn();
+      });
+    },
     async getWalletOwner(address) {
       const rows = await sql<Array<{ userId: string }>>`
         SELECT user_id AS "userId" FROM polyagent_wallets WHERE address = ${address.toLowerCase()}
@@ -1491,6 +1734,34 @@ export async function createPostgresStore(
         `;
       });
     },
+    async sweepStaleReserves(olderThanMs, now) {
+      return sql.begin(async (tx) => {
+        const stale = await tx<Array<{ requestId: string; userId: string; reserveCents: number }>>`
+          SELECT request_id AS "requestId", user_id AS "userId", reserve_cents AS "reserveCents"
+          FROM polyagent_hosted_requests
+          WHERE settled = FALSE AND created_at <= ${now - olderThanMs}
+          ORDER BY created_at ASC LIMIT 100 FOR UPDATE
+        `;
+        let cents = 0;
+        for (const row of stale) {
+          const reserveCents = Number(row.reserveCents);
+          await tx`UPDATE polyagent_hosted_requests SET settled = TRUE WHERE request_id = ${row.requestId}`;
+          const updated = await tx<Array<{ balanceCents: number }>>`
+            UPDATE polyagent_credit_accounts SET balance_cents = balance_cents + ${reserveCents}
+            WHERE user_id = ${row.userId} RETURNING balance_cents AS "balanceCents"
+          `;
+          if (updated[0]) {
+            await tx`
+              INSERT INTO polyagent_credit_ledger (id, user_id, kind, amount_cents, balance_after_cents, payment_id, request_id, created_at)
+              VALUES (${`led_rel_${row.requestId}`}, ${row.userId}, 'release', ${reserveCents}, ${Number(updated[0].balanceCents)}, NULL, ${row.requestId}, ${now})
+              ON CONFLICT (id) DO NOTHING
+            `;
+            cents += reserveCents;
+          }
+        }
+        return { released: stale.length, cents };
+      });
+    },
     async recordHostedToolCall(userId, toolName, now) {
       const requestId = `tool_${userId}_${now}_${Math.random().toString(36).slice(2, 10)}`;
       await sql`
@@ -1608,8 +1879,8 @@ export async function createPostgresStore(
       const id = `rtn_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
       const next = nextRunAt(input.schedule, input.now);
       await sql`
-        INSERT INTO polyagent_routines (id, user_id, name, prompt, schedule, enabled, paused, consecutive_failures, last_run_at, next_run_at, created_at, updated_at)
-        VALUES (${id}, ${input.userId}, ${input.name}, ${input.prompt}, ${JSON.stringify(input.schedule)}, TRUE, FALSE, 0, NULL, ${next}, ${input.now}, ${input.now})
+        INSERT INTO polyagent_routines (id, user_id, name, prompt, schedule, research, email_results, enabled, paused, consecutive_failures, last_run_at, next_run_at, created_at, updated_at)
+        VALUES (${id}, ${input.userId}, ${input.name}, ${input.prompt}, ${JSON.stringify(input.schedule)}, ${input.research === true}, ${input.emailResults === true}, TRUE, FALSE, 0, NULL, ${next}, ${input.now}, ${input.now})
       `;
       const created = await store.getRoutine(input.userId, id);
       if (!created) throw new Error("Could not create the routine.");
@@ -1617,7 +1888,8 @@ export async function createPostgresStore(
     },
     async listRoutines(userId) {
       const rows = await sql<Array<Record<string, unknown>>>`
-        SELECT id, user_id AS "userId", name, prompt, schedule, enabled, paused,
+        SELECT id, user_id AS "userId", name, prompt, schedule, research,
+          email_results AS "emailResults", enabled, paused,
           consecutive_failures AS "consecutiveFailures", last_run_at AS "lastRunAt",
           next_run_at AS "nextRunAt", created_at AS "createdAt", updated_at AS "updatedAt"
         FROM polyagent_routines WHERE user_id = ${userId} ORDER BY created_at ASC
@@ -1626,7 +1898,8 @@ export async function createPostgresStore(
     },
     async getRoutine(userId, id) {
       const rows = await sql<Array<Record<string, unknown>>>`
-        SELECT id, user_id AS "userId", name, prompt, schedule, enabled, paused,
+        SELECT id, user_id AS "userId", name, prompt, schedule, research,
+          email_results AS "emailResults", enabled, paused,
           consecutive_failures AS "consecutiveFailures", last_run_at AS "lastRunAt",
           next_run_at AS "nextRunAt", created_at AS "createdAt", updated_at AS "updatedAt"
         FROM polyagent_routines WHERE id = ${id} AND user_id = ${userId}
@@ -1644,6 +1917,7 @@ export async function createPostgresStore(
       };
       await sql`
         UPDATE polyagent_routines SET name = ${next.name}, prompt = ${next.prompt}, schedule = ${JSON.stringify(next.schedule)},
+          research = ${next.research}, email_results = ${next.emailResults},
           enabled = ${next.enabled}, paused = ${next.paused}, consecutive_failures = ${next.consecutiveFailures},
           last_run_at = ${next.lastRunAt}, next_run_at = ${next.nextRunAt}, updated_at = ${next.updatedAt}
         WHERE id = ${id} AND user_id = ${userId}
@@ -1689,7 +1963,8 @@ export async function createPostgresStore(
       // routine; each claim advances nextRunAt past this tick.
       return sql.begin(async (tx) => {
         const rows = await tx<Array<Record<string, unknown>>>`
-          SELECT id, user_id AS "userId", name, prompt, schedule, enabled, paused,
+          SELECT id, user_id AS "userId", name, prompt, schedule, research,
+            email_results AS "emailResults", enabled, paused,
             consecutive_failures AS "consecutiveFailures", last_run_at AS "lastRunAt",
             next_run_at AS "nextRunAt", created_at AS "createdAt", updated_at AS "updatedAt"
           FROM polyagent_routines
@@ -1730,6 +2005,8 @@ function rowToRoutine(row: Record<string, unknown>): RoutineRecord {
     name: String(row.name),
     prompt: String(row.prompt),
     schedule: parsed,
+    research: Boolean(row.research ?? false),
+    emailResults: Boolean(row.emailResults ?? false),
     enabled: Boolean(row.enabled),
     paused: Boolean(row.paused),
     consecutiveFailures: Number(row.consecutiveFailures ?? 0),

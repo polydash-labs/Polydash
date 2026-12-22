@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { MemoryAccountStore } from "../account-store.ts";
 import {
@@ -36,6 +37,13 @@ const PRICING: VoiceImagePricing = {
 };
 
 let userSeq = 0;
+
+/** A real 3-second WAV (see lib/credits/fixtures/): the server
+ *  measures the audio's own length, so transcribe tests send real
+ *  audio, not fake bytes. */
+function wav3sBase64(): string {
+  return readFileSync(new URL("./fixtures/voice-3s.wav", import.meta.url)).toString("base64");
+}
 
 async function fundedStore(cents = 10_000): Promise<{ store: MemoryAccountStore; userId: string }> {
   userSeq += 1;
@@ -134,7 +142,9 @@ describe("parseAudioInput / parseTtsInput / parseImagePrompt", () => {
     assert.equal("error" in parsed, false);
     if (!("error" in parsed)) {
       assert.equal(parsed.audio.mimeType, "audio/webm");
-      assert.equal(parsed.audio.durationSeconds, 45);
+      // The reported length is the client's claim; the server
+      // verifies it against the bytes before billing.
+      assert.equal(parsed.audio.reportedDurationSeconds, 45);
     }
   });
 
@@ -194,12 +204,12 @@ describe("generatedImageFromPayload", () => {
 
 describe("runHostedTranscribe", () => {
   const audioBody = {
-    audioBase64: Buffer.from("fake-audio-bytes").toString("base64"),
-    mimeType: "audio/webm",
-    durationSeconds: 90,
+    audioBase64: wav3sBase64(),
+    mimeType: "audio/wav",
+    durationSeconds: 3,
   };
 
-  it("transcribes, settles the ceiled-minute cost, and never calls OpenAI unpriced", async () => {
+  it("transcribes, settles the ceiled-minute cost on the verified length, and never calls OpenAI unpriced", async () => {
     const { store, userId } = await fundedStore();
     let calls = 0;
     let sentUrl = "";
@@ -215,11 +225,58 @@ describe("runHostedTranscribe", () => {
     const result = await runHostedTranscribe(store, ENV, userId, audioBody, fetchImpl, NOW);
     assert.equal(result.ok, true);
     assert.equal(result.body.text, "hello there");
-    assert.equal(result.body.costCents, 2);
-    assert.equal(result.body.billedMinutes, 2);
-    assert.equal(await balanceOf(store, userId), 10_000 - 2);
+    assert.equal(result.body.costCents, 1); // 3 s verified = 1 ceiled minute at $0.006/min
+    assert.equal(result.body.billedMinutes, 1);
+    assert.equal(result.body.durationSeconds, 3); // the measured length, not the claim
+    assert.equal(result.body.reportedDurationSeconds, 3);
+    assert.equal(await balanceOf(store, userId), 10_000 - 1);
     assert.equal(calls, 1);
     assert.equal(sentUrl, "https://api.openai.com/v1/audio/transcriptions");
+  });
+
+  it("bills the verified length when the report drifts a little (recorder lag)", async () => {
+    const { store, userId } = await fundedStore();
+    const fetchImpl = (async () => new Response(JSON.stringify({ text: "hello" }), { status: 200 })) as typeof fetch;
+    // 3.5 s reported for 3.0 s of audio: inside tolerance, billed on the 3 s measured.
+    const result = await runHostedTranscribe(store, ENV, userId, { ...audioBody, durationSeconds: 3.5 }, fetchImpl, NOW);
+    assert.equal(result.ok, true);
+    assert.equal(result.body.costCents, 1);
+    assert.equal(result.body.durationSeconds, 3);
+    assert.equal(result.body.reportedDurationSeconds, 3.5);
+    assert.equal(await balanceOf(store, userId), 10_000 - 1);
+  });
+
+  it("fails closed on a mismatched report — nothing reserved, OpenAI never called", async () => {
+    const { store, userId } = await fundedStore();
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls += 1;
+      return new Response(JSON.stringify({ text: "hello" }), { status: 200 });
+    }) as typeof fetch;
+    // 90 s claimed for 3 s of audio: far outside tolerance.
+    const result = await runHostedTranscribe(store, ENV, userId, { ...audioBody, durationSeconds: 90 }, fetchImpl, NOW);
+    assert.equal(result.status, 400);
+    assert.match(String(result.body.error), /3\.0 seconds long but the request said 90/);
+    assert.equal(calls, 0);
+    assert.equal(await balanceOf(store, userId), 10_000);
+  });
+
+  it("fails closed on audio the server cannot measure", async () => {
+    const { store, userId } = await fundedStore();
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls += 1;
+      return new Response(JSON.stringify({ text: "hello" }), { status: 200 });
+    }) as typeof fetch;
+    const result = await runHostedTranscribe(store, ENV, userId, {
+      audioBase64: Buffer.from("fake-audio-bytes").toString("base64"),
+      mimeType: "audio/webm",
+      durationSeconds: 90,
+    }, fetchImpl, NOW);
+    assert.equal(result.status, 400);
+    assert.match(String(result.body.error), /could not measure/);
+    assert.equal(calls, 0);
+    assert.equal(await balanceOf(store, userId), 10_000);
   });
 
   it("503s before calling OpenAI when STT is unpriced, and when the key is missing", async () => {

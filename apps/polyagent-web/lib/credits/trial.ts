@@ -1,5 +1,6 @@
 import { json, requireSession } from "./http.ts";
 import { trialCents } from "./constants.ts";
+import { backfillPrivyEmail } from "./privy.ts";
 import type { AccountStore } from "../account-store.ts";
 
 /**
@@ -11,7 +12,7 @@ import type { AccountStore } from "../account-store.ts";
  * (lib/credits/wallet-signin.ts), so the manual claim never becomes a
  * one-click farm for fresh wallets.
  *
- * Two silent-failure traps this handler must NOT fall into (Jon, Dec 8):
+ * Two silent-failure traps this handler must NOT fall into (Dec 8):
  * the 409 already-claimed case must carry a plain message the client
  * shows (the chat client used to hide the button with no feedback at
  * all), and the 403 wallet-only case must say why instead of the
@@ -22,14 +23,24 @@ export async function claimTrial(
   env: Record<string, string | undefined>,
   request: Request,
   now = Date.now(),
+  fetchImpl: typeof fetch = fetch,
 ): Promise<Response> {
   const { session, error } = await requireSession(store, request, now);
   if (error || !session) return error ?? json({ error: "Sign in again." }, 401);
   if (!session.email) {
-    return json(
-      { error: "The trial needs a verified email — wallet accounts get the free $5 automatically when they sign in." },
-      403,
-    );
+    // Self-heal before refusing: an account row created before the
+    // Dec 12 Privy email-parser fix keeps email null under its
+    // persisted session, so the sign-in backfill never re-runs. Ask
+    // Privy for the verified email server-side and store it; only
+    // when that finds nothing does the claim fail closed below.
+    const user = await store.getUserById(session.userId);
+    const healed = user ? await backfillPrivyEmail(store, env, user, fetchImpl, now) : null;
+    if (!healed) {
+      return json(
+        { error: "We can't see a verified email on this account yet. Sign out, sign in with email once, then tap \"Get your free $5\" again. Wallet-only accounts get the free $5 automatically when they sign in with their wallet." },
+        403,
+      );
+    }
   }
   const cents = trialCents(env);
   if (cents <= 0) return json({ error: "The trial is not enabled." }, 503);

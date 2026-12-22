@@ -81,7 +81,14 @@ export function App() {
     }
   }, [theme]);
   if (agent.booting || !agent.bootSettled) return <div className="boot">Opening your local database…</div>;
-  if (agent.bootError) return <div className="boot">{agent.bootError}</div>;
+  if (agent.bootError) {
+    return (
+      <div className="boot">
+        <p>{agent.bootError}</p>
+        <button className="primary" type="button" onClick={() => window.location.reload()}>Try again</button>
+      </div>
+    );
+  }
   // First run: no API key saved and no hosted sign-in yet.
   const needsSetup =
     !agent.setupDone && !agent.hasSession && agent.keyStatus[agent.provider.keyAccount] !== true;
@@ -244,7 +251,7 @@ function Setup() {
         <div className="cards">
           <button className={choice === "credits" ? "card on" : "card"} type="button" onClick={() => setChoice("credits")}>
             <strong>Use Poly credits</strong>
-            <span>Sign in with your email, then top up. No API key needed.</span>
+            <span>Sign in with a crypto wallet or email, then top up. No API key needed.</span>
           </button>
           <button className={choice === "key" ? "card on" : "card"} type="button" onClick={() => setChoice("key")}>
             <strong>Use my own key</strong>
@@ -262,14 +269,15 @@ function Setup() {
               </>
             ) : (
               <>
-                <label className="field">Email
-                  <input value={email} autoComplete="off" onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" />
-                </label>
                 <div className="row">
-                  <button className="primary" type="button" onClick={() => void agent.requestMagicLink(email)}>Email a code</button>
+                  <a className="primary" href="https://polyagent.cloud/desktop-signin" target="_blank" rel="noreferrer">Connect wallet to sign in</a>
                 </div>
+                <p>Opens polyagent.cloud — connect your crypto wallet (or use email there), then paste the account ID and code it shows below. No emailed code needed.</p>
+                <label className="field">Account ID or email (from the web page)
+                  <input value={email} autoComplete="off" onChange={(event) => setEmail(event.target.value)} placeholder="Shown on polyagent.cloud/desktop-signin" />
+                </label>
                 <label className="field">Code
-                  <input value={code} autoComplete="off" onChange={(event) => setCode(event.target.value)} placeholder="6-digit code" />
+                  <input value={code} autoComplete="off" onChange={(event) => setCode(event.target.value)} placeholder="XXXX-XXXX" />
                 </label>
                 <div className="row">
                   <button className="primary" type="button" onClick={() => void agent.verifySignIn(email, code).then((err) => setNote(err))}>Sign in</button>
@@ -385,6 +393,11 @@ function Chat() {
   }
   function submit() {
     if (agent.busy) return;
+    if (!canChat) {
+      setAttachError("Sign in with Poly credits or add an API key in Settings, then press Send again. Your message is still here.");
+      agent.setView("settings");
+      return;
+    }
     const next = text;
     const images = attachments;
     const files = documents;
@@ -416,8 +429,10 @@ function Chat() {
       recorder.onstop = () => {
         stream.getTracks().forEach((track) => track.stop());
         const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
-        // How long the person spoke — the hosted proxy bills ceiled
-        // minutes of the reported length (see lib/credits/voice-image.ts).
+        // How long the person spoke — the server measures the audio
+        // itself and bills ceiled minutes of the verified length
+        // (see lib/credits/voice-image.ts); this is only the claim
+        // it checks against.
         const startedAt = micStartRef.current;
         micStartRef.current = null;
         const durationSeconds = startedAt == null ? undefined : Math.max(1, (Date.now() - startedAt) / 1000);
@@ -662,7 +677,7 @@ function Chat() {
             {agent.busy ? (
               <button className="stop" type="button" onClick={agent.stop}>Stop</button>
             ) : (
-              <button className="primary" type="submit" disabled={(!text.trim() && attachments.length === 0 && documents.length === 0) || (draw && !text.trim()) || !canChat}>{draw ? "Draw" : "Send"}</button>
+              <button className="primary" type="submit" disabled={(!text.trim() && attachments.length === 0 && documents.length === 0) || (draw && !text.trim())}>{draw ? "Draw" : "Send"}</button>
             )}
           </div>
         </form>
@@ -1358,13 +1373,14 @@ function Settings() {
         <h3>Account</h3>
         <p>Polyagent works with no account. Sign in only to sync chats, projects, notes, and tasks. The sync passphrase stays in this device’s keychain. The server stores ciphertext. API keys stay here unless you opt in.</p>
         {agent.accountEmail ? <p className="ok">Signed in as {agent.accountEmail}.</p> : <p>Not signed in. Everything on this screen still stays on this computer.</p>}
-        <label className="field">Email
-          <input value={email} autoComplete="off" onChange={(event) => setEmail(event.target.value)} />
-        </label>
         <div className="row">
-          <button className="primary" type="button" onClick={() => void agent.requestMagicLink(email).then(() => setAccountError(null))}>Email a code</button>
-          <button className="ghost" type="button" onClick={() => void agent.openGithubSignIn()}>GitHub</button>
+          <a className="primary" href="https://polyagent.cloud/desktop-signin" target="_blank" rel="noreferrer">Connect wallet to sign in</a>
+          <button className="ghost" type="button" onClick={() => void agent.openGithubSignIn().then((err) => setAccountError(err))}>GitHub</button>
         </div>
+        <p>Connect your crypto wallet (or use email) on polyagent.cloud, then paste the account ID and code it shows below.</p>
+        <label className="field">Account ID or email (from the web page)
+          <input value={email} autoComplete="off" onChange={(event) => setEmail(event.target.value)} placeholder="Shown on polyagent.cloud/desktop-signin" />
+        </label>
         <label className="field">Code
           <input value={code} autoComplete="off" onChange={(event) => setCode(event.target.value)} />
         </label>
@@ -1474,7 +1490,7 @@ function Settings() {
       </div>
       <div className="panel">
         <h3>Updates</h3>
-        <p>The installed app checks the Polyagent updater manifest. If that file is not published yet, the check stays quiet.</p>
+        <p>The installed app checks for a new version and, if one is available, downloads and installs it, then restarts.</p>
         <button className="ghost" type="button" onClick={() => { void agent.checkUpdates().then(setUpdate).catch((error: Error) => setUpdate(error.message)); }}>Check for updates</button>
         {update && <p>{update}</p>}
       </div>

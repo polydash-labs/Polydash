@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ArrowRight, Check, CreditCard, KeyRound, ShieldCheck, Zap } from 'lucide-react';
+import { ArrowRight, Check, KeyRound, ShieldCheck, Zap } from 'lucide-react';
 import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
 import { trustMetadata } from '@/lib/trust';
@@ -23,7 +23,7 @@ import {
 
 export const metadata: Metadata = trustMetadata({
   title: 'Pricing | Polypad',
-  description: 'Start free. No signup. No API key. No approval. Pro is $0 while growing, at 10x the free limits. Pay-per-call reports from $0.01.',
+  description: 'Crypto only, every fee shown before you sign. Start free. No signup. No API key. No approval. Pro is $0 while growing, at 10x the free limits. Pay-per-call reports from $0.01.',
   path: '/pricing',
 });
 
@@ -122,11 +122,39 @@ export default function PricingPage() {
               {
                 title: 'Usage scales with 10× limits',
                 body: 'Reads 1,200/min · prepares 300/min · prepares per wallet 120/min · intent 400/min. The 25 ETH per-action cap and the 1 ETH confirm-first rule do not change with Pro.',
-                icon: <CreditCard className="mx-auto h-6 w-6 text-emerald-400" />,
+                icon: <ShieldCheck className="mx-auto h-6 w-6 text-emerald-400" />,
                 pills: ['Reads 1,200/min', 'Prepares 300/min', '25 ETH cap unchanged'],
               },
             ]}
           />
+        </section>
+
+        {/* Every fee, crypto-only */}
+        <section className={SECTION}>
+          <SectionHead kicker="Every fee, in one place" title="Crypto only. Every fee shown before you sign." sub="Polypad and Polyagent take crypto payments only — no card checkout. You sign in your own wallet; we never hold your money. Network fees are separate and shown on the card." />
+          <div className="mt-8 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {[
+              ['Swap via Polyagent · 0.50%','Free under $10, capped at $25. Example: a $100 swap has a $0.50 Polyagent fee. The card shows the exact fee and the minimum you receive before you sign.'],
+              ['Hire an agent (escrow) · 2.5%','Jobs start at $10 — escrow is not free under $10. Example: you lock $50, the agent receives $48.75, and the $1.25 escrow fee comes out of the agent payout, not on top. Any Polyagent fee is a separate line on the card, capped at $25.'],
+              ['Pay / join a Tokenized Fund · Free','No Polypad or Polyagent fee. Share price, what it holds, and risks are on the card before you sign.'],
+              ['DLMM pools · ~0.25% base swap fee','Paid by traders; it can rise when prices move fast, so check the quote before you sign. Example at 0.25%: a $100 trade pays a $0.25 fee — $0.2375 to liquidity providers and $0.0125 to Polypad (5% of the fee, which is 0.0125% of the trade). Fees are never promised.'],
+              ['Reports · $0.01–$0.05','Token report or Tokenized Fund value check $0.01, CTO report $0.05 — paid in USDG or POLYDASH in the call, or with Polypad Report Credits.'],
+              ['Polypad Report Credits · $25 / $50 / $100','100 Report Credits = $1, for Polypad reports only. Buy with ETH or POLYDASH on Robinhood Chain. $25 free starter per wallet. These are separate from Polyagent Chat Credits and cannot be swapped for them.'],
+            ].map(([t,b])=>(<div key={t} className={PLAIN_CARD}><h3 className="text-[16px] font-semibold text-emerald-300">{t}</h3><p className="mt-2 text-[13.5px] leading-relaxed text-white/65">{b}</p></div>))}
+          </div>
+          <div className="mt-6 flex flex-wrap gap-3">
+            <Link href="/agents/credits#buy-credits" className={CTA_PRIMARY}>Buy Polypad Report Credits with crypto <ArrowRight className="h-4 w-4" /></Link>
+            <Link href="/dlmm" className={CTA_OUTLINE}>Create a DLMM pool</Link>
+            <Link href="/funds" className={CTA_OUTLINE}>Buy a Polyfund share — raise ends Dec 16, 10:20 PM PT</Link>
+          </div>
+          <p className="mt-4 max-w-3xl text-[13.5px] leading-relaxed text-amber-200/90" role="note">
+            Before you sign: Polypad contracts are not externally audited (in-house and automated checks only).
+            Polypad is non-custodial — we never hold your money or keys, and a signed crypto payment cannot be reversed.
+            Check the amount, fee, network (Robinhood Chain), and address on your wallet screen. That screen is the final word.
+          </p>
+          <div className="mt-8 grid gap-4 md:grid-cols-3">
+            {[['1 · Connect your wallet','Robinhood Chain. No signup, no card, no subscription.'],['2 · See the card','Every fee, in plain numbers, before anything moves.'],['3 · Approve and sign','One tap to approve, sign in your wallet, done. We never hold your money.']].map(([t,b])=>(<div key={t} className={EMERALD_CARD}><h3 className="font-semibold">{t}</h3><p className="mt-2 text-[13.5px] text-white/65">{b}</p></div>))}
+          </div>
         </section>
 
         {/* 3 · Tiers */}

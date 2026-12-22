@@ -146,7 +146,7 @@ async function readLegacyFundServer(address: Addr, index: number): Promise<FundS
     raised: pick(vaultRes[1], 0n).toString(),
     vaultStatus,
     raiseDeadline: Number(pick(vaultRes[3], 0n)),
-    status: fundStatus(vaultStatus, publicOpen),
+    status: fundStatus(vaultStatus, publicOpen, Number(pick(vaultRes[3], 0n))),
     balance: '0',
     generation: 2,
   };

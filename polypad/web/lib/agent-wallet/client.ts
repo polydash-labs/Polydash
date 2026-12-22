@@ -474,8 +474,13 @@ export function useCreateWallet() {
 // ------------------------------------------------- owner-signed Safe calls
 //
 // Module admin calls (freeze, rotate, caps) are Safe-only: the owner signs a
-// Safe transaction (EIP-712, Safe v1.3.0 domain) and submits execTransaction.
-// Threshold is 1 for a single-owner wallet, so one owner signature executes.
+// Safe transaction (EIP-712) and submits execTransaction. Threshold is 1 for
+// a single-owner wallet, so one owner signature executes.
+//
+// The domain is chainId + verifyingContract ONLY — no name, no version. The
+// deployed Safe singleton reports VERSION "1.3.0", but its domainSeparator
+// matches the chainId+verifyingContract-only domain; signing the v1.3.0-style
+// domain (name 'Safe', version '1.3.0') fails GS026 on every owner execution.
 
 const SAFE_TX_TYPES = {
   SafeTx: [
@@ -509,7 +514,7 @@ export function useSafeOwnerCall() {
     })) as `0x${string}`;
     void txHash;
     const signature = await signTypedDataAsync({
-      domain: { name: 'Safe', version: '1.3.0', chainId: robinhoodChain.id, verifyingContract: safe },
+      domain: { chainId: robinhoodChain.id, verifyingContract: safe },
       types: SAFE_TX_TYPES,
       primaryType: 'SafeTx',
       message: {
@@ -1459,7 +1464,7 @@ export function useSafeOwnerCallV2() {
     if (!client || !address) throw new Error('Connect your wallet first.');
     const nonce = (await client.readContract({ address: safe, abi: SafeABI, functionName: 'nonce' })) as bigint;
     const signature = await signTypedDataAsync({
-      domain: { name: 'Safe', version: '1.3.0', chainId: robinhoodChain.id, verifyingContract: safe },
+      domain: { chainId: robinhoodChain.id, verifyingContract: safe },
       types: SAFE_TX_TYPES,
       primaryType: 'SafeTx',
       message: {

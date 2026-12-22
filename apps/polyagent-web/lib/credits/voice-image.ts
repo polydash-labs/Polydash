@@ -12,7 +12,8 @@
  *   POST /api/credits/voice/transcribe — speech-to-text
  *     OpenAI POST /v1/audio/transcriptions, model gpt-4o-transcribe.
  *     The client sends { audioBase64, mimeType, durationSeconds };
- *     the proxy forwards the audio as multipart/form-data. OpenAI's
+ *     the server measures the audio's length from the bytes and
+ *     bills ceiled minutes of the verified length (see Metering).
  *     published price is $0.006/minute, so the price var is per
  *     minute: POLYAGENT_CREDITS_STT_USD_PER_MINUTE (set 0.006).
  *     Billed minutes are ceiled. (Whisper-1 is the same $0.006/min;
@@ -40,19 +41,15 @@
  * Metering: reserve-then-settle, same store calls as hosted chat.
  * TTS and image costs are deterministic from the request (characters
  * / one image), so reserve == settle exactly. STT cost comes from the
- * audio length, which the server does not decode — see the metering
- * gap below.
- *
- * METERING GAP (STT duration is client-reported): OpenAI's STT
- * response carries no duration and no usage object, so the server
- * cannot verify how long the audio was. The client reports
- * durationSeconds (measured from the MediaRecorder session) and the
- * server bills ceiled minutes of it. A modified client could
- * under-report its duration and underpay. Bounds limit the exposure:
- * duration must be 1–600 seconds and the audio at most 10 MB, and the
- * reserve is the billed amount — the server never debits more than it
- * reserved. A server-side duration probe (ffprobe / decoding the
- * container) would close this gap; it is not built here.
+ * audio length, which the server measures itself: the client reports
+ * durationSeconds (from its MediaRecorder session) and the server
+ * verifies it against the uploaded bytes with
+ * lib/credits/audio-duration.ts before reserving anything. Billing
+ * uses the verified length, and a report that disagrees with the
+ * audio beyond tolerance (2 s or 10%) fails closed with a 400 —
+ * nothing is reserved and OpenAI is never called. OpenAI's STT
+ * response carries no duration and no usage object, so the audio
+ * itself is the only ground truth, and it is the one used.
  *
  * Privacy: audio bytes and image prompts are the user's data. They are
  * forwarded to OpenAI for that one call only, never stored server-side
@@ -61,6 +58,7 @@
  */
 
 import type { AccountStore } from "../account-store.ts";
+import { verifyAudioDuration } from "./audio-duration.ts";
 import { envNum } from "./constants.ts";
 
 export const OPENAI_TRANSCRIPTIONS_URL = "https://api.openai.com/v1/audio/transcriptions";
@@ -180,7 +178,8 @@ export function isDrawRequest(text: string): boolean {
 export interface ParsedAudio {
   bytes: Uint8Array;
   mimeType: string;
-  durationSeconds: number;
+  /** The client's reported length — verified against the bytes before billing. */
+  reportedDurationSeconds: number;
 }
 
 /** Validate a transcription request body. The audio is base64 in JSON
@@ -209,7 +208,7 @@ export function parseAudioInput(body: Record<string, unknown>): { audio: ParsedA
   if (!Number.isFinite(durationSeconds) || durationSeconds < 1 || durationSeconds > MAX_AUDIO_SECONDS) {
     return { error: `Send how long the recording is (durationSeconds, 1–${MAX_AUDIO_SECONDS}).` };
   }
-  return { audio: { bytes: new Uint8Array(bytes), mimeType, durationSeconds } };
+  return { audio: { bytes: new Uint8Array(bytes), mimeType, reportedDurationSeconds: durationSeconds } };
 }
 
 export interface ParsedTts {
@@ -330,7 +329,13 @@ export async function runHostedTranscribe(
   const parsed = parseAudioInput(body);
   if ("error" in parsed) return { ok: false, status: 400, body: { error: parsed.error } };
   const { audio } = parsed;
-  const reserveCents = sttCostCents(audio.durationSeconds, pricing);
+  // Billing uses the audio's own length, not the client's claim:
+  // measure it from the bytes first, and fail closed on a mismatch
+  // before any credits move.
+  const verified = verifyAudioDuration(audio.bytes, audio.mimeType, audio.reportedDurationSeconds);
+  if ("error" in verified) return { ok: false, status: 400, body: { error: verified.error } };
+  const durationSeconds = verified.durationSeconds;
+  const reserveCents = sttCostCents(durationSeconds, pricing);
   const requestId = requestIdOf(body, userId, now);
   const refused = await reserveOr402(store, userId, requestId, reserveCents, now);
   if (refused) return refused;
@@ -370,8 +375,9 @@ export async function runHostedTranscribe(
     body: {
       ok: true,
       text,
-      durationSeconds: audio.durationSeconds,
-      billedMinutes: Math.ceil(audio.durationSeconds / 60),
+      durationSeconds,
+      reportedDurationSeconds: audio.reportedDurationSeconds,
+      billedMinutes: Math.ceil(durationSeconds / 60),
       costCents: reserveCents,
       balanceCents: settled.balanceAfterCents,
       requestId,

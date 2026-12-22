@@ -4,10 +4,9 @@
  * Reads lib/agents-api/v2/tools.ts (the same source the MCP server and the
  * REST routes serve) plus the x402 product catalog, and writes
  * public/openapi.json (+ the /api/openapi.json alias copy). The tool groups
- * come from lib/agents-api/v2/tools-reference.json (by name) — that file's
- * `visible` flags are STALE (generated with the feature flags off, so it
- * marks 23 live tools hidden), so visibility here always comes from
- * visibleTools() at runtime, never from the JSON.
+ * come from lib/agents-api/v2/tools-reference.json (by name). Visibility
+ * here always comes from visibleTools() at runtime, never from the JSON,
+ * so the document can never list a tool tools/list would hide.
  *
  *   LONGBOW_PREPARE_ENABLED=true WORMHOLE_VERIFY_ENABLED=true \
  *     PAY_AGENT_ENABLED=true STOCK_TOKENS_ENABLED=true \
@@ -19,10 +18,9 @@
  * in-tree and 90 visible, and fails loudly if either moves — update the
  * numbers here deliberately when the registry changes, never silently.
  *
- * This is NOT scripts/generate-tool-reference.ts: do not re-run that
- * generator from here (it would drop the 13 custom error meanings added
- * Dec 3 that the generator doesn't know about yet). This script only
- * READS tools-reference.json for groups and per-tool error codes.
+ * Run scripts/generate-tool-reference.ts first (same Production flags)
+ * so groups and per-tool error codes include any new tools; this script
+ * only READS tools-reference.json for those.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -35,8 +33,8 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(ROOT, 'public/openapi.json');
 const OUT_ALIAS = join(ROOT, 'public/api/openapi.json');
 
-const EXPECTED_TOTAL = 96;
-const EXPECTED_VISIBLE = 90;
+const EXPECTED_TOTAL = 107;
+const EXPECTED_VISIBLE = 101;
 
 if (TOOLS.length !== EXPECTED_TOTAL) {
   throw new Error(`tool registry has ${TOOLS.length} tools, expected ${EXPECTED_TOTAL} — update EXPECTED_TOTAL deliberately`);

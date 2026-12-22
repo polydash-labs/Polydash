@@ -21,6 +21,8 @@ function routine(overrides: Partial<RoutineRecord> = {}): RoutineRecord {
     name: "Morning briefing",
     prompt: "Send me a morning briefing.",
     schedule: { kind: "daily", time: "08:00", timezone: LA },
+    research: false,
+    emailResults: false,
     enabled: true,
     paused: false,
     consecutiveFailures: 0,
@@ -77,9 +79,34 @@ describe("routine schedules (plain-language picker)", () => {
   it("validates routine input: name and prompt length", () => {
     const ok = parseRoutineInput({ name: "Briefing", prompt: "Summarize.", schedule: { kind: "daily", time: "08:00" } });
     assert.ok("input" in ok);
+    if ("input" in ok) {
+      assert.equal(ok.input.research, false);
+      assert.equal(ok.input.emailResults, false);
+    }
     assert.match((parseRoutineInput({ name: "", prompt: "x", schedule: { kind: "daily", time: "08:00" } }) as { error: string }).error, /name/i);
     assert.match((parseRoutineInput({ name: "x", prompt: "", schedule: { kind: "daily", time: "08:00" } }) as { error: string }).error, /what the routine should do/i);
     assert.match((parseRoutineInput({ name: "x", prompt: "y".repeat(2001), schedule: { kind: "daily", time: "08:00" } }) as { error: string }).error, /2,000/i);
+  });
+
+  it("research and email delivery are opt-in booleans, never truthy strings", () => {
+    const on = parseRoutineInput({
+      name: "Briefing", prompt: "Summarize.", schedule: { kind: "daily", time: "08:00" },
+      research: true, emailResults: true,
+    });
+    assert.ok("input" in on);
+    if ("input" in on) {
+      assert.equal(on.input.research, true);
+      assert.equal(on.input.emailResults, true);
+    }
+    const sneaky = parseRoutineInput({
+      name: "Briefing", prompt: "Summarize.", schedule: { kind: "daily", time: "08:00" },
+      research: "true", emailResults: 1,
+    });
+    assert.ok("input" in sneaky);
+    if ("input" in sneaky) {
+      assert.equal(sneaky.input.research, false);
+      assert.equal(sneaky.input.emailResults, false);
+    }
   });
 });
 

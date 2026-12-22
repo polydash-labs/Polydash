@@ -119,7 +119,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ name: s
     body: JSON.stringify({
       agent_config: {
         agent_name: agent.name, description: neutralizeBlockedTerms(agent.description), system_prompt: neutralizeBlockedTerms(agent.systemPrompt),
-        model_name: 'gpt-4o-mini', max_loops: 1, max_tokens: agent.id === 'poly-agent' ? 900 : 600, temperature: 0.3,
+        model_name: 'gpt-6-luna', max_loops: 1, max_tokens: agent.id === 'poly-agent' ? 900 : 600, temperature: 0.3,
       },
       task: neutralizeBlockedTerms(fullTask),
       history: history.map((m: { role: string; content: string }) => ({ role: m.role, content: neutralizeBlockedTerms(m.content) })),

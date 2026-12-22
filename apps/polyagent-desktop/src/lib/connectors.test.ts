@@ -8,6 +8,7 @@ import {
   customServer,
   enabledTools,
   persistableConfig,
+  brokerConnectorFor,
   presetById,
   serverFromPreset,
   toggleTool,
@@ -71,10 +72,14 @@ describe("connectors", () => {
     expect(presetById("discord")?.auth).toBe("apikey");
     expect(presetById("discord")?.keyPlaceholder).toContain("Discord developer portal");
     expect(serverFromPreset(presetById("telegram")!)).toMatchObject({ url: "", auth: "apikey", enabled: false });
-    // Linear and Spotify sign in through the broker like GitHub and Slack.
+    // Linear signs in natively (MCP DCR, read-only endpoint); Spotify broker.
     expect(presetById("linear")?.brokerProvider).toBe("linear");
     expect(presetById("spotify")?.brokerProvider).toBe("spotify");
-    expect(serverFromPreset(presetById("linear")!)).toMatchObject({ url: "", auth: "broker" });
+    expect(serverFromPreset(presetById("linear")!)).toMatchObject({ url: "https://mcp.linear.app/mcp/readonly", auth: "mcp" });
+    expect(brokerConnectorFor("gmail")).toBe("google");
+    expect(brokerConnectorFor("gdrive")).toBe("google");
+    expect(brokerConnectorFor("github")).toBe("github");
+    expect(presetById("telegram")?.guide?.openUrl).toContain("BotFather");
     expect(serverFromPreset(presetById("spotify")!)).toMatchObject({ url: "", auth: "broker" });
   });
 

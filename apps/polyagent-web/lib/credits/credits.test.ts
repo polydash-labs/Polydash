@@ -549,7 +549,7 @@ describe("hosted proxy live search (JSON route)", () => {
     assert.equal((await store.getCreditAccount("user-1"))?.balanceCents, 10_000);
   });
 
-  it("bills cached input at the cached rate when configured, and flags it when not", async () => {
+  it("bills cached input at the model table cached rate, env var or not", async () => {
     const store = await linkedStore();
     await store.grantTrial("user-1", 10_000, NOW);
     const fetchImpl = (async () => new Response(JSON.stringify({
@@ -570,8 +570,9 @@ describe("hosted proxy live search (JSON route)", () => {
       store, searchEnv, "user-1", { input: "hello", requestId: "req-jcache-2" }, fetchImpl, NOW,
     );
     assert.equal(noCacheVar.status, 200);
-    assert.equal(noCacheVar.body.cachedInputBilledAtFullRate, true);
-    // 1000 x $2 + 500 x $10, per 1M = $0.007 -> 1 cent.
+    assert.equal(noCacheVar.body.cachedInputBilledAtFullRate, undefined);
+    // Default model is GPT-6.2 Sol: uncached 200 x $2 + cached 800 x $0.10
+    // + 500 x $10, per 1M = $0.00548 -> 1 cent.
     assert.equal(noCacheVar.body.costCents, 1);
   });
 });
@@ -644,5 +645,30 @@ describe("trial claim (Dec 8, 2026: the tap did nothing)", () => {
     const third = await signIn(trialEnv);
     assert.equal(third.trialGrantedCents, 0);
     assert.equal((await store.getCreditAccount(second.userId))?.balanceCents, 500);
+  });
+});
+
+describe("stale reserve sweep (orphaned holds return to the balance)", () => {
+  it("releases only unsettled reserves past the threshold, once", async () => {
+    const store = new MemoryAccountStore();
+    await store.putUser({ id: "user-1", email: "ada@example.com", syncSalt: "salt", createdAt: NOW });
+    await store.grantTrial("user-1", 500, NOW);
+
+    // One reserve that settles normally, one orphaned an hour ago, one fresh.
+    await store.reserveCredits("user-1", "req-settled", 100, NOW - 3_600_000);
+    await store.settleCredits("user-1", "req-settled", 2, 100, NOW - 3_500_000);
+    await store.reserveCredits("user-1", "req-orphaned", 100, NOW - 3_600_000);
+    await store.reserveCredits("user-1", "req-fresh", 50, NOW - 60_000);
+    assert.equal((await store.getCreditAccount("user-1"))?.balanceCents, 500 - 2 - 100 - 50);
+
+    const swept = await store.sweepStaleReserves(30 * 60 * 1000, NOW);
+    assert.deepEqual(swept, { released: 1, cents: 100 });
+    assert.equal((await store.getCreditAccount("user-1"))?.balanceCents, 500 - 2 - 50);
+
+    // Idempotent, and a late settle of the swept reserve no-ops.
+    assert.deepEqual(await store.sweepStaleReserves(30 * 60 * 1000, NOW), { released: 0, cents: 0 });
+    const late = await store.settleCredits("user-1", "req-orphaned", 2, 100, NOW);
+    assert.equal(late.ok, false);
+    assert.equal((await store.getCreditAccount("user-1"))?.balanceCents, 500 - 2 - 50);
   });
 });

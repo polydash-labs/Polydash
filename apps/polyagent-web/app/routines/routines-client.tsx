@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { privyEnabled } from "@/lib/privy-config";
-import { PrivySignInPanel } from "@/components/privy/privy-auth";
+import { EmailSignInGate } from "@/components/auth/sign-in-gate";
 
 const SESSION_KEY = "polyagent:session";
 
@@ -14,6 +14,8 @@ interface Routine {
   prompt: string;
   schedule: { kind: ScheduleKind; time?: string; minute?: number; weekday?: number; timezone?: string };
   scheduleDescription: string;
+  research: boolean;
+  emailResults: boolean;
   enabled: boolean;
   paused: boolean;
   consecutiveFailures: number;
@@ -84,6 +86,8 @@ export default function RoutinesClient() {
   const [time, setTime] = useState("08:00");
   const [minute, setMinute] = useState("0");
   const [weekday, setWeekday] = useState("1");
+  const [research, setResearch] = useState(false);
+  const [emailResults, setEmailResults] = useState(false);
 
   const load = useCallback(async (sessionToken: string) => {
     setError("");
@@ -151,7 +155,7 @@ export default function RoutinesClient() {
     setBusy(true);
     const { ok, body } = await call("/api/routines", {
       method: "POST",
-      body: JSON.stringify({ name, prompt, schedule }),
+      body: JSON.stringify({ name, prompt, schedule, research, emailResults }),
     });
     setBusy(false);
     if (!ok) {
@@ -160,6 +164,8 @@ export default function RoutinesClient() {
     }
     setName("");
     setPrompt("");
+    setResearch(false);
+    setEmailResults(false);
     setNotice("Routine saved. It will run on its schedule and report back here.");
     await load(token);
   }
@@ -202,15 +208,14 @@ export default function RoutinesClient() {
     await load(token);
   }
 
-  if (!checked) return <p>Loading…</p>;
-
-  if (!token) {
+  // Signed-out panel is also the server-rendered / pre-check state.
+  if (!checked || !token) {
     return (
       <div>
         <h2>Sign in to use routines</h2>
         <p>Routines belong to your account, so they need a sign-in — the same one as hosted chat.</p>
         {privyEnabled ? (
-          <PrivySignInPanel onSession={(sessionToken) => void handleSession(sessionToken)} />
+          <EmailSignInGate onSession={(sessionToken) => void handleSession(sessionToken)} />
         ) : (
           <p>
             <a href="/chat">Sign in from hosted chat first</a>, then come back here.
@@ -228,8 +233,10 @@ export default function RoutinesClient() {
 
       <h2>New routine</h2>
       <p>
-        Say what it should do in plain words. It runs as a chat turn — it can read and write you a
-        result, but it can never spend, sign, post, or send anything on its own.
+        Say what it should do in plain words — for example, a morning check-in that briefs you
+        every day at 8:00 AM. Each run costs Poly credits like a reply in chat, and the cost is
+        shown with the result. It can read and write you a result, but it can never spend, sign,
+        post, or send anything on its own.
       </p>
       <div>
         <label>
@@ -283,6 +290,14 @@ export default function RoutinesClient() {
           </label>
         )}
         <p>Times are in your time zone ({Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"}).</p>
+        <label>
+          <input type="checkbox" checked={research} onChange={(e) => setResearch(e.target.checked)} />
+          Research — use web search and read-only Polypad lookups, and cite sources. Costs a little more per run; it still never spends, signs, posts, or sends anything.
+        </label>
+        <label>
+          <input type="checkbox" checked={emailResults} onChange={(e) => setEmailResults(e.target.checked)} />
+          Email me the result — sent to your account&apos;s verified email address after each run, as well as here. Wallet-only accounts have no verified email, so nothing is emailed.
+        </label>
         <button type="button" disabled={busy || !name.trim() || !prompt.trim()} onClick={() => void createRoutine()}>
           Save routine
         </button>
@@ -300,6 +315,8 @@ export default function RoutinesClient() {
             <strong>{routine.name}</strong>
             <div>
               {routine.scheduleDescription} · {routine.paused ? "Paused after repeated failures" : routine.enabled ? "On" : "Off"}
+              {routine.research ? " · Research" : ""}
+              {routine.emailResults ? " · Emailed" : ""}
             </div>
             <div>{routine.prompt}</div>
             <div>Next run: {routine.enabled && !routine.paused ? when(routine.nextRunAt) : "Not scheduled"}</div>
@@ -307,6 +324,12 @@ export default function RoutinesClient() {
             {routine.lastRun?.note && <div>{routine.lastRun.note}</div>}
             <button type="button" onClick={() => void patchRoutine(routine.id, { enabled: !routine.enabled }, routine.enabled ? "Routine turned off." : "Routine turned on.")}>
               {routine.enabled ? "Turn off" : "Turn on"}
+            </button>{" "}
+            <button type="button" onClick={() => void patchRoutine(routine.id, { research: !routine.research }, routine.research ? "Research turned off — runs go back to text-only." : "Research turned on — runs will search the web and use read-only Polypad lookups.")}>
+              {routine.research ? "Research off" : "Research on"}
+            </button>{" "}
+            <button type="button" onClick={() => void patchRoutine(routine.id, { emailResults: !routine.emailResults }, routine.emailResults ? "Email delivery turned off." : "Email delivery turned on — results go to your verified email as well as here.")}>
+              {routine.emailResults ? "Stop emailing" : "Email results"}
             </button>{" "}
             {routine.paused && (
               <>

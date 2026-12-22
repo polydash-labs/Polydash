@@ -5,7 +5,7 @@ import { runHostedChatStream } from "@/lib/credits/hosted";
 
 export const runtime = "nodejs";
 
-// GPT-5.2 reasoning turns can sit silent for tens of seconds before
+// Sol/Astra reasoning turns can sit silent for tens of seconds before
 // the first token, and tool rounds extend a turn further — the
 // platform default would kill the function mid-turn. 120 s gives
 // multi-round turns room; the proxy's own 45 s silence watchdog
@@ -67,6 +67,7 @@ export async function POST(request: Request) {
       toolResults: body.toolResults,
       maxOutputTokens: typeof body.maxOutputTokens === "number" ? body.maxOutputTokens : undefined,
       requestId: typeof body.requestId === "string" ? body.requestId : undefined,
+      reasoning: body.reasoning,
     }, fetch, Date.now(), request.signal);
     if (!result.ok) return cors(json(result.body, result.status));
     return cors(new Response(result.stream, {
@@ -75,6 +76,9 @@ export async function POST(request: Request) {
         "content-type": "text/event-stream; charset=utf-8",
         "cache-control": "no-store",
         connection: "keep-alive",
+        // Never let a proxy buffer the stream: first words must reach
+        // the screen the moment the model emits them.
+        "x-accel-buffering": "no",
       },
     }));
   } catch (err) {

@@ -3,9 +3,9 @@
  * sign-in, built into the site itself).
  *
  * The site's Privy app cannot be reconfigured right now — Privy will not
- * send dashboard sign-in codes to jon@dasheco.xyz (Dec 7, "Something went
- * wrong sending your code", then rate-limited, across 3 browsers) and Jon
- * said to leave the Privy side as is — so wallet sign-in lives here, not
+ * send dashboard sign-in codes to the operator (Dec 7, "Something went
+ * wrong sending your code", then rate-limited, across 3 browsers), and
+ * the decision was to leave the Privy side as is — so wallet sign-in lives here, not
  * in Privy dashboard settings. The existing Privy email sign-in is
  * untouched; this is a second door into the same session system.
  *
@@ -135,7 +135,7 @@ export async function walletSignIn(
   // that signed in before the trial was enabled, or was linked before its
   // first sign-in, would otherwise never receive the $5 — and the chat
   // claim button 403s for a wallet-only account, so the tap could never
-  // succeed (Jon, Dec 8). A second grant is impossible: grantTrial
+  // succeed (Dec 8). A second grant is impossible: grantTrial
   // returns false once trialGrantedAt is set.
   let trialGrantedCents = 0;
   const cents = trialCents(env);

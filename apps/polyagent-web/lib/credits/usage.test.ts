@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { MemoryAccountStore } from "../account-store.ts";
 import { runHostedChat, runHostedChatStream } from "./hosted.ts";
@@ -224,18 +225,18 @@ describe("voice and image usage", () => {
     const { store, userId } = await fundedStore();
     const fetchImpl = (async () => new Response(JSON.stringify({ text: "hello there" }), { status: 200 })) as typeof fetch;
     const result = await runHostedTranscribe(store, VOICE_ENV, userId, {
-      audioBase64: Buffer.from("fake-audio-bytes").toString("base64"),
-      mimeType: "audio/webm",
-      durationSeconds: 90,
+      audioBase64: readFileSync(new URL("./fixtures/voice-3s.wav", import.meta.url)).toString("base64"),
+      mimeType: "audio/wav",
+      durationSeconds: 3,
     }, fetchImpl, NOW);
     assert.equal(result.ok, true);
-    assert.equal(result.body.costCents, 2); // 2 ceiled minutes at $0.006/min
+    assert.equal(result.body.costCents, 1); // 3 s verified = 1 ceiled minute at $0.006/min
     const calls = await store.listHostedCalls(userId);
     assert.equal(calls.length, 1);
     assert.equal(calls[0].kind, "transcribe");
     assert.equal(calls[0].model, "gpt-4o-transcribe");
     assert.equal(calls[0].inputTokens, null);
-    assert.equal(calls[0].costCents, 2);
+    assert.equal(calls[0].costCents, 1);
   });
 
   it("logs a read-aloud with the TTS model and the settled cost", async () => {

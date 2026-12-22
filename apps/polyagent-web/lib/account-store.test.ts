@@ -66,6 +66,29 @@ function createFakePostgres(state: FakeState) {
       }
       return Promise.resolve([]);
     }
+    if (text.includes("DELETE FROM polyagent_blob_conflicts c")) {
+      // cleanupStaleConflicts: values are (userId, olderThanMs, cutoff).
+      const [userId, olderThanMs, cutoff] = values as [string, number, number];
+      const before = state.conflicts.length;
+      state.conflicts = state.conflicts.filter((row) => {
+        if (row.userId !== userId) return true;
+        if (olderThanMs > 0 && row.recordedAt < cutoff) return false;
+        const live = state.blobs.get(`${userId}\n${row.collection}\n${row.id}`);
+        if (live && live.updatedAt > row.supersededByUpdatedAt) return false;
+        return true;
+      });
+      const removed = before - state.conflicts.length;
+      return Promise.resolve(Array.from({ length: removed }, () => ({ n: 1 })));
+    }
+    if (text.includes("DELETE FROM polyagent_blob_conflicts")) {
+      // deleteConflict (with RETURNING) and restoreConflict's final
+      // delete (without): values are (userId, collection, id, updatedAt).
+      const [userId, collection, id, updatedAt] = values as [string, string, string, number];
+      const before = state.conflicts.length;
+      state.conflicts = state.conflicts.filter((row) => !(row.userId === userId && row.collection === collection && row.id === id && row.updatedAt === updatedAt));
+      const removed = before - state.conflicts.length;
+      return Promise.resolve(text.includes("RETURNING") ? Array.from({ length: removed }, () => ({ n: 1 })) : []);
+    }
     if (text.includes("FROM polyagent_blobs") && text.includes("updated_at >")) {
       const [userId, since] = values as [string, number];
       return Promise.resolve(
@@ -73,6 +96,12 @@ function createFakePostgres(state: FakeState) {
           .filter((row) => row.userId === userId && row.updatedAt > since)
           .map(({ userId: _userId, ...row }) => ({ ...row })),
       );
+    }
+    if (text.includes("FROM polyagent_blob_conflicts") && text.includes("FOR UPDATE")) {
+      // restoreConflict's load: values are (userId, collection, id, updatedAt).
+      const [userId, collection, id, updatedAt] = values as [string, string, string, number];
+      const row = state.conflicts.find((item) => item.userId === userId && item.collection === collection && item.id === id && item.updatedAt === updatedAt);
+      return Promise.resolve(row ? [{ nonce: row.nonce, ciphertext: row.ciphertext }] : []);
     }
     if (text.includes("FROM polyagent_blob_conflicts")) {
       const [userId] = values as [string];
@@ -298,6 +327,48 @@ describe("Postgres account store (mocked database)", () => {
     // user-b's older write lost to its own newer write, not to user-a's.
     assert.equal((await store.listConflicts("user-b")).length, 1);
     assert.equal((await store.listConflicts("user-b"))[0].ciphertext, "Y2lwaGVyLWI");
+  });
+
+  it("resolves and stale-cleans conflicts on the Postgres path", async () => {
+    const state: FakeState = { blobs: new Map(), conflicts: [], schemaSeen: [], calls: [], lastOptions: null };
+    const store = await createPostgresStore("postgres://user:pass@db.example.com:5432/polyagent", createFakePostgres(state) as never);
+    const userId = "user-1";
+    const note = (nonce: string, ciphertext: string, updatedAt: number): CipherRow => (
+      { collection: "memories", id: "note-1", nonce, ciphertext, updatedAt }
+    );
+    await store.putBlob(userId, note("bm9uY2Ux", "Y2lwaGVyLXYxMA", 10), 100);
+    await store.putBlob(userId, note("bm9uY2Uy", "Y2lwaGVyLXY1", 5), 200);
+    await store.putBlob(userId, note("bm9uY2Uz", "Y2lwaGVyLXYyMA", 20), 300);
+    assert.equal((await store.listConflicts(userId)).length, 2);
+
+    // Restore the v5 loser: it becomes live, and the displaced v20 is
+    // kept as a conflict row of its own.
+    assert.equal(await store.restoreConflict(userId, "memories", "note-1", 5, 400), true);
+    assert.equal((await store.listBlobs(userId, 0))[0].ciphertext, "Y2lwaGVyLXY1");
+    assert.equal((await store.listConflicts(userId)).length, 2);
+    assert.deepEqual((await store.listConflicts(userId)).map((row) => row.ciphertext).sort(), ["Y2lwaGVyLXYxMA", "Y2lwaGVyLXYyMA"]);
+    assert.equal(await store.restoreConflict(userId, "memories", "note-1", 99, 400), false);
+
+    // Keep-live drops one conflict row; a second delete is a no-op.
+    assert.equal(await store.deleteConflict(userId, "memories", "note-1", 10), true);
+    assert.equal(await store.deleteConflict(userId, "memories", "note-1", 10), false);
+    assert.equal((await store.listConflicts(userId)).length, 1);
+
+    // The remaining conflict is v20 (superseded by 5, recorded at 400).
+    // Live is v5, so it is not superseded, and age 0 disables the age rule.
+    assert.equal(await store.cleanupStaleConflicts(userId, 0, 1_000), 0);
+    // A newer write displaces v5; now v20 is superseded (live v30 is
+    // past its supersededBy 5) and the superseded rule removes it.
+    await store.putBlob(userId, note("bm9uY2U0", "Y2lwaGVyLXYzMA", 30), 500);
+    assert.equal(await store.cleanupStaleConflicts(userId, 0, 600), 1);
+    assert.equal((await store.listConflicts(userId)).length, 1);
+    // The v5 conflict was recorded at 500; the age rule removes it once
+    // the cutoff passes it.
+    assert.equal(await store.cleanupStaleConflicts(userId, 50, 600), 1);
+    assert.equal((await store.listConflicts(userId)).length, 0);
+
+    assert.equal(state.calls.some((call) => call.includes("DELETE FROM polyagent_blob_conflicts")), true);
+    assert.equal(state.calls.some((call) => call.includes("FROM polyagent_blob_conflicts") && call.includes("FOR UPDATE")), true);
   });
 
   it("records API-call usage on the Postgres settle path and reads it back", async () => {

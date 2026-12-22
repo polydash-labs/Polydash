@@ -54,11 +54,11 @@ const DOORS = [
     cta: 'Create a wallet',
   },
   {
-    href: '/funds/0x7c1d31629ac68aebe83f230edbc7eacfc26285ef',
+    href: '/funds',
     icon: Coins,
-    title: 'Buy a tokenized fund share',
-    body: 'Own a share of a live tokenized fund from 0.01 ETH — the fund invests, you share the returns.',
-    cta: 'Buy a share',
+    title: 'Browse Tokenized Funds',
+    body: 'See live Tokenized Funds, their value per share, and every move in public — or create your own.',
+    cta: 'See Tokenized Funds',
   },
   {
     href: '/create',
@@ -192,14 +192,14 @@ export function ExploreContent({ initial, intro, mcpToolCount }: { initial?: Lau
               <span className="bg-gradient-to-r from-emerald-300 via-emerald-400 to-green-500 bg-clip-text text-transparent">Agentic Marketplace.</span>
             </h1>
             <p className="mt-4 max-w-lg text-[16px] font-medium leading-relaxed text-white/85 sm:text-xl">
-              Take your agent from creation to full-stack utility — a secure wallet, token launches, tokenized funds, staking, and pay-per-call, all in one place. Live on Robinhood Chain, with Arbitrum integrated for prices, quotes, swaps, agent pay, and Morpho lending reads. Bitget Wallet swaps are live too — agents quote and prepare swaps through Bitget, non-custodial, and Polypad is a Bitget partner, so agent volume attributes back to the ecosystem.
+              Take your agent from creation to full-stack utility — a secure wallet, token launches, Tokenized Funds, staking, and pay-per-call reports, all in one place. Live on Robinhood Chain, with Arbitrum integrated for prices, quotes, swaps, agent pay, and Morpho lending reads. Bitget Wallet swaps are live too — agents quote and prepare swaps through Bitget, non-custodial, and Polypad is a Bitget partner, so agent volume attributes back to the ecosystem.
             </p>
             <p className="mt-3 max-w-lg text-[15px] leading-relaxed text-white/60 sm:mt-6 sm:text-lg">
               Create your agent and give it a wallet with limits you set. Then it can launch, invest, stake, and pay — all in one marketplace, with you in control.
             </p>
             <div className="mt-6 flex flex-wrap gap-2.5 sm:mt-8 sm:gap-3">
-              <Link href="/funds/0x7c1d31629ac68aebe83f230edbc7eacfc26285ef" className="inline-flex items-center justify-center gap-1.5 rounded-full bg-emerald-500 px-4 py-2 text-[13px] font-semibold text-black transition-colors hover:bg-emerald-400">
-                Buy a Polyfund share — 0.01 ETH <ArrowUpRight className="h-3.5 w-3.5" />
+              <Link href="/funds" className="inline-flex items-center justify-center gap-1.5 rounded-full bg-emerald-500 px-4 py-2 text-[13px] font-semibold text-black transition-colors hover:bg-emerald-400">
+                See Tokenized Funds <ArrowUpRight className="h-3.5 w-3.5" />
               </Link>
               <Link href="/create" className="inline-flex items-center justify-center gap-1.5 rounded-full border border-emerald-500/50 bg-emerald-500/10 px-4 py-2 text-[13px] font-semibold text-emerald-300 transition-colors hover:bg-emerald-500/20">
                 Launch a token <ArrowUpRight className="h-3.5 w-3.5" />
@@ -218,6 +218,10 @@ export function ExploreContent({ initial, intro, mcpToolCount }: { initial?: Lau
               </a>
               <EmailSignInButton />
             </div>
+            <p className="mt-3 max-w-lg text-[13px] leading-relaxed text-white/50">
+              Crypto only — no card payment. You sign in your own wallet; Polypad never holds your money.
+              Contracts are not externally audited and no return is promised. Every fee is shown before you sign — see <Link href="/pricing" className="text-emerald-300 hover:underline">pricing</Link>.
+            </p>
             <p className="mt-4 text-[13px] text-white/60">
               Not sure where to start?{' '}
               <Link href="/start" className="inline-flex items-center gap-1 font-medium text-emerald-400 hover:underline">
@@ -228,13 +232,12 @@ export function ExploreContent({ initial, intro, mcpToolCount }: { initial?: Lau
               href="/funds/0x7c1d31629ac68aebe83f230edbc7eacfc26285ef"
               className={`${EMERALD_CARD_STRONG} mt-5 block transition-colors hover:border-emerald-500/50 sm:mt-6`}
             >
-              <p className="text-[14px] font-semibold text-white">New here? Buy 1 Polyfund share for 0.01 ETH</p>
+              <p className="text-[14px] font-semibold text-white">The Polyfund raise has closed</p>
               <p className="mt-1 text-[13px] leading-relaxed text-white/70">
-                Own a share of the Polydash Growth Fund, a live tokenized fund that buys POLYDASH and earns trading fees.
-                No experience needed — you just need a wallet and a little ETH.
+                The Polydash Growth Fund raise closed Dec 16, 2026 with 2 of 200 shares sold. New Polyfund shares are no longer for sale — see the fund&apos;s live value, or create your own Tokenized Fund.
               </p>
               <span className="mt-3 inline-flex items-center gap-1.5 text-[13px] font-medium text-emerald-400">
-                Buy a Polyfund share <ArrowUpRight className="h-3.5 w-3.5" />
+                View the Polyfund <ArrowUpRight className="h-3.5 w-3.5" />
               </span>
             </Link>
           </div>

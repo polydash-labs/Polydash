@@ -29,8 +29,11 @@ async function handle(request: Request) {
       const { error } = await requireAdmin(store, process.env, request);
       if (error) return cors(error);
     }
+    // Return any reserve holds orphaned by an instance that died
+    // mid-reply (30 minutes is far past the longest hosted turn).
+    const swept = await store.sweepStaleReserves(30 * 60 * 1000, Date.now());
     const outcomes = await scanChain(store, process.env, HOOD_CHAIN_ID);
-    return cors(json({ ok: true, processed: outcomes.length, outcomes }));
+    return cors(json({ ok: true, processed: outcomes.length, outcomes, sweptReserves: swept }));
   } catch (err) {
     return cors(storeUnavailable(err));
   }

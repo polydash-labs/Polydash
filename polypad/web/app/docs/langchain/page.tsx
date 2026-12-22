@@ -26,7 +26,7 @@ const tools = await client.getTools(); // all 21 polypad_* tools
 console.log(tools.map((t) => t.name).join(", "));
 
 const agent = createReactAgent({
-  llm: new ChatOpenAI({ model: "gpt-4o" }),
+  llm: new ChatOpenAI({ model: "gpt-6-luna" }),
   tools,
 });
 

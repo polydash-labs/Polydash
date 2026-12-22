@@ -3,7 +3,7 @@
  *
  * A business (today: Major League Operator) sends a system prompt and chat
  * messages; Polypad runs the completion and returns the reply. The caller
- * never sees the OpenAI key, the model is fixed (gpt-4o-mini — never switched
+ * never sees the OpenAI key, the model is fixed (gpt-6-luna — never switched
  * to keep going), and a 429 from OpenAI is passed through as `quota`, never
  * retried.
  *
@@ -16,7 +16,7 @@
 import { ApiError } from './core';
 
 const OPENAI_URL = 'https://api.openai.com/v1/chat/completions';
-const MODEL = 'gpt-4o-mini';
+const MODEL = 'gpt-6-luna';
 const FETCH_TIMEOUT_MS = 30_000;
 
 type Json = Record<string, unknown>;
@@ -48,7 +48,7 @@ export async function agentChat(input: Json): Promise<Json> {
     throw new ApiError(400, 'invalid_params', 'systemPrompt is required (1 to 12000 characters).', { field: 'systemPrompt' });
   }
   const messages = asMessages(input);
-  const temperature =
+  const _temperature =
     typeof input.temperature === 'number' && Number.isFinite(input.temperature)
       ? Math.min(1, Math.max(0, input.temperature))
       : 0.7;
@@ -72,8 +72,12 @@ export async function agentChat(input: Json): Promise<Json> {
       body: JSON.stringify({
         model: MODEL,
         messages: [{ role: 'system', content: systemPrompt }, ...messages],
-        temperature,
-        max_tokens: maxTokens,
+        // GPT-6 Luna is a reasoning model: it rejects non-default
+        // temperature and max_tokens. Effort 'none' keeps the old
+        // gpt-4o-mini latency/cost profile; caller temperature is
+        // accepted for compatibility but no longer forwarded.
+        reasoning_effort: 'none',
+        max_completion_tokens: maxTokens,
       }),
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });

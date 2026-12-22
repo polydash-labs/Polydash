@@ -124,7 +124,18 @@ export async function verifyPrivyToken(
     if (userRes.ok) {
       const user = (await userRes.json()) as { linked_accounts?: Array<{ type?: string; address?: string; email?: string }> };
       for (const account of user.linked_accounts ?? []) {
-        if (account.type === "email" && account.email) email = account.email.toLowerCase();
+        // Privy's EmailAccount carries the address in `address`, NOT
+        // `email` ({type:"email", address:"ada@example.com"} — Privy
+        // docs, "the user object"). Reading `account.email` here meant
+        // identity.email was always null in production: email sign-in
+        // created/backfilled no email, the balance API returned
+        // email:null, and the chat hid "Get your free $5" (
+        // Dec 8 + Dec 12). OAuth accounts (google_oauth, …) do carry
+        // an `email` field, so accept that as a fallback. The "@"
+        // check keeps a wallet address from ever posing as an email.
+        const candidate =
+          account.type === "email" ? (account.address ?? account.email) : account.email;
+        if (candidate && candidate.includes("@")) email = candidate.toLowerCase();
         if (account.type === "wallet" && account.address) wallets.push(account.address.toLowerCase());
       }
     }
@@ -132,6 +143,102 @@ export async function verifyPrivyToken(
     // API lookup is a confirmation, not the proof — the verified token stands.
   }
   return { privyUserId, email, wallets };
+}
+
+/**
+ * Look up the Privy user's verified email server-side, by Privy user id,
+ * with the app secret. Returns the lowercased email only when Privy
+ * reports a linked account carrying that email AND a verification
+ * timestamp (verified_at / latest_verified_at / first_verified_at —
+ * Privy's user object carries all three on linked accounts). Anything
+ * else — Privy unconfigured, lookup error, no email linked, email
+ * linked but never verified — returns null so callers fail closed.
+ * Never takes an email from the client.
+ */
+export async function fetchPrivyVerifiedEmail(
+  env: Env,
+  privyUserId: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<string | null> {
+  const appId = env.NEXT_PUBLIC_PRIVY_APP_ID;
+  const secret = env.PRIVY_APP_SECRET;
+  if (!appId || !secret || !privyUserId) return null;
+  try {
+    const basic = Buffer.from(`${appId}:${secret}`).toString("base64");
+    const userRes = await fetchImpl(`https://api.privy.io/v1/users/${encodeURIComponent(privyUserId)}`, {
+      headers: { authorization: `Basic ${basic}`, "privy-app-id": appId },
+    });
+    if (!userRes.ok) return null;
+    const user = (await userRes.json()) as {
+      linked_accounts?: Array<{
+        type?: string;
+        address?: string;
+        email?: string;
+        verified_at?: number | null;
+        first_verified_at?: number | null;
+        latest_verified_at?: number | null;
+      }>;
+    };
+    for (const account of user.linked_accounts ?? []) {
+      const candidate =
+        account.type === "email" ? (account.address ?? account.email) : account.email;
+      if (!candidate || !candidate.includes("@")) continue;
+      const verifiedAt =
+        account.verified_at ?? account.latest_verified_at ?? account.first_verified_at;
+      if (typeof verifiedAt !== "number" || verifiedAt <= 0) continue;
+      return candidate.toLowerCase();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Negative-cache for self-heal lookups: a claim tap that finds no
+ * verified email (wallet-only Privy account, Privy outage, email held
+ * by another row) must not re-hit Privy on every tap. One lookup per
+ * Privy user per window per instance; a successful backfill needs no
+ * cache because the row carries the email from then on.
+ */
+const SELF_HEAL_RETRY_MS = 5 * 60 * 1000;
+const selfHealMisses = new Map<string, number>();
+
+/**
+ * Self-heal an account row whose email is missing (rows created before
+ * the Dec 12 parser fix keep email null under a persisted session, so
+ * the sign-in backfill never re-runs and the trial claim 403s telling
+ * the user to sign out and back in). Asks Privy for the verified email
+ * and stores it — only fills a missing email, never overwrites, never
+ * takes an email another account already holds. Returns the email now
+ * on the row, or null when it stays missing (caller fails closed with
+ * the existing message). Wallet-only accounts are unchanged: no
+ * verified email at Privy means null, same as before.
+ */
+export async function backfillPrivyEmail(
+  store: AccountStore,
+  env: Env,
+  user: AccountUser,
+  fetchImpl: typeof fetch = fetch,
+  now = Date.now(),
+): Promise<string | null> {
+  if (user.email) return user.email;
+  if (!user.privyUserId) return null;
+  const lastMiss = selfHealMisses.get(user.privyUserId);
+  if (lastMiss !== undefined && now - lastMiss < SELF_HEAL_RETRY_MS) return null;
+  const email = await fetchPrivyVerifiedEmail(env, user.privyUserId, fetchImpl);
+  if (!email) {
+    selfHealMisses.set(user.privyUserId, now);
+    return null;
+  }
+  const clash = await store.getUserByEmail(email);
+  if (clash && clash.id !== user.id) {
+    selfHealMisses.set(user.privyUserId, now);
+    return null;
+  }
+  await store.putUser({ ...user, email });
+  selfHealMisses.delete(user.privyUserId);
+  return email;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -191,7 +298,7 @@ export async function privySignIn(
   // keeps email null forever otherwise: Privy access tokens carry no
   // email claim, and the API lookup above fails closed and is swallowed,
   // so a failed lookup at creation poisons the row. The trial claim
-  // then 403s for a signed-in email user (Jon, Dec 8 — balance $0.00,
+  // then 403s for a signed-in email user (Dec 8 — balance $0.00,
   // "Get your free $5" answered "needs a verified email"), and the
   // wallet auto-grant never runs for an email account. Only fill a
   // missing email, never overwrite one, and never take an email

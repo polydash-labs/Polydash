@@ -13,17 +13,23 @@
  * does not double-reserve. On failure before usage is known, release the
  * reserve.
  *
- * Default model: GPT-5.2 (gpt-5.2; OpenAI list $1.75 input / $14.00
- * output per 1M tokens, cached input $0.175 — verified Dec 7, 2026
- * against OpenAI's own pricing page). gpt-4o-mini stays on the
- * allowlist as the economy option ($0.15 / $0.60 per 1M). The allowlist
- * is config only: POLYAGENT_CREDITS_ALLOWED_MODELS (comma-separated).
- * Adding a second model (e.g. gpt-4o) is an env change, not a code
- * change. Cached input tokens (usage.input_tokens_details.cached_tokens)
- * bill at POLYAGENT_CREDITS_CACHED_INPUT_USD_PER_MILLION when set;
- * until it is set they bill at the full input rate and the reply says
- * so (cachedInputBilledAtFullRate) instead of silently overcharging.
- * NOTE: GPT-5.2 is a reasoning model — its reasoning tokens are billed
+ * Default model: GPT-6.2 Sol (gpt-6.2-sol; OpenAI list $2.00 input /
+ * $0.10 cached / $10.00 output per 1M tokens — verified Dec 12, 2026
+ * against OpenAI's pricing docs; product decision Dec 12-13, 2026).
+ * GPT-6.3 Astra (gpt-6.3-astra, $8.00 / $0.40 / $40.00) is the
+ * "Max power" picker option; GPT-6 Luna (gpt-6-luna, $0.10 / $0.01
+ * cached / $0.50) is the economy option since Dec 19, 2026 — it
+ * replaced gpt-4o-mini ahead of that model's Jan 14, 2027 shutdown,
+ * and is OpenAI's named replacement for the retiring GPT-4 family.
+ * (gpt-5-mini was the first candidate but shut down Dec 11, 2026.)
+ * Per-model rates live in MODEL_PRICING
+ * below (code, so metering is correct per model with no env change);
+ * the POLYAGENT_CREDITS_*_USD_PER_MILLION env vars remain the fallback
+ * for a model added via POLYAGENT_CREDITS_ALLOWED_MODELS that is not
+ * in the table. Cached input tokens bill at the model's cached rate;
+ * only an unpriced fallback model can bill them at the full input
+ * rate, and then the reply says so (cachedInputBilledAtFullRate).
+ * NOTE: Sol/Astra are reasoning models — reasoning tokens are billed
  * as output tokens even though they are never visible in the reply.
  *
  * Live search (below): a client may ask for `search: "web"`. The proxy
@@ -51,46 +57,122 @@ import type { AccountStore } from "../account-store.ts";
 import { envInt, envNum } from "./constants.ts";
 
 export const OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses";
-export const DEFAULT_MODEL = "gpt-5.2";
-/** Economy option on the hosted allowlist (OpenAI $0.15 / $0.60 per 1M). */
-export const ECONOMY_MODEL = "gpt-4o-mini";
+/**
+ * Per-message character cap (Dec 13, 2026 Grok live test: a 50,000-char
+ * message was accepted silently). 32,000 chars is roughly 8k tokens —
+ * a long paste still fits, one message can't eat the whole context or
+ * reserve, and the client warns before send at the same limit. The
+ * 200,000-char total-history cap below stays for long conversations.
+ */
+export const MAX_MESSAGE_CHARS = 32_000;
+export const MESSAGE_TOO_LONG_ERROR = `That message is too long — keep one message under ${MAX_MESSAGE_CHARS.toLocaleString("en-US")} characters. Split it into parts and send them one at a time. Nothing was charged.`;
+export const LOW_BALANCE_ERROR = "Your Poly credit balance is too low for this reply — nothing was charged. Top up, or claim the free $5 if you haven't yet, then try again.";
+export const DEFAULT_MODEL = "gpt-6.2-sol";
+/** "Max power" picker option (OpenAI $8.00 / $0.40 cached / $40.00 per 1M). */
+export const MAX_POWER_MODEL = "gpt-6.3-astra";
+/** Economy option on the hosted allowlist (OpenAI $0.10 / $0.50 per 1M). */
+export const ECONOMY_MODEL = "gpt-6-luna";
+
+/**
+ * OpenAI list prices per 1M tokens (input / cached input / output),
+ * verified Dec 12, 2026. Metering reads this table per model, so a
+ * Sol reply, an Astra reply, and a Luna reply each settle at their
+ * own rate. gpt-5.2 stays priced (retired from the picker Dec 13,
+ * 2026) and gpt-4o-mini stays priced (economy until Dec 19, 2026;
+ * shuts down Jan 14, 2027) so an env allowlist that still names
+ * either meters correctly until it is updated.
+ */
+export const MODEL_PRICING: Record<string, { inputUsdPerMillion: number; cachedInputUsdPerMillion: number; outputUsdPerMillion: number }> = {
+  "gpt-6.2-sol": { inputUsdPerMillion: 2.0, cachedInputUsdPerMillion: 0.1, outputUsdPerMillion: 10.0 },
+  "gpt-6.3-astra": { inputUsdPerMillion: 8.0, cachedInputUsdPerMillion: 0.4, outputUsdPerMillion: 40.0 },
+  "gpt-6-luna": { inputUsdPerMillion: 0.1, cachedInputUsdPerMillion: 0.01, outputUsdPerMillion: 0.5 },
+  "gpt-4o-mini": { inputUsdPerMillion: 0.15, cachedInputUsdPerMillion: 0.075, outputUsdPerMillion: 0.6 },
+  "gpt-5.2": { inputUsdPerMillion: 1.75, cachedInputUsdPerMillion: 0.175, outputUsdPerMillion: 14.0 },
+};
 
 /**
  * Models the hosted proxy may serve, from
  * POLYAGENT_CREDITS_ALLOWED_MODELS (comma-separated). Default:
- * gpt-5.2 and gpt-4o-mini (economy). The default model is gpt-5.2
- * when it is on the list. Adding another model is an env change only.
+ * GPT-6.2 Sol (default), GPT-6.3 Astra (Max power), GPT-6 Luna
+ * (economy). The default model is Sol when it is on the list.
  */
 export function allowedModels(env: Env): { models: string[]; default: string } {
   const listed = (env.POLYAGENT_CREDITS_ALLOWED_MODELS ?? "")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
-  const models = listed.length > 0 ? [...new Set(listed)] : [DEFAULT_MODEL, ECONOMY_MODEL];
+  const models = listed.length > 0 ? [...new Set(listed)] : [DEFAULT_MODEL, MAX_POWER_MODEL, ECONOMY_MODEL];
   return { models, default: models.includes(DEFAULT_MODEL) ? DEFAULT_MODEL : models[0] };
 }
 
 type Env = Record<string, string | undefined>;
 
-export function hostedPricing(env: Env): {
+export type ReasoningEffort = "none" | "low" | "medium" | "high";
+
+/**
+ * Reasoning effort for one hosted turn (Dec 12, 2026 latency pass).
+ * OpenAI's GPT-5.2 guide: effort "none" is the model's own default and
+ * the low-latency setting; "medium" is the deeper setting to reach for
+ * when a turn should think harder (research mode). Nothing set the
+ * effort before, so every turn rode the API default — fast, but one
+ * silent API-default change away from slow, and research turns never
+ * got the deeper setting. Now the proxy sets it explicitly per mode:
+ * interactive chat "none", research "medium" (the client asks; the
+ * server validates and caps at "high" — "xhigh" is never served, its
+ * token burn is unbounded against a fixed reserve).
+ *
+ * Model guard, because a wrong effort 400s the whole turn:
+ *  - non-reasoning models (the pre-GPT-5 line, e.g. the retired
+ *    gpt-4o-mini economy pick) reject `reasoning` — omit the field.
+ *    The current economy pick, gpt-6-luna, accepts "none".
+ *  - "none" exists only on some models (gpt-5.1, gpt-5.2, gpt-6-sol,
+ *    gpt-6-luna, gpt-6.1-terra). The GPT-6.2/6.3 line chosen as
+ *    default + Max power (gpt-6.2-sol, gpt-6.3-astra, Dec 12, 2026)
+ *    REJECTS "none" with a 400 and defaults to "medium" — so a fast
+ *    ("none") request maps to "low", that line's fastest setting.
+ *    Without this mapping every ordinary chat turn on the new default
+ *    would either 400 or silently ride medium.
+ *  - -pro variants floor at "medium" (they reject none/low too).
+ *  - "medium"/"high" are accepted across the GPT-5/6 family.
+ * Returns undefined when the field must be omitted.
+ */
+const NONE_EFFORT_MODELS = new Set(["gpt-5.1", "gpt-5.2", "gpt-6-sol", "gpt-6-luna", "gpt-6.1-terra"]);
+
+export function reasoningEffortFor(model: string, requested: unknown): ReasoningEffort | undefined {
+  const effort: ReasoningEffort | undefined =
+    requested === "none" || requested === "low" || requested === "medium" || requested === "high"
+      ? requested
+      : undefined;
+  if (!effort) return undefined;
+  if (!/^gpt-[5-9]/.test(model)) return undefined;
+  if (effort === "none") {
+    if (NONE_EFFORT_MODELS.has(model)) return "none";
+    return model.includes("-pro") ? "medium" : "low";
+  }
+  if (effort === "low" && model.includes("-pro")) return "medium";
+  return effort;
+}
+
+export function hostedPricing(env: Env, model?: string): {
   inputUsdPerMillion: number;
   outputUsdPerMillion: number;
-  /** Per-1M price for prompt-cache reads. 0 = not configured: cached
-   *  tokens bill at the full input rate and the reply says so
-   *  (cachedInputBilledAtFullRate) instead of silently overcharging.
-   *  One var for the whole proxy: set it to the default model's cached
-   *  rate ($0.175 for gpt-5.2). A second model with a different cached
-   *  rate (gpt-4o-mini: $0.075) would need a per-model table — not
-   *  built; the overcharge on its cache hits is bounded by the ceil. */
+  /** Per-1M price for prompt-cache reads, from MODEL_PRICING for the
+   *  picked model. 0 only for a fallback model with no cached rate
+   *  configured: cached tokens then bill at the full input rate and
+   *  the reply says so (cachedInputBilledAtFullRate). */
   cachedInputUsdPerMillion: number;
   markupBps: number;
   maxOutputTokens: number;
   perMinuteCap: number;
 } {
+  // Per-model table wins for known models, so reserve and settle are
+  // correct for Sol, Astra, and mini with no env change. The env
+  // rates are the fallback for an allowlisted model not in the table.
+  const table = model ? MODEL_PRICING[model] : undefined;
   return {
-    inputUsdPerMillion: envNum(env, "POLYAGENT_CREDITS_INPUT_USD_PER_MILLION", 0),
-    outputUsdPerMillion: envNum(env, "POLYAGENT_CREDITS_OUTPUT_USD_PER_MILLION", 0),
-    cachedInputUsdPerMillion: envNum(env, "POLYAGENT_CREDITS_CACHED_INPUT_USD_PER_MILLION", 0),
+    inputUsdPerMillion: table?.inputUsdPerMillion ?? envNum(env, "POLYAGENT_CREDITS_INPUT_USD_PER_MILLION", 0),
+    outputUsdPerMillion: table?.outputUsdPerMillion ?? envNum(env, "POLYAGENT_CREDITS_OUTPUT_USD_PER_MILLION", 0),
+    cachedInputUsdPerMillion: table?.cachedInputUsdPerMillion ?? envNum(env, "POLYAGENT_CREDITS_CACHED_INPUT_USD_PER_MILLION", 0),
     markupBps: envInt(env, "POLYAGENT_CREDITS_MARKUP_BPS", 0),
     maxOutputTokens: envInt(env, "POLYAGENT_CREDITS_MAX_OUTPUT_TOKENS", 4096),
     perMinuteCap: envInt(env, "POLYAGENT_CREDITS_HOSTED_RPM", 10),
@@ -101,7 +183,7 @@ export function hostedPricing(env: Env): {
  * Token usage as OpenAI reports it: input/output counts plus the
  * prompt-cache subset of the input (usage.input_tokens_details
  * .cached_tokens). Null when the counts are missing or malformed.
- * GPT-5.2 is a reasoning model: its reasoning tokens arrive inside
+ * Sol/Astra are reasoning models: reasoning tokens arrive inside
  * output_tokens and are billed as output, even though the reply never
  * shows them.
  */
@@ -162,8 +244,8 @@ export function costCents(
 // know what to debit per search before it may run one. The web price
 // defaults to 0 (search off); set POLYAGENT_CREDITS_SEARCH_USD_PER_CALL
 // to OpenAI's published rate ($10 per 1,000 calls = $0.01/call,
-// verified Dec 7, 2026) to turn it on, plus whatever markup Jonathan
-// wants on top — the token markup applies to search too. Jon's call:
+// verified Dec 7, 2026) to turn it on, plus whatever markup is set
+// on top — the token markup applies to search too. Operator's call:
 // the exact price, and the per-reply cap.
 //
 // X search has NO OpenAI equivalent, so it is gone from hosted turns:
@@ -238,6 +320,65 @@ export function searchConfigError(kind: SearchKind, pricing: SearchPricing): str
  */
 export function searchServerTools(kind: SearchKind): Array<{ type: "web_search" }> {
   return kind === "web" ? [{ type: "web_search" }] : [];
+}
+
+/** One function call the model asked for (Responses API `function_call`
+ *  output item). `arguments` is the parsed object; unparseable
+ *  arguments become {} so a bad call is reported, never crashed on. */
+export interface HostedFunctionCall {
+  /** The call id the follow-up turn echoes back as function_call_output. */
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+}
+
+/** OpenAI function-style tool defs, mapped to the Responses API's
+ *  function-tool shape. The caller supplies the defs; invalid entries
+ *  are dropped. Used by the JSON route (routines / research turns) and
+ *  the stream route (hosted chat). */
+export function parseFunctionTools(value: unknown): Array<{ type: "function"; name: string; description?: string; parameters?: unknown }> {
+  if (!Array.isArray(value)) return [];
+  const tools: Array<{ type: "function"; name: string; description?: string; parameters?: unknown }> = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const { name, description, input_schema } = item as Record<string, unknown>;
+    if (typeof name !== "string" || name === "") continue;
+    const tool: { type: "function"; name: string; description?: string; parameters?: unknown } = { type: "function", name };
+    if (typeof description === "string") tool.description = description;
+    if (input_schema && typeof input_schema === "object") tool.parameters = input_schema;
+    tools.push(tool);
+  }
+  return tools;
+}
+
+/** The function calls in a completed Responses payload, in order.
+ *  Message items and anything without a name are ignored. */
+export function extractFunctionCalls(payload: Record<string, unknown>): HostedFunctionCall[] {
+  const output = payload.output;
+  if (!Array.isArray(output)) return [];
+  const calls: HostedFunctionCall[] = [];
+  for (const item of output) {
+    if (!item || typeof item !== "object") continue;
+    const record = item as Record<string, unknown>;
+    if (record.type !== "function_call") continue;
+    const name = typeof record.name === "string" ? record.name : "";
+    if (!name) continue;
+    const id = typeof record.call_id === "string" && record.call_id
+      ? record.call_id
+      : typeof record.id === "string" ? record.id : "";
+    if (!id) continue;
+    let args: Record<string, unknown> = {};
+    if (typeof record.arguments === "string" && record.arguments) {
+      try {
+        const parsed: unknown = JSON.parse(record.arguments);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) args = parsed as Record<string, unknown>;
+      } catch {
+        args = {};
+      }
+    }
+    calls.push({ id, name, arguments: args });
+  }
+  return calls;
 }
 
 /** Marked-up search cost in whole cents (ceiled, like token cost). */
@@ -435,17 +576,13 @@ export async function runHostedChat(
   store: AccountStore,
   env: Env,
   userId: string,
-  body: { input?: unknown; model?: string; search?: unknown; maxOutputTokens?: number; requestId?: string },
+  body: { input?: unknown; model?: string; search?: unknown; tools?: unknown; toolResults?: unknown; maxOutputTokens?: number; requestId?: string; reasoning?: unknown },
   fetchImpl: typeof fetch = fetch,
   now = Date.now(),
 ): Promise<HostedResult> {
   const apiKey = env.POLYAGENT_OPENAI_API_KEY;
   if (!apiKey) {
     return { ok: false, status: 503, body: { error: "Hosted chat is not configured. Set POLYAGENT_OPENAI_API_KEY." } };
-  }
-  const pricing = hostedPricing(env);
-  if (pricing.inputUsdPerMillion <= 0 || pricing.outputUsdPerMillion <= 0) {
-    return { ok: false, status: 503, body: { error: "Hosted chat pricing is not configured. Set POLYAGENT_CREDITS_INPUT_USD_PER_MILLION and POLYAGENT_CREDITS_OUTPUT_USD_PER_MILLION." } };
   }
   const searchKind = parseSearch(body.search);
   const searchPricing = hostedSearchPricing(env);
@@ -462,9 +599,26 @@ export async function runHostedChat(
   if (!models.includes(model)) {
     return { ok: false, status: 400, body: { error: `Model ${model} is not available for hosted chat. Pick one of: ${models.join(", ")}.` } };
   }
+  // Pricing for the picked model (MODEL_PRICING table; env fallback).
+  const pricing = hostedPricing(env, model);
+  if (pricing.inputUsdPerMillion <= 0 || pricing.outputUsdPerMillion <= 0) {
+    return { ok: false, status: 503, body: { error: "Hosted chat pricing is not configured. Set POLYAGENT_CREDITS_INPUT_USD_PER_MILLION and POLYAGENT_CREDITS_OUTPUT_USD_PER_MILLION." } };
+  }
   const inputText = typeof body.input === "string" ? body.input : JSON.stringify(body.input ?? "");
   if (!inputText || inputText.length > 200_000) {
     return { ok: false, status: 400, body: { error: "Send a prompt (input) of at most 200,000 characters." } };
+  }
+  if (typeof body.input === "string" && body.input.length > MAX_MESSAGE_CHARS) {
+    return { ok: false, status: 400, body: { error: MESSAGE_TOO_LONG_ERROR } };
+  }
+  if (Array.isArray(body.input)) {
+    for (const item of body.input) {
+      const role = (item as { role?: unknown })?.role;
+      const content = (item as { content?: unknown })?.content;
+      if (role === "user" && typeof content === "string" && content.length > MAX_MESSAGE_CHARS) {
+        return { ok: false, status: 400, body: { error: MESSAGE_TOO_LONG_ERROR } };
+      }
+    }
   }
   const requestId = typeof body.requestId === "string" && body.requestId.length >= 8 && body.requestId.length <= 128
     ? body.requestId
@@ -478,12 +632,28 @@ export async function runHostedChat(
 
   const reserveCents = reserveCentsFor(inputText, maxOutputTokens, pricing)
     + (searchKind ? searchReserveCents(searchKind, searchPricing, pricing.markupBps) : 0);
+  // Function tools ride on this turn (research turns / routine
+  // research runs): the caller supplies the defs — only read-only
+  // tools are ever offered here, and the caller's executor enforces
+  // that again before any call runs. Tool results arrive as
+  // function_call_output items appended to the input; the base input
+  // is the conversation so far (an array the caller built, or the
+  // plain prompt on the first round).
+  const functionTools = parseFunctionTools(body.tools);
+  const toolResults = parseToolResults(body.toolResults);
+  let requestInput: unknown = body.input ?? inputText;
+  if (toolResults.length > 0) {
+    const baseItems: unknown[] = Array.isArray(body.input)
+      ? [...body.input]
+      : [{ role: "user", content: inputText }];
+    requestInput = [...baseItems, ...toolResultInputItems(toolResults)];
+  }
   try {
     const reserved = await store.reserveCredits(userId, requestId, reserveCents, now);
     if (!reserved.ok) {
       return {
         ok: false, status: 402,
-        body: { error: "Not enough Poly credits to reserve this reply. Top up to continue.", balanceCents: reserved.balanceAfterCents, reserveCents },
+        body: { error: LOW_BALANCE_ERROR, balanceCents: reserved.balanceAfterCents, reserveCents },
       };
     }
     let response: Response;
@@ -495,11 +665,26 @@ export async function runHostedChat(
           model,
           // Pass the client's input through as-is (string or Responses
           // item array). inputText above is only the reserve/cap estimate.
-          input: body.input ?? inputText,
+          input: requestInput,
           max_output_tokens: maxOutputTokens,
+          // Explicit per-mode effort (see reasoningEffortFor): research
+          // turns ask for "medium"; background callers that ask for
+          // nothing keep the API default.
+          ...(reasoningEffortFor(model, body.reasoning)
+            ? { reasoning: { effort: reasoningEffortFor(model, body.reasoning) } }
+            : {}),
           // Server-side search tools are added by the proxy, never by
           // the client — only web_search exists on the hosted provider.
-          ...(searchKind ? { tools: searchServerTools(searchKind) } : {}),
+          // Function tools come from the caller (research turns /
+          // routine research runs) and ride alongside them.
+          // parallel_tool_calls: independent lookups in one round, not
+          // one serial round-trip each.
+          ...((searchKind || functionTools.length > 0)
+            ? {
+                tools: [...(searchKind ? searchServerTools(searchKind) : []), ...functionTools],
+                parallel_tool_calls: true,
+              }
+            : {}),
         }),
       });
     } catch {
@@ -553,6 +738,11 @@ export async function runHostedChat(
     });
     const text = extractOutputText(payload);
     const citations = citationsFromResponsesPayload(payload);
+    // Function calls the model asked for: the caller runs them (read-only
+    // only) and posts the results back for another round. A turn that
+    // asked for tools still settles its usage above — the reply is
+    // metered per round, like the chat stream's tool rounds.
+    const toolCalls = extractFunctionCalls(payload);
     return {
       ok: true, status: 200,
       body: {
@@ -566,6 +756,7 @@ export async function runHostedChat(
         costCents: actualCents, balanceCents: settled.balanceAfterCents, requestId,
         ...(searchKind ? { search: { ...searchUsage, searchCents } } : {}),
         ...(citations.length > 0 ? { citations } : {}),
+        ...(toolCalls.length > 0 ? { toolCalls } : {}),
       },
     };
   } finally {
@@ -608,6 +799,36 @@ export interface StreamChatMessage {
 export interface StreamToolResult {
   id: string;
   output: unknown;
+  /** Tool name + arguments from the model's original call. The
+   *  Responses API is stateless: a continuation must replay the
+   *  function_call item before its function_call_output, or OpenAI
+   *  ends the stream with an error event and no completion (Dec 13,
+   *  2026 live failure: preamble, tool call, then "The hosted reply
+   *  ended before it finished"). Clients send these; older clients
+   *  that omit them keep the output-only shape. */
+  name?: string;
+  arguments?: string;
+}
+
+/** Input items for tool results: function_call replay + output. */
+function toolResultInputItems(results: StreamToolResult[]): unknown[] {
+  const items: unknown[] = [];
+  for (const result of results) {
+    if (result.name) {
+      items.push({
+        type: "function_call",
+        call_id: result.id,
+        name: result.name,
+        arguments: result.arguments ?? "{}",
+      });
+    }
+    items.push({
+      type: "function_call_output",
+      call_id: result.id,
+      output: typeof result.output === "string" ? result.output : JSON.stringify(result.output),
+    });
+  }
+  return items;
 }
 
 export interface StreamToolDef {
@@ -678,36 +899,31 @@ function parseToolResults(value: unknown): StreamToolResult[] {
   const results: StreamToolResult[] = [];
   for (const item of value) {
     if (!item || typeof item !== "object") continue;
-    const { id, output } = item as Record<string, unknown>;
+    const { id, output, name, arguments: args } = item as Record<string, unknown>;
     if (typeof id !== "string" || id === "") continue;
-    results.push({ id, output: output ?? "" });
+    results.push({
+      id,
+      output: output ?? "",
+      ...(typeof name === "string" && name ? { name } : {}),
+      ...(typeof args === "string" ? { arguments: args }
+        : args && typeof args === "object" ? { arguments: JSON.stringify(args) } : {}),
+    });
   }
   return results;
 }
 
-/** OpenAI function-style tool defs supplied by the client, mapped to the
- *  Responses API's function-tool shape. Invalid entries are dropped. */
+/** Function-tool defs for the stream route — see the shared
+ *  parseFunctionTools above (the JSON route uses the same shape). */
 function parseTools(value: unknown): Array<{ type: "function"; name: string; description?: string; parameters?: unknown }> {
-  if (!Array.isArray(value)) return [];
-  const tools: Array<{ type: "function"; name: string; description?: string; parameters?: unknown }> = [];
-  for (const item of value) {
-    if (!item || typeof item !== "object") continue;
-    const { name, description, input_schema } = item as Record<string, unknown>;
-    if (typeof name !== "string" || name === "") continue;
-    const tool: { type: "function"; name: string; description?: string; parameters?: unknown } = { type: "function", name };
-    if (typeof description === "string") tool.description = description;
-    if (input_schema && typeof input_schema === "object") tool.parameters = input_schema;
-    tools.push(tool);
-  }
-  return tools;
+  return parseFunctionTools(value);
 }
 
 /**
- * First-event watchdog for the streaming proxy. GPT-5.2 is a reasoning
+ * First-event watchdog for the streaming proxy. Sol/Astra are reasoning
  * model: its reasoning tokens never surface as text, so a tool-heavy
  * turn can sit silent for tens of seconds before the first visible
  * token — and with no timeout anywhere, a stalled upstream left the
- * chat showing a blank bubble forever (Jon, Dec 8, 06:18 PST: "Pay
+ * chat showing a blank bubble forever (Dec 8: "Pay
  * Pilot Agent $10" never answered). The pump therefore:
  *  - sends a {"type":"thinking"} heartbeat while the first event is
  *    still pending, so the client can show "Thinking…" instead of a
@@ -721,7 +937,11 @@ function parseTools(value: unknown): Array<{ type: "function"; name: string; des
  * so the server — not the platform — ends a stalled turn cleanly.
  */
 export const HOSTED_FIRST_EVENT_TIMEOUT_MS = 45_000;
-export const HOSTED_HEARTBEAT_MS = 15_000;
+/** Thinking heartbeat cadence while no upstream event has arrived.
+ *  5 s (was 15 s): the first beat now goes out the moment the pump
+ *  starts, and a 5 s cadence keeps proxies from buffering the stream
+ *  and proves liveness sooner on a slow first token. */
+export const HOSTED_HEARTBEAT_MS = 5_000;
 export const HOSTED_FETCH_TIMEOUT_MS = 45_000;
 
 export interface HostedStreamOpts {
@@ -737,7 +957,7 @@ export async function runHostedChatStream(
   store: AccountStore,
   env: Env,
   userId: string,
-  body: { messages?: unknown; input?: unknown; model?: string; search?: unknown; tools?: unknown; toolResults?: unknown; maxOutputTokens?: number; requestId?: string },
+  body: { messages?: unknown; input?: unknown; model?: string; search?: unknown; tools?: unknown; toolResults?: unknown; maxOutputTokens?: number; requestId?: string; reasoning?: unknown },
   fetchImpl: typeof fetch = fetch,
   now = Date.now(),
   signal?: AbortSignal,
@@ -747,10 +967,11 @@ export async function runHostedChatStream(
   if (!apiKey) {
     return { ok: false, status: 503, body: { error: "Hosted chat is not configured. Set POLYAGENT_OPENAI_API_KEY." } };
   }
-  const pricing = hostedPricing(env);
-  if (pricing.inputUsdPerMillion <= 0 || pricing.outputUsdPerMillion <= 0) {
-    return { ok: false, status: 503, body: { error: "Hosted chat pricing is not configured. Set POLYAGENT_CREDITS_INPUT_USD_PER_MILLION and POLYAGENT_CREDITS_OUTPUT_USD_PER_MILLION." } };
-  }
+  // Stage timing (Dec 13, 2026 latency track): one JSON log line per
+  // turn with reserve / OpenAI-headers / first-delta ms, so a slow
+  // turn is measured in Vercel logs, not guessed. No user content.
+  const t0 = Date.now();
+  const timing: Record<string, number> = {};
   // Prefer an explicit `messages` list; fall back to the Responses-style
   // `input` the JSON route (and the mobile app) already speak, so a client
   // never has to send both shapes.
@@ -769,10 +990,18 @@ export async function runHostedChatStream(
   if (inputText.length > 200_000) {
     return { ok: false, status: 400, body: { error: "Send messages totalling at most 200,000 characters." } };
   }
+  if (messages.some((m) => m.role === "user" && m.content.length > MAX_MESSAGE_CHARS)) {
+    return { ok: false, status: 400, body: { error: MESSAGE_TOO_LONG_ERROR } };
+  }
   const { models, default: defaultModel } = allowedModels(env);
   const model = body.model ?? defaultModel;
   if (!models.includes(model)) {
     return { ok: false, status: 400, body: { error: `Model ${model} is not available for hosted chat. Pick one of: ${models.join(", ")}.` } };
+  }
+  // Pricing for the picked model (MODEL_PRICING table; env fallback).
+  const pricing = hostedPricing(env, model);
+  if (pricing.inputUsdPerMillion <= 0 || pricing.outputUsdPerMillion <= 0) {
+    return { ok: false, status: 503, body: { error: "Hosted chat pricing is not configured. Set POLYAGENT_CREDITS_INPUT_USD_PER_MILLION and POLYAGENT_CREDITS_OUTPUT_USD_PER_MILLION." } };
   }
   const searchKind = parseSearch(body.search);
   const searchPricing = hostedSearchPricing(env);
@@ -791,22 +1020,17 @@ export async function runHostedChatStream(
   if (!started.ok) return { ok: false, status: 429, body: { error: started.reason } };
 
   const input: unknown[] = messages.map((m) => ({ role: m.role, content: m.content }));
-  for (const result of parseToolResults(body.toolResults)) {
-    input.push({
-      type: "function_call_output",
-      call_id: result.id,
-      output: typeof result.output === "string" ? result.output : JSON.stringify(result.output),
-    });
-  }
+  input.push(...toolResultInputItems(parseToolResults(body.toolResults)));
   const tools = parseTools(body.tools);
   const reserveCents = reserveCentsFor(JSON.stringify(input), maxOutputTokens, pricing)
     + (searchKind ? searchReserveCents(searchKind, searchPricing, pricing.markupBps) : 0);
   const reserved = await store.reserveCredits(userId, requestId, reserveCents, now);
+  timing.reserveMs = Date.now() - t0;
   if (!reserved.ok) {
     finishHosted(userId);
     return {
       ok: false, status: 402,
-      body: { error: "Not enough Poly credits to reserve this reply. Top up to continue.", balanceCents: reserved.balanceAfterCents, reserveCents },
+      body: { error: LOW_BALANCE_ERROR, balanceCents: reserved.balanceAfterCents, reserveCents },
     };
   }
 
@@ -839,10 +1063,22 @@ export async function runHostedChatStream(
           input,
           max_output_tokens: maxOutputTokens,
           stream: true,
+          // Interactive chat is latency-first: explicit effort "none"
+          // unless the client asked for deeper (research mode sends
+          // "medium"). See reasoningEffortFor for the model guard —
+          // pre-GPT-5 models get no reasoning field at all.
+          ...(reasoningEffortFor(model, body.reasoning ?? "none")
+            ? { reasoning: { effort: reasoningEffortFor(model, body.reasoning ?? "none") } }
+            : {}),
           // Server-side search tools first (added by the proxy, never by
           // the client), then the client's function tools.
+          // parallel_tool_calls: independent lookups in one round, not
+          // one serial round-trip each.
           ...((searchKind || tools.length > 0)
-            ? { tools: [...(searchKind ? searchServerTools(searchKind) : []), ...tools] }
+            ? {
+                tools: [...(searchKind ? searchServerTools(searchKind) : []), ...tools],
+                parallel_tool_calls: true,
+              }
             : {}),
         }),
         signal: upstreamController.signal,
@@ -869,6 +1105,7 @@ export async function runHostedChatStream(
       : `OpenAI returned ${response.status}.`;
     return { ok: false, status: response.status === 402 || response.status === 429 ? 502 : response.status, body: { error: `Hosted chat is unavailable: ${message} Your credits were not spent.` } };
   }
+  timing.openaiHeadersMs = Date.now() - t0;
   if (!response.body) {
     await store.releaseReserve(userId, requestId, reserveCents, now);
     finishHosted(userId);
@@ -935,6 +1172,11 @@ export async function runHostedChatStream(
         if (finished || seenFirstEvent) return;
         try { controller.enqueue(sseEncode({ type: "thinking" })); } catch { /* consumer gone */ }
       }, heartbeatMs);
+      // First beat immediately, not after one interval: flushes the
+      // response headers and first bytes to the client right away, so
+      // no proxy holds the stream open-but-silent and the client knows
+      // the turn is alive before the model produces anything.
+      try { controller.enqueue(sseEncode({ type: "thinking" })); } catch { /* consumer gone */ }
       armWatchdog();
       // Count one finished server-side search call. True when the
       // per-reply cap was exceeded and the turn was failed: the caller
@@ -980,6 +1222,10 @@ export async function runHostedChatStream(
               armWatchdog();
               const type = event.type;
               if (type === "response.output_text.delta" && typeof event.delta === "string") {
+                if (timing.firstDeltaMs === undefined) {
+                  timing.firstDeltaMs = Date.now() - t0;
+                  console.log(JSON.stringify({ polyagentChatTiming: { model, search: searchKind ?? "off", ...timing } }));
+                }
                 controller.enqueue(sseEncode({ type: "delta", text: event.delta }));
               } else if (type === "response.output_text.annotation.added") {
                 addSearchCitation(citations, (event as Record<string, unknown>).annotation);
@@ -1008,6 +1254,13 @@ export async function runHostedChatStream(
                   if (typeof item.arguments === "string") call.arguments = item.arguments;
                   calls.set(item.id, call);
                 }
+              } else if (type === "error") {
+                // Bare upstream error event (e.g. a malformed
+                // continuation input): surface it instead of ignoring
+                // it and reporting a mystery early end at [DONE].
+                const message = typeof event.message === "string" && event.message ? event.message : "the model stream errored";
+                await fail(`The hosted reply failed: ${message}. Your credits were not spent.`);
+                return;
               } else if (type === "response.failed" || type === "response.incomplete") {
                 const resp = event.response as Record<string, unknown> | undefined;
                 const errObj = resp?.error as Record<string, unknown> | undefined;

@@ -43,6 +43,7 @@ import {
   wormholeEnabled,
 } from './wormhole';
 import { isPayAgentTool, payAgentEnabled, preparePayAgent } from './pay-agent';
+import { createSettleInvoice, prepareSettle } from './settle';
 import { claimEarnJob, createEarnJob, isEarnPrepareTool, listEarnJobs } from './agent-earn';
 import { listStakePositions, prepareClaim, prepareCreatePool, prepareStake, prepareUnstake } from './agent-staking';
 import { PAY_TOKENS } from '@/lib/agents/pay-tokens';
@@ -73,6 +74,10 @@ import { raetoModels, raetoRoutePreview, raetoTrustCheck } from './raeto';
 import { metaAds, shopSearch, stripeReads } from './commerce';
 import { modelAsk, notionSearch, slackSearch } from './ops';
 import { SKILLS } from './skills';
+import {
+  getLiquidityPool, getLiquidityPosition, listLiquidityPools, prepareAddLiquidity,
+  prepareClaimFees, prepareCreatePool as prepareCreateLiquidityPool, prepareRemoveLiquidity, quoteLiquidity,
+} from './liquidity';
 
 /** Key ids allowed to call the business agent-chat tool, from AGENT_CHAT_KEY_IDS (comma-separated). Empty = nobody. These are key *ids*, not key material. */
 const AGENT_CHAT_KEY_IDS = new Set(
@@ -222,10 +227,23 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_token_protections',
     title: 'Token protections in plain words',
-    description: 'A plain-language read of a token\'s on-chain protections: liquidity, fees, creator holdings, staking pool, vesting lock, bond. It says what is met, what is not, and what it cannot tell you. Not a promise about price.',
+    description: 'A plain-language read of a token\'s on-chain protections (POLYDASH itself works too): liquidity, fees, creator holdings, staking pool, vesting lock, bond. It says what is met, what is not, and what it cannot tell you. Not a promise about price.',
     kind: 'read', method: 'GET', path: 'protections',
     inputSchema: obj({ token: str('Symbol, name, token address, or launch address.') }, ['token']),
-    handler: async (ctx, i) => protectionsFor(ctx, await resolveLaunch(ctx, String(i.token ?? ''))),
+    handler: async (ctx, i) => {
+      const ref = String(i.token ?? '');
+      try {
+        return await protectionsFor(ctx, await resolveLaunch(ctx, ref));
+      } catch (e) {
+        // POLYDASH is not a launch (same special case as polypad_get_token):
+        // answer protections from its synthetic platform-token launch.
+        if (e instanceof ApiError && e.code === 'not_found' && isPlatformTokenRef(ref)) {
+          const l = await getPlatformTokenLaunch(ctx);
+          if (l) return protectionsFor(ctx, l);
+        }
+        throw e;
+      }
+    },
   },
   {
     name: 'polypad_quote_trade',
@@ -499,7 +517,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_agent_chat',
     title: 'Business agent chat',
-    description: 'Run a business agent chat completion through Polypad: send a system prompt and messages, get the assistant reply. Only allowlisted business API keys can call it — every call is metered as API usage. The model is fixed (gpt-4o-mini) and the caller never sees the OpenAI key. Prompt and reply content is never logged.',
+    description: 'Run a business agent chat completion through Polypad: send a system prompt and messages, get the assistant reply. Only allowlisted business API keys can call it — every call is metered as API usage. The model is fixed (gpt-6-luna) and the caller never sees the OpenAI key. Prompt and reply content is never logged.',
     kind: 'read', method: 'POST', path: 'agent-chat',
     requiresAllowlistedKey: true,
     inputSchema: obj({
@@ -837,6 +855,39 @@ export const TOOLS: Tool[] = [
       ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
     }, ['from', 'recipient']),
     handler: async (ctx, i, m) => preparePayAgent(ctx, i, m),
+  },
+  {
+    name: 'polypad_settle_create_invoice',
+    title: 'Create a Settle invoice (pay from tokenized stocks)',
+    description: 'Polypad Settle: create a USD invoice an agent can pay directly from a tokenized stock position — Robinhood Stock Tokens on Robinhood Chain (default) or Reality rTokens / Backed xStocks on Arbitrum One (chain: "arbitrum") — no selling first, no custody. Returns a stateless invoice code and a pay link to send the payer. NON-US PERSONS ONLY: Stock Tokens are restricted for US persons, US geo is refused, and nonUsPerson:true attestation is required. At most $25,000. Unaudited.',
+    kind: 'prepare', method: 'POST', path: 'prepare/settle-invoice',
+    inputSchema: obj({
+      payee: str('Wallet address that receives payment (0x...).'),
+      amountUsd: num('Invoice amount in USD, 1 to 25,000.', { minimum: 1, maximum: 25000 }),
+      memo: str('Optional memo shown to the payer, up to 140 characters.'),
+      dueDays: int('Optional days until due, 1 to 90.', { minimum: 1, maximum: 90 }),
+      chain: str('Chain the invoice is payable on: "hood" (Robinhood Chain, default) or "arbitrum" (Arbitrum One).', { enum: ['hood', 'arbitrum'] }),
+      nonUsPerson: bool('Required true: attest the parties are not US persons and are outside the United States.'),
+      ref: REF,
+    }, ['payee', 'amountUsd', 'nonUsPerson']),
+    handler: async (ctx, i, m) => createSettleInvoice(ctx, i, m),
+  },
+  {
+    name: 'polypad_settle_prepare',
+    title: 'Pay a Settle invoice from a tokenized stock',
+    description: 'Pay a Polypad Settle invoice from a tokenized stock. Robinhood Chain (default): Robinhood Stock Tokens, quantity at the live Robinhood bid. Arbitrum One (chain: "arbitrum", or an invoice created for Arbitrum): Reality rTokens (rNVDA, rAAPL, rTSLA, rSPY, rQQQ, rGOOGL, rMSFT, rMETA, rAMZN, rCOIN, rMSTR, rMU) or Backed xStocks (NVDAx, AAPLx…), quantity at the live market price. mode direct (default): one unsigned transfer of the stock token itself to the payee. mode stablecoin (usdg on Hood): sell first, then transfer the invoice amount in USDG (Hood) or USDC (Arbitrum); on Arbitrum the call fails honestly if no aggregator route covers the invoice. Returns unsigned transaction(s) + signing link; never signs, never holds funds. NON-US PERSONS ONLY: US geo refused, nonUsPerson:true required. Above $1,000 needs confirmLarge. Unaudited.',
+    kind: 'prepare', method: 'POST', path: 'prepare/settle-pay',
+    inputSchema: obj({
+      from: FROM,
+      invoice: str('The invoice code from polypad_settle_create_invoice.'),
+      symbol: str('Stock token to pay from. Hood: NVDA, AAPL, TSLA. Arbitrum: rNVDA / rAAPL (Reality) or NVDAx / AAPLx (Backed xStock).'),
+      mode: str('"direct" (payee gets the stock token) or "stablecoin" (sell first, payee gets USDG on Hood / USDC on Arbitrum; "usdg" also accepted). Default direct.', { enum: ['direct', 'stablecoin', 'usdg', 'usdc'] }),
+      chain: str('Chain: "hood" (default) or "arbitrum". Must match the chain the invoice was created for.', { enum: ['hood', 'arbitrum'] }),
+      nonUsPerson: bool('Required true: attest the payer is not a US person and is outside the United States.'),
+      confirmLarge: CONFIRM,
+      ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
+    }, ['from', 'invoice', 'symbol', 'nonUsPerson']),
+    handler: async (ctx, i, m) => prepareSettle(ctx, i, m),
   },
   {
     name: 'polypad_agent_verification_status',
@@ -1367,7 +1418,7 @@ export const TOOLS: Tool[] = [
     inputSchema: obj({
       prompt: str('What to ask the model, in plain words. At most 4,000 characters.'),
       provider: str('auto, gemini, openai, or anthropic. Default auto (cheapest configured first).', { enum: ['auto', 'gemini', 'openai', 'anthropic'] }),
-      model: str('Model within the provider\'s cheap tier (e.g. gemini-3.8-flash, gpt-4o-mini, claude-haiku-4-5). Defaults to the cheapest.'),
+      model: str('Model within the provider\'s cheap tier (e.g. gemini-3.8-flash, gpt-6-luna, claude-haiku-4-5). Defaults to the cheapest.'),
       maxTokens: int('Max output tokens, 1 to 2,000. Default 512.', { minimum: 1, maximum: 2000 }),
     }, ['prompt']),
     handler: async (ctx, i) => modelAsk(ctx, i),
@@ -1397,6 +1448,116 @@ export const TOOLS: Tool[] = [
       limit: int('How many results to return, 1 to 20. Default 10.', { minimum: 1, maximum: 20 }),
     }),
     handler: async (ctx, i) => notionSearch(ctx, i),
+  },
+  {
+    name: 'polypad_liquidity_pools',
+    title: 'DLMM pools',
+    description: 'Polypad DLMM (Dynamic Liquidity Market Maker) pools: liquidity in discrete price bins, like shelves at set prices. Lists pools with both tokens, bin step, current bin, reserves, and the fee line. Pass tokenX and tokenY to list only that pair. DLMM is live on Robinhood Chain mainnet since Dec 15, 2026. Read-only.',
+    kind: 'read', method: 'GET', path: 'liquidity/pools',
+    inputSchema: obj({
+      tokenX: str('Only pools with this token X address (0x…). Pass with tokenY.'),
+      tokenY: str('Only pools with this token Y address (0x…). Pass with tokenX.'),
+      limit: int('How many pools to return, 1 to 50. Default 20.', { minimum: 1, maximum: 50 }),
+    }),
+    handler: async (ctx, i) => listLiquidityPools(ctx, i),
+  },
+  {
+    name: 'polypad_liquidity_pool',
+    title: 'DLMM pool',
+    description: 'One Polypad DLMM pool by address: tokens, bin step (how far apart the price shelves are), current active bin, reserves, and the swap-fee line. DLMM is live on Robinhood Chain mainnet since Dec 15, 2026. Read-only.',
+    kind: 'read', method: 'GET', path: 'liquidity/pool',
+    inputSchema: obj({ pool: str('The DLMM pool address (0x…).') }, ['pool']),
+    handler: async (ctx, i) => getLiquidityPool(ctx, i),
+  },
+  {
+    name: 'polypad_liquidity_position',
+    title: 'DLMM position',
+    description: 'A wallet\'s Polypad DLMM position in one pool: which price bins it holds, whether the current price is inside its range, and plain-language range health. DLMM fees compound into the bins and pay out on removal — there is no separate claim. Fees are never promised. Read-only.',
+    kind: 'read', method: 'GET', path: 'liquidity/position',
+    inputSchema: obj({
+      pool: str('The DLMM pool address (0x…).'),
+      wallet: str('The wallet address (0x…) whose position to read.'),
+      span: int('Bins to scan each side of the current price, 1 to 200. Default 50.', { minimum: 1, maximum: 200 }),
+    }, ['pool', 'wallet']),
+    handler: async (ctx, i) => getLiquidityPosition(ctx, i),
+  },
+  {
+    name: 'polypad_liquidity_quote',
+    title: 'DLMM quote',
+    description: 'Preview a Polypad DLMM liquidity add before preparing it: pick a shape — Spot (even across bins), Curve (concentrated near the current price), or Bid-Ask (weighted to the edges) — and a range in bins. Returns the server-authored bin-by-bin distribution, the price range it covers, the fee line, a safety verdict, and the caps note. DLMM is live on Robinhood Chain mainnet since Dec 15, 2026; numbers are authored by the server, never by the caller. No yield is promised.',
+    kind: 'read', method: 'POST', path: 'liquidity/quote',
+    inputSchema: obj({
+      shape: str('spot, curve, or bid-ask. Default spot.', { enum: ['spot', 'curve', 'bid-ask'] }),
+      rangeBins: int('Odd number of price bins centered on the current price, 1 to 201. Default 21.', { minimum: 1, maximum: 201 }),
+      binStep: int('Bin step in basis points (25 = shelves 0.25% apart). Default 25.', { minimum: 1, maximum: 400 }),
+      amountX: str('Token X amount in token units, e.g. "0.5".'),
+      amountY: str('Token Y amount in token units, e.g. "100".'),
+      tokenX: str('Token X address (0x…), for the safety verdict.'),
+      tokenY: str('Token Y address (0x…), for the safety verdict.'),
+      pool: str('Existing DLMM pool address (0x…) to quote against, when deployed.'),
+    }),
+    handler: async (ctx, i) => quoteLiquidity(ctx, i),
+  },
+  {
+    name: 'polypad_prepare_create_pool',
+    title: 'Create a DLMM pool',
+    description: 'Create a Polypad DLMM (Dynamic Liquidity Market Maker) pool for a token pair at a bin step. The starting active bin sets the first price — check it against the market. Returns the unsigned transaction and a signing link; never signs. DLMM is live on Robinhood Chain mainnet (since Dec 15, 2026); prepares fail closed if contracts are not configured. Agent-wallet daily caps still apply at signing.',
+    kind: 'prepare', method: 'POST', path: 'prepare/liquidity-create-pool',
+    inputSchema: obj({
+      from: FROM,
+      tokenX: str('Token X address (0x…). Verify by address, never by ticker.'),
+      tokenY: str('Token Y address (0x…). The quote token.'),
+      binStep: int('Bin step in basis points, 1 to 400. Default 25 (shelves 0.25% apart).', { minimum: 1, maximum: 400 }),
+      activeId: int('Starting active bin id; sets the first price. Default 8388608 (price 1.0).', { minimum: 1, maximum: 16777215 }),
+      ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
+    }, ['from', 'tokenX', 'tokenY']),
+    handler: async (ctx, i, m) => prepareCreateLiquidityPool(ctx, i, m),
+  },
+  {
+    name: 'polypad_prepare_add_liquidity',
+    title: 'Add DLMM liquidity',
+    description: 'Add liquidity to a Polypad DLMM pool with a shape — Spot (even), Curve (concentrated near price), or Bid-Ask (edges heavy) — across a range of price bins centered on the current price. The server authors the bin distribution, minimums, and deadline; exact-amount approvals are included only when needed, and unused tokens refund in the same transaction. Returns unsigned transactions, a safety verdict, the fee line, and a signing link. Never signs. DLMM is live on Robinhood Chain mainnet (since Dec 15, 2026); prepares fail closed if contracts are not configured. Fees are not promised and liquidity can lose value versus holding. Agent-wallet daily caps still apply.',
+    kind: 'prepare', method: 'POST', path: 'prepare/liquidity-add',
+    inputSchema: obj({
+      from: FROM,
+      tokenX: str('Token X address (0x…).'),
+      tokenY: str('Token Y address (0x…).'),
+      binStep: int('Pool bin step in basis points. Default 25.', { minimum: 1, maximum: 400 }),
+      shape: str('spot, curve, or bid-ask. Default spot.', { enum: ['spot', 'curve', 'bid-ask'] }),
+      rangeBins: int('Odd number of bins centered on the current price, 1 to 201. Default 21.', { minimum: 1, maximum: 201 }),
+      amountX: str('Token X to deposit, in token units, e.g. "0.5". Bins above the price hold token X.'),
+      amountY: str('Token Y to deposit, in token units, e.g. "100". Bins below the price hold token Y.'),
+      slippageBps: SLIP,
+      ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
+    }, ['from', 'tokenX', 'tokenY']),
+    handler: async (ctx, i, m) => prepareAddLiquidity(ctx, i, m),
+  },
+  {
+    name: 'polypad_prepare_remove_liquidity',
+    title: 'Remove DLMM liquidity',
+    description: 'Remove some or all of a wallet\'s Polypad DLMM liquidity from a pool. Swap fees that compounded into the bins pay out together with the tokens — no separate claim step and no Polypad removal fee. Returns the unsigned transaction, fee line, and signing link. Never signs. DLMM is live on Robinhood Chain mainnet (since Dec 15, 2026); prepares fail closed if contracts are not configured.',
+    kind: 'prepare', method: 'POST', path: 'prepare/liquidity-remove',
+    inputSchema: obj({
+      from: FROM,
+      pool: str('The DLMM pool address (0x…).'),
+      percent: int('Percent of the position to remove, 1 to 100. Default 100.', { minimum: 1, maximum: 100 }),
+      span: int('Bins to scan each side of the current price, 1 to 200. Default 100.', { minimum: 1, maximum: 200 }),
+      ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
+    }, ['from', 'pool']),
+    handler: async (ctx, i, m) => prepareRemoveLiquidity(ctx, i, m),
+  },
+  {
+    name: 'polypad_prepare_claim_fees',
+    title: 'Claim DLMM fees',
+    description: 'Polypad DLMM fees compound straight into your price bins, so there is normally no claim transaction — fees land in your wallet when you remove liquidity. This tool reports that honestly with your position, or prepares the fee-claimer call if one is configured. Never signs, never promises fees. DLMM is live on Robinhood Chain mainnet (since Dec 15, 2026); prepares fail closed if contracts are not configured.',
+    kind: 'prepare', method: 'POST', path: 'prepare/liquidity-claim-fees',
+    inputSchema: obj({
+      from: FROM,
+      pool: str('The DLMM pool address (0x…).'),
+      span: int('Bins to scan each side of the current price, 1 to 200. Default 100.', { minimum: 1, maximum: 200 }),
+      ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
+    }, ['from', 'pool']),
+    handler: async (ctx, i, m) => prepareClaimFees(ctx, i, m),
   },
 ];
 

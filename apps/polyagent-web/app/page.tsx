@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { CONNECTORS } from "@/lib/connectors";
 import { chooseRelease, formatBytes, pickDownloads, releaseVersion, RELEASES_PAGE, type GithubRelease } from "@/lib/releases";
 
@@ -25,26 +26,67 @@ const FEATURES = [
   { href: "/connectors", title: "Polypad tools", body: "It can use Polypad tools, and you can add other tool servers too." },
   { href: "/approvals", title: "A computer of its own", body: "It can run commands and browse the web on its own computer — but only after you approve it." },
   { href: "/routines", title: "Memory and routines", body: "Notes stay in a file on your computer, and routines can run on a schedule while the app is open — or on the server, even when the app is closed." },
-  { href: "/approvals", title: "Approvals and a cost meter", body: "Anything that spends, sends, or posts waits for your OK, and you can see what each reply costs." },
+  { href: "/pricing", title: "Approvals and a cost meter", body: "Anything that spends, sends, or posts waits for your OK, and you can see what each reply costs." },
   { href: "/credits/pay", title: "Agent wallet, read first", body: "It can read your agent wallet. Sending money from it is turned off for now." },
 ];
 
-export default async function HomePage() {
-  const { release, error } = await loadRelease();
-  const downloads = release ? pickDownloads(release.assets) : null;
+export default function HomePage() {
   return (
     <main>
       <section className="hero">
-        <img className="wordmark" src="/wordmark.webp" alt="Polyagent" width={960} height={900} />
+        <div className="hero-grid">
+        <div className="hero-copy">
+        <img
+          className="wordmark"
+          src="/wordmark-640.webp"
+          srcSet="/wordmark-320.webp 320w, /wordmark-640.webp 640w, /wordmark.webp 960w"
+          sizes="320px"
+          alt="Polyagent"
+          width={960}
+          height={906}
+          fetchPriority="high"
+        />
         <p className="tagline">Live on Arbitrum and Robinhood Chain</p>
-        <h1>An agent that asks before it spends.</h1>
+        <h1>Polyagent — your broker, with its own computer and workstation.</h1>
         <p className="lede">
-          Polyagent is a desktop app for one person. It chats with a model, calls tools, keeps notes on your machine, runs routines while it is open, and can read an on-chain agent wallet.
+          Chat like normal. When money needs to move, Polyagent shows a simple card — who it&apos;s for, what it costs, one tap to approve. It never holds your money.
         </p>
         <p className="hero-cta">
           <a className="btn btn-primary" href="/chat">Sign in / try hosted chat</a>
           <a className="btn" href="#download">Download the app</a>
         </p>
+        <p className="note">An agent that asks before it spends. New accounts get $5 of free credits — <a href="/pricing">see credit packs from $10</a>.</p>
+        <ul className="hero-trust">
+          <li>Never holds your money</li>
+          <li>Every fee shown before you sign</li>
+          <li>One tap to approve, one tap to cancel</li>
+        </ul>
+        </div>
+        <section className="broker-card hero-card" data-state="pending_approval" aria-label="Example transaction card">
+          <header className="broker-card-head">
+            <span className="broker-card-avatar" aria-hidden="true">P</span>
+            <span className="broker-card-type">Pay</span>
+            <span className="broker-card-status">Example card</span>
+          </header>
+          <p className="broker-card-hero">Pay Pilot Agent $25.00</p>
+          <p className="broker-card-counterparty">
+            Pilot Agent
+            <span className="broker-badge">✓ Verified</span>
+            <span className="broker-badge">Score 349 · New</span>
+          </p>
+          <dl className="broker-card-rows">
+            <div><dt>Note</dt><dd>“the logo job”</dd></div>
+            <div><dt>Network fee</dt><dd>Shown when you sign</dd></div>
+            <div className="broker-row-fee"><dt>Polyagent fee</dt><dd>$0.00</dd></div>
+            <div className="broker-row-total"><dt>You pay in total</dt><dd>$25.00</dd></div>
+          </dl>
+          <p className="broker-card-trust broker-trust-pass">✅ Verified agent on Polypad. Safety check passed.</p>
+          <div className="broker-card-actions" aria-hidden="true">
+            <span className="broker-approve" style={{ display: "grid", placeItems: "center" }}>Approve payment</span>
+          </div>
+          <footer className="broker-card-foot">You sign in your wallet. Polyagent never holds your money.</footer>
+        </section>
+        </div>
       </section>
       <section id="screenshots" aria-label="See it in action">
         <h2>See it in action</h2>
@@ -56,9 +98,9 @@ export default async function HomePage() {
                 <span className="msg-text">What did my last reply cost?</span>
               </span>
               <span className="msg">
-                <span className="msg-role">Polyagent · GPT-5.2</span>
+                <span className="msg-role">Polyagent · GPT-6.2 Sol</span>
                 <span className="msg-text">0.4¢ — a short reply. You have 500 credits ($5.00) on your balance.</span>
-                <span className="msg-cost">0.4¢ · GPT-5.2</span>
+                <span className="msg-cost">0.4¢ · GPT-6.2 Sol</span>
               </span>
             </span>
             <span className="shot-title">Chat</span>
@@ -81,7 +123,7 @@ export default async function HomePage() {
           <a className="shot" href="/pricing">
             <span className="shot-visual">
               <span className="balance-line">Balance: <strong>500 credits ($5.00)</strong></span>
-              <span className="mock-row"><span>Last reply</span><span>0.4¢ · GPT-5.2</span></span>
+              <span className="mock-row"><span>Last reply</span><span>0.4¢ · GPT-6.2 Sol</span></span>
               <span className="mock-row"><span>Free trial</span><span>$5 on sign-up</span></span>
             </span>
             <span className="shot-title">Cost meter</span>
@@ -90,24 +132,29 @@ export default async function HomePage() {
           </a>
         </div>
       </section>
-      <div className="downloads" id="download">
-        <Download os="macOS" asset={downloads?.mac ?? null} />
-        <Download os="Windows" asset={downloads?.windows ?? null} />
-        <Download os="Linux" asset={downloads?.linux ?? null} />
-      </div>
-      <p className="note">
-        {release ? (
+      <Suspense
+        fallback={
           <>
-            Latest version {releaseVersion(release.tag_name) ?? release.tag_name} · Installers from{" "}
-            <a href={release.html_url}>{release.tag_name}</a>.
+            <div className="downloads" id="download">
+              <a className="download" href={RELEASES_PAGE}>
+                <strong>macOS</strong>
+                <span>Checking for the latest release…</span>
+              </a>
+              <a className="download" href={RELEASES_PAGE}>
+                <strong>Windows</strong>
+                <span>Checking for the latest release…</span>
+              </a>
+              <a className="download" href={RELEASES_PAGE}>
+                <strong>Linux</strong>
+                <span>Checking for the latest release…</span>
+              </a>
+            </div>
+            <p className="note">Checking for the latest release…</p>
           </>
-        ) : (
-          <>
-            No Polyagent release is published yet. {error ? `${error} ` : ""}
-            Builds will appear on <a href={RELEASES_PAGE}>GitHub Releases</a> when a <span className="mono">polyagent-v</span> tag is pushed.
-          </>
-        )}
-      </p>
+        }
+      >
+        <DownloadsSection />
+      </Suspense>
       <p className="note">
         These macOS and Windows installers are not notarized or SmartScreen-signed. On a Mac, open System Settings, Privacy &amp; Security, then Open Anyway. On Windows, choose More info, then Run anyway.
       </p>
@@ -148,12 +195,44 @@ export default async function HomePage() {
           </article>
           <article className="card prose">
             <h3>Approvals</h3>
-            <p>A read can run. A buy, a post, a signature, or a command that can leave the machine waits. Deny is the focused button. Wallet writes stay compiled off until you opt in on a build of your own.</p>
+            <p>A read can run. A buy, a post, a signature, or a command that can leave the machine waits. Deny is the focused button. Wallet writes stay turned off until you opt in on a build of your own.</p>
             <p><a href="/approvals">Read how approval works</a></p>
           </article>
         </div>
       </section>
     </main>
+  );
+}
+
+async function DownloadsSection() {
+  const { release, error } = await loadRelease();
+  const downloads = release ? pickDownloads(release.assets) : null;
+  return (
+    <>
+      <div className="downloads" id="download">
+        <Download os="macOS" asset={downloads?.mac ?? null} />
+        <Download os="Windows" asset={downloads?.windows ?? null} />
+        <Download os="Linux" asset={downloads?.linux ?? null} />
+      </div>
+      <p className="note">
+        {release ? (
+          <>
+            Latest version {releaseVersion(release.tag_name) ?? release.tag_name} · Installers from{" "}
+            <a href={release.html_url}>{release.tag_name}</a>.
+          </>
+        ) : error ? (
+          <>
+            Couldn&apos;t check for the latest release right now — see{" "}
+            <a href={RELEASES_PAGE}>GitHub Releases</a>.
+          </>
+        ) : (
+          <>
+            No Polyagent release is published yet. Builds will appear on{" "}
+            <a href={RELEASES_PAGE}>GitHub Releases</a> when a <span className="mono">polyagent-v</span> tag is pushed.
+          </>
+        )}
+      </p>
+    </>
   );
 }
 

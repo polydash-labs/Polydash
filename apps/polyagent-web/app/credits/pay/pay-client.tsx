@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createPublicClient, defineChain, http } from "viem";
+import dynamic from "next/dynamic";
 import {
   POLYDASH_BUY_URL,
   POLYDASH_WETH_POOL_ID,
@@ -11,9 +11,9 @@ import {
 } from "@/lib/credits/constants";
 import { cryptoAmountFor, formatUsd, getEthUsd, polydashUsdFromSqrtPrice, STATE_VIEW_ABI } from "@/lib/credits/pricing";
 import { privyEnabled } from "@/lib/privy-config";
-import { PrivySignInPanel, PrivyWalletLink } from "@/components/privy/privy-auth";
-import { WalletSignInPanel } from "@/components/wallet/wallet-auth";
+import { EmailSignInGate, PrivyWalletLinkGate, WalletSignInGate } from "@/components/auth/sign-in-gate";
 import { qrModules } from "@/lib/qr";
+import { DEFAULT_PACK_DOLLARS, parseTopupAmount } from "@/lib/credits/packs";
 
 /**
  * Top-up flow, 3 steps:
@@ -37,17 +37,17 @@ import { qrModules } from "@/lib/qr";
  * session at /api/credits/privy/session.
  */
 
+const CreditWalletPay = dynamic(() => import("@/components/wallet/credit-wallet-pay"), { ssr: false });
+
 const PRESETS = [5, 10, 25, 50];
 /** Top-up cap in dollars (server default: 100,000 cents = $1,000). */
 const MAX_DOLLARS = maxTopupCents({}) / 100;
 const POLL_MS = 10_000;
 
-const hood = defineChain({
-  id: 4663,
-  name: "Robinhood Chain",
-  nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
-  rpcUrls: { default: { http: ["https://rpc.mainnet.chain.robinhood.com"] } },
-});
+// viem is loaded on demand in the price effect below (only the
+// $Polydash estimate needs a chain read), so it stays out of this
+// page's first-load JS.
+const HOOD_RPC_URL = "https://rpc.mainnet.chain.robinhood.com";
 
 interface LedgerRow {
   id: string;
@@ -98,7 +98,7 @@ function outcomeMessage(outcome: string, amountCents: number | undefined, reason
         case "unlinked_wallet":
           return "The wallet that sent this payment isn't linked to your account yet. Link it in step 1 above, then check again.";
         case "price_unavailable":
-          return "The price check couldn't run, so this payment is held for review. Nothing was credited yet.";
+          return "Held for review: the price check couldn't run, so no credits were added yet. Your payment is not lost — do not send it again. Keep the transaction hash and contact Polyteam@dasheco.xyz if it is still held after a few minutes.";
         case "below_minimum":
           return "This payment is below the minimum top-up, so it wasn't credited.";
         case "over_cap":
@@ -146,7 +146,7 @@ export default function PayClient() {
   const [balance, setBalance] = useState<Balance | null>(null);
   const [loadError, setLoadError] = useState("");
   const [creditedCents, setCreditedCents] = useState<number | null>(null);
-  const [amount, setAmount] = useState(10);
+  const [amount, setAmount] = useState(DEFAULT_PACK_DOLLARS);
   const [customAmount, setCustomAmount] = useState("");
   const [asset, setAsset] = useState<Asset>("eth");
   const [estimate, setEstimate] = useState<Estimate>("loading");
@@ -217,6 +217,8 @@ export default function PayClient() {
     setPageUrl(window.location.href);
     let sessionToken = "";
     const params = new URLSearchParams(window.location.search);
+    // Pack CTAs (/pricing, /credits, chat upsell) deep-link the amount.
+    setAmount(parseTopupAmount(params.get("amount"), MAX_DOLLARS));
     const handed = params.get("session");
     if (handed) {
       sessionToken = handed;
@@ -260,7 +262,14 @@ export default function PayClient() {
           setEstimate(ethUsd > 0 ? { priceUsd: ethUsd } : "unavailable");
           return;
         }
-        const client = createPublicClient({ chain: hood, transport: http(hood.rpcUrls.default.http[0]) });
+        const { createPublicClient, defineChain, http } = await import("viem");
+        const hood = defineChain({
+          id: 4663,
+          name: "Robinhood Chain",
+          nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+          rpcUrls: { default: { http: [HOOD_RPC_URL] } },
+        });
+        const client = createPublicClient({ chain: hood, transport: http(HOOD_RPC_URL) });
         const [sqrtPriceX96] = await client.readContract({
           address: STATE_VIEW,
           abi: STATE_VIEW_ABI,
@@ -326,6 +335,22 @@ export default function PayClient() {
     await load(token);
   }
 
+  /** Wallet payment sent in-page: hand the hash to the same submit
+   * endpoint (pending until 10 confirmations; polling credits it). */
+  async function handleWalletSent(hash: string) {
+    setTxHash(hash);
+    try {
+      await fetch("/api/credits/submit", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ txHash: hash, chainId: 4663 }),
+      });
+    } catch {
+      // Watcher still auto-detects; polling below credits on landing.
+    }
+    await load(token);
+  }
+
   function pickAmount(value: number) {
     setAmount(Math.min(MAX_DOLLARS, Math.max(1, Math.round(value * 100) / 100)));
     setCustomAmount("");
@@ -347,16 +372,14 @@ export default function PayClient() {
     ? `https://go.cb-w.com/dapp?cb_url=${encodeURIComponent(pageUrl)}`
     : "";
 
-  if (!sessionChecked) {
-    return <p>Loading…</p>;
-  }
-
-  if (!signedIn) {
+  // Signed-out panel is also the server-rendered / pre-check state:
+  // "Sign in to top up" with real buttons in the HTML, not "Loading…".
+  if (!sessionChecked || !signedIn) {
     return (
       <div className="pay-panel">
         <h2>Sign in to top up</h2>
         {privyEnabled ? (
-          <PrivySignInPanel onSession={(sessionToken) => void handlePrivySession(sessionToken)} />
+          <EmailSignInGate onSession={(sessionToken) => void handlePrivySession(sessionToken)} />
         ) : (
           <>
             <p>
@@ -369,7 +392,7 @@ export default function PayClient() {
             </p>
           </>
         )}
-        <WalletSignInPanel onSession={(sessionToken) => void handlePrivySession(sessionToken)} />
+        <WalletSignInGate onSession={(sessionToken) => void handlePrivySession(sessionToken)} />
         {loadError && <p className="notice">{loadError}</p>}
         <p>
           <a className="btn" href="/">Back to the homepage</a>
@@ -405,7 +428,7 @@ export default function PayClient() {
                   In the Polyagent app, link the wallet you will send from. It asks for one
                   signature — that only proves you own the wallet. It moves no money.
                 </p>
-                <PrivyWalletLink sessionToken={token} linked={linked} onLinked={() => void checkLinkAgain()} />
+                <PrivyWalletLinkGate sessionToken={token} linked={linked} onLinked={() => void checkLinkAgain()} />
                 <p>
                   <button type="button" className="btn" onClick={checkLinkAgain} disabled={checkingLink}>
                     {checkingLink ? "Checking…" : "I linked it — check again"}
@@ -432,7 +455,7 @@ export default function PayClient() {
                       className={amount === preset && customAmount === "" ? "amount amount-on" : "amount"}
                       onClick={() => pickAmount(preset)}
                     >
-                      ${preset}
+                      ${preset}{preset === DEFAULT_PACK_DOLLARS ? " · Most popular" : ""}
                     </button>
                   ))}
                   <label className="amount-custom">
@@ -456,6 +479,9 @@ export default function PayClient() {
                     />
                   </label>
                 </div>
+                <p>
+                  Top up $1 to ${MAX_DOLLARS.toLocaleString()} at a time.
+                </p>
                 <div className="asset-toggle" role="group" aria-label="Payment method">
                   <button
                     type="button"
@@ -479,6 +505,35 @@ export default function PayClient() {
                     $Polydash on Robinhood Chain
                   </button>
                 </div>
+                <div className="send-box" aria-label="Review before you sign">
+                  <div>
+                    <p className="send-amount">Review before you sign</p>
+                    <p>You pay: <strong>{formatUsd(amount)}</strong> in {asset === "eth" ? "ETH" : asset === "usdg" ? "USDG" : "$Polydash"} on Robinhood Chain, from your linked wallet.</p>
+                    <p>
+                      You receive: <strong>{Math.round(amount * 100).toLocaleString()} Polyagent Chat Credits ({formatUsd(amount)})</strong>
+                      {asset === "usdg"
+                        ? " — exact, because $1 of USDG is $1 of credit."
+                        : " as the target — ETH and $Polydash are priced when the payment lands, so the final credits can differ a little."}
+                    </p>
+                    <p>Top-up fee: <strong>$0</strong>. Network fee: paid in ETH in your wallet and shown there before you confirm. Nothing is charged automatically, and there is no card payment.</p>
+                    <p>
+                      After 10 confirmations the credits land automatically. If the price moved too far or the
+                      price check cannot run, the payment is held for review instead — no credits yet, do not
+                      send again, and contact Polyteam@dasheco.xyz with the transaction hash if it stays held.
+                      Credited Chat Credits are final and cannot be transferred or cashed out; they are separate
+                      from Polypad Report Credits.
+                    </p>
+                  </div>
+                </div>
+                <CreditWalletPay
+                  asset={asset}
+                  amountDollars={amount}
+                  cryptoAmount={asset === "eth" ? ethAmount : asset === "polydash" ? polydashTokens : amount}
+                  treasury={treasury}
+                  linked={linked}
+                  onSent={(hash) => void handleWalletSent(hash)}
+                />
+                <p>Or send manually:</p>
                 <div className="send-box">
                   <QrCode text={treasury} />
                   <div>

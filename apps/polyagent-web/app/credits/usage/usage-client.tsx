@@ -1,10 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { PrivySignInPanel } from "@/components/privy/privy-auth";
-import { WalletSignInPanel } from "@/components/wallet/wallet-auth";
+import { EmailSignInGate, WalletSignInGate } from "@/components/auth/sign-in-gate";
 
-type HostedCallKind = "chat" | "transcribe" | "speak" | "image" | "tool";
+type HostedCallKind = "chat" | "transcribe" | "speak" | "image" | "tool" | "realtime";
 
 interface HostedCallRow {
   requestId: string;
@@ -38,6 +37,7 @@ const KIND_LABELS: Record<HostedCallKind, string> = {
   speak: "Read aloud",
   image: "Image",
   tool: "Tool",
+  realtime: "Voice chat",
 };
 
 function dollars(cents: number): string {
@@ -121,17 +121,17 @@ export default function UsageClient() {
     [load],
   );
 
-  if (!sessionChecked) {
-    return <p>Checking your sign-in…</p>;
-  }
-
-  if (!token || !data) {
+  // Signed-out panel is also the server-rendered / pre-check state.
+  if (!sessionChecked || !token || !data) {
     return (
       <>
         <p>Sign in to see your API usage.</p>
         {loadError ? <p className="note">{loadError}</p> : null}
-        <PrivySignInPanel onSession={(sessionToken) => void handleSession(sessionToken)} />
-        <WalletSignInPanel onSession={(sessionToken) => void handleSession(sessionToken)} />
+        <EmailSignInGate onSession={(sessionToken) => void handleSession(sessionToken)} />
+        <WalletSignInGate onSession={(sessionToken) => void handleSession(sessionToken)} />
+        <p>
+          <a className="btn" href="/">Back to the homepage</a>
+        </p>
       </>
     );
   }
@@ -152,7 +152,10 @@ export default function UsageClient() {
           Polypad tool call will show up here.
         </p>
       ) : (
-        <table>
+        <>
+          <p className="note">Showing the latest 50 calls.</p>
+          <div className="table-scroll">
+          <table>
           <thead>
             <tr>
               <th>When</th>
@@ -182,6 +185,8 @@ export default function UsageClient() {
             ))}
           </tbody>
         </table>
+          </div>
+        </>
       )}
       <p>
         <button type="button" onClick={() => void load(token)}>Refresh</button>

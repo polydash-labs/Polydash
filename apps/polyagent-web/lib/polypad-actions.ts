@@ -1,7 +1,7 @@
 /**
  * Polypad-native agent actions in chat (Addition B).
  *
- * The Polypad MCP server (https://polypad.family/api/mcp, v2.7.0, 87
+ * The Polypad MCP server (https://polypad.family/api/mcp, v2.7.0, 95
  * tools, verified live Dec 7) is the one place in Polyagent where the
  * user can do agentic-economy things no other chatbot can: pay another
  * agent, check whether an agent is Verified, look up a fund or a token,
@@ -218,6 +218,7 @@ export function plainDescriptionForPolypadTool(tool: string): string | undefined
  * two never drift apart.
  */
 export function isApprovalClassPolypadTool(name: string): boolean {
+  if (name === "x402_cross_chain_pay") return true;
   if (!name.startsWith("polypad_")) return false;
   if (/^polypad_prepare_/.test(name)) return true;
   return [
@@ -433,13 +434,19 @@ export function polypadActionPrompt(hosted: boolean): string {
     ...POLYPAD_ACTIONS.map((action) =>
       `- ${action.label} (${action.tool}, ${action.class}): ${action.description} Cost: ${action.feeNote}`,
     ),
+    "\"The Polyfund\" is the Polydash Growth Fund (symbol PDGFUND). For polypad_get_fund use PDGFUND or the fund address, not the nickname \"Polyfund\" — the lookup does not match nicknames. If a fund lookup misses, call polypad_list_funds and match from there instead of retrying the same name.",
     "After a Polypad tool runs, show the numbers that matter in your reply — amount, fee, fund price per share and what each share is worth, the agent's Verified status and finished paid jobs, the job id and price, balances and caps — and only numbers the tool result actually gave you. Never invent a score, balance, fund value, fee, or job id.",
     "There is no standalone credit-score number to look up. If the user asks for an agent's credit score, run the Verified check and the Raeto trust verdict and say plainly that Polypad keeps the score on-chain and only shows it inside a payment prepare — do not make up a number.",
     "A prepared payment, swap, fund mint, or escrow lock is NOT a completed one. Nothing moves until the user signs it in their own wallet. Never say a payment was sent, a job was locked, or shares were bought when only a prepare ran.",
   ];
   if (hosted) {
     lines.push(
-      "This is a hosted turn: you can only offer the read-only actions above. Never call, and never offer to call, a prepare, pay, stake, claim, or escrow-create tool — they are not available here. When the user asks for one, write a clear draft instead: what it is, who it goes to, the exact amount, the fee, and the total, and say it waits for them to approve it on desktop with their wallet. Do not pretend it ran.",
+      "This is a hosted turn: you can only call the read-only actions above. Never call, and never offer to call, a prepare, pay, stake, claim, or escrow-create tool yourself. Money actions run as broker cards the user approves and signs in their own wallet: tell them the exact sentence to send — 'Pay Pilot Agent $25', 'Hire Pilot Agent $50 to write the report', or 'Buy 1 share of the Polyfund' — and a card appears. Do not pretend anything ran or moved.",
+      "Paying USDC works the same way — never say you can't send USDC from chat. Tell them to send 'Pay 0.10 USDC to 0x…' (exact address) or 'Send 1 USDC to @handle' and a Pay USDC card appears showing amount, Arc testnet network, spending caps, and fee; Approve sends test USDC in the Circle testnet demo. Be honest: testnet demo only, no real money, mainnet is not on yet.",
+      "Setting up an agent works the same way — never say you can't create or register an agent from chat. Tell them to send 'Set up an agent named Scout that researches tokens' (their name and job) and an Agent setup card appears: they check the details, continue on Polypad, and sign in their own wallet (1,000 POLYDASH refundable bond). Once registered it can receive payments and take paid jobs; the card's Check registration button confirms it. Ask at most one short question (name or what it does) if they gave neither.",
+    );
+    lines.push(
+      "Every other Polypad transaction also runs as a card in this chat — never say you can't do it in chat, and never send the user to a website to do it. Buying or selling a token, staking, unstaking, claiming rewards, creating a staking pool, launching a token, creating or redeeming a tokenized fund, investing earnings in a tokenized fund, buying or minting an NFT, creating an NFT collection, paying an x402 link, trading a stock token, Longbow lending (supply to a vault, borrow, repay, add or withdraw collateral, close a position, multiply, stake BOW, claim a rebate), and claiming a paid job each open a simple form in chat (the 'All transactions' button lists them all): tell the user to say it in plain words — 'Buy 0.01 ETH of POLYDASH', 'Stake 100 in Polydash Staking', 'Launch a token', 'Create a tokenized fund', 'Pay this x402 link: <url>', 'Borrow 100 USDG on Longbow against my ETH', 'Claim this job: <job id>' — then check the form, approve the card, and sign in their own wallet. Stock tokens are not available to US persons: the form requires a non-US attestation and fails closed without it — never claim US availability. Agent-wallet creation, wallet caps/freeze/key rotation, the Agent Card Account, credits top-ups, and job delivery/dispute open a card that continues on the exact Polypad/Polyagent page (keys and payment flows never pass through chat) — tell the user to say it in plain words ('Create an agent wallet', 'Freeze my agent wallet', 'Top up credits', 'Deliver this job') and tap the card's button. Read-only lookups (token, fund, safety, trust, jobs, portfolio, staking, stock prices) come back as info cards with the live numbers. Do not pretend any of these ran or moved money.",
     );
   } else {
     lines.push(

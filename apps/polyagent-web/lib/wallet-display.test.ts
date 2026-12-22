@@ -47,5 +47,8 @@ describe("wallet display", () => {
     assert.equal(topUpHref("tok with spaces"), "/credits/pay?session=tok%20with%20spaces");
     assert.equal(topUpHref(""), "/credits/pay");
     assert.equal(topUpHref(null), "/credits/pay");
+    assert.equal(topUpHref("tok-123", 25), "/credits/pay?session=tok-123&amount=25");
+    assert.equal(topUpHref(null, 50), "/credits/pay?amount=50");
+    assert.equal(topUpHref(null, 0), "/credits/pay");
   });
 });

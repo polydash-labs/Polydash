@@ -28,6 +28,19 @@ export interface ConnectorPreset {
    * read-only tools now, so they no longer do.)
    */
   unavailable?: string;
+  /** Guided setup for pasted-token presets (Telegram/Discord bots). */
+  guide?: { openUrl: string; openLabel: string; steps: string[] };
+  /** Where the user creates the OAuth app when broker setup is needed. */
+  setupUrl?: string;
+}
+
+export const GOOGLE_PRESET_IDS = ["gmail", "gdrive", "gcal"] as const;
+export function isGooglePresetId(id: string | undefined): boolean {
+  return Boolean(id && (GOOGLE_PRESET_IDS as readonly string[]).includes(id));
+}
+/** Broker connector name: Google presets share one combined grant. */
+export function brokerConnectorFor(presetOrId: string | undefined): string {
+  return isGooglePresetId(presetOrId) ? "google" : (presetOrId ?? "");
 }
 
 export const CONNECTOR_PRESETS: readonly ConnectorPreset[] = [
@@ -119,6 +132,7 @@ export const CONNECTOR_PRESETS: readonly ConnectorPreset[] = [
     url: "",
     auth: "apikey",
     keyPlaceholder: "Bot token from @BotFather",
+    guide: { openUrl: "https://t.me/BotFather", openLabel: "Open @BotFather", steps: ["Tap Open @BotFather and send /newbot.", "Pick a name and username for your bot.", "Copy the token BotFather gives you and paste it below."] },
   },
   {
     id: "discord",
@@ -128,14 +142,15 @@ export const CONNECTOR_PRESETS: readonly ConnectorPreset[] = [
     url: "",
     auth: "apikey",
     keyPlaceholder: "Bot token from the Discord developer portal",
+    guide: { openUrl: "https://discord.com/developers/applications", openLabel: "Open Discord developer portal", steps: ["Create an application, then open Bot in the left menu.", "Click Reset Token and copy the bot token.", "Paste it below — we check it before saving."] },
   },
   {
     id: "linear",
     name: "Linear",
-    blurb: "Linear, read-only. Connect opens Linear. The model can list and search issues and projects; it cannot create or change anything.",
+    blurb: "Linear, read-only. Connect opens Linear's own sign-in — no setup needed. The model can list and search issues and projects; it cannot create or change anything.",
     transport: "http",
-    url: "",
-    auth: "broker",
+    url: "https://mcp.linear.app/mcp/readonly",
+    auth: "mcp",
     brokerProvider: "linear",
   },
   {
@@ -146,6 +161,7 @@ export const CONNECTOR_PRESETS: readonly ConnectorPreset[] = [
     url: "",
     auth: "broker",
     brokerProvider: "spotify",
+    setupUrl: "https://developer.spotify.com/dashboard",
   },
 ];
 

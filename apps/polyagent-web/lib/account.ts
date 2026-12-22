@@ -5,6 +5,10 @@ export const CODE_TTL_MS = 15 * 60 * 1000;
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const MAX_BLOBS = 100;
 export const MAX_CIPHERTEXT = 400_000;
+/** At most this many per-conflict resolutions in one cleanup call. */
+export const MAX_CONFLICT_RESOLUTIONS = 100;
+/** Stale-clean age window: 0 disables the age rule, 365 days is the cap. */
+export const MAX_STALE_MS = 365 * 24 * 60 * 60 * 1000;
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const COLLECTIONS = new Set(["conversations", "messages", "memories", "projects", "project_files", "tasks", "secrets"]);
 
@@ -12,7 +16,9 @@ type Env = Record<string, string | undefined>;
 
 export function cors(response: Response): Response {
   const headers = new Headers(response.headers);
-  headers.set("access-control-allow-origin", "*");
+  // No access-control-allow-origin here: middleware.ts grants it per
+  // request from the allowlist in lib/cors.ts (never `*` on
+  // authenticated routes).
   headers.set("access-control-allow-headers", "authorization, content-type");
   headers.set("access-control-allow-methods", "GET, POST, DELETE, OPTIONS");
   return new Response(response.body, { status: response.status, headers });
@@ -76,23 +82,45 @@ function devDelivery(env: Env): boolean {
   return env.POLYAGENT_AUTH_DEV === "1" && env.NODE_ENV !== "production";
 }
 
+/**
+ * Send one plain-text email through Resend — the same provider and
+ * sender the magic-link codes use (deliverCode below). Throws a plain
+ * Error when delivery is not configured or the provider rejects the
+ * message; the caller decides whether that failure matters. Only ever
+ * called with the account's own verified email address as `to`.
+ */
+export async function sendEmail(
+  env: Env,
+  message: { to: string; subject: string; text: string },
+  fetchImpl: typeof fetch = fetch,
+): Promise<void> {
+  if (!env.RESEND_API_KEY || !env.POLYAGENT_EMAIL_FROM) {
+    throw new Error("Emailed codes are not available yet. Sign in with email or a crypto wallet at polyagent.cloud/desktop-signin to get a code.");
+  }
+  const response = await fetchImpl("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, "content-type": "application/json" },
+    body: JSON.stringify({
+      from: env.POLYAGENT_EMAIL_FROM,
+      to: message.to,
+      subject: message.subject,
+      text: message.text,
+    }),
+  });
+  if (!response.ok) throw new Error("The email provider rejected the message.");
+}
+
 async function deliverCode(env: Env, email: string, plainCode: string): Promise<"email" | "dev"> {
   if (env.RESEND_API_KEY && env.POLYAGENT_EMAIL_FROM) {
-    const response = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        from: env.POLYAGENT_EMAIL_FROM,
-        to: email,
-        subject: "Your Polyagent sign-in code",
-        text: `Your Polyagent code is ${plainCode}. It expires in 15 minutes. If you did not ask for this, ignore this email.`,
-      }),
+    await sendEmail(env, {
+      to: email,
+      subject: "Your Polyagent sign-in code",
+      text: `Your Polyagent code is ${plainCode}. It expires in 15 minutes. If you did not ask for this, ignore this email.`,
     });
-    if (!response.ok) throw new Error("The email provider rejected the sign-in message.");
     return "email";
   }
   if (devDelivery(env)) return "dev";
-  throw new Error("Email delivery is not configured. Set RESEND_API_KEY and POLYAGENT_EMAIL_FROM.");
+  throw new Error("Emailed codes are not available yet. Sign in with email or a crypto wallet at polyagent.cloud/desktop-signin to get a code.");
 }
 
 async function ensureUser(store: AccountStore, email: string, now: number) {
@@ -128,14 +156,38 @@ export async function requestMagicLink(store: AccountStore, env: Env, request: R
   }
 }
 
+/** Desktop sign-in code for an already signed-in web session (Privy).
+ * Email delivery (Resend) is not provisioned in production, so the
+ * desktop app cannot rely on an emailed code: the user signs in on the
+ * web, gets this one-time code, and types it into the desktop app.
+ * Same code store, TTL, and verify path as the emailed code. */
+export async function issueDesktopCode(store: AccountStore, request: Request, now = Date.now()): Promise<Response> {
+  const session = await bearerSession(store, request, now);
+  if (!session) return json({ error: "Sign in on the web first, then get a desktop code." }, 401);
+  // Wallet-only accounts have no email: tie the code to the user id.
+  const identifier = session.email ?? `user:${session.userId}`;
+  if (!(await store.recordCodeRequest(identifier, now))) return json({ error: "Too many sign-in codes. Try again later." }, 429);
+  const plain = code();
+  await store.putCode({ hash: await sha256Hex(normalizeCode(plain)), email: identifier, expiresAt: now + CODE_TTL_MS });
+  return json({ ok: true, email: identifier, code: plain, expiresInMinutes: 15 });
+}
+
 export async function verifyCode(store: AccountStore, request: Request, now = Date.now()): Promise<Response> {
   const body = await readJson(request);
+  const rawIdentifier = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
   const email = normalizeEmail(body.email);
+  const identifier = email ?? (rawIdentifier.startsWith("user:") ? rawIdentifier : null);
   const plain = normalizeCode(body.code);
-  if (!email || plain.length < 8) return json({ error: "Enter the email and the code." }, 400);
+  if (!identifier || plain.length < 8) return json({ error: "Enter the email and the code." }, 400);
   const found = await store.takeCode(await sha256Hex(plain), now);
-  if (!found || found.email !== email) return json({ error: "That code is wrong or expired." }, 401);
-  return json({ ok: true, ...(await issueSessionForUser(store, await ensureUser(store, email, now), now)) });
+  if (!found || found.email !== identifier) return json({ error: "That code is wrong or expired." }, 401);
+  if (identifier.startsWith("user:")) {
+    const user = await store.getUserById(identifier.slice(5));
+    if (!user) return json({ error: "That code is wrong or expired." }, 401);
+    const issued = await issueSessionForUser(store, user, now);
+    return json({ ok: true, ...issued, email: issued.email ?? identifier });
+  }
+  return json({ ok: true, ...(await issueSessionForUser(store, await ensureUser(store, identifier, now), now)) });
 }
 
 export async function bearerSession(store: AccountStore, request: Request, now = Date.now()) {
@@ -201,13 +253,120 @@ export async function deleteSyncedSecrets(store: AccountStore, request: Request,
   return json({ ok: true });
 }
 
+export interface ConflictResolution {
+  collection: string;
+  id: string;
+  updatedAt: number;
+  action: "keep-live" | "restore";
+}
+
+function parseResolution(value: unknown): ConflictResolution | null {
+  if (!value || typeof value !== "object") return null;
+  const item = value as Record<string, unknown>;
+  const collection = typeof item.collection === "string" ? item.collection : "";
+  const id = typeof item.id === "string" ? item.id : "";
+  const updatedAt = Number(item.updatedAt);
+  const action = item.action;
+  if (!COLLECTIONS.has(collection)) return null;
+  if (!/^[A-Za-z0-9_.:-]{1,80}$/.test(id)) return null;
+  if (!Number.isFinite(updatedAt) || updatedAt < 0) return null;
+  if (action !== "keep-live" && action !== "restore") return null;
+  return { collection, id, updatedAt, action };
+}
+
+/**
+ * Resolve or stale-clean kept sync conflicts (POST
+ * /api/sync/conflicts/cleanup). The server keeps losing versions
+ * instead of discarding them (see resolveBlobWrite), so this is the
+ * owner's explicit way to clear them:
+ *
+ * - resolutions: per-conflict choices. "keep-live" discards the losing
+ *   version (the live blob stands); "restore" promotes the losing
+ *   version to live — the displaced live version is itself kept as a
+ *   conflict row, so a restore never silently drops a version either.
+ * - staleOlderThanMs: also delete conflicts that are stale — recorded
+ *   before now - staleOlderThanMs (0 disables the age rule), or
+ *   superseded, where the live row has since moved past the version
+ *   that beat them. The live blob is never touched by a stale clean.
+ *
+ * The request names ciphertext rows only (collection/id/updatedAt);
+ * the server never decrypts, and the response carries no ciphertext.
+ */
+export async function cleanupConflicts(store: AccountStore, request: Request, now = Date.now()): Promise<Response> {
+  const session = await bearerSession(store, request, now);
+  if (!session) return json({ error: "Sign in again." }, 401);
+  const body = await readJson(request);
+  const rawResolutions = Array.isArray(body.resolutions) ? body.resolutions : null;
+  const staleOlderThanMs = body.staleOlderThanMs === undefined ? null : Number(body.staleOlderThanMs);
+  if (rawResolutions === null && staleOlderThanMs === null) {
+    return json({ error: "Send resolutions or staleOlderThanMs." }, 400);
+  }
+  if (rawResolutions !== null && rawResolutions.length > MAX_CONFLICT_RESOLUTIONS) {
+    return json({ error: "Send at most 100 resolutions." }, 400);
+  }
+  if (staleOlderThanMs !== null && (!Number.isFinite(staleOlderThanMs) || staleOlderThanMs < 0 || staleOlderThanMs > MAX_STALE_MS)) {
+    return json({ error: "staleOlderThanMs must be between 0 and 365 days." }, 400);
+  }
+  const resolutions: ConflictResolution[] = [];
+  if (rawResolutions !== null) {
+    for (const raw of rawResolutions) {
+      const parsed = parseResolution(raw);
+      if (!parsed) return json({ error: "A resolution was not a kept conflict (collection, id, updatedAt, keep-live or restore)." }, 400);
+      resolutions.push(parsed);
+    }
+  }
+  let keptLive = 0;
+  let restored = 0;
+  const notFound: Array<{ collection: string; id: string; updatedAt: number }> = [];
+  for (const resolution of resolutions) {
+    const done = resolution.action === "keep-live"
+      ? await store.deleteConflict(session.userId, resolution.collection, resolution.id, resolution.updatedAt)
+      : await store.restoreConflict(session.userId, resolution.collection, resolution.id, resolution.updatedAt, now);
+    if (done) {
+      if (resolution.action === "keep-live") keptLive += 1;
+      else restored += 1;
+    } else {
+      notFound.push({ collection: resolution.collection, id: resolution.id, updatedAt: resolution.updatedAt });
+    }
+  }
+  const staleRemoved = staleOlderThanMs === null ? 0 : await store.cleanupStaleConflicts(session.userId, staleOlderThanMs, now);
+  return json({ ok: true, keptLive, restored, staleRemoved, notFound });
+}
+
+/**
+ * Desktop loopback return for GitHub sign-in. The desktop app passes its
+ * 127.0.0.1 callback and its own state; both are bound into the OAuth
+ * state whose hash is stored, so the callback can only redirect to the
+ * exact loopback listener that started the flow — tampering with the
+ * state invalidates the stored hash.
+ */
+function desktopReturn(request: Request): { port: number; state: string } | null {
+  const incoming = new URL(request.url);
+  const redirect = incoming.searchParams.get("desktop_redirect") ?? "";
+  const state = incoming.searchParams.get("desktop_state") ?? "";
+  const match = /^http:\/\/127\.0\.0\.1:(\d{2,5})\/callback$/.exec(redirect);
+  if (!match || !/^[A-Za-z0-9_-]{8,64}$/.test(state)) return null;
+  const port = Number(match[1]);
+  if (port < 1024 || port > 65535) return null;
+  return { port, state };
+}
+
 export async function githubStart(store: AccountStore, env: Env, request: Request, now = Date.now()): Promise<Response> {
   const id = env.POLYAGENT_ACCOUNT_GITHUB_CLIENT_ID;
   const secret = env.POLYAGENT_ACCOUNT_GITHUB_CLIENT_SECRET;
   if (!id || !secret) {
-    return json({ error: "GitHub sign-in is not configured. Set POLYAGENT_ACCOUNT_GITHUB_CLIENT_ID and POLYAGENT_ACCOUNT_GITHUB_CLIENT_SECRET." }, 503);
+    // No account GitHub OAuth app is configured in production and no
+    // UI links here; answer like the connector broker does for an
+    // unconfigured provider (plain setup-needed page for browsers,
+    // status JSON for API callers) instead of a 503 naming env vars.
+    const wantsJson = (request.headers.get("accept") ?? "").includes("application/json");
+    if (wantsJson) {
+      return json({ status: "setup_needed", provider: "github", error: "GitHub account sign-in is not set up yet. Sign in with a crypto wallet or email instead." });
+    }
+    return html("GitHub account sign-in is not set up yet. Sign in with a crypto wallet or email instead — see polyagent.cloud/chat.");
   }
-  const state = token();
+  const desktop = desktopReturn(request);
+  const state = desktop ? `${token()}.${desktop.port}.${desktop.state}` : token();
   await store.putOauthState({ hash: await sha256Hex(state), expiresAt: now + 10 * 60 * 1000 });
   const redirectUri = new URL("/api/account/oauth/github/callback", publicOrigin(env, request)).toString();
   const url = new URL("https://github.com/login/oauth/authorize");
@@ -221,7 +380,7 @@ export async function githubStart(store: AccountStore, env: Env, request: Reques
 export async function githubCallback(store: AccountStore, env: Env, request: Request, fetchImpl: typeof fetch = fetch, now = Date.now()): Promise<Response> {
   const id = env.POLYAGENT_ACCOUNT_GITHUB_CLIENT_ID;
   const secret = env.POLYAGENT_ACCOUNT_GITHUB_CLIENT_SECRET;
-  if (!id || !secret) return html("GitHub sign-in is not configured.", 503);
+  if (!id || !secret) return html("GitHub account sign-in is not set up yet. Sign in with a crypto wallet or email instead — see polyagent.cloud/chat.");
   const incoming = new URL(request.url);
   const codeValue = incoming.searchParams.get("code") ?? "";
   const state = incoming.searchParams.get("state") ?? "";
@@ -243,6 +402,14 @@ export async function githubCallback(store: AccountStore, env: Env, request: Req
   if (!email) return html("GitHub did not share a verified email.", 400);
   const plain = code();
   await store.putCode({ hash: await sha256Hex(normalizeCode(plain)), email, expiresAt: now + CODE_TTL_MS });
+  const parts = state.split(".");
+  if (parts.length === 3 && /^\d{2,5}$/.test(parts[1]) && /^[A-Za-z0-9_-]{8,64}$/.test(parts[2])) {
+    const back = new URL(`http://127.0.0.1:${parts[1]}/callback`);
+    back.searchParams.set("code", plain);
+    back.searchParams.set("email", email);
+    back.searchParams.set("state", parts[2]);
+    return Response.redirect(back, 302);
+  }
   return html(`Signed in as ${escapeHtml(email)}. Enter this code in Polyagent: ${escapeHtml(plain)}`);
 }
 

@@ -4,7 +4,7 @@ import { SITE_MAP, TECHNICAL_REFERENCE } from '@/lib/assistant/knowledge';
 export const dynamic = 'force-dynamic';
 
 const OPENAI_URL = 'https://api.openai.com/v1/chat/completions';
-const MODEL = 'gpt-4o-mini';
+const MODEL = 'gpt-6-luna';
 const FETCH_TIMEOUT_MS = 30_000;
 const MAX_HISTORY = 10;
 const MAX_MESSAGE_CHARS = 2000;
@@ -79,8 +79,8 @@ export async function POST(req: Request) {
       body: JSON.stringify({
         model: MODEL,
         messages: [{ role: 'system', content: SYSTEM_PROMPT }, ...messages],
-        temperature: 0.3,
-        max_tokens: MAX_TOKENS,
+        reasoning_effort: 'none',
+        max_completion_tokens: MAX_TOKENS,
       }),
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });

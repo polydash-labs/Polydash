@@ -16,6 +16,17 @@ const nextConfig = {
   async redirects() {
     return [
       {
+        // DLMM is the canonical name; /liquidity is the plain-language alias.
+        source: '/DLMM',
+        destination: '/dlmm',
+        permanent: true,
+      },
+      {
+        source: '/liquidity',
+        destination: '/dlmm',
+        permanent: true,
+      },
+      {
         source: '/build/partnerships',
         destination: 'https://dasheco.xyz/partnerships',
         permanent: true,

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { MemoryAccountStore, getAccountStore, resetAccountStoreForTests, resolveBlobWrite } from "./account-store.ts";
-import { deleteSyncedSecrets, pullBlobs, pushBlobs, requestMagicLink, verifyCode } from "./account.ts";
+import { cleanupConflicts, deleteSyncedSecrets, githubCallback, githubStart, pullBlobs, pushBlobs, issueDesktopCode, requestMagicLink, verifyCode } from "./account.ts";
 
 // Dev delivery needs BOTH the flag AND a non-production NODE_ENV.
 const env = { POLYAGENT_AUTH_DEV: "1", NODE_ENV: "development" };
@@ -39,7 +39,7 @@ interface PushBody {
 interface PullBody {
   ok: boolean;
   blobs: BlobBody[];
-  conflicts: BlobBody[] & Array<{ supersededByUpdatedAt: number; recordedAt: number }>;
+  conflicts: Array<BlobBody & { supersededByUpdatedAt: number; recordedAt: number }>;
 }
 
 async function push(store: MemoryAccountStore, token: string, blobs: BlobBody[], now: number): Promise<PushBody> {
@@ -71,6 +71,32 @@ describe("accounts", () => {
     assert.ok(session.syncSalt);
     const again = await verifyCode(store, post({ email: "ada@example.com", code: payload.devCode }), 2_000);
     assert.equal(again.status, 401);
+  });
+
+  it("issues a desktop code from a web session without email delivery", async () => {
+    const store = new MemoryAccountStore();
+    const token = await signIn(store, "ada@example.com", 1_000);
+    const issued = await issueDesktopCode(store, post({}, token), 3_000);
+    assert.equal(issued.status, 200);
+    const body = await issued.json() as { email: string; code: string };
+    assert.equal(body.email, "ada@example.com");
+    const verified = await verifyCode(store, post({ email: body.email, code: body.code }), 4_000);
+    assert.equal(verified.status, 200);
+    const anon = await issueDesktopCode(store, post({}), 5_000);
+    assert.equal(anon.status, 401);
+  });
+
+  it("issues a desktop code for a wallet-only session with no email", async () => {
+    const store = new MemoryAccountStore();
+    await store.putUser({ id: "wallet-user-1", email: null, syncSalt: "salt", createdAt: 1_000 });
+    const { createSession } = await import("./account.ts");
+    const session = await createSession(store, { id: "wallet-user-1", email: null, syncSalt: "salt" }, 1_000);
+    const issued = await issueDesktopCode(store, post({}, session.sessionToken), 3_000);
+    assert.equal(issued.status, 200);
+    const body = await issued.json() as { email: string; code: string };
+    assert.equal(body.email, "user:wallet-user-1");
+    const verified = await verifyCode(store, post({ email: body.email, code: body.code }), 4_000);
+    assert.equal(verified.status, 200);
   });
 
   it("refuses to send codes in production when email is not configured", async () => {
@@ -264,5 +290,184 @@ describe("accounts", () => {
     assert.equal(tie.conflict, undefined);
     const identical = resolveBlobWrite(existing, { ...existing, updatedAt: 99 }, 100);
     assert.equal(identical.conflict, undefined);
+  });
+});
+
+describe("sync conflict cleanup", () => {
+  const note = (ciphertext: string, updatedAt: number): BlobBody => (
+    { collection: "memories", id: "note-1", nonce: "bm9uY2UtMTIzNDU2", ciphertext, updatedAt }
+  );
+
+  /** Live v20, with v5 (superseded by 10) and v10 (superseded by 20) kept as conflicts. */
+  async function conflictedStore() {
+    const store = new MemoryAccountStore();
+    const token = await signIn(store, "a@b.co", 1_000);
+    await push(store, token, [note("Y2lwaGVyLXYxMA", 10)], 2_000);
+    await push(store, token, [note("Y2lwaGVyLXY1", 5)], 3_000);
+    await push(store, token, [note("Y2lwaGVyLXYyMA", 20)], 4_000);
+    assert.equal((await pull(store, token, 0)).conflicts.length, 2);
+    return { store, token };
+  }
+
+  async function cleanup(store: MemoryAccountStore, token: string | undefined, body: unknown, now = 5_000) {
+    const response = await cleanupConflicts(store, post(body, token), now);
+    return { status: response.status, body: await response.json() as Record<string, unknown> };
+  }
+
+  it("requires a session", async () => {
+    const { store } = await conflictedStore();
+    const { status } = await cleanup(store, undefined, { resolutions: [] });
+    assert.equal(status, 401);
+  });
+
+  it("rejects an empty cleanup and bad resolutions", async () => {
+    const { store, token } = await conflictedStore();
+    assert.equal((await cleanup(store, token, {})).status, 400);
+    assert.equal((await cleanup(store, token, { resolutions: [{ collection: "memories", id: "note-1", updatedAt: 5, action: "delete" }] })).status, 400);
+    assert.equal((await cleanup(store, token, { resolutions: [{ collection: "wallet_keys", id: "note-1", updatedAt: 5, action: "keep-live" }] })).status, 400);
+    assert.equal((await cleanup(store, token, { resolutions: [{ collection: "memories", id: "note-1", updatedAt: 5 }] })).status, 400);
+    assert.equal((await cleanup(store, token, { staleOlderThanMs: -1 })).status, 400);
+    assert.equal((await cleanup(store, token, { staleOlderThanMs: 366 * 24 * 60 * 60 * 1000 })).status, 400);
+    assert.equal((await cleanup(store, token, { resolutions: Array.from({ length: 101 }, () => ({ collection: "memories", id: "note-1", updatedAt: 5, action: "keep-live" as const })) })).status, 400);
+  });
+
+  it("keep-live discards the losing version and leaves the live blob alone", async () => {
+    const { store, token } = await conflictedStore();
+    const { status, body } = await cleanup(store, token, {
+      resolutions: [{ collection: "memories", id: "note-1", updatedAt: 5, action: "keep-live" }],
+    });
+    assert.equal(status, 200);
+    assert.deepEqual(body, { ok: true, keptLive: 1, restored: 0, staleRemoved: 0, notFound: [] });
+    const after = await pull(store, token, 0);
+    assert.equal(after.blobs[0].ciphertext, "Y2lwaGVyLXYyMA");
+    assert.equal(after.conflicts.length, 1);
+    assert.equal(after.conflicts[0].ciphertext, "Y2lwaGVyLXYxMA");
+    // A resolution naming a conflict that is already gone is reported, not an error.
+    const again = await cleanup(store, token, {
+      resolutions: [{ collection: "memories", id: "note-1", updatedAt: 5, action: "keep-live" }],
+    });
+    assert.equal(again.status, 200);
+    assert.deepEqual(again.body.notFound, [{ collection: "memories", id: "note-1", updatedAt: 5 }]);
+  });
+
+  it("restore promotes the losing version and keeps the displaced live version", async () => {
+    const { store, token } = await conflictedStore();
+    const { status, body } = await cleanup(store, token, {
+      resolutions: [{ collection: "memories", id: "note-1", updatedAt: 5, action: "restore" }],
+    });
+    assert.equal(status, 200);
+    assert.deepEqual(body, { ok: true, keptLive: 0, restored: 1, staleRemoved: 0, notFound: [] });
+    const after = await pull(store, token, 0);
+    assert.equal(after.blobs[0].ciphertext, "Y2lwaGVyLXY1");
+    // v10 is still kept, and the displaced v20 is kept too — a restore
+    // never silently drops a version either.
+    assert.equal(after.conflicts.length, 2);
+    assert.deepEqual(after.conflicts.map((row) => row.ciphertext).sort(), ["Y2lwaGVyLXYxMA", "Y2lwaGVyLXYyMA"]);
+    const displaced = after.conflicts.find((row) => row.ciphertext === "Y2lwaGVyLXYyMA");
+    assert.equal(displaced?.supersededByUpdatedAt, 5);
+  });
+
+  it("stale-clean removes old conflicts and superseded ones, never the live blob", async () => {
+    const { store, token } = await conflictedStore();
+    // v5 was recorded at 3,000, v10 at 4,000; live is v20.
+    const aged = await cleanup(store, token, { staleOlderThanMs: 1_500 }, 5_000);
+    assert.equal(aged.status, 200);
+    assert.equal(aged.body.staleRemoved, 1);
+    let after = await pull(store, token, 0);
+    assert.equal(after.blobs[0].ciphertext, "Y2lwaGVyLXYyMA");
+    assert.deepEqual(after.conflicts.map((row) => row.ciphertext), ["Y2lwaGVyLXYxMA"]);
+    // Age 0 disables the age rule; the superseded rule alone keeps v10
+    // (live v20 is not past its supersededBy 20).
+    const none = await cleanup(store, token, { staleOlderThanMs: 0 }, 5_000);
+    assert.equal(none.body.staleRemoved, 0);
+    // A newer write displaces v20 — now v10 is superseded (live v30 is
+    // past its supersededBy 20) and the superseded rule removes it.
+    await push(store, token, [note("Y2lwaGVyLXYzMA", 30)], 6_000);
+    const superseded = await cleanup(store, token, { staleOlderThanMs: 0 }, 6_000);
+    assert.equal(superseded.body.staleRemoved, 1);
+    after = await pull(store, token, 0);
+    assert.equal(after.blobs[0].ciphertext, "Y2lwaGVyLXYzMA");
+    assert.deepEqual(after.conflicts.map((row) => row.ciphertext), ["Y2lwaGVyLXYyMA"]);
+  });
+
+  it("does not touch another user's conflicts", async () => {
+    const { store, token } = await conflictedStore();
+    const other = await signIn(store, "other@b.co", 7_000);
+    const { status, body } = await cleanup(store, other, {
+      resolutions: [{ collection: "memories", id: "note-1", updatedAt: 5, action: "keep-live" }],
+      staleOlderThanMs: 0,
+    });
+    assert.equal(status, 200);
+    assert.equal(body.keptLive, 0);
+    assert.equal(body.staleRemoved, 0);
+    assert.deepEqual(body.notFound, [{ collection: "memories", id: "note-1", updatedAt: 5 }]);
+    assert.equal((await pull(store, token, 0)).conflicts.length, 2);
+  });
+});
+
+describe("account GitHub sign-in when unconfigured", () => {
+  it("answers setup-needed, not a 503 naming env vars", async () => {
+    const store = new MemoryAccountStore();
+    const page = await githubStart(store, {}, new Request("https://polyagent.cloud/api/account/oauth/github/start"));
+    assert.equal(page.status, 200);
+    const text = await page.text();
+    assert.match(text, /not set up yet/i);
+    assert.doesNotMatch(text, /POLYAGENT_ACCOUNT_GITHUB/);
+    const api = await githubStart(store, {}, new Request("https://polyagent.cloud/api/account/oauth/github/start", { headers: { accept: "application/json" } }));
+    assert.equal(api.status, 200);
+    assert.equal((await api.json()).status, "setup_needed");
+  });
+});
+
+describe("github sign-in desktop return", () => {
+  const ghEnv = { POLYAGENT_ACCOUNT_GITHUB_CLIENT_ID: "cid", POLYAGENT_ACCOUNT_GITHUB_CLIENT_SECRET: "secret" };
+  const fetchImpl = (async (url: string) => {
+    if (String(url).includes("access_token")) return Response.json({ access_token: "gh-token" });
+    return Response.json([{ email: "ada@example.com", primary: true, verified: true }]);
+  }) as typeof fetch;
+
+  it("returns the sign-in code to the desktop loopback listener", async () => {
+    const store = new MemoryAccountStore();
+    const start = await githubStart(store, ghEnv, new Request(
+      "https://polyagent.cloud/api/account/oauth/github/start?desktop_redirect=http%3A%2F%2F127.0.0.1%3A43123%2Fcallback&desktop_state=desktop-state-1",
+    ), 1_000);
+    assert.equal(start.status, 302);
+    const state = new URL(start.headers.get("location") ?? "").searchParams.get("state") ?? "";
+    assert.ok(state.endsWith(".43123.desktop-state-1"));
+    const callback = await githubCallback(store, ghEnv, new Request(
+      `https://polyagent.cloud/api/account/oauth/github/callback?code=gh-code&state=${encodeURIComponent(state)}`,
+    ), fetchImpl, 2_000);
+    assert.equal(callback.status, 302);
+    const back = new URL(callback.headers.get("location") ?? "");
+    assert.equal(back.origin, "http://127.0.0.1:43123");
+    assert.equal(back.searchParams.get("state"), "desktop-state-1");
+    assert.equal(back.searchParams.get("email"), "ada@example.com");
+    const code = back.searchParams.get("code") ?? "";
+    assert.match(code, /^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+    // The returned code actually signs the desktop in.
+    const verified = await verifyCode(store, post({ email: "ada@example.com", code }), 3_000);
+    assert.equal(verified.status, 200);
+  });
+
+  it("refuses a non-loopback desktop redirect and falls back to the manual code page", async () => {
+    const store = new MemoryAccountStore();
+    const start = await githubStart(store, ghEnv, new Request(
+      "https://polyagent.cloud/api/account/oauth/github/start?desktop_redirect=https%3A%2F%2Fevil.example%2Fcallback&desktop_state=desktop-state-1",
+    ), 1_000);
+    const state = new URL(start.headers.get("location") ?? "").searchParams.get("state") ?? "";
+    assert.equal(state.includes("evil"), false);
+    assert.equal(state.split(".").length, 1);
+    const callback = await githubCallback(store, ghEnv, new Request(
+      `https://polyagent.cloud/api/account/oauth/github/callback?code=gh-code&state=${encodeURIComponent(state)}`,
+    ), fetchImpl, 2_000);
+    assert.equal(callback.status, 200);
+    assert.match(await callback.text(), /Enter this code in Polyagent/);
+  });
+
+  it("explains in plain words when GitHub sign-in is not configured", async () => {
+    const store = new MemoryAccountStore();
+    const start = await githubStart(store, {}, new Request("https://polyagent.cloud/api/account/oauth/github/start"), 1_000);
+    assert.equal(start.status, 200);
+    assert.match(await start.text(), /not set up/);
   });
 });

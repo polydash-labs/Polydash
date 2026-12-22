@@ -1,4 +1,10 @@
-export const metadata = { title: "Approvals · Polyagent" };
+import { pageMetadata } from "@/lib/page-metadata";
+
+export const metadata = pageMetadata(
+  "Approvals · Polyagent",
+  "What Polyagent does on its own, and what waits for your approval first: anything that sends, posts, spends, or signs opens a dialog.",
+  "/approvals",
+);
 
 export default function ApprovalsPage() {
   return (

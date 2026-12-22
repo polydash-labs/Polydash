@@ -24,6 +24,7 @@ const primaryLinks: NavLink[] = [
   { href: '/create', label: 'Create a token' },
   { href: '/terminal', label: 'Terminal' },
   { href: '/stake', label: 'Stake' },
+  { href: '/dlmm', label: 'DLMM' },
   { href: '/nfts', label: 'NFTs' },
 ];
 
@@ -39,6 +40,7 @@ const agentsSections: NavSection[] = [
       { href: '/agents', label: 'Agents overview', exact: true },
       { href: '/agents/accounts', label: 'Agent Accounts' },
       { href: '/agents/wallets', label: 'Agent Wallets' },
+      { href: '/spending-card', label: 'Spending Card' },
       { href: '/agents/create', label: 'Create an agent' },
       { href: '/agents/launch', label: 'Launch an agent' },
     ],
@@ -168,7 +170,7 @@ export function Header() {
     const prev = root.style.overflow;
     root.style.overflow = 'hidden';
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMobileOpen(false); };
-    const onResize = () => { if (window.innerWidth >= 1280) setMobileOpen(false); };
+    const onResize = () => { if (window.innerWidth >= 1536) setMobileOpen(false); };
     window.addEventListener('keydown', onKey);
     window.addEventListener('resize', onResize);
     return () => {
@@ -193,7 +195,7 @@ export function Header() {
             aria-expanded={moreOpen}
             aria-label="Open more menu"
             onClick={() => setMoreOpen(true)}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white transition-colors hover:bg-white/10"
+            className="hidden h-11 w-11 shrink-0 items-center justify-center rounded-full text-white transition-colors hover:bg-white/10 2xl:flex"
           >
             <PanelLeft className="h-[18px] w-[18px]" />
           </button>
@@ -201,7 +203,7 @@ export function Header() {
             <Image src="/polydash-mark-white.png" alt="Polypad logo" width={26} height={26} className="h-[26px] w-[26px]" priority />
             <span className="text-[18px] font-bold tracking-tight text-white">Polypad</span>
           </Link>
-          <nav className="hidden items-center gap-1 xl:flex">
+          <nav className="hidden items-center gap-1 2xl:flex">
             {primaryLinks.slice(0, 2).map((item) => (
               <Link
                 key={item.href}
@@ -242,7 +244,7 @@ export function Header() {
             aria-label={mobileOpen ? 'Close menu' : 'Open menu'}
             aria-expanded={mobileOpen}
             onClick={() => setMobileOpen(!mobileOpen)}
-            className="-mr-1.5 flex h-11 w-11 items-center justify-center rounded-full text-white transition-colors hover:bg-white/10 xl:hidden"
+            className="-mr-1.5 flex h-11 w-11 items-center justify-center rounded-full text-white transition-colors hover:bg-white/10 2xl:hidden"
           >
             {mobileOpen ? <X className="h-[18px] w-[18px]" /> : <Menu className="h-[18px] w-[18px]" />}
           </button>
@@ -255,11 +257,11 @@ export function Header() {
         <button
           aria-label="Close menu"
           onClick={() => setMobileOpen(false)}
-          className="fixed inset-x-0 bottom-0 top-14 z-40 bg-black/70 xl:hidden"
+          className="fixed inset-x-0 bottom-0 top-14 z-40 bg-black/70 2xl:hidden"
         />
       )}
       {mobileOpen && (
-        <nav className="fixed inset-x-0 top-14 z-50 max-h-[calc(100dvh-3.5rem)] space-y-0.5 overflow-y-auto border-b border-white/10 bg-[#0A0A0A] px-4 py-3 shadow-2xl shadow-black/60 xl:hidden">
+        <nav className="fixed inset-x-0 top-14 z-50 max-h-[calc(100dvh-3.5rem)] space-y-0.5 overflow-y-auto border-b border-white/10 bg-[#0A0A0A] px-4 py-3 shadow-2xl shadow-black/60 2xl:hidden">
           {/* Network: the chain picker lives here on small screens — the top
               bar has no room for it below sm (it overlapped the wordmark),
               so it moves into the menu where chain-switching stays one tap
@@ -282,6 +284,9 @@ export function Header() {
           <MobileNavCollapsible heading="Agents" sections={agentsSections} isActive={isActive} onNavigate={() => setMobileOpen(false)} />
           <MobileNavCollapsible heading="Marketplace" items={marketplaceItems} isActive={isActive} onNavigate={() => setMobileOpen(false)} />
           <MobileNavCollapsible heading="Agent payments" items={paymentsItems} isActive={isActive} onNavigate={() => setMobileOpen(false)} />
+          {moreSections.map((section) => (
+            <MobileNavCollapsible key={section.heading} heading={section.heading} items={section.items} isActive={isActive} onNavigate={() => setMobileOpen(false)} />
+          ))}
         </nav>
       )}
 

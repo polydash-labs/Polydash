@@ -423,8 +423,7 @@ export function ProofContent({ snapshot }: { snapshot: ProofSnapshot }) {
                 </p>
                 <p className="mt-3 text-[13px] leading-relaxed text-white/60">
                   A &ldquo;prepare&rdquo; builds a transaction for an agent to sign — Polypad never
-                  signs or holds funds. Reads are free; prepares and intents run on paid keys
-                  or credits.
+                  signs or holds funds. Reads and prepares are free on the free tier; Pro keys raise limits; deep reports are pay-per-call in crypto or credits.
                 </p>
                 <p className="mt-3 text-[13px]">
                   <Link href="/docs/tools" className="font-medium text-emerald-300 underline decoration-emerald-500/40 underline-offset-2 hover:text-emerald-200">

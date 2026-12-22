@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { MemoryAccountStore } from "../account-store.ts";
-import { allowedModels, runHostedChatStream } from "./hosted.ts";
+import { allowedModels, hostedPricing, reasoningEffortFor, runHostedChatStream } from "./hosted.ts";
 
 const NOW = 1_700_000_100_000;
 const ENV = {
@@ -66,29 +66,45 @@ const COMPLETED = JSON.stringify({
 });
 
 describe("hosted model allowlist (GET /api/credits/models)", () => {
-  it("defaults to gpt-5.2 with gpt-4o-mini as the economy option", () => {
-    assert.deepEqual(allowedModels({}), { models: ["gpt-5.2", "gpt-4o-mini"], default: "gpt-5.2" });
+  it("defaults to GPT-6.2 Sol, GPT-6.3 Astra Max power, GPT-6 Luna economy", () => {
+    assert.deepEqual(allowedModels({}), {
+      models: ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6-luna"],
+      default: "gpt-6.2-sol",
+    });
   });
 
-  it("reads the env list, dedupes, and keeps gpt-5.2 as the default", () => {
+  it("reads the env list, dedupes, and keeps Sol as the default", () => {
     assert.deepEqual(
-      allowedModels({ POLYAGENT_CREDITS_ALLOWED_MODELS: "gpt-5.2, gpt-4o, gpt-5.2" }),
-      { models: ["gpt-5.2", "gpt-4o"], default: "gpt-5.2" },
+      allowedModels({ POLYAGENT_CREDITS_ALLOWED_MODELS: "gpt-6.3-astra, gpt-6.2-sol, gpt-6.3-astra" }),
+      { models: ["gpt-6.3-astra", "gpt-6.2-sol"], default: "gpt-6.2-sol" },
     );
   });
 
-  it("falls back to the first listed model when gpt-5.2 is not listed", () => {
+  it("falls back to the first listed model when Sol is not listed", () => {
     assert.deepEqual(
-      allowedModels({ POLYAGENT_CREDITS_ALLOWED_MODELS: "gpt-4o-mini" }),
-      { models: ["gpt-4o-mini"], default: "gpt-4o-mini" },
+      allowedModels({ POLYAGENT_CREDITS_ALLOWED_MODELS: "gpt-6-luna" }),
+      { models: ["gpt-6-luna"], default: "gpt-6-luna" },
     );
   });
 
-  it("adding a second model is a config change only — the default stays gpt-5.2", () => {
-    assert.deepEqual(
-      allowedModels({ POLYAGENT_CREDITS_ALLOWED_MODELS: "gpt-4o, gpt-5.2, gpt-4o-mini" }),
-      { models: ["gpt-4o", "gpt-5.2", "gpt-4o-mini"], default: "gpt-5.2" },
-    );
+  it("per-model pricing: Sol, Astra, and Luna each meter at their own rate", () => {
+    const env = { POLYAGENT_CREDITS_INPUT_USD_PER_MILLION: "1.75", POLYAGENT_CREDITS_OUTPUT_USD_PER_MILLION: "14" };
+    // Table wins over the legacy env rates for known models.
+    assert.equal(hostedPricing(env, "gpt-6.2-sol").inputUsdPerMillion, 2.0);
+    assert.equal(hostedPricing(env, "gpt-6.2-sol").outputUsdPerMillion, 10.0);
+    assert.equal(hostedPricing(env, "gpt-6.2-sol").cachedInputUsdPerMillion, 0.1);
+    assert.equal(hostedPricing(env, "gpt-6.3-astra").inputUsdPerMillion, 8.0);
+    assert.equal(hostedPricing(env, "gpt-6.3-astra").outputUsdPerMillion, 40.0);
+    assert.equal(hostedPricing(env, "gpt-6.3-astra").cachedInputUsdPerMillion, 0.4);
+    assert.equal(hostedPricing(env, "gpt-6-luna").inputUsdPerMillion, 0.1);
+    assert.equal(hostedPricing(env, "gpt-6-luna").outputUsdPerMillion, 0.5);
+    assert.equal(hostedPricing(env, "gpt-6-luna").cachedInputUsdPerMillion, 0.01);
+    // gpt-4o-mini (economy until Dec 19, 2026) stays priced so an env
+    // allowlist still naming it meters correctly until Jan 14, 2027.
+    assert.equal(hostedPricing(env, "gpt-4o-mini").outputUsdPerMillion, 0.6);
+    // Unknown allowlisted model falls back to the env rates.
+    assert.equal(hostedPricing(env, "gpt-4o").inputUsdPerMillion, 1.75);
+    assert.equal(hostedPricing(env, "gpt-4o").outputUsdPerMillion, 14);
   });
 });
 
@@ -109,12 +125,12 @@ describe("hosted chat stream (POST /api/credits/chat/stream)", () => {
     assert.equal(calls, 0);
   });
 
-  it("503s when the OpenAI key is missing and when pricing is missing", async () => {
+  it("503s when the OpenAI key is missing, and when an unpriced fallback model has no env pricing", async () => {
     const { store, userId } = await fundedStore();
     const noKey = await runHostedChatStream(store, {}, userId, { messages: [{ role: "user", content: "hello" }] }, fetch, NOW);
     assert.equal(noKey.ok, false);
     if (!noKey.ok) assert.equal(noKey.status, 503);
-    const noPricing = await runHostedChatStream(store, { POLYAGENT_OPENAI_API_KEY: "openai-test-key" }, userId, { messages: [{ role: "user", content: "hello" }] }, fetch, NOW);
+    const noPricing = await runHostedChatStream(store, { POLYAGENT_OPENAI_API_KEY: "sk-test", POLYAGENT_CREDITS_ALLOWED_MODELS: "gpt-4o" }, userId, { messages: [{ role: "user", content: "hello" }] }, fetch, NOW);
     assert.equal(noPricing.ok, false);
     if (!noPricing.ok) assert.equal(noPricing.status, 503);
   });
@@ -163,6 +179,7 @@ describe("hosted chat stream (POST /api/credits/chat/stream)", () => {
     if (!result.ok) return;
     const events = await collectEvents(result.stream);
     assert.deepEqual(events, [
+      { type: "thinking" },
       { type: "delta", text: "hel" },
       { type: "delta", text: "lo" },
       { type: "done", usage: { inputTokens: 100, outputTokens: 50 }, costCents: 1, balanceCents: 9_999 },
@@ -192,6 +209,7 @@ describe("hosted chat stream (POST /api/credits/chat/stream)", () => {
     if (!result.ok) return;
     const events = await collectEvents(result.stream);
     assert.deepEqual(events, [
+      { type: "thinking" },
       { type: "tool_calls", calls: [{ id: "call_1", name: "get_time", arguments: { city: "Paris" } }] },
     ]);
     // The turn's usage was still settled even though the reply is a tool call.
@@ -210,7 +228,7 @@ describe("hosted chat stream (POST /api/credits/chat/stream)", () => {
       store, ENV, userId,
       {
         messages: [{ role: "user", content: "what time is it in Paris?" }],
-        toolResults: [{ id: "call_1", output: "14:32 in Paris" }],
+        toolResults: [{ id: "call_1", output: "14:32 in Paris", name: "get_time", arguments: '{"city":"Paris"}' }],
         requestId: "req-scont-1",
       },
       sseFetch([
@@ -222,11 +240,34 @@ describe("hosted chat stream (POST /api/credits/chat/stream)", () => {
     assert.equal(result.ok, true);
     if (!result.ok) return;
     await collectEvents(result.stream);
-    assert.deepEqual((sent.input as unknown[]).at(-1), {
-      type: "function_call_output",
-      call_id: "call_1",
-      output: "14:32 in Paris",
-    });
+    // Stateless Responses API: the function_call item must be
+    // replayed before its output or OpenAI ends the stream early
+    // (Dec 13, 2026 live failure).
+    assert.deepEqual((sent.input as unknown[]).slice(-2), [
+      { type: "function_call", call_id: "call_1", name: "get_time", arguments: '{"city":"Paris"}' },
+      { type: "function_call_output", call_id: "call_1", output: "14:32 in Paris" },
+    ]);
+  });
+
+  it("surfaces a bare upstream error event instead of a mystery early end", async () => {
+    const { store, userId } = await fundedStore();
+    const result = await runHostedChatStream(
+      store, ENV, userId,
+      { messages: [{ role: "user", content: "hello" }], requestId: "req-serr-bare" },
+      sseFetch([
+        JSON.stringify({ type: "response.output_text.delta", delta: "Checking…" }),
+        JSON.stringify({ type: "error", code: "invalid_request", message: "No tool output found for function call call_1" }),
+        "[DONE]",
+      ]),
+      NOW,
+    );
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    const events = await collectEvents(result.stream);
+    const error = events.find((e) => e.type === "error");
+    assert.ok(error);
+    assert.match(String(error.message), /No tool output found/);
+    assert.equal((await store.getCreditAccount(userId))?.balanceCents, 10_000);
   });
 
   it("emits an error event mid-stream and releases the reserve when OpenAI fails", async () => {
@@ -243,9 +284,10 @@ describe("hosted chat stream (POST /api/credits/chat/stream)", () => {
     assert.equal(result.ok, true);
     if (!result.ok) return;
     const events = await collectEvents(result.stream);
-    assert.equal(events[0].type, "delta");
-    assert.equal(events[1].type, "error");
-    assert.match(String(events[1].message), /model overloaded/);
+    assert.equal(events[0].type, "thinking");
+    assert.equal(events[1].type, "delta");
+    assert.equal(events[2].type, "error");
+    assert.match(String(events[2].message), /model overloaded/);
     assert.equal((await store.getCreditAccount(userId))?.balanceCents, 10_000);
   });
 
@@ -512,6 +554,7 @@ describe("hosted live search (POST /api/credits/chat/stream, search field)", () 
     if (!result.ok) return;
     const events = await collectEvents(result.stream);
     assert.deepEqual(events, [
+      { type: "thinking" },
       { type: "delta", text: "News: " },
       { type: "delta", text: "something happened." },
       {
@@ -707,6 +750,7 @@ describe("hosted live search (POST /api/credits/chat/stream, search field)", () 
     if (!result.ok) return;
     const events = await collectEvents(result.stream);
     assert.deepEqual(events, [
+      { type: "thinking" },
       {
         type: "tool_calls",
         calls: [{ id: "call_1", name: "get_time", arguments: {} }],
@@ -752,7 +796,7 @@ describe("hosted chat stream cached-input pricing", () => {
     assert.equal(done.costCents, 1);
   });
 
-  it("bills cached input at the full rate when no cached rate is set — and flags it on the done event", async () => {
+  it("bills cached input at the Sol table cached rate with no env var set — no full-rate flag", async () => {
     const { store, userId } = await fundedStore();
     const result = await runHostedChatStream(
       store, ENV, userId,
@@ -766,8 +810,90 @@ describe("hosted chat stream cached-input pricing", () => {
     const done = events.at(-1) as Record<string, unknown>;
     assert.equal(done.type, "done");
     assert.deepEqual(done.usage, { inputTokens: 1000, outputTokens: 500, cachedTokens: 800 });
-    assert.equal(done.cachedInputBilledAtFullRate, true);
-    // 1000 x $2 + 500 x $10, per 1M = $0.007 -> 1 cent.
+    assert.equal(done.cachedInputBilledAtFullRate, undefined);
+    // Sol: uncached 200 x $2 + cached 800 x $0.10 + 500 x $10, per 1M
+    // = $0.00548 -> 1 cent.
     assert.equal(done.costCents, 1);
+  });
+});
+
+describe("reasoning effort per mode (Dec 12, 2026 latency pass)", () => {
+  it("guards effort by model so a wrong field never 400s a turn", () => {
+    assert.equal(reasoningEffortFor("gpt-5.2", "none"), "none");
+    assert.equal(reasoningEffortFor("gpt-5.2", "medium"), "medium");
+    assert.equal(reasoningEffortFor("gpt-5.2", "high"), "high");
+    // xhigh is never served: unbounded token burn against a fixed reserve.
+    assert.equal(reasoningEffortFor("gpt-5.2", "xhigh"), undefined);
+    assert.equal(reasoningEffortFor("gpt-5.2", "banana"), undefined);
+    assert.equal(reasoningEffortFor("gpt-5.2", undefined), undefined);
+    // Pre-GPT-5 models reject the reasoning field entirely.
+    assert.equal(reasoningEffortFor("gpt-4o-mini", "none"), undefined);
+    assert.equal(reasoningEffortFor("gpt-4o-mini", "medium"), undefined);
+    // The economy pick (GPT-6 Luna) accepts "none" — fast chat stays fast.
+    assert.equal(reasoningEffortFor("gpt-6-luna", "none"), "none");
+    assert.equal(reasoningEffortFor("gpt-6-luna", "medium"), "medium");
+    // GPT-6.2/6.3 (Jon's new default + Max power, Dec 12) reject "none"
+    // with a 400 and default to medium: fast chat maps to "low", their
+    // fastest setting — never omit (that would ride medium) or 400.
+    assert.equal(reasoningEffortFor("gpt-6.2-sol", "none"), "low");
+    assert.equal(reasoningEffortFor("gpt-6.3-astra", "none"), "low");
+    assert.equal(reasoningEffortFor("gpt-6.2-sol", "medium"), "medium");
+    assert.equal(reasoningEffortFor("gpt-6-sol", "none"), "none");
+    // -pro variants floor at medium; original gpt-5 floors at low.
+    assert.equal(reasoningEffortFor("gpt-5.2-pro", "none"), "medium");
+    assert.equal(reasoningEffortFor("gpt-5.2-pro", "low"), "medium");
+    assert.equal(reasoningEffortFor("gpt-5", "none"), "low");
+  });
+
+  it("streams ordinary chat on Sol at its fastest effort (low) with parallel tool calls", async () => {
+    const { store, userId } = await fundedStore();
+    let sent: Record<string, unknown> = {};
+    const result = await runHostedChatStream(
+      store, ENV, userId,
+      {
+        messages: [{ role: "user", content: "hello" }],
+        tools: [{ name: "get_time", description: "Current time.", input_schema: { type: "object", properties: {} } }],
+        requestId: "req-effort-none-1",
+      },
+      sseFetch([COMPLETED], (body) => { sent = body; }),
+      NOW,
+    );
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    await collectEvents(result.stream);
+    assert.equal(sent.model, "gpt-6.2-sol");
+    assert.deepEqual(sent.reasoning, { effort: "low" });
+    assert.equal(sent.parallel_tool_calls, true);
+  });
+
+  it("streams research turns at medium effort when the client asks", async () => {
+    const { store, userId } = await fundedStore();
+    let sent: Record<string, unknown> = {};
+    const result = await runHostedChatStream(
+      store, ENV, userId,
+      { messages: [{ role: "user", content: "research this" }], reasoning: "medium", requestId: "req-effort-med-1" },
+      sseFetch([COMPLETED], (body) => { sent = body; }),
+      NOW,
+    );
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    await collectEvents(result.stream);
+    assert.deepEqual(sent.reasoning, { effort: "medium" });
+  });
+
+  it("sends the fastest effort (none) for the economy model", async () => {
+    const { store, userId } = await fundedStore();
+    let sent: Record<string, unknown> = {};
+    const result = await runHostedChatStream(
+      store, ENV, userId,
+      { messages: [{ role: "user", content: "hello" }], model: "gpt-6-luna", requestId: "req-effort-luna-1" },
+      sseFetch([COMPLETED], (body) => { sent = body; }),
+      NOW,
+    );
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    await collectEvents(result.stream);
+    assert.equal(sent.model, "gpt-6-luna");
+    assert.deepEqual(sent.reasoning, { effort: "none" });
   });
 });
