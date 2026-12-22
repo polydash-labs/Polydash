@@ -2,6 +2,16 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import {
+  KEEPER_ADDRESS,
+  evaluateBlock,
+  evaluateCatalog,
+  evaluateHealth,
+  evaluateKeeperBalance,
+  evaluateModels,
+  evaluateToolsList,
+  type ProbeResult,
+} from '@/lib/status/probes';
 
 type CheckState = 'checking' | 'ok' | 'slow' | 'unknown' | 'down';
 
@@ -13,10 +23,18 @@ type Check = {
   detail: string;
 };
 
-const MCP_URL = 'https://polypad.family/api/mcp';
-const X402_URL = 'https://polypad.family/api/x402/supported';
+const POLYAGENT_MODELS_URL = 'https://polyagent.cloud/api/credits/models';
 const RPC_URL = 'https://rpc.mainnet.chain.robinhood.com';
 const TIMEOUT_MS = 8000;
+
+const INITIAL: Check[] = [
+  { id: 'site', name: 'Polypad website', what: 'This site’s health endpoint answers.', state: 'checking', detail: '' },
+  { id: 'mcp', name: 'Agent API (MCP)', what: 'The MCP endpoint lists its public tools.', state: 'checking', detail: '' },
+  { id: 'x402', name: 'Pay-per-call reports (x402)', what: 'The paid-report catalog answers.', state: 'checking', detail: '' },
+  { id: 'polyagent', name: 'Polyagent', what: 'Polyagent lists the chat models it can run.', state: 'checking', detail: '' },
+  { id: 'rpc', name: 'Robinhood Chain', what: 'The chain answers for the latest block number.', state: 'checking', detail: '' },
+  { id: 'keeper', name: 'Automation keeper', what: 'The wallet that pays gas for price-feed updates and automated fund buys still has gas.', state: 'checking', detail: '' },
+];
 
 function Dot({ state }: { state: CheckState }) {
   const color =
@@ -28,28 +46,42 @@ function stateLabel(state: CheckState): string {
   switch (state) {
     case 'checking': return 'Checking…';
     case 'ok': return 'Up';
-    case 'slow': return 'Up, but slow';
+    case 'slow': return 'Up, but degraded';
     case 'unknown': return 'Could not check';
     case 'down': return 'Down';
   }
 }
 
-async function fetchWithTimeout(url: string, init: RequestInit, ms: number): Promise<Response> {
+async function probe(
+  url: string,
+  init: RequestInit,
+  evaluate: (json: unknown, ms: number) => ProbeResult,
+  failDetail: string,
+): Promise<ProbeResult> {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), ms);
+  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
   try {
-    return await fetch(url, { ...init, signal: ctrl.signal });
+    const start = performance.now();
+    const res = await fetch(url, { ...init, signal: ctrl.signal });
+    const ms = Math.round(performance.now() - start);
+    const json = await res.json().catch(() => null);
+    if (!res.ok && json === null) return { state: 'down', detail: `HTTP ${res.status} — no usable reply.` };
+    return evaluate(json, ms);
+  } catch {
+    return { state: 'down', detail: failDetail };
   } finally {
     clearTimeout(timer);
   }
 }
 
+const jsonPost = (body: unknown): RequestInit => ({
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify(body),
+});
+
 export function StatusContent() {
-  const [checks, setChecks] = useState<Check[]>([
-    { id: 'mcp', name: 'Agent API (MCP)', what: 'The MCP endpoint answers an initialize handshake.', state: 'checking', detail: '' },
-    { id: 'x402', name: 'Pay-per-call (x402)', what: 'The facilitator lists its supported payment kinds.', state: 'checking', detail: '' },
-    { id: 'rpc', name: 'Robinhood Chain RPC', what: 'The chain answers for the latest block number.', state: 'checking', detail: '' },
-  ]);
+  const [checks, setChecks] = useState<Check[]>(INITIAL);
   const [lastChecked, setLastChecked] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const runId = useRef(0);
@@ -57,76 +89,27 @@ export function StatusContent() {
   const runChecks = useCallback(async () => {
     const id = ++runId.current;
     setBusy(true);
-    setChecks((prev) => prev.map((c) => ({ ...c, state: 'checking' as CheckState, detail: '' })));
+    setChecks(INITIAL.map((c) => ({ ...c })));
 
-    const setCheck = (checkId: string, state: CheckState, detail: string) => {
+    const setCheck = (checkId: string, result: ProbeResult) => {
       if (runId.current !== id) return;
-      setChecks((prev) => prev.map((c) => (c.id === checkId ? { ...c, state, detail } : c)));
+      setChecks((prev) => prev.map((c) => (c.id === checkId ? { ...c, state: result.state, detail: result.detail } : c)));
     };
 
-    // 1. MCP initialize handshake.
-    try {
-      const start = performance.now();
-      const res = await fetchWithTimeout(
-        MCP_URL,
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'polypad-status', version: '1.0.0' } } }),
-        },
-        TIMEOUT_MS,
-      );
-      const ms = Math.round(performance.now() - start);
-      const json = (await res.json().catch(() => null)) as { result?: { serverInfo?: { version?: string } } } | null;
-      const version = json?.result?.serverInfo?.version;
-      if (res.ok && version) {
-        setCheck('mcp', ms > 5000 ? 'slow' : 'ok', `Answered in ${ms} ms · server v${version}`);
-      } else {
-        setCheck('mcp', 'down', `HTTP ${res.status} — no server info in the reply.`);
-      }
-    } catch {
-      setCheck('mcp', 'down', 'No answer within 8 seconds. The endpoint may be down, or your connection is.');
-    }
-
-    // 2. x402 facilitator.
-    try {
-      const start = performance.now();
-      const res = await fetchWithTimeout(X402_URL, { method: 'GET' }, TIMEOUT_MS);
-      const ms = Math.round(performance.now() - start);
-      const json = (await res.json().catch(() => null)) as { kinds?: unknown[] } | null;
-      if (res.ok && Array.isArray(json?.kinds) && json.kinds.length > 0) {
-        setCheck('x402', ms > 5000 ? 'slow' : 'ok', `Answered in ${ms} ms · ${json.kinds.length} payment kinds listed`);
-      } else {
-        setCheck('x402', 'down', `HTTP ${res.status} — no payment kinds in the reply.`);
-      }
-    } catch {
-      setCheck('x402', 'down', 'No answer within 8 seconds.');
-    }
-
-    // 3. Robinhood Chain RPC.
-    try {
-      const start = performance.now();
-      const res = await fetchWithTimeout(
-        RPC_URL,
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] }),
-        },
-        TIMEOUT_MS,
-      );
-      const ms = Math.round(performance.now() - start);
-      const json = (await res.json().catch(() => null)) as { result?: string; error?: { message?: string } } | null;
-      if (res.ok && typeof json?.result === 'string') {
-        setCheck('rpc', ms > 5000 ? 'slow' : 'ok', `Answered in ${ms} ms · block ${parseInt(json.result, 16).toLocaleString('en-US')}`);
-      } else if (json?.error) {
-        setCheck('rpc', 'down', `The chain answered with an error: ${json.error.message ?? 'unknown error'}.`);
-      } else {
-        setCheck('rpc', 'down', `HTTP ${res.status} — no block number in the reply.`);
-      }
-    } catch {
-      setCheck('rpc', 'unknown', 'This check runs in your browser and the chain RPC did not answer it — it may block browser requests. It does not mean the chain is down; check the explorer if you need certainty.');
-    }
+    const noAnswer = 'No answer within 8 seconds. The service may be down, or your connection is.';
+    await Promise.all([
+      probe('/api/health', { method: 'GET' }, evaluateHealth, noAnswer).then((r) => setCheck('site', r)),
+      probe('/api/mcp', jsonPost({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }), evaluateToolsList, noAnswer).then((r) => setCheck('mcp', r)),
+      probe('/api/x402/catalog', { method: 'GET' }, evaluateCatalog, noAnswer).then((r) => setCheck('x402', r)),
+      probe(POLYAGENT_MODELS_URL, { method: 'GET' }, evaluateModels, noAnswer).then((r) => setCheck('polyagent', r)),
+      probe(RPC_URL, jsonPost({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] }), evaluateBlock,
+        'This check runs in your browser and the chain RPC did not answer it — it may block browser requests. It does not mean the chain is down; check the explorer if you need certainty.')
+        .then((r) => setCheck('rpc', r.state === 'down' && r.detail.startsWith('This check') ? { ...r, state: 'unknown' } : r)),
+      probe(RPC_URL, jsonPost({ jsonrpc: '2.0', id: 1, method: 'eth_getBalance', params: [KEEPER_ADDRESS, 'latest'] }),
+        (json) => evaluateKeeperBalance(json),
+        'Could not read the keeper wallet balance from your browser.')
+        .then((r) => setCheck('keeper', r.state === 'down' && r.detail.startsWith('Could not') ? { ...r, state: 'unknown' } : r)),
+    ]);
 
     if (runId.current === id) {
       setLastChecked(new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit' }));
@@ -152,7 +135,7 @@ export function StatusContent() {
           {busy ? 'Checking…' : 'Check again'}
         </Button>
       </div>
-      {lastChecked && <p className="mt-2 text-[13px] text-white/50">Last checked {lastChecked} · these checks run live in your browser against the public endpoints.</p>}
+      {lastChecked && <p className="mt-2 text-[13px] text-white/50">Last checked {lastChecked} · these checks run live in your browser against the public endpoints. Nothing here is cached or pre-filled green.</p>}
 
       <div className="mt-6 space-y-4">
         {checks.map((c) => (
@@ -170,8 +153,8 @@ export function StatusContent() {
 
       <p className="mt-6 text-[13px] leading-relaxed text-white/50">
         Best effort — no SLA yet. These are live checks, not a promise: uptime is measured from the day this page
-        went live, and no availability guarantee is offered until there are 30 days of data behind it. If the API is
-        down, the fastest place to say so is the <a href="/security" className="text-[#00E676] hover:underline">security page</a> contact.
+        went live, and no availability guarantee is offered until there are 30 days of data behind it. If something
+        is down, the fastest place to say so is the <a href="/security" className="text-[#00E676] hover:underline">security page</a> contact.
         Contracts are unaudited.
       </p>
     </div>
