@@ -2,6 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Markdown } from "@/components/markdown";
+import { VideoEditPanel } from "@/components/video-edit-panel";
 import { BrokerCardView } from "@/components/broker-card";
 import { AgentSetupCardView } from "@/components/agent-setup-card";
 import { parseAgentSetupIntent } from "@/lib/agent-setup";
@@ -365,6 +366,7 @@ export default function ChatClient() {
     typeof window === "undefined" ? false : localStorage.getItem(AUTO_SEND_KEY) === "on",
   );
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const [videoEditOpen, setVideoEditOpen] = useState(false);
   const [failedTurn, setFailedTurn] = useState<{ text: string; photo: { dataUrl: string; name: string } | null; file: ExtractedFile | null } | null>(null);
   // Mobile only: the chat list is a slide-in drawer (the hamburger in
   // the slim chat header opens it). On desktop the list is the sidebar
@@ -3239,6 +3241,7 @@ export default function ChatClient() {
                       <button type="button" role="menuitem" onClick={() => { setAttachMenuOpen(false); void openCamera(); }}>📷 Camera</button>
                       <button type="button" role="menuitem" onClick={() => { setAttachMenuOpen(false); libraryInputRef.current?.click(); }}>🖼 Photo</button>
                       <button type="button" role="menuitem" onClick={() => { setAttachMenuOpen(false); fileInputRef.current?.click(); }}>📄 File</button>
+                      <button type="button" role="menuitem" onClick={() => { setAttachMenuOpen(false); setVideoEditOpen(true); }}>🎬 Edit video</button>
                       <label className="chat-autosend" title="Send scans for reading the moment you pick them">
                         <input type="checkbox" checked={autoSendAttach} onChange={(event) => {
                           setAutoSendAttach(event.target.checked);
@@ -3273,6 +3276,7 @@ export default function ChatClient() {
               </>
             )}
           </form>
+          {videoEditOpen && token && <VideoEditPanel token={token} onClose={() => setVideoEditOpen(false)} />}
           <details className="chat-costs">
             <summary>Costs &amp; privacy</summary>
             <p className="note">
