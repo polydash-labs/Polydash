@@ -605,8 +605,10 @@ export async function runHostedChat(
   if (pricing.inputUsdPerMillion <= 0 || pricing.outputUsdPerMillion <= 0) {
     return { ok: false, status: 503, body: { error: "Hosted chat pricing is not configured. Set POLYAGENT_CREDITS_INPUT_USD_PER_MILLION and POLYAGENT_CREDITS_OUTPUT_USD_PER_MILLION." } };
   }
-  const inputText = typeof body.input === "string" ? body.input : JSON.stringify(body.input ?? "");
-  if (!inputText || inputText.length > 200_000) {
+  const imageCheck = validateImageInput(body.input);
+  if (imageCheck.error) return { ok: false, status: 400, body: { error: imageCheck.error } };
+  const inputText = typeof body.input === "string" ? body.input : textFromInput(body.input);
+  if (!inputText && imageCheck.count === 0 || inputText.length > 200_000) {
     return { ok: false, status: 400, body: { error: "Send a prompt (input) of at most 200,000 characters." } };
   }
   if (typeof body.input === "string" && body.input.length > MAX_MESSAGE_CHARS) {
@@ -631,7 +633,7 @@ export async function runHostedChat(
   const started = tryStartHosted(userId, requestId, now, pricing.perMinuteCap);
   if (!started.ok) return { ok: false, status: 429, body: { error: started.reason } };
 
-  const reserveCents = reserveCentsFor(inputText, maxOutputTokens, pricing)
+  const reserveCents = reserveCentsFor(inputText + "x".repeat(imageCheck.count * 6000), maxOutputTokens, pricing)
     + (searchKind ? searchReserveCents(searchKind, searchPricing, pricing.markupBps) : 0);
   // Function tools ride on this turn (research turns / routine
   // research runs): the caller supplies the defs — only read-only
@@ -792,9 +794,64 @@ export async function runHostedChat(
 // The reserve is released on any mid-stream error or abort, and settled
 // on done / tool_calls from the usage in response.completed.
 
+export type StreamContentPart =
+  | { type: "input_text"; text: string }
+  | { type: "input_image"; image_url: string; detail: "auto" };
+
 export interface StreamChatMessage {
   role: string;
-  content: string;
+  content: string | StreamContentPart[];
+}
+
+/** Camera/photo input (Dec 22, 2026): one image per message, inline
+ *  data URL only — no remote URLs (SSRF / tracking), no storage: the
+ *  image rides this one request to the vision model and is gone.
+ *  Client downscales to <=1600px JPEG, so 6M chars is generous. */
+export const MAX_IMAGE_DATA_URL_CHARS = 6_000_000;
+const IMAGE_DATA_URL = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+
+export function validateImageInput(value: unknown): { count: number; error?: string } {
+  let count = 0;
+  const walk = (v: unknown): string | undefined => {
+    if (!v || typeof v !== "object") return undefined;
+    if (Array.isArray(v)) { for (const i of v) { const e = walk(i); if (e) return e; } return undefined; }
+    const r = v as Record<string, unknown>;
+    if (r.type === "input_image") {
+      count += 1;
+      const url = r.image_url;
+      if (typeof url !== "string" || url.length > MAX_IMAGE_DATA_URL_CHARS || !IMAGE_DATA_URL.test(url)) {
+        return "That photo could not be read — send a JPEG, PNG, or WebP photo under about 4 MB. Nothing was charged.";
+      }
+      if (count > 4) return "Send at most 4 photos in one message. Nothing was charged.";
+    }
+    for (const i of Object.values(r)) { const e = walk(i); if (e) return e; }
+    return undefined;
+  };
+  const error = walk(value);
+  return error ? { count, error } : { count };
+}
+
+/** Text-only view of a Responses input, for caps/reserve estimates. */
+function textFromInput(value: unknown): string {
+  if (typeof value === "string") return value;
+  const parts: string[] = [];
+  const walk = (v: unknown) => {
+    if (typeof v === "string") { if (!v.startsWith("data:image/")) parts.push(v); return; }
+    if (!v || typeof v !== "object") return;
+    if (Array.isArray(v)) { v.forEach(walk); return; }
+    const r = v as Record<string, unknown>;
+    if (r.type === "input_image") return;
+    Object.values(r).forEach(walk);
+  };
+  walk(value);
+  return parts.join("\n");
+}
+
+export function messageText(content: string | StreamContentPart[]): string {
+  return typeof content === "string" ? content : content.flatMap((p) => p.type === "input_text" ? [p.text] : []).join("\n");
+}
+export function messageImageCount(content: string | StreamContentPart[]): number {
+  return typeof content === "string" ? 0 : content.filter((p) => p.type === "input_image").length;
 }
 
 export interface StreamToolResult {
@@ -858,8 +915,18 @@ function parseMessages(value: unknown): StreamChatMessage[] | null {
   for (const item of value) {
     if (!item || typeof item !== "object") return null;
     const { role, content } = item as Record<string, unknown>;
-    if (typeof role !== "string" || typeof content !== "string") return null;
-    messages.push({ role, content });
+    if (typeof role !== "string") return null;
+    if (typeof content === "string") { messages.push({ role, content }); continue; }
+    if (!Array.isArray(content) || content.length === 0) return null;
+    const parts: StreamContentPart[] = [];
+    for (const part of content) {
+      if (!part || typeof part !== "object") return null;
+      const r = part as Record<string, unknown>;
+      if (r.type === "input_text" && typeof r.text === "string") parts.push({ type: "input_text", text: r.text });
+      else if (r.type === "input_image" && typeof r.image_url === "string") parts.push({ type: "input_image", image_url: r.image_url, detail: "auto" });
+      else return null;
+    }
+    messages.push({ role, content: parts });
   }
   return messages;
 }
@@ -888,14 +955,14 @@ function messagesFromInput(value: unknown): { messages: StreamChatMessage[] | nu
       continue;
     }
     if (Array.isArray(content)) {
-      const parts: string[] = [];
+      const parts: StreamContentPart[] = [];
       for (const part of content) {
         if (!part || typeof part !== "object") continue;
-        const { type, text } = part as Record<string, unknown>;
-        if (type === "input_text" && typeof text === "string") parts.push(text);
-        if (type === "input_image") hasImage = true;
+        const { type, text, image_url } = part as Record<string, unknown>;
+        if (type === "input_text" && typeof text === "string") parts.push({ type: "input_text", text });
+        if (type === "input_image" && typeof image_url === "string") { hasImage = true; parts.push({ type: "input_image", image_url, detail: "auto" }); }
       }
-      if (parts.length > 0) messages.push({ role, content: parts.join("\n") });
+      if (parts.length > 0) messages.push({ role, content: parts.some((x) => x.type === "input_image") ? parts : parts.flatMap((x) => x.type === "input_text" ? [x.text] : []).join("\n") });
     }
   }
   return { messages: messages.length > 0 ? messages : null, hasImage };
@@ -983,21 +1050,17 @@ export async function runHostedChatStream(
   // `input` the JSON route (and the mobile app) already speak, so a client
   // never has to send both shapes.
   let messages = parseMessages(body.messages);
-  if (!messages) {
-    const converted = messagesFromInput(body.input);
-    if (converted.hasImage) {
-      return { ok: false, status: 400, body: { error: "Image messages are not supported on the streaming route yet — send them to POST /api/credits/chat." } };
-    }
-    messages = converted.messages;
-  }
+  if (!messages) messages = messagesFromInput(body.input).messages;
   if (!messages) {
     return { ok: false, status: 400, body: { error: "Send messages as a list of {role, content}, or a prompt as input." } };
   }
-  const inputText = JSON.stringify(messages);
+  const imageCheck = validateImageInput(messages);
+  if (imageCheck.error) return { ok: false, status: 400, body: { error: imageCheck.error } };
+  const inputText = messages.map((m) => messageText(m.content)).join("\n");
   if (inputText.length > 200_000) {
     return { ok: false, status: 400, body: { error: "Send messages totalling at most 200,000 characters." } };
   }
-  if (messages.some((m) => m.role === "user" && m.content.length > MAX_MESSAGE_CHARS)) {
+  if (messages.some((m) => m.role === "user" && messageText(m.content).length > MAX_MESSAGE_CHARS)) {
     return { ok: false, status: 400, body: { error: MESSAGE_TOO_LONG_ERROR } };
   }
   const { models, default: defaultModel } = allowedModels(env);
@@ -1029,7 +1092,7 @@ export async function runHostedChatStream(
   const input: unknown[] = messages.map((m) => ({ role: m.role, content: m.content }));
   input.push(...toolResultInputItems(parseToolResults(body.toolResults)));
   const tools = parseTools(body.tools);
-  const reserveCents = reserveCentsFor(JSON.stringify(input), maxOutputTokens, pricing)
+  const reserveCents = reserveCentsFor(inputText + "x".repeat(imageCheck.count * 6000), maxOutputTokens, pricing)
     + (searchKind ? searchReserveCents(searchKind, searchPricing, pricing.markupBps) : 0);
   const reserved = await store.reserveCredits(userId, requestId, reserveCents, now);
   timing.reserveMs = Date.now() - t0;

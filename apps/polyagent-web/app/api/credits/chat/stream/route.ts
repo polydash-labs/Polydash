@@ -49,8 +49,10 @@ export function OPTIONS() {
  * The JSON route stays unchanged for desktop/mobile compat.
  * The request may carry `messages` (a list of {role, content}) or the
  * Responses-style `input` the JSON route speaks (string or item array);
- * `messages` wins when both are present. Image inputs are rejected with
- * an honest 400 — send them to the JSON route instead.
+ * `messages` wins when both are present. Camera/photo input rides as
+ * an input_image part (inline JPEG/PNG/WebP data URL, validated in
+ * lib/credits/hosted.ts) and the vision model reads it in the reply;
+ * the image is never stored server-side.
  */
 export async function POST(request: Request) {
   try {

@@ -452,7 +452,7 @@ describe("hosted chat stream input fallback (Responses-style input)", () => {
     assert.deepEqual(sent.input, [{ role: "user", content: "from messages" }]);
   });
 
-  it("400s an input carrying an image instead of silently dropping it", async () => {
+  it("accepts an input carrying a photo and forwards it to the vision model", async () => {
     const { store, userId } = await fundedStore();
     let calls = 0;
     const result = await runHostedChatStream(
@@ -461,13 +461,12 @@ describe("hosted chat stream input fallback (Responses-style input)", () => {
         input: [{ role: "user", content: [{ type: "input_text", text: "what is this?" }, { type: "input_image", image_url: "data:image/jpeg;base64,AAA" }] }],
         requestId: "req-sinput-4",
       },
-      (async () => { calls += 1; return new Response("{}", { status: 200 }); }) as typeof fetch,
+      sseFetch([COMPLETED], () => { calls += 1; }),
       NOW,
     );
-    assert.equal(result.ok, false);
-    if (!result.ok) assert.equal(result.status, 400);
-    assert.equal(calls, 0);
-    assert.equal((await store.getCreditAccount(userId))?.balanceCents, 10_000);
+    assert.equal(result.ok, true);
+    assert.equal(calls, 1);
+    if (result.ok) await collectEvents(result.stream);
   });
 
   it("400s when neither messages nor input is usable", async () => {
@@ -896,5 +895,36 @@ describe("reasoning effort per mode (Dec 12, 2026 latency pass)", () => {
     await collectEvents(result.stream);
     assert.equal(sent.model, "gpt-6-luna");
     assert.deepEqual(sent.reasoning, { effort: "none" });
+  });
+});
+
+describe("camera/photo vision input (Dec 22, 2026)", () => {
+  const PHOTO = "data:image/jpeg;base64,/9j/4AAQSkZJRg==";
+  it("forwards an attached photo to the vision model as input_image", async () => {
+    const { store, userId } = await fundedStore();
+    let sent: Record<string, unknown> = {};
+    const result = await runHostedChatStream(store, ENV, userId, {
+      messages: [{ role: "user", content: [{ type: "input_text", text: "Read this" }, { type: "input_image", image_url: PHOTO, detail: "high" }] }],
+      requestId: "req-photo-1",
+    }, sseFetch([JSON.stringify({ type: "response.output_text.delta", delta: "It says HELLO" }), COMPLETED], (b) => { sent = b; }), NOW);
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    const events = await collectEvents(result.stream);
+    assert.equal(events.at(-1)?.type, "done");
+    assert.match(JSON.stringify(sent.input), /input_image/);
+    assert.ok(JSON.stringify(sent.input).includes(PHOTO));
+  });
+  it("rejects remote-URL and non-image data URLs without calling OpenAI", async () => {
+    const { store, userId } = await fundedStore();
+    for (const bad of ["https://example.com/x.jpg", "data:text/html;base64,PHNjcmlwdD4="]) {
+      let calls = 0;
+      const result = await runHostedChatStream(store, ENV, userId, {
+        messages: [{ role: "user", content: [{ type: "input_image", image_url: bad }] }],
+        requestId: `req-photo-bad-${calls}`,
+      }, (async () => { calls += 1; return new Response("{}"); }) as typeof fetch, NOW);
+      assert.equal(result.ok, false);
+      if (!result.ok) assert.equal(result.status, 400);
+      assert.equal(calls, 0);
+    }
   });
 });
