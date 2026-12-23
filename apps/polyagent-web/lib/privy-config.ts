@@ -26,7 +26,7 @@ export const hoodChain = defineChain({
 
 export const privyClientConfig: PrivyClientConfig = {
   // Email first, then the social login most newcomers already have.
-  loginMethods: ["email", "google"],
+  loginMethods: ["email"],
   appearance: {
     theme: "dark",
     accentColor: "#00E676",
