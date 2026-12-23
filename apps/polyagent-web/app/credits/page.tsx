@@ -9,51 +9,51 @@ export const metadata = pageMetadata(
 );
 
 /**
- * Credits hub. /credits used to 404 — this page is the front door:
- * your balance if you're signed in, plus links to top up and to usage.
- * The balance comes from the same /api/credits/balance the pay page
- * uses; no new API.
+ * Credits wallet. Simple on purpose (simplicity pass, Dec 23, 2026):
+ * balance hero, one primary top-up button, the packs, and the fine
+ * print collapsed. The balance comes from the same
+ * /api/credits/balance the pay page uses; no new API.
  */
 export default function CreditsPage() {
   return (
-    <main className="prose">
-      <h1>Polyagent Chat Credits</h1>
-      <p>
-        Polyagent Chat Credits pay for hosted chat — chatting without your own AI key. Top up with ETH,
-        USDG, or $Polydash on Robinhood Chain, and every hosted reply, search, transcription,
-        read-aloud, image, or Polypad tool call draws from your balance.
-      </p>
-      <p>
-        <strong>New here? Claim your free $5 in chat first</strong> — before you top up.{" "}
-        <a href="/chat">Open chat</a>
-      </p>
+    <main className="credits-wallet">
+      <h1>Credits</h1>
       <CreditsClient />
+      <p className="wallet-cta">
+        <a className="btn btn-primary" href="/credits/pay">Top up</a>
+      </p>
       <div className="pack-grid">
         {CREDIT_PACKS.map((pack) => (
           <div key={pack.id} className={pack.popular ? "pack-card pack-card-popular" : "pack-card"}>
             {pack.popular && <span className="pack-badge">Most popular</span>}
             <strong>{pack.name} · ${pack.dollars}</strong>
             <span>{pack.blurb}</span>
-            <a className={pack.popular ? "btn btn-primary" : "btn"} href={`/credits/pay?amount=${pack.dollars}`}>
-              Buy ${pack.dollars} of Chat Credits
+            <a className="btn" href={`/credits/pay?amount=${pack.dollars}`}>
+              Buy ${pack.dollars}
             </a>
           </div>
         ))}
       </div>
-      <p>
-        Pay from your own wallet with ETH, USDG, or $Polydash on Robinhood Chain — you sign
-        every payment; nothing is charged automatically. Crypto only — no card payment. Chat Credits are for Polyagent chat only (separate from Polypad Report Credits), cannot be transferred or cashed out, and currently have no expiry date.{" "}
-        <a href="/credits/pay">Or top up any amount from $1 to $1,000 →</a>
+      <p className="wallet-links">
+        <a href="/credits/usage">Usage</a>
+        <a href="/pricing">Pricing</a>
+        <a href="/chat">Open chat</a>
       </p>
-      <p>
-        <a href="/credits/usage">See your API usage →</a>
-      </p>
-      <p>
-        <a href="/pricing">See pricing →</a>
-      </p>
-      <p>
-        <a href="/">Back to the homepage</a>
-      </p>
+      <details className="wallet-terms">
+        <summary>How credits work</summary>
+        <p>
+          Polyagent Chat Credits pay for hosted chat — chatting without your own AI key. Every
+          hosted reply, search, transcription, read-aloud, image, or Polypad tool call draws
+          from your balance. New accounts can claim a free $5 before topping up.
+        </p>
+        <p>
+          Pay from your own wallet with ETH, USDG, or $Polydash on Robinhood Chain — you sign
+          every payment; nothing is charged automatically. Crypto only — no card payment. Chat
+          Credits are for Polyagent chat only (separate from Polypad Report Credits), cannot be
+          transferred or cashed out, and currently have no expiry date.{" "}
+          <a href="/credits/pay">Top up any amount from $1 to $1,000 →</a>
+        </p>
+      </details>
     </main>
   );
 }

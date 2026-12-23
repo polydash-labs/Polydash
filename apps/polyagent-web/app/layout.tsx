@@ -5,6 +5,7 @@ import "@fontsource/inter/600.css";
 import "@fontsource/jetbrains-mono/400.css";
 import "./globals.css";
 import { AuthShell } from "@/components/auth/auth-shell";
+import { MobileBack } from "@/components/mobile-back";
 import { MobileTabBar } from "@/components/mobile-tab-bar";
 import { SiteHeader } from "@/components/site-header";
 
@@ -47,6 +48,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <AuthShell>
           <div className="wrap">
             <SiteHeader />
+            <MobileBack />
             {children}
             <footer className="site">
               <span>Poly is part of Polydash. Live on Arbitrum and Robinhood Chain. Contracts are unaudited.</span>

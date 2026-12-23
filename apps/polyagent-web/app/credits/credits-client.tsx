@@ -132,7 +132,11 @@ export default function CreditsClient() {
   if (!sessionChecked || !token || !balance) {
     return (
       <>
-        <p>Sign in to see your balance.</p>
+        <div className="wallet-hero">
+          <span className="wallet-hero-label">Balance</span>
+          <strong className="wallet-hero-amount">—</strong>
+          <span className="wallet-hero-sub">Sign in to see your balance. New accounts get a free $5.</span>
+        </div>
         {loadError ? <p className="note">{loadError}</p> : null}
         <EmailSignInGate onSession={(sessionToken) => void handleSession(sessionToken)} />
         <WalletSignInGate onSession={(sessionToken) => void handleSession(sessionToken)} />
@@ -142,10 +146,11 @@ export default function CreditsClient() {
 
   return (
     <>
-      <p className="balance-line">
-        Your balance: <strong>{dollars(balance.balanceCents)}</strong>
-        {balance.email ? ` · ${balance.email}` : " · wallet-only account"}
-      </p>
+      <div className="wallet-hero">
+        <span className="wallet-hero-label">Balance</span>
+        <strong className="wallet-hero-amount">{dollars(balance.balanceCents)}</strong>
+        <span className="wallet-hero-sub">{balance.email ?? "Wallet-only account"}</span>
+      </div>
       {balance.trialEnabled === true && balance.trialGrantedAt == null && !trialHidden && (
         <p>
           <button type="button" className="btn" onClick={claimTrial} disabled={claimingTrial}>

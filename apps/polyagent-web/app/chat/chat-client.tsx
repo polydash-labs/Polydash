@@ -2573,61 +2573,7 @@ export default function ChatClient() {
 
             <a className="btn" href={topUpHref(token)}>Top up</a>
             <a className="btn" href="/credits/usage">Usage</a>
-            <details className="chat-quick-wrap"><summary>More actions</summary><div className="chat-quick" aria-label="Polypad actions">
-            <button
-              type="button"
-              className="btn"
-              disabled={streaming}
-              title="Every transaction you can do in chat"
-              onClick={() => setActionPanel({ kind: "picker" })}
-            >
-              All transactions
-            </button>
-            {recents.slice(0, 3).map((contact) => (
-              <button
-                key={`again-${contact.agentId ?? contact.name}`}
-                type="button"
-                className="btn"
-                disabled={streaming}
-                title={`Pay ${contact.name} again`}
-                onClick={() =>
-                  setInput(
-                    `Pay ${contact.name} $${contact.lastAmountUsd ?? ""}`.trimEnd(),
-                  )
-                }
-              >
-                Pay again: {contact.nickname}
-              </button>
-            ))}
-            {POLYPAD_QUICK_ACTIONS.map((chip) => (
-              <button
-                key={chip.label}
-                type="button"
-                className="btn"
-                disabled={streaming}
-                title={chip.label === "Pay an agent" ? "Pick from the agent directory" : chip.example}
-                onClick={() =>
-                  chip.label === "Pay an agent"
-                    ? setPicker({ candidates: null, amountUsd: null, note: null, message: null })
-                    : setInput(chip.example)
-                }
-              >
-                {chip.label}
-              </button>
-            ))}
-            {google && GOOGLE_HOSTED_QUICK_ACTIONS.map((chip) => (
-              <button
-                key={chip.label}
-                type="button"
-                className="btn"
-                disabled={streaming}
-                title={chip.example}
-                onClick={() => setInput(chip.example)}
-              >
-                {chip.label}
-              </button>
-            ))}
-          </div></details>
+
             <label className="chat-model">
           <span className="chat-model-label">Model</span>
           <select aria-label="Model" value={model} onChange={(event) => setModel(event.target.value)} disabled={streaming}>
@@ -3254,7 +3200,7 @@ export default function ChatClient() {
             ) : (
               <>
                 <span className="chat-plus-wrap">
-                  <button type="button" className="btn chat-plus" aria-label="Add a photo or file" aria-expanded={attachMenuOpen}
+                  <button type="button" className="btn chat-plus" aria-label="Add a photo, file, or quick action" aria-expanded={attachMenuOpen}
                     onClick={() => setAttachMenuOpen((v) => !v)} disabled={voiceLive || !!attachBusy}>+</button>
                   {attachMenuOpen && (
                     <span className="chat-plus-menu" role="menu">
@@ -3262,6 +3208,37 @@ export default function ChatClient() {
                       <button type="button" role="menuitem" onClick={() => { setAttachMenuOpen(false); libraryInputRef.current?.click(); }}>🖼 Photo</button>
                       <button type="button" role="menuitem" onClick={() => { setAttachMenuOpen(false); fileInputRef.current?.click(); }}>📄 File</button>
                       <button type="button" role="menuitem" onClick={() => { setAttachMenuOpen(false); setVideoEditOpen(true); }}>🎬 Edit video</button>
+                      <span className="chat-plus-section" aria-hidden="true">Quick actions</span>
+                      <button type="button" role="menuitem" disabled={streaming}
+                        title="Every transaction you can do in chat"
+                        onClick={() => { setAttachMenuOpen(false); setActionPanel({ kind: "picker" }); }}>
+                        ⚡ All transactions
+                      </button>
+                      {recents.slice(0, 3).map((contact) => (
+                        <button key={`again-${contact.agentId ?? contact.name}`} type="button" role="menuitem"
+                          disabled={streaming} title={`Pay ${contact.name} again`}
+                          onClick={() => { setAttachMenuOpen(false); setInput(`Pay ${contact.name} $${contact.lastAmountUsd ?? ""}`.trimEnd()); composerRef.current?.focus(); }}>
+                          ↩ Pay again: {contact.nickname}
+                        </button>
+                      ))}
+                      {POLYPAD_QUICK_ACTIONS.map((chip) => (
+                        <button key={chip.label} type="button" role="menuitem" disabled={streaming}
+                          title={chip.label === "Pay an agent" ? "Pick from the agent directory" : chip.example}
+                          onClick={() => {
+                            setAttachMenuOpen(false);
+                            if (chip.label === "Pay an agent") setPicker({ candidates: null, amountUsd: null, note: null, message: null });
+                            else { setInput(chip.example); composerRef.current?.focus(); }
+                          }}>
+                          {chip.label}
+                        </button>
+                      ))}
+                      {google && GOOGLE_HOSTED_QUICK_ACTIONS.map((chip) => (
+                        <button key={chip.label} type="button" role="menuitem" disabled={streaming}
+                          title={chip.example}
+                          onClick={() => { setAttachMenuOpen(false); setInput(chip.example); composerRef.current?.focus(); }}>
+                          {chip.label}
+                        </button>
+                      ))}
                       <label className="chat-autosend" title="Send scans for reading the moment you pick them">
                         <input type="checkbox" checked={autoSendAttach} onChange={(event) => {
                           setAutoSendAttach(event.target.checked);

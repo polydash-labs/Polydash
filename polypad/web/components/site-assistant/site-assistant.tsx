@@ -107,7 +107,7 @@ export function SiteAssistant() {
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         aria-label={open ? 'Close Poly Agent chat' : 'Open Poly Agent chat'}
-        className="fixed bottom-4 right-4 z-50 flex h-12 items-center gap-2 rounded-full bg-[linear-gradient(135deg,#00E676_0%,#5CFFA8_55%,#A8FFCF_100%)] px-4 text-[15px] font-bold text-black shadow-lg shadow-[#00E676]/30 transition-transform hover:scale-[1.03] active:scale-[0.98]"
+        className="fixed bottom-4 right-4 z-50 max-[768px]:bottom-[calc(5rem+env(safe-area-inset-bottom,0px))] flex h-12 items-center gap-2 rounded-full bg-[linear-gradient(135deg,#00E676_0%,#5CFFA8_55%,#A8FFCF_100%)] px-4 text-[15px] font-bold text-black shadow-lg shadow-[#00E676]/30 transition-transform hover:scale-[1.03] active:scale-[0.98]"
       >
         {open ? <X className="h-5 w-5" /> : <MessageCircle className="h-5 w-5" />}
         Poly Agent
@@ -118,7 +118,7 @@ export function SiteAssistant() {
         <div
           role="dialog"
           aria-label="Poly Agent chat"
-          className="fixed bottom-[76px] left-4 right-4 z-50 flex h-[min(68dvh,560px)] flex-col overflow-hidden rounded-3xl border border-[#00E676]/25 bg-[linear-gradient(180deg,#0A0F0C_0%,#050807_55%,#000000_100%)] shadow-2xl shadow-black/60 sm:left-auto sm:right-4 sm:w-[380px]"
+          className="fixed bottom-[76px] left-4 right-4 z-50 max-[768px]:bottom-[calc(8.5rem+env(safe-area-inset-bottom,0px))] max-[768px]:max-h-[calc(100dvh-10rem)] flex h-[min(68dvh,560px)] flex-col overflow-hidden rounded-3xl border border-[#00E676]/25 bg-[linear-gradient(180deg,#0A0F0C_0%,#050807_55%,#000000_100%)] shadow-2xl shadow-black/60 sm:left-auto sm:right-4 sm:w-[380px]"
         >
           <div className="flex items-center justify-between gap-2 border-b border-[#00E676]/15 px-4 py-3">
             <div>

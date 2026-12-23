@@ -88,6 +88,23 @@ export default function HomePage() {
         </section>
         </div>
       </section>
+      <nav className="home-tiles" aria-label="Quick links">
+        {[
+          { href: "/chat", label: "Chat", icon: "💬" },
+          { href: "/connectors", label: "Connectors", icon: "🧩" },
+          { href: "/credits", label: "Credits", icon: "🪙" },
+          { href: "/routines", label: "Routines", icon: "⏰" },
+          { href: "/approvals", label: "Approvals", icon: "✅" },
+          { href: "/pricing", label: "Pricing", icon: "🏷️" },
+          { href: "/credits/usage", label: "Usage", icon: "📊" },
+          { href: "#download", label: "Download", icon: "⬇️" },
+        ].map((tile) => (
+          <a key={tile.label} className="home-tile" href={tile.href}>
+            <span className="home-tile-icon" aria-hidden="true">{tile.icon}</span>
+            <span>{tile.label}</span>
+          </a>
+        ))}
+      </nav>
       <section id="screenshots" aria-label="See it in action">
         <h2>See it in action</h2>
         <div className="shots">

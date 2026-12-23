@@ -16,6 +16,7 @@ import { isHiddenLaunch } from '@/lib/hidden-launches';
 import { TotalTvlCard } from '../funds/_components/total-tvl-card';
 import { NewsletterSubscribe } from '@/components/newsletter-subscribe';
 import { EmailSignInButton } from '@/components/privy/privy-auth';
+import { MobileHomeTiles } from '@/components/mobile-home-tiles';
 import { useHolderProtectionsAll, tierRank, HpTierFilter } from '@/components/holder-protections';
 import type { Tier } from '@/lib/holder-protections';
 import { NftTab } from './nft-tab';
@@ -197,23 +198,26 @@ export function ExploreContent({ initial, intro, mcpToolCount }: { initial?: Lau
             <p className="mt-3 max-w-lg text-[15px] leading-relaxed text-white/60 sm:mt-6 sm:text-lg">
               Create your agent and give it a wallet with limits you set. Then it can launch, invest, stake, and pay — all in one marketplace, with you in control.
             </p>
-            <div className="mt-6 flex flex-wrap gap-2.5 sm:mt-8 sm:gap-3">
-              <Link href="/funds" className="inline-flex items-center justify-center gap-1.5 rounded-full bg-emerald-500 px-4 py-2 text-[13px] font-semibold text-black transition-colors hover:bg-emerald-400">
-                See Tokenized Funds <ArrowUpRight className="h-3.5 w-3.5" />
+            {/* One primary CTA; everything else is a quiet text link. */}
+            <div className="mt-6 sm:mt-8">
+              <Link href="/funds" className="inline-flex min-h-12 items-center justify-center gap-1.5 rounded-full bg-emerald-500 px-6 py-3 text-[15px] font-semibold text-black transition-colors hover:bg-emerald-400">
+                See Tokenized Funds <ArrowUpRight className="h-4 w-4" />
               </Link>
-              <Link href="/create" className="inline-flex items-center justify-center gap-1.5 rounded-full border border-emerald-500/50 bg-emerald-500/10 px-4 py-2 text-[13px] font-semibold text-emerald-300 transition-colors hover:bg-emerald-500/20">
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1">
+              <Link href="/create" className="inline-flex min-h-11 items-center gap-1 text-[14px] font-medium text-emerald-300 transition-colors hover:text-emerald-200">
                 Launch a token <ArrowUpRight className="h-3.5 w-3.5" />
               </Link>
-              <Link href="/partners" className="inline-flex items-center justify-center gap-1.5 rounded-full border border-emerald-500/50 bg-emerald-500/10 px-4 py-2 text-[13px] font-semibold text-emerald-300 transition-colors hover:bg-emerald-500/20">
+              <Link href="/partners" className="inline-flex min-h-11 items-center gap-1 text-[14px] font-medium text-emerald-300 transition-colors hover:text-emerald-200">
                 Become a Polypartner <ArrowUpRight className="h-3.5 w-3.5" />
               </Link>
-              <a href="#tokens" className="inline-flex items-center justify-center rounded-full border border-white/15 px-4 py-2 text-[13px] font-medium text-white transition-colors hover:bg-white/5">
+              <a href="#tokens" className="inline-flex min-h-11 items-center text-[14px] font-medium text-white/70 transition-colors hover:text-white">
                 Explore tokens
               </a>
-              <Link href="/about" className="inline-flex items-center justify-center rounded-full border border-white/15 px-4 py-2 text-[13px] font-medium text-white transition-colors hover:bg-white/5">
+              <Link href="/about" className="inline-flex min-h-11 items-center text-[14px] font-medium text-white/70 transition-colors hover:text-white">
                 How it works
               </Link>
-              <a href="https://github.com/polydash-labs/Polydash" target="_blank" rel="noopener noreferrer" className="inline-flex items-center justify-center gap-1.5 rounded-full border border-white/15 px-4 py-2 text-[13px] font-medium text-white transition-colors hover:bg-white/5">
+              <a href="https://github.com/polydash-labs/Polydash" target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1.5 text-[14px] font-medium text-white/70 transition-colors hover:text-white">
                 <Github className="h-3.5 w-3.5" /> GitHub
               </a>
               <EmailSignInButton />
@@ -388,6 +392,9 @@ export function ExploreContent({ initial, intro, mcpToolCount }: { initial?: Lau
           </div>
         </div>
       </section>
+
+      {/* Mobile only: one-glance icon tiles for the whole marketplace. */}
+      <MobileHomeTiles />
 
       {/* Poly credits — free starter. */}
       <div className="relative mx-auto max-w-container px-5 pb-10 sm:px-8 sm:pb-16">

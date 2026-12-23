@@ -4,7 +4,7 @@
 // Rendered on every page but only VISIBLE at or below the 800px
 // breakpoint (globals.css hides it above that, where the desktop nav
 // row in site-header.tsx takes over — desktop navigation is unchanged).
-// Four tabs: Chat, Connectors, Credits, and More, which opens a sheet
+// Five tabs: Home, Chat, Connectors, Credits, and More, which opens a sheet
 // with the rest (Routines, Usage, Pricing, Approvals). Icons are
 // inline SVG — no icon dependency, nothing added to the bundle beyond
 // this file. The bar server-renders, so the tabs are in the HTML
@@ -20,6 +20,16 @@ const MORE_LINKS = [
   { href: "/pricing", label: "Pricing", hint: "Poly credits, plainly" },
   { href: "/approvals", label: "Approvals", hint: "Nothing sends without you" },
 ];
+
+function HomeIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 10.5 12 3l9 7.5" />
+      <path d="M5 9.5V21h14V9.5" />
+      <path d="M9.5 21v-6h5v6" />
+    </svg>
+  );
+}
 
 function ChatIcon() {
   return (
@@ -82,6 +92,7 @@ export function MobileTabBar() {
     };
   }, [moreOpen]);
 
+  const onHome = pathname === "/";
   const onChat = pathname === "/chat" || pathname.startsWith("/chat/");
   const onConnectors = pathname === "/connectors" || pathname.startsWith("/connectors/");
   // Usage lives in the More sheet, so it highlights More, not Credits.
@@ -119,6 +130,10 @@ export function MobileTabBar() {
         </nav>
       </div>
       <nav className="tabbar" aria-label="Main">
+        <a href="/" className={tabClass(onHome)} aria-current={onHome ? "page" : undefined}>
+          <HomeIcon />
+          <span>Home</span>
+        </a>
         <a href="/chat" className={tabClass(onChat)} aria-current={onChat ? "page" : undefined}>
           <ChatIcon />
           <span>Chat</span>

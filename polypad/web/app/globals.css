@@ -122,6 +122,14 @@
     padding-left: env(safe-area-inset-left, 0px);
   }
 
+  /* Mobile bottom nav (components/mobile-nav.tsx, ≤768px): reserve its
+     height so the footer and page ends are never covered by it. */
+  @media (max-width: 768px) {
+    body {
+      padding-bottom: calc(4rem + env(safe-area-inset-bottom, 0px));
+    }
+  }
+
   ::selection {
     background-color: hsl(var(--primary) / 0.2);
     color: hsl(var(--primary));
