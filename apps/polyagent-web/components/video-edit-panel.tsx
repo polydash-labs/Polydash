@@ -4,6 +4,9 @@
  * Video edit panel for Polyagent chat: upload a clip (direct to
  * Vercel Blob), set trim/caption/title/aspect, preview the spec,
  * approve, render via Shotstack, poll, play/download the output.
+ * Also: ask a question about the uploaded clip and analyze it with
+ * TwelveLabs (Pegasus) after explicit consent, polling for the
+ * AI-generated result.
  */
 import { useEffect, useRef, useState } from "react";
 import { upload } from "@vercel/blob/client";
@@ -15,6 +18,46 @@ interface Job {
   renderUrl: string | null;
   renderError: string | null;
   createdAt: number;
+}
+
+interface Analysis {
+  id: string;
+  prompt: string;
+  status: string;
+  resultText: string | null;
+  error: string | null;
+  createdAt: number;
+}
+
+const ANALYZE_CONSENT =
+  "I consent to sending this video to TwelveLabs for AI analysis.";
+
+interface Transcript {
+  id: string;
+  status: string;
+  transcript: string | null;
+  utterances: Array<{ start: number; end: number; transcript: string }>;
+  srt: string | null;
+  vtt: string | null;
+  error: string | null;
+  createdAt: number;
+}
+
+const TRANSCRIBE_CONSENT =
+  "I consent to sending this video to Deepgram for transcription.";
+
+function downloadText(filename: string, text: string, type: string) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function clock(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
 export function VideoEditPanel({ token, onClose }: { token: string; onClose: () => void }) {
@@ -30,6 +73,15 @@ export function VideoEditPanel({ token, onClose }: { token: string; onClose: () 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [jobs, setJobs] = useState<Job[]>([]);
+  const [question, setQuestion] = useState("");
+  const [analyzeConsent, setAnalyzeConsent] = useState(false);
+  const [analyzeBusy, setAnalyzeBusy] = useState(false);
+  const [analyzeError, setAnalyzeError] = useState("");
+  const [analyses, setAnalyses] = useState<Analysis[]>([]);
+  const [transcribeConsent, setTranscribeConsent] = useState(false);
+  const [transcribeBusy, setTranscribeBusy] = useState(false);
+  const [transcribeError, setTranscribeError] = useState("");
+  const [transcripts, setTranscripts] = useState<Transcript[]>([]);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
@@ -42,12 +94,33 @@ export function VideoEditPanel({ token, onClose }: { token: string; onClose: () 
     } catch { /* panel stays usable */ }
   }
 
-  useEffect(() => { void loadJobs(); }, []);
+  async function loadAnalyses() {
+    try {
+      const res = await fetch("/api/video-analyze", { headers });
+      const data = await res.json();
+      if (res.ok) setAnalyses(data.analyses ?? []);
+    } catch { /* panel stays usable */ }
+  }
+
+  async function loadTranscripts() {
+    try {
+      const res = await fetch("/api/video-transcribe", { headers });
+      const data = await res.json();
+      if (res.ok) setTranscripts(data.transcripts ?? []);
+    } catch { /* panel stays usable */ }
+  }
+
+  useEffect(() => { void loadJobs(); void loadAnalyses(); void loadTranscripts(); }, []);
   useEffect(() => {
     if (!jobs.some((j) => ["queued", "fetching", "rendering", "saving"].includes(j.renderStatus))) return;
     const t = setInterval(() => void loadJobs(), 8000);
     return () => clearInterval(t);
   }, [jobs]);
+  useEffect(() => {
+    if (!analyses.some((a) => ["queued", "processing"].includes(a.status))) return;
+    const t = setInterval(() => void loadAnalyses(), 8000);
+    return () => clearInterval(t);
+  }, [analyses]);
 
   function resetApproval() { setApproved(false); }
 
@@ -66,6 +139,8 @@ export function VideoEditPanel({ token, onClose }: { token: string; onClose: () 
       });
       setSourceUrl(blob.url);
       resetApproval();
+      setAnalyzeConsent(false);
+      setTranscribeConsent(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Upload failed.");
     } finally {
@@ -94,6 +169,55 @@ export function VideoEditPanel({ token, onClose }: { token: string; onClose: () 
       setError("Render failed to start — check connection.");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function analyze() {
+    if (!analyzeConsent || !sourceUrl) return;
+    setAnalyzeBusy(true);
+    setAnalyzeError("");
+    try {
+      const res = await fetch("/api/video-analyze", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          approved: true,
+          consent: ANALYZE_CONSENT,
+          videoUrl: sourceUrl,
+          question,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) setAnalyzeError(data.error ?? "Analysis failed to start.");
+      await loadAnalyses();
+    } catch {
+      setAnalyzeError("Analysis failed to start — check connection.");
+    } finally {
+      setAnalyzeBusy(false);
+    }
+  }
+
+  async function transcribe() {
+    if (!transcribeConsent || !sourceUrl) return;
+    setTranscribeBusy(true);
+    setTranscribeError("");
+    try {
+      const res = await fetch("/api/video-transcribe", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          approved: true,
+          consent: TRANSCRIBE_CONSENT,
+          videoUrl: sourceUrl,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) setTranscribeError(data.error ?? "Transcription failed.");
+      await loadTranscripts();
+    } catch {
+      setTranscribeError("Transcription failed — check connection.");
+    } finally {
+      setTranscribeBusy(false);
     }
   }
 
@@ -142,6 +266,97 @@ export function VideoEditPanel({ token, onClose }: { token: string; onClose: () 
         {busy ? "Starting render…" : "Approve & render edit"}
       </button>
       {error && <p className="note" role="alert">{error}</p>}
+      <hr />
+      <strong>🔍 Analyze with AI</strong>
+      <p className="note">
+        Ask a question about the uploaded clip. Analysis runs on TwelveLabs
+        (Pegasus); daily cap 10. Results are AI-generated — verify before relying on them.
+      </p>
+      <label>Question about this video
+        <input value={question} maxLength={2000}
+          onChange={(e) => setQuestion(e.target.value)}
+          placeholder="What happens in this clip? Key moments and timestamps?" />
+      </label>
+      <label>
+        <input type="checkbox" checked={analyzeConsent} disabled={!sourceUrl}
+          onChange={(e) => setAnalyzeConsent(e.target.checked)} />{" "}
+        {ANALYZE_CONSENT}
+      </label>
+      <button type="button" className="btn btn-primary"
+        disabled={!sourceUrl || !analyzeConsent || analyzeBusy || uploading}
+        onClick={() => void analyze()}>
+        {analyzeBusy ? "Starting analysis…" : "Analyze with AI"}
+      </button>
+      {analyzeError && <p className="note" role="alert">{analyzeError}</p>}
+      {analyses.length > 0 && (
+        <ul>
+          {analyses.map((analysis) => (
+            <li key={analysis.id}>
+              {new Date(analysis.createdAt).toLocaleString()} — {analysis.status}
+              {analysis.error ? ` (${analysis.error})` : ""}
+              {analysis.resultText && (
+                <div>
+                  <p className="note">AI-generated analysis (TwelveLabs Pegasus):</p>
+                  <p style={{ whiteSpace: "pre-wrap" }}>{analysis.resultText}</p>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <hr />
+      <strong>📝 Transcribe</strong>
+      <p className="note">
+        Speech-to-text for the uploaded clip via Deepgram (Nova-3); daily cap 10.
+        Transcripts are AI-generated — verify names and numbers.
+      </p>
+      <label>
+        <input type="checkbox" checked={transcribeConsent} disabled={!sourceUrl}
+          onChange={(e) => setTranscribeConsent(e.target.checked)} />{" "}
+        {TRANSCRIBE_CONSENT}
+      </label>
+      <button type="button" className="btn btn-primary"
+        disabled={!sourceUrl || !transcribeConsent || transcribeBusy || uploading}
+        onClick={() => void transcribe()}>
+        {transcribeBusy ? "Transcribing…" : "Transcribe"}
+      </button>
+      {transcribeError && <p className="note" role="alert">{transcribeError}</p>}
+      {transcripts.length > 0 && (
+        <ul>
+          {transcripts.map((record) => (
+            <li key={record.id}>
+              {new Date(record.createdAt).toLocaleString()} — {record.status}
+              {record.error ? ` (${record.error})` : ""}
+              {record.status === "completed" && (
+                <div>
+                  <p className="note">AI-generated transcript (Deepgram Nova-3):</p>
+                  {record.utterances.length > 0 ? (
+                    <ul>
+                      {record.utterances.map((u, i) => (
+                        <li key={i}>[{clock(u.start)}] {u.transcript}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p>{record.transcript || "No speech detected."}</p>
+                  )}
+                  {record.srt && (
+                    <button type="button" className="btn"
+                      onClick={() => downloadText("captions.srt", record.srt!, "application/x-subrip")}>
+                      Download SRT
+                    </button>
+                  )}
+                  {record.vtt && (
+                    <button type="button" className="btn"
+                      onClick={() => downloadText("captions.vtt", record.vtt!, "text/vtt")}>
+                      Download VTT
+                    </button>
+                  )}
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
       {jobs.length > 0 && (
         <ul>
           {jobs.map((job) => (
