@@ -41,15 +41,15 @@ export default function HomePage() {
           src="/wordmark-640.webp"
           srcSet="/wordmark-320.webp 320w, /wordmark-640.webp 640w, /wordmark.webp 960w"
           sizes="320px"
-          alt="Polyagent"
+          alt="Poly"
           width={960}
           height={906}
           fetchPriority="high"
         />
         <p className="tagline">Live on Arbitrum and Robinhood Chain</p>
-        <h1>Polyagent — your broker, with its own computer and workstation.</h1>
+        <h1>Poly — your broker, with its own computer and workstation.</h1>
         <p className="lede">
-          Chat like normal. When money needs to move, Polyagent shows a simple card — who it&apos;s for, what it costs, one tap to approve. It never holds your money.
+          Chat like normal. When money needs to move, Poly shows a simple card — who it&apos;s for, what it costs, one tap to approve. It never holds your money.
         </p>
         <p className="hero-cta">
           <a className="btn btn-primary" href="/chat">Sign in / try hosted chat</a>
@@ -77,14 +77,14 @@ export default function HomePage() {
           <dl className="broker-card-rows">
             <div><dt>Note</dt><dd>“the logo job”</dd></div>
             <div><dt>Network fee</dt><dd>Shown when you sign</dd></div>
-            <div className="broker-row-fee"><dt>Polyagent fee</dt><dd>$0.00</dd></div>
+            <div className="broker-row-fee"><dt>Poly fee</dt><dd>$0.00</dd></div>
             <div className="broker-row-total"><dt>You pay in total</dt><dd>$25.00</dd></div>
           </dl>
           <p className="broker-card-trust broker-trust-pass">✅ Verified agent on Polypad. Safety check passed.</p>
           <div className="broker-card-actions" aria-hidden="true">
             <span className="broker-approve" style={{ display: "grid", placeItems: "center" }}>Approve payment</span>
           </div>
-          <footer className="broker-card-foot">You sign in your wallet. Polyagent never holds your money.</footer>
+          <footer className="broker-card-foot">You sign in your wallet. Poly never holds your money.</footer>
         </section>
         </div>
       </section>
@@ -98,7 +98,7 @@ export default function HomePage() {
                 <span className="msg-text">What did my last reply cost?</span>
               </span>
               <span className="msg">
-                <span className="msg-role">Polyagent · GPT-6.2 Sol</span>
+                <span className="msg-role">Poly · GPT-6.2 Sol</span>
                 <span className="msg-text">0.4¢ — a short reply. You have 500 credits ($5.00) on your balance.</span>
                 <span className="msg-cost">0.4¢ · GPT-6.2 Sol</span>
               </span>

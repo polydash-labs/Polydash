@@ -21,20 +21,20 @@ const site = "https://polyagent.cloud";
 
 export const metadata: Metadata = {
   metadataBase: new URL(site),
-  title: "Polyagent",
+  title: "Poly",
   description: "A personal agent for your desktop: chat, Polypad tools, a cloud computer, local memory, routines, and an agent wallet. Live on Arbitrum and Robinhood Chain.",
   alternates: { canonical: site },
   openGraph: {
     type: "website",
-    title: "Polyagent",
+    title: "Poly",
     description: "Your own AI agent. Live on Arbitrum and Robinhood Chain.",
     url: site,
-    siteName: "Polyagent",
+    siteName: "Poly",
     images: [{ url: "/og.webp", width: 1200, height: 630, alt: "Polyagent" }],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Polyagent",
+    title: "Poly",
     description: "Your own AI agent. Live on Arbitrum and Robinhood Chain.",
     images: ["/og.webp"],
   },
@@ -49,7 +49,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             <SiteHeader />
             {children}
             <footer className="site">
-              <span>Polyagent is part of Polydash. Live on Arbitrum and Robinhood Chain. Contracts are unaudited.</span>
+              <span>Poly is part of Polydash. Live on Arbitrum and Robinhood Chain. Contracts are unaudited.</span>
               <a href="/terms">Terms</a>
               <a href="/privacy">Privacy</a>
               <a href="https://polyagent.cloud">polyagent.cloud</a>
