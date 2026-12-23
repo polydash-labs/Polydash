@@ -39,21 +39,17 @@ export default function ConnectorsPage() {
           exactly what it asks for before you approve anything.
         </p>
         <p className="conn-hero-note">
-          Connecting happens in the Polyagent desktop app (Mac &amp; Windows) — sign-in tokens stay
-          in your operating system keychain, never on polyagent.cloud. Polypad is built in and
-          works right in hosted chat.
+          Connect right here on your phone — full-page sign-in, no popups. You land back in Poly
+          chat connected; the sign-in lives in that tab only.
         </p>
       </header>
       <ConnectorCards initialStatus={initialStatus} />
       <footer className="conn-foot">
         <p>
-          Honest status, in one place: GitHub, Google, Slack, and X are ready to connect from the
-          desktop app. Google sign-in is set up for the desktop app, but Google tools in hosted
-          chat are not turned on yet. Notion and Vercel sign in from the desktop app using their
-          own login — we have not tested that sign-in end to end yet, so treat it as unproven.
-          Telegram and Discord need you to create your own free bot first (about 2 minutes), then
-          paste its token in the desktop app. Linear and Spotify are not set up yet — their
-          sign-in apps still need to be created, so they do not work today.
+          Honest status, in one place: X, GitHub, Slack, and Google connect right here on mobile.
+          Telegram and Discord work with your own free bot token (about 2 minutes to create, paste
+          it in Poly chat ••• → Wallet &amp; Connectors). Notion, Vercel, Linear, and Spotify are
+          not set up yet — their sign-in apps still need to be created, so they do not work today.
         </p>
         <p>
           Custom connector URLs and local commands are allowed in the desktop app too. Nothing is

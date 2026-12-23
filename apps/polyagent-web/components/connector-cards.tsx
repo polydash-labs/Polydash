@@ -16,6 +16,7 @@
 import { useEffect, useRef, useState } from "react";
 import { CONNECTOR_GROUPS, CONNECTORS, connectCta, type Connector } from "@/lib/connectors";
 import { ConnectorLogo } from "@/components/connector-logos";
+import { startWebConnect, type WebProvider } from "@/lib/web-connect";
 
 type Status = "checking" | "configured" | "not-set-up" | "unknown";
 
@@ -26,7 +27,6 @@ function brokerProviders(): string[] {
     // service's own login; the broker is only their fallback, so its
     // configured state says nothing about whether they work — do not
     // fetch it, and never show them as "Not set up yet" on its account.
-    if (item.nativeFirst) continue;
     if (item.connect.kind === "broker") seen.add(item.connect.provider);
   }
   return [...seen];
@@ -36,6 +36,7 @@ function statusPill(item: Connector, status: Status): { text: string; className:
   if (item.connect.kind === "builtin") return { text: "Built in", className: "conn-pill conn-pill-ok" };
   if (item.connect.kind === "token") return { text: "Desktop setup", className: "conn-pill" };
   // Neutral, not green: this login has not been tested end to end yet.
+  if (status === "not-set-up") return { text: "Not set up yet", className: "conn-pill conn-pill-off" };
   if (item.nativeFirst) return { text: "Desktop setup", className: "conn-pill" };
   if (status === "checking") return { text: "Checking…", className: "conn-pill" };
   if (status === "configured") return { text: "Ready to connect", className: "conn-pill conn-pill-ok" };
@@ -44,7 +45,7 @@ function statusPill(item: Connector, status: Status): { text: string; className:
 }
 
 function isNotSetUp(item: Connector, status: Status): boolean {
-  return !item.nativeFirst && item.connect.kind === "broker" && status === "not-set-up";
+  return item.connect.kind === "broker" && status === "not-set-up";
 }
 
 /** The steps + CTA shown in the sheet, per connector kind. Every CTA is
@@ -73,11 +74,11 @@ function sheetBody(item: Connector, status: Status): { steps: string[]; ctaLabel
     return {
       steps: [
         `First create your own free bot — about 2 minutes in ${where}.`,
-        `Then open the Polyagent desktop app: Connectors → ${item.name} → paste the bot's token.`,
-        "The token goes straight to your operating system keychain. It is never sent to polyagent.cloud.",
+        `Then in Poly chat: ••• → Wallet & Connectors → paste the bot token. Works on mobile.`,
+        "The token lives in that chat tab only and is sent per request, never stored.",
       ],
-      ctaLabel: "Get the desktop app",
-      ctaHref: cta.href,
+      ctaLabel: "Open Poly chat",
+      ctaHref: "/chat",
     };
   }
   if (item.nativeFirst) {
@@ -91,16 +92,12 @@ function sheetBody(item: Connector, status: Status): { steps: string[]; ctaLabel
       ctaHref: cta.href,
     };
   }
-  const googleNote =
-    item.connect.kind === "broker" && item.connect.provider === "google"
-      ? " Google sign-in is set up for the desktop app; Google tools in hosted chat are not turned on yet."
-      : "";
   return {
     steps: [
-      `Open the Polyagent desktop app: Connectors → ${item.name} → Sign in.`,
-      `Your browser opens ${item.name} so you can approve access there. The token stays in your operating system keychain.${googleNote}`,
+      `Tap Connect ${item.name} — this page goes to ${item.name} (full-page sign-in, works on mobile, no popup).`,
+      `Approve there and you land back in Poly chat, connected. The sign-in lives in that tab only.`,
     ],
-    ctaLabel: "Get the desktop app",
+    ctaLabel: `Connect ${item.name}`,
     ctaHref: cta.href,
   };
 }
@@ -172,9 +169,15 @@ function ConnectSheet({
         </ol>
 
         {body.ctaLabel ? (
+          item.connect.kind === "broker" && !isNotSetUp(item, status) ? (
+            <button type="button" className="btn btn-primary conn-sheet-cta" onClick={() => void startWebConnect(item.connect.kind === "broker" ? (item.connect.provider as WebProvider) : "x")}>
+              {body.ctaLabel} →
+            </button>
+          ) : (
           <a className="btn btn-primary conn-sheet-cta" href={body.ctaHref}>
             {body.ctaLabel} →
           </a>
+          )
         ) : (
           <button type="button" className="btn conn-sheet-cta" disabled>
             Not set up yet

@@ -327,13 +327,13 @@ export async function handleStart(request: Request, providerName: string, env: R
     // a per-service connector here would grant one scope while the
     // chat offers all three services, and its Drive/Calendar calls
     // would fail with 403 instead of working.
-    if (!hostedGoogleEnabled(env)) {
+    if (providerName === "google" && !hostedGoogleEnabled(env)) {
       if (wantsJson) {
         return json({ status: "setup_needed", provider: providerName, hostedEnabled: false, error: "Google tools in hosted chat are not turned on yet. Google sign-in works in the Polyagent desktop app." });
       }
       return new Response(hostedGoogleOffHtml(), { status: 200, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
     }
-    if (connectorName !== "google") return json({ error: "Web sign-in uses the combined Google connector." }, 400);
+    if (connectorName !== providerName) return json({ error: "Web sign-in uses the combined connector for that provider." }, 400);
     if (!isAllowedWebRedirect(web, url.host)) return json({ error: "Redirect not allowed." }, 400);
     redirect = web;
   } else {

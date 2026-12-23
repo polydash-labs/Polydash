@@ -46,6 +46,8 @@ import {
   type GoogleConnection,
 } from "@/lib/google-connect";
 import { researchSystemPrompt, type ResearchMode } from "@/lib/credits/research";
+import { CONNECTOR_TOOL_DEFS, connectorToolProvider } from "@/lib/connector-tools";
+import { WEB_PROVIDER_LABELS, clearWebPkce, readWebPkce, redeemWebCode, revokeWebToken, startWebConnect, type WebConnection, type WebProvider } from "@/lib/web-connect";
 import { privyEnabled } from "@/lib/privy-config";
 import { FILE_ACCEPT, extractFileText, type ExtractedFile } from "@/lib/file-extract";
 import { EmailSignInGate, WalletSignInGate } from "@/components/auth/sign-in-gate";
@@ -452,6 +454,16 @@ export default function ChatClient() {
   const googleRef = useRef<GoogleConnection | null>(null);
   const [googleError, setGoogleError] = useState("");
   const [googleBusy, setGoogleBusy] = useState(false);
+  const [webConns, setWebConns] = useState<Partial<Record<string, WebConnection>>>({});
+  const webConnsRef = useRef<Partial<Record<string, WebConnection>>>({});
+  const [connError, setConnError] = useState("");
+  const [connStatus, setConnStatus] = useState<Record<string, boolean>>({});
+  const [botToken, setBotToken] = useState<Record<string, string>>({});
+  function updateWebConn(provider: string, conn: WebConnection | null) {
+    const next = { ...webConnsRef.current };
+    if (conn) next[provider] = conn; else delete next[provider];
+    webConnsRef.current = next; setWebConns(next);
+  }
   const abortRef = useRef<AbortController | null>(null);
   const micRef = useRef<{ recorder: MediaRecorder; startedAt: number } | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -869,7 +881,23 @@ export default function ChatClient() {
   useEffect(() => {
     void (async () => {
       const status = await loadGoogleStatus();
-      if (status?.hostedEnabled) {
+      for (const prov of ["x", "github", "slack", "notion", "vercel", "linear", "spotify"] as WebProvider[]) {
+        void fetch(`/api/oauth/${prov}/status`).then((r) => r.json()).then((b) => setConnStatus((prev) => ({ ...prev, [prov]: b.configured === true }))).catch(() => {});
+      }
+      const webSaved = readWebPkce();
+      if (webSaved) {
+        const returned = parseGoogleCallbackParams(window.location.search);
+        const denied = new URLSearchParams(window.location.search).get("error");
+        window.history.replaceState(null, "", "/chat");
+        clearWebPkce();
+        if (!returned || webSaved.state !== returned.state) {
+          setConnError(denied === "access_denied" ? `${WEB_PROVIDER_LABELS[webSaved.provider]} sign-in was declined — nothing was connected.` : `${WEB_PROVIDER_LABELS[webSaved.provider]} sign-in did not finish. Try Connect again.`);
+        } else {
+          const redeemed = await redeemWebCode(webSaved.provider, returned.code, webSaved.verifier, returned.ticket);
+          if ("error" in redeemed) setConnError(redeemed.error);
+          else { setConnError(""); updateWebConn(webSaved.provider, redeemed.connection); }
+        }
+      } else if (status?.hostedEnabled) {
         await completeGoogleReturn();
       } else {
         const params = new URLSearchParams(window.location.search);
@@ -2017,7 +2045,7 @@ export default function ChatClient() {
       // runs "medium". The server validates this and drops the field
       // for models that reject it (the pre-GPT-5 line).
       reasoning: photo || file ? "none" : route.reasoning,
-      tools: photo || file ? [] : [...POLYPAD_READONLY_TOOL_DEFS, ...(google ? GOOGLE_HOSTED_TOOL_DEFS : [])],
+      tools: photo || file ? [] : [...POLYPAD_READONLY_TOOL_DEFS, ...(google ? GOOGLE_HOSTED_TOOL_DEFS : []), ...CONNECTOR_TOOL_DEFS.filter((t) => webConnsRef.current[t.provider]).map(({ provider: _p, ...d }) => d)],
     };
     // Hosted tool rounds: when the model asks for read-only Polypad
     // tools, the page runs each call through POST /api/polypad/tools
@@ -2231,6 +2259,16 @@ export default function ChatClient() {
               ? runGoogleToolCall(call, connection)
               : { id: call.id, output: "Google isn't connected in this chat — connect Google above first." };
           }
+          const connProvider = connectorToolProvider(call.name);
+          if (connProvider) {
+            const conn = webConnsRef.current[connProvider];
+            if (!conn) return { id: call.id, output: `${connProvider} isn't connected in this chat — connect it in the ••• menu first.` };
+            try {
+              const res = await fetch("/api/connectors/tools", { method: "POST", headers: { authorization: `Bearer ${conn.accessToken}`, "content-type": "application/json" }, body: JSON.stringify({ provider: connProvider, tool: call.name, args: call.arguments }) });
+              const body = (await res.json().catch(() => ({}))) as { output?: string; error?: string };
+              return { id: call.id, output: body.output ?? body.error ?? "That lookup failed." };
+            } catch { return { id: call.id, output: "That lookup failed — check your connection." }; }
+          }
           if (call.name.startsWith("polypad_")) {
             return runPolypadToolCall(call);
           }
@@ -2372,7 +2410,7 @@ export default function ChatClient() {
           <div className="chat-advanced-panel">
             <span className="balance-line">Balance <strong>{dollars(balance.balanceCents)}</strong>{balance.email ? ` · ${balance.email}` : ""}</span>
             <button type="button" className="btn poly-new" onClick={startNewChat} disabled={streaming}>＋ New chat</button>
-            <details className="chat-more"><summary>Wallet &amp; Google</summary>
+            <details className="chat-more"><summary>Wallet &amp; Connectors</summary>
       <div className="wallet-card" aria-label="Agent wallet">
         {agentWalletStatus === "none" && (
           <>
@@ -2482,6 +2520,35 @@ export default function ChatClient() {
           {googleError && <span className="notice">{googleError}</span>}
         </div>
       )}
+      <div className="wallet-card" aria-label="Connectors">
+        <strong>Connectors</strong>
+        <span>Connect on this phone — full-page sign-in, no popups. Sign-in lives in this tab only.</span>
+        {(["x", "github", "slack"] as WebProvider[]).map((prov) => (
+          <span key={prov}>
+            {webConns[prov] ? (
+              <><strong>{WEB_PROVIDER_LABELS[prov]}</strong> connected{webConns[prov]?.account ? ` as ${webConns[prov]?.account}` : ""}.{" "}
+              <button type="button" className="btn" onClick={() => { void revokeWebToken(prov, webConns[prov]!); updateWebConn(prov, null); }}>Disconnect</button></>
+            ) : connStatus[prov] === false ? (
+              <><strong>{WEB_PROVIDER_LABELS[prov]}</strong> — not set up yet.</>
+            ) : (
+              <button type="button" className="btn" onClick={() => void startWebConnect(prov)}>Connect {WEB_PROVIDER_LABELS[prov]}</button>
+            )}
+          </span>
+        ))}
+        {(["telegram", "discord"] as const).map((prov) => (
+          <span key={prov}>
+            {webConns[prov] ? (
+              <><strong>{prov === "telegram" ? "Telegram" : "Discord"}</strong> bot connected.{" "}
+              <button type="button" className="btn" onClick={() => updateWebConn(prov, null)}>Disconnect</button></>
+            ) : (
+              <><input aria-label={`${prov} bot token`} placeholder={`${prov === "telegram" ? "Telegram" : "Discord"} bot token`} value={botToken[prov] ?? ""} onChange={(e) => setBotToken((prev) => ({ ...prev, [prov]: e.target.value }))} style={{ maxWidth: "100%" }} />{" "}
+              <button type="button" className="btn" onClick={() => { const t = (botToken[prov] ?? "").trim(); if (t) { updateWebConn(prov, { accessToken: t }); setBotToken((prev) => ({ ...prev, [prov]: "" })); } }}>Connect bot</button></>
+            )}
+          </span>
+        ))}
+        <span>Notion, Vercel, Linear, Spotify: sign-in apps not set up yet — <a href="/connectors">honest status</a>.</span>
+        {connError && <span className="notice">{connError}</span>}
+      </div>
 
       </details>
 
