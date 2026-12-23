@@ -904,15 +904,20 @@ describe("camera/photo vision input (Dec 22, 2026)", () => {
     const { store, userId } = await fundedStore();
     let sent: Record<string, unknown> = {};
     const result = await runHostedChatStream(store, ENV, userId, {
-      messages: [{ role: "user", content: [{ type: "input_text", text: "Read this" }, { type: "input_image", image_url: PHOTO, detail: "high" }] }],
+      model: "gpt-6.3-astra",
+      messages: [{ role: "user", content: [{ type: "input_text", text: "Answer this photo in one line." }, { type: "input_image", image_url: PHOTO, detail: "high" }] }],
       requestId: "req-photo-1",
-    }, sseFetch([JSON.stringify({ type: "response.output_text.delta", delta: "It says HELLO" }), COMPLETED], (b) => { sent = b; }), NOW);
+    }, sseFetch([JSON.stringify({ type: "response.output_text.delta", delta: "Using Max power (GPT-6.3 Astra) for this one.\n**60%**\nVisible text dump. No QR code." }), COMPLETED], (b) => { sent = b; }), NOW);
     assert.equal(result.ok, true);
     if (!result.ok) return;
     const events = await collectEvents(result.stream);
     assert.equal(events.at(-1)?.type, "done");
     assert.match(JSON.stringify(sent.input), /input_image/);
     assert.ok(JSON.stringify(sent.input).includes(PHOTO));
+    // Scan guard: forced Luna, capped tokens, one bold line only.
+    assert.equal(sent.model, "gpt-6-luna");
+    assert.equal(sent.max_output_tokens, 60);
+    assert.equal(events.filter((e) => e.type === "delta").map((e) => e.text).join(""), "**60%**");
   });
   it("rejects remote-URL and non-image data URLs without calling OpenAI", async () => {
     const { store, userId } = await fundedStore();

@@ -585,7 +585,10 @@ export async function runHostedChat(
   if (!apiKey) {
     return { ok: false, status: 503, body: { error: "Hosted chat is not configured. Set POLYAGENT_OPENAI_API_KEY." } };
   }
-  const searchKind = parseSearch(body.search);
+  const imageCheck = validateImageInput(body.input);
+  if (imageCheck.error) return { ok: false, status: 400, body: { error: imageCheck.error } };
+  const scanOneLine = imageCheck.count > 0 && !/\b(explain|why|how|transcribe|summar|detail|step|list all|read it all)\b/i.test(typeof body.input === "string" ? body.input : textFromInput(body.input));
+  const searchKind = scanOneLine ? null : parseSearch(body.search);
   const searchPricing = hostedSearchPricing(env);
   const searchError = searchKind ? searchConfigError(searchKind, searchPricing) : null;
   if (searchError) {
@@ -596,7 +599,9 @@ export async function runHostedChat(
   // route does too — a stale client asking for grok-4.7 gets a plain
   // 400 naming the models the proxy serves, never a provider 502.
   const { models, default: defaultModel } = allowedModels(env);
-  const model = body.model ?? defaultModel;
+  // Photo turns are scan turns (Jon, Dec 22): forced fast Luna, no
+  // Max-power routing/narration, one bold line unless detail asked.
+  const model = scanOneLine && models.includes("gpt-6-luna") ? "gpt-6-luna" : body.model ?? defaultModel;
   if (!models.includes(model)) {
     return { ok: false, status: 400, body: { error: `Model ${model} is not available for hosted chat. Pick one of: ${models.join(", ")}.` } };
   }
@@ -605,8 +610,6 @@ export async function runHostedChat(
   if (pricing.inputUsdPerMillion <= 0 || pricing.outputUsdPerMillion <= 0) {
     return { ok: false, status: 503, body: { error: "Hosted chat pricing is not configured. Set POLYAGENT_CREDITS_INPUT_USD_PER_MILLION and POLYAGENT_CREDITS_OUTPUT_USD_PER_MILLION." } };
   }
-  const imageCheck = validateImageInput(body.input);
-  if (imageCheck.error) return { ok: false, status: 400, body: { error: imageCheck.error } };
   const inputText = typeof body.input === "string" ? body.input : textFromInput(body.input);
   if (!inputText && imageCheck.count === 0 || inputText.length > 200_000) {
     return { ok: false, status: 400, body: { error: "Send a prompt (input) of at most 200,000 characters." } };
@@ -626,7 +629,7 @@ export async function runHostedChat(
   const requestId = typeof body.requestId === "string" && body.requestId.length >= 8 && body.requestId.length <= 128
     ? body.requestId
     : `req_${userId}_${now}_${Math.random().toString(36).slice(2, 10)}`;
-  const maxOutputTokens = Math.min(
+  const maxOutputTokens = scanOneLine ? 60 : Math.min(
     Math.max(1, Number(body.maxOutputTokens) || pricing.maxOutputTokens),
     pricing.maxOutputTokens,
   );
@@ -1064,7 +1067,9 @@ export async function runHostedChatStream(
     return { ok: false, status: 400, body: { error: MESSAGE_TOO_LONG_ERROR } };
   }
   const { models, default: defaultModel } = allowedModels(env);
-  const model = body.model ?? defaultModel;
+  const lastUser = [...messages].reverse().find((m) => m.role === "user");
+  const scanOneLine = imageCheck.count > 0 && !/\b(explain|why|how|transcribe|summar|detail|step|list all|read it all)\b/i.test(lastUser ? messageText(lastUser.content) : "");
+  const model = scanOneLine && models.includes("gpt-6-luna") ? "gpt-6-luna" : body.model ?? defaultModel;
   if (!models.includes(model)) {
     return { ok: false, status: 400, body: { error: `Model ${model} is not available for hosted chat. Pick one of: ${models.join(", ")}.` } };
   }
@@ -1073,13 +1078,13 @@ export async function runHostedChatStream(
   if (pricing.inputUsdPerMillion <= 0 || pricing.outputUsdPerMillion <= 0) {
     return { ok: false, status: 503, body: { error: "Hosted chat pricing is not configured. Set POLYAGENT_CREDITS_INPUT_USD_PER_MILLION and POLYAGENT_CREDITS_OUTPUT_USD_PER_MILLION." } };
   }
-  const searchKind = parseSearch(body.search);
+  const searchKind = scanOneLine ? null : parseSearch(body.search);
   const searchPricing = hostedSearchPricing(env);
   const searchError = searchKind ? searchConfigError(searchKind, searchPricing) : null;
   if (searchError) {
     return { ok: false, status: 503, body: { error: searchError } };
   }
-  const maxOutputTokens = Math.min(
+  const maxOutputTokens = scanOneLine ? 60 : Math.min(
     Math.max(1, Number(body.maxOutputTokens) || pricing.maxOutputTokens),
     pricing.maxOutputTokens,
   );
@@ -1089,9 +1094,12 @@ export async function runHostedChatStream(
   const started = tryStartHosted(userId, requestId, now, pricing.perMinuteCap);
   if (!started.ok) return { ok: false, status: 429, body: { error: started.reason } };
 
-  const input: unknown[] = messages.map((m) => ({ role: m.role, content: m.content }));
+  const input: unknown[] = [
+    ...(scanOneLine ? [{ role: "system", content: "Photo scan: reply with ONLY one line, the bold answer (example: **60%**). No explanation, no visible-text dump, no QR mention, no model/cost narration." }] : []),
+    ...messages.map((m) => ({ role: m.role, content: m.content })),
+  ];
   input.push(...toolResultInputItems(parseToolResults(body.toolResults)));
-  const tools = parseTools(body.tools);
+  const tools = scanOneLine ? [] : parseTools(body.tools);
   const reserveCents = reserveCentsFor(inputText + "x".repeat(imageCheck.count * 6000), maxOutputTokens, pricing)
     + (searchKind ? searchReserveCents(searchKind, searchPricing, pricing.markupBps) : 0);
   const reserved = await store.reserveCredits(userId, requestId, reserveCents, now);
@@ -1137,8 +1145,8 @@ export async function runHostedChatStream(
           // unless the client asked for deeper (research mode sends
           // "medium"). See reasoningEffortFor for the model guard —
           // pre-GPT-5 models get no reasoning field at all.
-          ...(reasoningEffortFor(model, body.reasoning ?? "none")
-            ? { reasoning: { effort: reasoningEffortFor(model, body.reasoning ?? "none") } }
+          ...(reasoningEffortFor(model, scanOneLine ? "none" : body.reasoning ?? "none")
+            ? { reasoning: { effort: reasoningEffortFor(model, scanOneLine ? "none" : body.reasoning ?? "none") } }
             : {}),
           // Server-side search tools first (added by the proxy, never by
           // the client), then the client's function tools.
@@ -1195,6 +1203,17 @@ export async function runHostedChatStream(
       // output items (the cap count + the web fallback) and the
       // url_citation annotations the model cites.
       const citations: SearchCitation[] = [];
+      let scanBuffer = "";
+      let scanEmitted = false;
+      const emitScanLine = () => {
+        if (scanEmitted) return;
+        const lines = scanBuffer.split("\n").map((l) => l.trim()).filter(Boolean)
+          .filter((l) => !/max power|gpt-6|visible text|qr code|this reply/i.test(l));
+        const line = lines[0];
+        if (!line) return;
+        scanEmitted = true;
+        controller.enqueue(sseEncode({ type: "delta", text: line.startsWith("**") ? line : `**${line.replace(/^#+\s*/, "")}**` }));
+      };
       let webCallItems = 0;
       let xCallItems = 0;
       const releaseOnce = async () => {
@@ -1296,7 +1315,12 @@ export async function runHostedChatStream(
                   timing.firstDeltaMs = Date.now() - t0;
                   console.log(JSON.stringify({ polyagentChatTiming: { model, search: searchKind ?? "off", ...timing } }));
                 }
-                controller.enqueue(sseEncode({ type: "delta", text: event.delta }));
+                if (scanOneLine) {
+                  scanBuffer += event.delta;
+                  if (scanBuffer.includes("\n")) emitScanLine();
+                } else {
+                  controller.enqueue(sseEncode({ type: "delta", text: event.delta }));
+                }
               } else if (type === "response.output_text.annotation.added") {
                 addSearchCitation(citations, (event as Record<string, unknown>).annotation);
               } else if (type === "response.output_item.added") {
@@ -1337,6 +1361,7 @@ export async function runHostedChatStream(
                 await fail(`The hosted reply failed${typeof errObj?.message === "string" ? `: ${errObj.message}` : ""}. Your credits were not spent.`);
                 return;
               } else if (type === "response.completed") {
+                if (scanOneLine) emitScanLine();
                 const resp = event.response as Record<string, unknown> | undefined;
                 const usage = parseTokenUsage(resp?.usage);
                 if (!usage) {
