@@ -965,7 +965,7 @@ fn read_oauth_callback(mut stream: TcpStream) -> Option<OauthCallback> {
     let (status, page) = match &callback {
         Some(found) if found.error.is_empty() => (
             "200 OK",
-            "<!doctype html><meta charset=\"utf-8\"><title>Polyagent</title><body style=\"background:#0a0a0a;color:#fff;font-family:sans-serif\"><p>Polyagent is connected. You can close this window.</p>",
+            "<!doctype html><meta charset=\"utf-8\"><title>Poly</title><body style=\"background:#0a0a0a;color:#fff;font-family:sans-serif;text-align:center;padding-top:20vh\"><h1>Poly is connected ✓</h1><p>Return to the Poly app. This window will close.</p><script>setTimeout(function(){window.close()},900)</script>",
         ),
         Some(_) => (
             "200 OK",

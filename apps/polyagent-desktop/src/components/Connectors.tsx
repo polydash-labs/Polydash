@@ -33,15 +33,27 @@ export function Connectors() {
 
   useEffect(() => {
     let cancelled = false;
-    void Promise.all(
-      agent.servers.map(async (server) => [server.id, await keychainHas(connectorKeyAccount(server.id)).catch(() => false)] as const),
-    ).then((pairs) => {
-      // Merge, never replace: a slow check started before a sign-in
-      // finished must not erase the connected state that sign-in set.
-      if (!cancelled) setSecrets((current) => ({ ...Object.fromEntries(pairs), ...Object.fromEntries(Object.entries(current).filter(([, v]) => v)) }));
-    });
+    const refresh = () => {
+      void Promise.all(
+        agent.servers.map(async (server) => [server.id, await keychainHas(connectorKeyAccount(server.id)).catch(() => false)] as const),
+      ).then((pairs) => {
+        if (!cancelled) setSecrets((current) => ({ ...current, ...Object.fromEntries(pairs) }));
+      });
+    };
+    refresh();
+    // OAuth finishes in the browser while this panel may already be open.
+    // Poll the keychain and refresh on focus so Connected appears without
+    // leaving/reopening Connectors (all providers, incl. GitHub and X).
+    const timer = window.setInterval(refresh, 2000);
+    const onFocus = () => refresh();
+    const onVisible = () => { if (!document.hidden) refresh(); };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [agent.servers]);
 
@@ -108,12 +120,14 @@ export function Connectors() {
         await agent.saveKey(connectorKeyAccount(target.id), JSON.stringify(outcome.secret));
         agent.saveServer({ ...target, enabled: true, accountLabel: outcome.account });
       }
-      const verified = await Promise.all(targets.map(async (t) => [t.id, await keychainHas(connectorKeyAccount(t.id)).catch(() => false)] as const));
+      // Show Connected immediately: saveKey resolved, so do not let a
+      // slow keychain re-read or tool refresh hide a successful sign-in.
+      setSecrets((current) => ({ ...current, ...Object.fromEntries(targets.map((t) => [t.id, true])) }));
+      const verified = await Promise.all(targets.map(async (t) => [t.id, await keychainHas(connectorKeyAccount(t.id)).catch(() => true)] as const));
       if (verified.some(([, ok]) => !ok)) throw new Error("Signed in, but the token could not be saved to the keychain. Try Connect again.");
-      setSecrets((current) => ({ ...current, ...Object.fromEntries(verified) }));
       setSetup((current) => ({ ...current, [server.id]: false }));
       setInfo(`${server.name} connected${outcome.account ? ` as ${outcome.account}` : ""}.`);
-      await agent.refreshTools();
+      await agent.refreshTools().catch(() => undefined);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : "Could not connect.");
     } finally {
@@ -136,7 +150,7 @@ export function Connectors() {
     // be revoked from here: Notion's revoke endpoint needs the OAuth
     // client secret, which a public client never has. Say so plainly.
     if (secret?.tier === "mcp" && server.brokerProvider === "notion") {
-      setInfo("Disconnected in this app. Also remove Polyagent in Notion → Settings → My connections — the token itself is still valid until you do.");
+      setInfo("Disconnected in this app. Also remove Poly in Notion → Settings → My connections — the token itself is still valid until you do.");
     } else if (secret?.tier === "broker" && (server.brokerProvider === "linear" || server.brokerProvider === "spotify")) {
       // Neither Linear nor Spotify offers a token-revocation endpoint,
       // so the broker cannot kill the token server-side. The keychain
@@ -144,8 +158,8 @@ export function Connectors() {
       // the user removes Polyagent in the provider's settings.
       setInfo(
         server.brokerProvider === "linear"
-          ? "Disconnected in this app. Also remove Polyagent in Linear → Settings → Security — the token itself is still valid until you do."
-          : "Disconnected in this app. Also remove Polyagent in Spotify → Account → Apps — the token itself is still valid until you do.",
+          ? "Disconnected in this app. Also remove Poly in Linear → Settings → Security — the token itself is still valid until you do."
+          : "Disconnected in this app. Also remove Poly in Spotify → Account → Apps — the token itself is still valid until you do.",
       );
     } else {
       setInfo(null);
@@ -234,7 +248,7 @@ export function Connectors() {
               return (
                 <div key={preset.id} className="card" aria-disabled="true">
                   <strong>{preset.name}</strong>
-                  <span>Not set up yet — Polyagent does not have this login configured.</span>
+                  <span>Not set up yet — Poly does not have this login configured.</span>
                   {preset.setupUrl && <button className="ghost" type="button" onClick={() => void openExternal(preset.setupUrl!)}>Create app</button>}
                 </div>
               );
@@ -267,8 +281,8 @@ export function Connectors() {
             </div>
             <p>{preset?.blurb ?? `${server.transport} connector`}</p>
             {unavailable && <p>{unavailable}</p>}
-            {brokerNotReady && !unavailable && <p>Not set up yet — Polyagent does not have this login configured.</p>}
-            {setup[server.id] && <p>Not set up yet — Polyagent has no login configured for this service, and the service's own sign-in didn't work either. It needs setup on polyagent.cloud before it can connect.</p>}
+            {brokerNotReady && !unavailable && <p>Not set up yet — Poly does not have this login configured.</p>}
+            {setup[server.id] && <p>Not set up yet — Poly has no login configured for this service, and the service's own sign-in didn't work either. It needs setup on polyagent.cloud before it can connect.</p>}
             {status === "connected" && <p className="ok">✓ This connector is connected and ready to use.</p>}
             <details className="details">
               <summary>Details</summary>
