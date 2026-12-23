@@ -2370,53 +2370,12 @@ export default function ChatClient() {
           <span aria-hidden="true" />
         </button>
         <span className="poly-identity"><PolyAvatar size={36} /><span><strong>Poly</strong><small>{streaming ? "writing…" : "here to help"}</small></span></span>
-        <span className="balance-line" title={balance.email ?? undefined}>
-          <strong>{dollars(balance.balanceCents)}</strong>
-        </span>
-        {balance.trialEnabled && balance.trialGrantedAt == null && !trialHidden && (
-          <button type="button" className="btn" onClick={claimTrial} disabled={claimingTrial}>
-            {claimingTrial ? "Claiming…" : "Get your free $5"}
-          </button>
-        )}
-        {trialError && <span className="notice">{trialError}</span>}
-        {trialNotice && <span className="notice">{trialNotice}</span>}
-        <button type="button" className="btn poly-new" onClick={startNewChat} disabled={streaming} aria-label="New chat">＋ New</button>
         <details className="chat-advanced">
-          <summary aria-label="Advanced settings">•••</summary>
+          <summary aria-label="Profile and settings">•••</summary>
           <div className="chat-advanced-panel">
-            <a className="btn" href={topUpHref(token)}>Top up</a>
-            <a className="btn" href="/credits/usage">Usage</a>
-            <label className="chat-model">
-          <span className="chat-model-label">Model</span>
-          <select aria-label="Model" value={model} onChange={(event) => setModel(event.target.value)} disabled={streaming}>
-            {models.map((m) => (
-              <option key={m} value={m}>{modelLabel(m)}</option>
-            ))}
-          </select>
-        </label>
-        <label className="chat-model">
-          <span className="chat-model-label">Mode</span>
-          <select aria-label="Mode" value={mode} onChange={(event) => setMode(event.target.value as ResearchMode)} disabled={streaming}>
-            <option value="chat">Chat (fast)</option>
-            <option value="research">Research (deep, searches the web)</option>
-          </select>
-        </label>
-        <label className="chat-model">
-          <span className="chat-model-label">Web search</span>
-          <select aria-label="Web search" value={mode === "research" ? "web" : search} onChange={(event) => setSearch(event.target.value as SearchChoice)} disabled={streaming || mode === "research"}>
-            <option value="off">Off</option>
-            <option value="web">Auto (only when needed)</option>
-          </select>
-        </label>
-                  </div>
-        </details>
-      </div>
-      {loadError && <p className="notice">{loadError}</p>}
-
-      {/* The agent wallet, in chat — not buried in settings. Read-only:
-          balances and the daily limit come from the public on-chain read
-          of the wallet linked to this account. Sending stays off. */}
-      <details className="chat-more"><summary>Wallet &amp; Google</summary>
+            <span className="balance-line">Balance <strong>{dollars(balance.balanceCents)}</strong>{balance.email ? ` · ${balance.email}` : ""}</span>
+            <button type="button" className="btn poly-new" onClick={startNewChat} disabled={streaming}>＋ New chat</button>
+            <details className="chat-more"><summary>Wallet &amp; Google</summary>
       <div className="wallet-card" aria-label="Agent wallet">
         {agentWalletStatus === "none" && (
           <>
@@ -2481,6 +2440,11 @@ export default function ChatClient() {
             <button type="button" className="btn" onClick={() => void loadAgentWallet(token)}>
               Refresh
             </button>
+            {balance.trialEnabled && balance.trialGrantedAt == null && !trialHidden && (
+              <button type="button" className="btn" onClick={claimTrial} disabled={claimingTrial}>{claimingTrial ? "Claiming…" : "Get your free $5"}</button>
+            )}
+            {trialError && <span className="notice">{trialError}</span>}
+            {trialNotice && <span className="notice">{trialNotice}</span>}
             <a className="btn" href={topUpHref(token)}>Top up</a>
           </>
         )}
@@ -2523,7 +2487,95 @@ export default function ChatClient() {
       )}
 
       </details>
-      <div className="chat-layout">
+
+            <a className="btn" href={topUpHref(token)}>Top up</a>
+            <a className="btn" href="/credits/usage">Usage</a>
+            <details className="chat-quick-wrap"><summary>More actions</summary><div className="chat-quick" aria-label="Polypad actions">
+            <button
+              type="button"
+              className="btn"
+              disabled={streaming}
+              title="Every transaction you can do in chat"
+              onClick={() => setActionPanel({ kind: "picker" })}
+            >
+              All transactions
+            </button>
+            {recents.slice(0, 3).map((contact) => (
+              <button
+                key={`again-${contact.agentId ?? contact.name}`}
+                type="button"
+                className="btn"
+                disabled={streaming}
+                title={`Pay ${contact.name} again`}
+                onClick={() =>
+                  setInput(
+                    `Pay ${contact.name} $${contact.lastAmountUsd ?? ""}`.trimEnd(),
+                  )
+                }
+              >
+                Pay again: {contact.nickname}
+              </button>
+            ))}
+            {POLYPAD_QUICK_ACTIONS.map((chip) => (
+              <button
+                key={chip.label}
+                type="button"
+                className="btn"
+                disabled={streaming}
+                title={chip.label === "Pay an agent" ? "Pick from the agent directory" : chip.example}
+                onClick={() =>
+                  chip.label === "Pay an agent"
+                    ? setPicker({ candidates: null, amountUsd: null, note: null, message: null })
+                    : setInput(chip.example)
+                }
+              >
+                {chip.label}
+              </button>
+            ))}
+            {google && GOOGLE_HOSTED_QUICK_ACTIONS.map((chip) => (
+              <button
+                key={chip.label}
+                type="button"
+                className="btn"
+                disabled={streaming}
+                title={chip.example}
+                onClick={() => setInput(chip.example)}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div></details>
+            <label className="chat-model">
+          <span className="chat-model-label">Model</span>
+          <select aria-label="Model" value={model} onChange={(event) => setModel(event.target.value)} disabled={streaming}>
+            {models.map((m) => (
+              <option key={m} value={m}>{modelLabel(m)}</option>
+            ))}
+          </select>
+        </label>
+        <label className="chat-model">
+          <span className="chat-model-label">Mode</span>
+          <select aria-label="Mode" value={mode} onChange={(event) => setMode(event.target.value as ResearchMode)} disabled={streaming}>
+            <option value="chat">Chat (fast)</option>
+            <option value="research">Research (deep, searches the web)</option>
+          </select>
+        </label>
+        <label className="chat-model">
+          <span className="chat-model-label">Web search</span>
+          <select aria-label="Web search" value={mode === "research" ? "web" : search} onChange={(event) => setSearch(event.target.value as SearchChoice)} disabled={streaming || mode === "research"}>
+            <option value="off">Off</option>
+            <option value="web">Auto (only when needed)</option>
+          </select>
+        </label>
+                  </div>
+        </details>
+      </div>
+      {loadError && <p className="notice">{loadError}</p>}
+
+      {/* The agent wallet, in chat — not buried in settings. Read-only:
+          balances and the daily limit come from the public on-chain read
+          of the wallet linked to this account. Sending stays off. */}
+            <div className="chat-layout">
         {drawerOpen && (
           <div className="chat-drawer-backdrop" aria-hidden="true" onClick={() => setDrawerOpen(false)} />
         )}
@@ -3017,61 +3069,7 @@ export default function ChatClient() {
             />
           )}
 
-          <details className="chat-quick-wrap"><summary>More actions</summary><div className="chat-quick" aria-label="Polypad actions">
-            <button
-              type="button"
-              className="btn"
-              disabled={streaming}
-              title="Every transaction you can do in chat"
-              onClick={() => setActionPanel({ kind: "picker" })}
-            >
-              All transactions
-            </button>
-            {recents.slice(0, 3).map((contact) => (
-              <button
-                key={`again-${contact.agentId ?? contact.name}`}
-                type="button"
-                className="btn"
-                disabled={streaming}
-                title={`Pay ${contact.name} again`}
-                onClick={() =>
-                  setInput(
-                    `Pay ${contact.name} $${contact.lastAmountUsd ?? ""}`.trimEnd(),
-                  )
-                }
-              >
-                Pay again: {contact.nickname}
-              </button>
-            ))}
-            {POLYPAD_QUICK_ACTIONS.map((chip) => (
-              <button
-                key={chip.label}
-                type="button"
-                className="btn"
-                disabled={streaming}
-                title={chip.label === "Pay an agent" ? "Pick from the agent directory" : chip.example}
-                onClick={() =>
-                  chip.label === "Pay an agent"
-                    ? setPicker({ candidates: null, amountUsd: null, note: null, message: null })
-                    : setInput(chip.example)
-                }
-              >
-                {chip.label}
-              </button>
-            ))}
-            {google && GOOGLE_HOSTED_QUICK_ACTIONS.map((chip) => (
-              <button
-                key={chip.label}
-                type="button"
-                className="btn"
-                disabled={streaming}
-                title={chip.example}
-                onClick={() => setInput(chip.example)}
-              >
-                {chip.label}
-              </button>
-            ))}
-          </div></details>
+          
 
           {realtime?.enabled ? (
             <RealtimeVoicePanel

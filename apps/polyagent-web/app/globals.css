@@ -1444,3 +1444,8 @@ header.site nav .btn { padding: 6px 14px; border-radius: 999px; font-size: 14px;
 }
 .chat-composer label { order: 2; } .chat-plus-wrap { order: 1; }
 .chat-mic { order: 3; } .chat-send, .chat-stop { order: 4; }
+/* Chat = Poly header, messages, composer only (Jon, Dec 22). */
+.chat-advanced-panel { max-height: min(78dvh, 720px); overflow: auto; width: min(92vw, 380px); }
+.chat-advanced-panel .wallet-card { display: grid; gap: 10px; }
+.chat-advanced-panel .balance-line { display: block; }
+.chat-thread-head, .chat-costs { display: none; }
