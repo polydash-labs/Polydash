@@ -16,6 +16,7 @@ import { parseConnectorSecret } from "../lib/oauth";
 import { validateBotToken } from "../lib/bot-validate";
 import { brokerStatus, connectServer, revokeConnectorSecret } from "../lib/oauth-flow";
 import { keychainGet, keychainHas, oauthListen, oauthWait, openExternal } from "../lib/platform";
+import { APP_VERSION } from "../lib/version";
 import { useAgent } from "../state";
 
 export function Connectors() {
@@ -30,14 +31,31 @@ export function Connectors() {
   const [info, setInfo] = useState<string | null>(null);
   const [keyDraftFor, setKeyDraftFor] = useState<string | null>(null);
   const [keyDraft, setKeyDraft] = useState("");
+  const [cardError, setCardError] = useState<Record<string, string>>({});
 
   useEffect(() => {
     let cancelled = false;
     const refresh = () => {
       void Promise.all(
-        agent.servers.map(async (server) => [server.id, await keychainHas(connectorKeyAccount(server.id)).catch(() => false)] as const),
+        agent.servers.map(async (server) => {
+          // A keychain read error must not flip Connected to Not
+          // connected: keep the last known value on failure.
+          const has = await keychainHas(connectorKeyAccount(server.id)).catch(() => null);
+          return [server.id, has] as const;
+        }),
       ).then((pairs) => {
-        if (!cancelled) setSecrets((current) => ({ ...current, ...Object.fromEntries(pairs) }));
+        if (cancelled) return;
+        const known = pairs.filter(([, has]) => has !== null) as [string, boolean][];
+        setSecrets((current) => ({ ...current, ...Object.fromEntries(known) }));
+        // Heal: token saved but enabled flag lost (restart mid-save or
+        // an older build) reads as Not connected forever. Disconnect
+        // deletes the token, so secret + disabled is always safe to
+        // re-enable.
+        for (const [id, has] of known) {
+          if (!has) continue;
+          const server = agent.servers.find((item) => item.id === id);
+          if (server && !server.enabled) agent.saveServer({ ...server, enabled: true });
+        }
       });
     };
     refresh();
@@ -93,6 +111,7 @@ export function Connectors() {
 
   async function connect(server: McpServerConfig) {
     setFormError(null);
+    setCardError((current) => ({ ...current, [server.id]: "" }));
     setBusy(server.id);
     try {
       if (!server.auth || server.auth === "none") {
@@ -129,7 +148,12 @@ export function Connectors() {
       setInfo(`${server.name} connected${outcome.account ? ` as ${outcome.account}` : ""}.`);
       await agent.refreshTools().catch(() => undefined);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : "Could not connect.");
+      const message = err instanceof Error ? err.message : "Could not connect.";
+      setFormError(message);
+      // Also on the card itself: the top-of-panel error is off-screen
+      // when the user is scrolled down to X/Vercel, so a failed
+      // sign-in looked like nothing happened.
+      setCardError((current) => ({ ...current, [server.id]: message }));
     } finally {
       setBusy(null);
     }
@@ -225,7 +249,7 @@ export function Connectors() {
     <div className="stage">
       <div className="panel">
         <h3>Connect a service</h3>
-        <p>Signing in opens the browser. You approve there, and the app comes back signed in. Tokens stay in the OS keychain.</p>
+        <p>Signing in opens the browser. You approve there, and the app comes back signed in. Tokens stay in the OS keychain. <span className="mono">Poly v{APP_VERSION}</span></p>
         {formError && <p className="error">{formError}</p>}
         {info && <p>{info}</p>}
         <div className="cards">
@@ -284,6 +308,7 @@ export function Connectors() {
             {brokerNotReady && !unavailable && <p>Not set up yet — Poly does not have this login configured.</p>}
             {setup[server.id] && <p>Not set up yet — Poly has no login configured for this service, and the service's own sign-in didn't work either. It needs setup on polyagent.cloud before it can connect.</p>}
             {status === "connected" && <p className="ok">✓ This connector is connected and ready to use.</p>}
+            {cardError[server.id] && <p className="error">{cardError[server.id]}</p>}
             <details className="details">
               <summary>Details</summary>
               <p className="mono">{server.transport === "stdio" ? server.command : server.url || "No remote address yet"}</p>

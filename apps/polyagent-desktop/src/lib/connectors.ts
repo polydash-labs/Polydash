@@ -234,6 +234,11 @@ export function customServer(input: {
 }
 
 export function connectorStatus(server: McpServerConfig, hasSecret: boolean): ConnectorStatus {
+  // A saved token IS the connection. Disconnect deletes the token, so
+  // secret-present + enabled=false only happens when the enabled flag
+  // was lost (restart mid-save, older build) — showing "Not connected"
+  // then strands a working login. The panel heals the flag on sight.
+  if (secretNeedsAuth(server.auth) && hasSecret) return "connected";
   if (!server.enabled) return "off";
   if (secretNeedsAuth(server.auth) && !hasSecret) return "needs_secret";
   return "connected";

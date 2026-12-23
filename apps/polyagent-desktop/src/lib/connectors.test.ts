@@ -103,7 +103,7 @@ describe("connectors", () => {
     const github = { ...serverFromPreset(CONNECTOR_PRESETS[1]), enabled: true };
     expect(connectorStatus(github, false)).toBe("needs_secret");
     expect(connectorStatus(github, true)).toBe("connected");
-    expect(connectorStatus({ ...github, enabled: false }, true)).toBe("off");
+    expect(connectorStatus({ ...github, enabled: false }, true)).toBe("connected"); // saved token is the connection; flag heals
   });
 
   it("toggles tools and builds a custom server", () => {
