@@ -3,6 +3,7 @@ import { getAccountStore } from "@/lib/account-store";
 import { json, requireSession } from "@/lib/credits/http";
 import { deepgramConfigured, probeDeepgram } from "@/lib/deepgram";
 import { probeTwelveLabs, twelvelabsConfigured } from "@/lib/twelvelabs";
+import { muxConfigured, muxSigningConfigured } from "@/lib/mux";
 
 export const runtime = "nodejs";
 
@@ -29,6 +30,7 @@ export async function GET(request: Request) {
         configured,
         twelvelabs: { configured },
         deepgram: { configured: deepgram },
+        mux: { configured: muxConfigured(), signedPlayback: true, signingConfigured: muxSigningConfigured() },
       }),
     );
   }

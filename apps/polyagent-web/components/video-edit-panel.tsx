@@ -83,6 +83,9 @@ export function VideoEditPanel({ token, onClose }: { token: string; onClose: () 
   const [transcribeError, setTranscribeError] = useState("");
   const [transcripts, setTranscripts] = useState<Transcript[]>([]);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const muxFileRef = useRef<HTMLInputElement | null>(null);
+  const [muxConsent, setMuxConsent] = useState(false);
+  const [muxMsg, setMuxMsg] = useState("");
 
   const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
 
@@ -146,6 +149,22 @@ export function VideoEditPanel({ token, onClose }: { token: string; onClose: () 
     } finally {
       setUploading(false);
     }
+  }
+
+  async function pickLargeFile(file: File | undefined) {
+    if (!file) return;
+    if (!muxConsent) { setMuxMsg("Check the Mux consent box first."); return; }
+    setUploading(true); setMuxMsg("Preparing private Mux upload…");
+    try {
+      const res = await fetch("/api/video-upload", { method: "POST", headers,
+        body: JSON.stringify({ approved: true, consentMux: true, fileName: file.name, fileSizeBytes: file.size }) });
+      const data = await res.json();
+      if (!res.ok || !data.uploadUrl) { setMuxMsg(data.error || "Couldn't start the Mux upload."); return; }
+      setMuxMsg(`Uploading ${(file.size/1024/1024).toFixed(0)} MB privately to Mux… keep this open.`);
+      const put = await fetch(data.uploadUrl, { method: "PUT", body: file });
+      setMuxMsg(put.ok ? "Uploaded to Mux ✓ Processing privately (signed playback)." : "Mux upload failed — try again on Wi-Fi.");
+    } catch { setMuxMsg("Couldn't upload to Mux. Try again."); }
+    finally { setUploading(false); }
   }
 
   async function render() {
@@ -234,6 +253,17 @@ export function VideoEditPanel({ token, onClose }: { token: string; onClose: () 
         {uploading ? "Uploading…" : sourceUrl ? `Replace video (${fileName})` : "Upload video"}
       </button>
       {sourceUrl && <video src={sourceUrl} controls playsInline style={{ maxWidth: "100%", maxHeight: 240 }} />}
+      <p className="note">Large / long video (over 200 MB): upload privately to Mux with signed playback.</p>
+      <label>
+        <input type="checkbox" checked={muxConsent} onChange={(e) => setMuxConsent(e.target.checked)} />{" "}
+        I consent to Mux private storage/playback of this video
+      </label>
+      <input ref={muxFileRef} type="file" accept="video/*" hidden
+        onChange={(e) => void pickLargeFile(e.target.files?.[0])} />
+      <button type="button" className="btn" disabled={uploading || !muxConsent} onClick={() => muxFileRef.current?.click()}>
+        Upload large video (Mux)
+      </button>
+      {muxMsg && <p className="note">{muxMsg}</p>}
       <label>Trim start (sec)
         <input type="number" min={0} value={trimStart} onChange={(e) => { setTrimStart(Number(e.target.value)); resetApproval(); }} />
       </label>
