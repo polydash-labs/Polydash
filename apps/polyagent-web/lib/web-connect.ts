@@ -28,20 +28,21 @@ export function buildWebStartUrl(origin: string, provider: WebProvider, state: s
 export async function startWebConnect(provider: WebProvider): Promise<void> {
   const { verifier, challenge } = await createPkcePair();
   const state = createOAuthState();
-  try { sessionStorage.setItem(KEY, JSON.stringify({ provider, state, verifier })); } catch {}
+  try { localStorage.setItem(KEY, JSON.stringify({ provider, state, verifier, at: Date.now() })); } catch {}
   window.location.href = buildWebStartUrl(window.location.origin, provider, state, challenge);
 }
 
 export function readWebPkce(): { provider: WebProvider; state: string; verifier: string } | null {
   try {
-    const raw = sessionStorage.getItem(KEY);
+    const raw = localStorage.getItem(KEY) ?? sessionStorage.getItem(KEY);
     if (!raw) return null;
     const p = JSON.parse(raw);
     if (!(WEB_PROVIDERS as readonly string[]).includes(p.provider)) return null;
+    if (typeof p.at === "number" && Date.now() - p.at > 15 * 60 * 1000) return null;
     return p;
   } catch { return null; }
 }
-export function clearWebPkce(): void { try { sessionStorage.removeItem(KEY); } catch {} }
+export function clearWebPkce(): void { try { localStorage.removeItem(KEY); sessionStorage.removeItem(KEY); } catch {} }
 
 async function postJson(url: string, body: Record<string, unknown>) {
   const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });

@@ -236,7 +236,7 @@ describe("x broker", () => {
     assert.equal(calls, 0);
   });
 
-  it("sends X through the PKCE authorize URL with read-only scopes", async () => {
+  it("sends X through the PKCE authorize URL with read+write scopes (posting approval-gated)", async () => {
     const start = await handleStart(
       new Request(`https://polyagent.cloud/api/oauth/x/start?state=state-value-1&code_challenge=${challenge}&connector=x&desktop_redirect=http://127.0.0.1:43123/callback`),
       "x",
@@ -246,8 +246,8 @@ describe("x broker", () => {
     assert.equal(start.status, 302);
     const location = new URL(start.headers.get("location") ?? "");
     assert.equal(location.origin + location.pathname, "https://x.com/i/oauth2/authorize");
-    assert.equal(location.searchParams.get("scope"), "tweet.read users.read offline.access");
-    assert.equal(location.searchParams.get("scope")?.includes("tweet.write"), false);
+    assert.equal(location.searchParams.get("scope"), "tweet.read tweet.write users.read offline.access");
+    assert.equal(location.searchParams.get("scope")?.includes("tweet.write"), true); // posting is approval-gated in chat
     assert.equal(location.searchParams.get("code_challenge"), challenge);
     assert.equal(location.searchParams.get("code_challenge_method"), "S256");
     assert.equal(location.searchParams.get("redirect_uri"), "https://polyagent.cloud/api/oauth/x/callback");

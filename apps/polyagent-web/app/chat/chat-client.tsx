@@ -48,6 +48,7 @@ import {
 } from "@/lib/google-connect";
 import { researchSystemPrompt, type ResearchMode } from "@/lib/credits/research";
 import { CONNECTOR_TOOL_DEFS, connectorToolProvider } from "@/lib/connector-tools";
+import { connectorStatusPrompt, parseConnectMarkers, CONNECTOR_CAPABILITIES } from "@/lib/connector-status";
 import { WEB_PROVIDER_LABELS, clearWebPkce, readWebPkce, redeemWebCode, revokeWebToken, startWebConnect, type WebConnection, type WebProvider } from "@/lib/web-connect";
 import { privyEnabled } from "@/lib/privy-config";
 import { FILE_ACCEPT, extractFileText, type ExtractedFile } from "@/lib/file-extract";
@@ -465,6 +466,7 @@ export default function ChatClient() {
     const next = { ...webConnsRef.current };
     if (conn) next[provider] = conn; else delete next[provider];
     webConnsRef.current = next; setWebConns(next);
+    try { sessionStorage.setItem("poly:web-conns", JSON.stringify(next)); } catch {}
   }
   const abortRef = useRef<AbortController | null>(null);
   const micRef = useRef<{ recorder: MediaRecorder; startedAt: number } | null>(null);
@@ -886,6 +888,7 @@ export default function ChatClient() {
       for (const prov of ["x", "github", "slack", "notion", "vercel", "linear", "spotify"] as WebProvider[]) {
         void fetch(`/api/oauth/${prov}/status`).then((r) => r.json()).then((b) => setConnStatus((prev) => ({ ...prev, [prov]: b.configured === true }))).catch(() => {});
       }
+      try { const savedConns = JSON.parse(sessionStorage.getItem("poly:web-conns") ?? "{}"); if (savedConns && typeof savedConns === "object") { webConnsRef.current = savedConns; setWebConns(savedConns); } } catch {}
       const webSaved = readWebPkce();
       if (webSaved) {
         const returned = parseGoogleCallbackParams(window.location.search);
@@ -897,13 +900,16 @@ export default function ChatClient() {
         } else {
           const redeemed = await redeemWebCode(webSaved.provider, returned.code, webSaved.verifier, returned.ticket);
           if ("error" in redeemed) setConnError(redeemed.error);
-          else { setConnError(""); updateWebConn(webSaved.provider, redeemed.connection); }
+          else { setConnError(`${WEB_PROVIDER_LABELS[webSaved.provider]} connected${redeemed.connection.account ? ` as ${redeemed.connection.account}` : ""} — ask Poly to use it.`); updateWebConn(webSaved.provider, redeemed.connection); void fetch(`/api/oauth/${webSaved.provider}/status`).then((r) => r.json()).then((b) => setConnStatus((prev) => ({ ...prev, [webSaved.provider]: b.configured === true }))).catch(() => {}); }
         }
       } else if (status?.hostedEnabled) {
         await completeGoogleReturn();
       } else {
         const params = new URLSearchParams(window.location.search);
-        if (params.get("code") || params.get("error")) window.history.replaceState(null, "", "/chat");
+        if (params.get("code") || params.get("error")) {
+          window.history.replaceState(null, "", "/chat");
+          if (!status?.hostedEnabled) setConnError("Sign-in returned here but this browser lost the connect session (common when the provider app took over on mobile). Tap Connect again in Wallet & Connectors — stay in this browser tab.");
+        }
       }
     })();
   }, [loadGoogleStatus, completeGoogleReturn]);
@@ -2015,9 +2021,14 @@ export default function ChatClient() {
     // sentence first (a preamble) so words hit the screen immediately
     // while the search/tool round runs.
     const speedPrompt = "Answer directly and right away when you can. Only use web search or a tool when the answer truly needs current facts or a lookup you cannot do from the conversation. Before any web search or tool call, first say one short sentence about what you are checking, so the user sees progress immediately instead of a blank wait.";
-    const systemPrompt = mode === "research"
+    const connPrompt = connectorStatusPrompt([
+      ...(["x", "github", "slack"] as WebProvider[]).map((prov) => ({ provider: prov, label: WEB_PROVIDER_LABELS[prov], configured: connStatus[prov] ?? null, connected: Boolean(webConnsRef.current[prov]), account: webConnsRef.current[prov]?.account, capability: CONNECTOR_CAPABILITIES[prov] })),
+      { provider: "google", label: "Google", configured: googleStatus?.configured ?? null, hostedEnabled: googleStatus?.hostedEnabled, connected: Boolean(google), account: google?.account, capability: CONNECTOR_CAPABILITIES.google },
+      { provider: "instagram", label: "Instagram", configured: false, connected: false, capability: CONNECTOR_CAPABILITIES.instagram },
+    ]);
+    const systemPrompt = (mode === "research"
       ? `${basePrompt}\n\n${speedPrompt}\n\n${researchSystemPrompt()}${google ? `\n\n${googleHostedPrompt()}` : ""}`
-      : `${basePrompt}\n\n${speedPrompt}` + (google ? `\n\n${googleHostedPrompt()}` : "");
+      : `${basePrompt}\n\n${speedPrompt}` + (google ? `\n\n${googleHostedPrompt()}` : "")) + `\n\n${connPrompt}`;
     const wantsDetail = /\b(explain|why|how|transcribe|summar|detail|step|list all|read it all)\b/i.test(text);
     const oneLineRule = wantsDetail
       ? "Be concise and warm. Short paragraphs only."
@@ -2265,6 +2276,11 @@ export default function ChatClient() {
           if (connProvider) {
             const conn = webConnsRef.current[connProvider];
             if (!conn) return { id: call.id, output: `${connProvider} isn't connected in this chat — connect it in the ••• menu first.` };
+            if (call.name === "x_post") {
+              const text = typeof call.arguments.text === "string" ? call.arguments.text : "";
+              if (!text || !window.confirm(`Post this exact text to X as ${conn.account ?? "your account"}?\n\n${text}`))
+                return { id: call.id, output: "User did not approve the exact post text. Nothing was posted." };
+            }
             try {
               const res = await fetch("/api/connectors/tools", { method: "POST", headers: { authorization: `Bearer ${conn.accessToken}`, "content-type": "application/json" }, body: JSON.stringify({ provider: connProvider, tool: call.name, args: call.arguments }) });
               const body = (await res.json().catch(() => ({}))) as { output?: string; error?: string };
@@ -2412,6 +2428,7 @@ export default function ChatClient() {
           <div className="chat-advanced-panel">
             <span className="balance-line">Balance <strong>{dollars(balance.balanceCents)}</strong>{balance.email ? ` · ${balance.email}` : ""}</span>
             <button type="button" className="btn poly-new" onClick={startNewChat} disabled={streaming}>＋ New chat</button>
+            {connError && <p className="notice" role="alert">{connError}</p>}
             <details className="chat-more"><summary>Wallet &amp; Connectors</summary>
       <div className="wallet-card" aria-label="Agent wallet">
         {agentWalletStatus === "none" && (
@@ -2895,7 +2912,10 @@ export default function ChatClient() {
                           {message.status ?? "Thinking…"}
                         </p>
                       )}
-                      <Markdown text={message.content} />
+                      <Markdown text={parseConnectMarkers(message.content).clean} />
+                      {message.role === "assistant" && parseConnectMarkers(message.content).providers.filter((prov) => !webConns[prov] && prov !== "google" && prov !== "instagram").map((prov) => (
+                        <button key={prov} type="button" className="btn" onClick={() => void startWebConnect(prov as WebProvider)}>Connect {WEB_PROVIDER_LABELS[prov as WebProvider] ?? prov}</button>
+                      ))}
                       {isStreamingReply && message.content.trim() && (
                         <span className="msg-streaming" role="status">
                           <span className="msg-caret" aria-hidden="true" />

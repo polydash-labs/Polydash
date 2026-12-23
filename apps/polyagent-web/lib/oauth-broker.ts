@@ -53,7 +53,7 @@ export const CONNECTOR_SCOPES: Record<string, readonly string[]> = {
     "search:read.public",
     "reactions:read",
   ],
-  x: ["tweet.read", "users.read", "offline.access"],
+  x: ["tweet.read", "tweet.write", "users.read", "offline.access"],
   notion: [],
   vercel: ["openid", "email", "offline_access"],
   // Linear has one read scope for everything read-only; there is no
