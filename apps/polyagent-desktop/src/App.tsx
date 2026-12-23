@@ -110,7 +110,7 @@ export function App() {
       </div>
       <aside className={menuOpen ? "sidebar open" : "sidebar"}>
         <div className="brand">
-          <div className="mark"><img src="/mascot.webp" alt="" width={40} height={40} /></div>
+          <div className="mark"><img src="/mascot-avatar.webp?v=2" alt="" width={44} height={44} style={{ borderRadius: "50%" }} /></div>
           <div>
             <h1>Polyagent</h1>
             <p>Live on Arbitrum and Robinhood Chain</p>
@@ -517,7 +517,7 @@ function Chat() {
         {agent.messages.map((message, index) => (
           <article key={message.id} className={message.role === "user" ? "msg user" : "msg"}>
             <div className="who who-row">
-              {message.role === "assistant" && <Mascot size={28} />}
+              {message.role === "assistant" && <Mascot size={34} />}
               <span>{message.role === "tool" ? "Tool" : message.role === "user" ? "You" : "Polyagent"}</span>
             </div>
             {message.role === "tool" ? <ToolBody content={message.content} /> : (
@@ -545,7 +545,7 @@ function Chat() {
         ))}
         {agent.draft && (
           <article className="msg">
-            <div className="who who-row"><Mascot mood="think" size={28} /><span>Polyagent</span></div>
+            <div className="who who-row"><Mascot mood="think" size={34} /><span>Polyagent</span></div>
             <Markdown text={agent.draft} />
           </article>
         )}

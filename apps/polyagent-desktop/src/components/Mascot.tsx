@@ -5,7 +5,7 @@ export function Mascot({
   mood?: "idle" | "think";
   size?: number;
 }) {
-  const src = mood === "think" ? "/mascot-green.webp" : "/mascot.webp";
+  const src = size < 80 ? "/mascot-avatar.webp?v=2" : mood === "think" ? "/mascot-green.webp" : "/mascot.webp";
   return (
     <div className={`mascot mascot-${mood}`} style={{ width: size }} aria-hidden>
       <img src={src} alt="" width={size} height={size} />

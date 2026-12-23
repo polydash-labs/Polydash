@@ -317,7 +317,7 @@ function syncSignature(convs: Conversation[]): string {
 function PolyAvatar({ size = 34 }: { size?: number }) {
   return (
     // eslint-disable-next-line @next/next/no-img-element
-    <img className="poly-avatar" src="/mascot.webp" alt="Poly" width={size} height={size} />
+    <img className="poly-avatar" src="/mascot-avatar.webp?v=2" alt="Poly" width={size} height={size} />
   );
 }
 
@@ -2404,7 +2404,7 @@ export default function ChatClient() {
           <span aria-hidden="true" />
           <span aria-hidden="true" />
         </button>
-        <span className="poly-identity"><PolyAvatar size={36} /><span><strong>Poly</strong><small>{streaming ? "writing…" : "here to help"}</small></span></span>
+        <span className="poly-identity"><PolyAvatar size={44} /><span><strong>Poly</strong><small>{streaming ? "writing…" : "here to help"}</small></span></span>
         <details className="chat-advanced">
           <summary aria-label="Profile and settings">•••</summary>
           <div className="chat-advanced-panel">
@@ -2847,7 +2847,7 @@ export default function ChatClient() {
           )}
           {!active || active.messages.length === 0 ? (
             <div className="chat-empty">
-              <PolyAvatar size={76} />
+              <PolyAvatar size={88} />
               <h2>Hi, I&rsquo;m Poly</h2>
               <p className="note">Ask me anything — or tap <strong>+</strong> and show me a photo. I&rsquo;ll answer in one line.</p>
             </div>
@@ -2871,7 +2871,7 @@ export default function ChatClient() {
                   className={`${message.role === "user" ? "msg msg-user" : "msg msg-assistant"}${meta.groupStart ? " msg-group-start" : " msg-grouped"}${meta.groupEnd ? " msg-group-end" : ""}${isScanAnswer ? " msg-scan-answer" : ""}`}
                 >
                   {meta.groupStart && (
-                    <p className="msg-role">{message.role === "user" ? "You" : <><PolyAvatar size={22} /> Poly</>}</p>
+                    <p className="msg-role">{message.role === "user" ? "You" : <><PolyAvatar size={28} /> Poly</>}</p>
                   )}
                   {message.role === "user" ? (
                     <>
