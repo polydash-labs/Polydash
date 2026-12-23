@@ -184,7 +184,7 @@ export function App() {
           <button className="ghost theme-btn" type="button" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
             {theme === "dark" ? "Light theme" : "Dark theme"}
           </button>
-          <div className="version">Polyagent {APP_VERSION}</div>
+          <div className="version">Poly {APP_VERSION}</div>
         </div>
       </aside>
       <main className="main">
@@ -1356,6 +1356,7 @@ function Settings() {
   const [folder, setFolder] = useState("");
   const [folderError, setFolderError] = useState<string | null>(null);
   const [update, setUpdate] = useState<string | null>(null);
+  const [updating, setUpdating] = useState(false);
   const [keyError, setKeyError] = useState<string | null>(null);
   function storeKey(account: string, secret: string, clear: () => void) {
     void agent.saveKey(account, secret).then(() => {
@@ -1366,8 +1367,8 @@ function Settings() {
   return (
     <div className="stage">
       <div className="panel">
-        <img className="wordmark" src="/wordmark.webp" alt="Polyagent" />
-        <p className="about-copy">Polyagent {APP_VERSION} · Live on Arbitrum and Robinhood Chain. polyagent.cloud</p>
+        <img className="wordmark" src="/wordmark.webp" alt="Poly" />
+        <p className="about-copy">Poly {APP_VERSION} · Live on Arbitrum and Robinhood Chain. polyagent.cloud</p>
       </div>
       <div className="panel">
         <h3>Account</h3>
@@ -1491,7 +1492,7 @@ function Settings() {
       <div className="panel">
         <h3>Updates</h3>
         <p>The installed app checks for a new version and, if one is available, downloads and installs it, then restarts.</p>
-        <button className="ghost" type="button" onClick={() => { void agent.checkUpdates().then(setUpdate).catch((error: Error) => setUpdate(error.message)); }}>Check for updates</button>
+        <button className="primary" type="button" disabled={updating} onClick={() => { setUpdating(true); setUpdate("Checking for updates…"); void agent.checkUpdates().then(setUpdate).catch((error: Error) => setUpdate(error.message)).finally(() => setUpdating(false)); }}>{updating ? "Updating…" : "Update now"}</button>
         {update && <p>{update}</p>}
       </div>
       <details className="panel details-panel">
