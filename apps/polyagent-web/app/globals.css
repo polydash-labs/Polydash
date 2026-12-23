@@ -1389,7 +1389,7 @@ header.site nav .btn { padding: 6px 14px; border-radius: 999px; font-size: 14px;
 }
 
 /* Poly declutter (Dec 22, 2026): Muse-simple chat. */
-.poly-avatar { flex: 0 0 auto; border-radius: 12px; }
+.poly-avatar { flex: 0 0 auto; border-radius: 50%; object-fit: cover; object-position: center; background: #000; }
 .poly-identity { display: inline-flex; align-items: center; gap: 10px; margin-right: auto; }
 .poly-identity strong { font-size: 19px; display: block; line-height: 1.1; }
 .poly-identity small { color: var(--muted); font-size: 12px; display: block; }

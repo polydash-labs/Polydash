@@ -1010,16 +1010,16 @@ function parseTools(value: unknown): Array<{ type: "function"; name: string; des
  *    HOSTED_FIRST_EVENT_TIMEOUT_MS of the previous one;
  *  - aborts the upstream request when OpenAI takes longer than
  *    HOSTED_FETCH_TIMEOUT_MS to answer the initial POST at all.
- * All three bounds sit inside the stream route's maxDuration (60 s),
+ * All three bounds sit inside the stream route's maxDuration (120 s),
  * so the server — not the platform — ends a stalled turn cleanly.
  */
-export const HOSTED_FIRST_EVENT_TIMEOUT_MS = 45_000;
+export const HOSTED_FIRST_EVENT_TIMEOUT_MS = 75_000;
 /** Thinking heartbeat cadence while no upstream event has arrived.
  *  5 s (was 15 s): the first beat now goes out the moment the pump
  *  starts, and a 5 s cadence keeps proxies from buffering the stream
  *  and proves liveness sooner on a slow first token. */
-export const HOSTED_HEARTBEAT_MS = 5_000;
-export const HOSTED_FETCH_TIMEOUT_MS = 45_000;
+export const HOSTED_HEARTBEAT_MS = 2_000;
+export const HOSTED_FETCH_TIMEOUT_MS = 75_000;
 
 export interface HostedStreamOpts {
   /** Override the first-event watchdog (tests only). */
@@ -1112,89 +1112,11 @@ export async function runHostedChatStream(
     };
   }
 
-  // The initial POST has its own deadline: without one, a hung
-  // connection left the whole turn pending forever before the first
-  // byte. The race (not just the signal) bounds mocks that ignore
-  // the abort signal too.
-  const fetchTimeoutMs = opts.fetchTimeoutMs ?? HOSTED_FETCH_TIMEOUT_MS;
-  const upstreamController = new AbortController();
-  const onRequestAbort = () => upstreamController.abort();
-  signal?.addEventListener("abort", onRequestAbort, { once: true });
-  let fetchTimedOut = false;
-  let fetchTimer: ReturnType<typeof setTimeout> | undefined;
-  const fetchTimeout = new Promise<never>((_, reject) => {
-    fetchTimer = setTimeout(() => {
-      fetchTimedOut = true;
-      upstreamController.abort();
-      reject(new Error("openai fetch timeout"));
-    }, fetchTimeoutMs);
-  });
-  fetchTimeout.catch(() => { /* fetch won the race; nothing to do */ });
-  let response: Response;
-  try {
-    response = await Promise.race([
-      fetchImpl(OPENAI_RESPONSES_URL, {
-        method: "POST",
-        headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
-        body: JSON.stringify({
-          model,
-          input,
-          max_output_tokens: maxOutputTokens,
-          stream: true,
-          // Interactive chat is latency-first: explicit effort "none"
-          // unless the client asked for deeper (research mode sends
-          // "medium"). See reasoningEffortFor for the model guard —
-          // pre-GPT-5 models get no reasoning field at all.
-          ...(reasoningEffortFor(model, scanOneLine ? "none" : body.reasoning ?? "none")
-            ? { reasoning: { effort: reasoningEffortFor(model, scanOneLine ? "none" : body.reasoning ?? "none") } }
-            : {}),
-          // Server-side search tools first (added by the proxy, never by
-          // the client), then the client's function tools.
-          // parallel_tool_calls: independent lookups in one round, not
-          // one serial round-trip each.
-          ...((searchKind || tools.length > 0)
-            ? {
-                tools: [...(searchKind ? searchServerTools(searchKind) : []), ...tools],
-                parallel_tool_calls: true,
-              }
-            : {}),
-        }),
-        signal: upstreamController.signal,
-      }),
-      fetchTimeout,
-    ]);
-  } catch (err) {
-    await store.releaseReserve(userId, requestId, reserveCents, now);
-    finishHosted(userId);
-    if (signal?.aborted) return { ok: false, status: 499, body: { error: "The hosted reply was cancelled. Your credits were not spent." } };
-    if (fetchTimedOut) return { ok: false, status: 502, body: { error: "OpenAI took too long to answer. Your credits were not spent." } };
-    void err;
-    return { ok: false, status: 502, body: { error: "Could not reach OpenAI. Your credits were not spent." } };
-  } finally {
-    if (fetchTimer) clearTimeout(fetchTimer);
-    signal?.removeEventListener("abort", onRequestAbort);
-  }
-  if (!response.ok) {
-    const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-    await store.releaseReserve(userId, requestId, reserveCents, now);
-    finishHosted(userId);
-    const message = typeof payload.error === "object" && payload.error !== null && "message" in payload.error
-      ? String((payload.error as { message: unknown }).message)
-      : `OpenAI returned ${response.status}.`;
-    return { ok: false, status: response.status === 402 || response.status === 429 ? 502 : response.status, body: { error: `Hosted chat is unavailable: ${message} Your credits were not spent.` } };
-  }
-  timing.openaiHeadersMs = Date.now() - t0;
-  if (!response.body) {
-    await store.releaseReserve(userId, requestId, reserveCents, now);
-    finishHosted(userId);
-    return { ok: false, status: 502, body: { error: "OpenAI returned no reply stream. Your credits were not spent." } };
-  }
-
-  const upstream = response.body;
   let closed = false;
+  const upstreamControllerRef: { current?: AbortController } = {};
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
-      const reader = upstream.getReader();
+      let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
       const decoder = new TextDecoder();
       let buffer = "";
       let finished = false;
@@ -1241,7 +1163,7 @@ export async function runHostedChatStream(
         finished = true;
         clearTimers();
         await releaseOnce();
-        try { reader.cancel(); } catch { /* already closed */ }
+        try { void reader?.cancel(); } catch { /* already closed */ }
         try { controller.enqueue(sseEncode({ type: "error", message })); } catch { /* consumer gone */ }
         try { controller.close(); } catch { /* already closed */ }
       };
@@ -1254,7 +1176,7 @@ export async function runHostedChatStream(
         finished = true;
         clearTimers();
         await releaseOnce();
-        try { reader.cancel(); } catch { /* already closed */ }
+        try { void reader?.cancel(); } catch { /* already closed */ }
         try { controller.close(); } catch { /* already closed */ }
       };
       heartbeat = setInterval(() => {
@@ -1283,8 +1205,85 @@ export async function runHostedChatStream(
       };
       signal?.addEventListener("abort", () => void abort(), { once: true });
       try {
+    // The initial POST has its own deadline: without one, a hung
+    // connection left the whole turn pending forever before the first
+    // byte. The race (not just the signal) bounds mocks that ignore
+    // the abort signal too.
+    const fetchTimeoutMs = opts.fetchTimeoutMs ?? HOSTED_FETCH_TIMEOUT_MS;
+    const upstreamController = new AbortController();
+    upstreamControllerRef.current = upstreamController;
+    const onRequestAbort = () => upstreamController.abort();
+    signal?.addEventListener("abort", onRequestAbort, { once: true });
+    let fetchTimedOut = false;
+    let fetchTimer: ReturnType<typeof setTimeout> | undefined;
+    const fetchTimeout = new Promise<never>((_, reject) => {
+      fetchTimer = setTimeout(() => {
+        fetchTimedOut = true;
+        upstreamController.abort();
+        reject(new Error("openai fetch timeout"));
+      }, fetchTimeoutMs);
+    });
+    fetchTimeout.catch(() => { /* fetch won the race; nothing to do */ });
+    let response: Response;
+    try {
+      response = await Promise.race([
+        fetchImpl(OPENAI_RESPONSES_URL, {
+          method: "POST",
+          headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
+          body: JSON.stringify({
+            model,
+            input,
+            max_output_tokens: maxOutputTokens,
+            stream: true,
+            // Interactive chat is latency-first: explicit effort "none"
+            // unless the client asked for deeper (research mode sends
+            // "medium"). See reasoningEffortFor for the model guard —
+            // pre-GPT-5 models get no reasoning field at all.
+            ...(reasoningEffortFor(model, scanOneLine ? "none" : body.reasoning ?? "none")
+              ? { reasoning: { effort: reasoningEffortFor(model, scanOneLine ? "none" : body.reasoning ?? "none") } }
+              : {}),
+            // Server-side search tools first (added by the proxy, never by
+            // the client), then the client's function tools.
+            // parallel_tool_calls: independent lookups in one round, not
+            // one serial round-trip each.
+            ...((searchKind || tools.length > 0)
+              ? {
+                  tools: [...(searchKind ? searchServerTools(searchKind) : []), ...tools],
+                  parallel_tool_calls: true,
+                }
+              : {}),
+          }),
+          signal: upstreamController.signal,
+        }),
+        fetchTimeout,
+      ]);
+    } catch (err) {
+      void err;
+      if (signal?.aborted) { await abort(); return; }
+      await fail(fetchTimedOut
+        ? "OpenAI took too long to answer. Your credits were not spent."
+        : "Could not reach OpenAI. Your credits were not spent.");
+      return;
+    } finally {
+      if (fetchTimer) clearTimeout(fetchTimer);
+      signal?.removeEventListener("abort", onRequestAbort);
+    }
+    if (!response.ok) {
+      const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+      const message = typeof payload.error === "object" && payload.error !== null && "message" in payload.error
+        ? String((payload.error as { message: unknown }).message)
+        : `OpenAI returned ${response.status}.`;
+      await fail(`Hosted chat is unavailable: ${message} Your credits were not spent.`);
+      return;
+    }
+    timing.openaiHeadersMs = Date.now() - t0;
+    if (!response.body) {
+      await fail("OpenAI returned no reply stream. Your credits were not spent.");
+      return;
+    }
+    reader = response.body.getReader();
         for (;;) {
-          const { done, value } = await reader.read();
+          const { done, value } = await reader!.read();
           if (done) break;
           buffer += decoder.decode(value, { stream: true });
           let boundary = buffer.indexOf("\n\n");
@@ -1460,6 +1459,7 @@ export async function runHostedChatStream(
       }
     },
     cancel() {
+      upstreamControllerRef.current?.abort();
       // Consumer stopped reading (client disconnected): release the
       // reserve; the pump's abort path handles the rest.
       void (async () => {

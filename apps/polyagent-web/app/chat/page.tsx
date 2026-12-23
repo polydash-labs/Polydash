@@ -19,15 +19,6 @@ export const metadata = pageMetadata(
 export default function ChatPage() {
   return (
     <main className="prose chat-page">
-      <h1>Hosted chat</h1>
-      <p>
-        Chat with a hosted model, paid in Poly credits — every reply shows
-        its cost, no AI key needed. Chats save in this browser; turn on
-        sync with a passphrase to carry them across devices, locked so
-        only you can read them (forget the passphrase and synced chats
-        can&rsquo;t be read back). <a href="/routines">Routines</a> run on
-        schedule and report to their inbox.
-      </p>
       <ChatClient />
     </main>
   );

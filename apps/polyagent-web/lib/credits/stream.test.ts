@@ -292,7 +292,7 @@ describe("hosted chat stream (POST /api/credits/chat/stream)", () => {
     assert.equal((await store.getCreditAccount(userId))?.balanceCents, 10_000);
   });
 
-  it("returns a 502 before the first event when OpenAI rejects the request, and releases the reserve", async () => {
+  it("emits an error event when OpenAI rejects the request, and releases the reserve", async () => {
     const { store, userId } = await fundedStore();
     const result = await runHostedChatStream(
       store, ENV, userId,
@@ -300,8 +300,11 @@ describe("hosted chat stream (POST /api/credits/chat/stream)", () => {
       (async () => new Response(JSON.stringify({ error: { message: "bad model" } }), { status: 400 })) as typeof fetch,
       NOW,
     );
-    assert.equal(result.ok, false);
-    if (!result.ok) assert.equal(result.status, 400);
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    const events = await collectEvents(result.stream);
+    assert.equal(events.at(-1)?.type, "error");
+    assert.match(String(events.at(-1)?.message), /bad model/);
     assert.equal((await store.getCreditAccount(userId))?.balanceCents, 10_000);
   });
 
@@ -374,7 +377,7 @@ describe("hosted chat stream (POST /api/credits/chat/stream)", () => {
     assert.equal(events.at(-1)?.type, "done");
   });
 
-  it("returns a 502 quickly when the OpenAI request never answers", async () => {
+  it("streams thinking immediately, then an error event, when OpenAI headers never arrive", async () => {
     const { store, userId } = await fundedStore();
     const neverFetch = (() => new Promise(() => {})) as typeof fetch;
     const started = Date.now();
@@ -384,12 +387,56 @@ describe("hosted chat stream (POST /api/credits/chat/stream)", () => {
       neverFetch,
       NOW,
       undefined,
-      { fetchTimeoutMs: 60 },
+      { fetchTimeoutMs: 60, heartbeatMs: 20 },
     );
+    // Stream returns at once (heartbeat flushes headers) instead of
+    // blocking on upstream headers past the client's deadline.
     assert.equal(Date.now() - started < 2_000, true);
-    assert.equal(result.ok, false);
-    if (!result.ok) assert.equal(result.status, 502);
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    const events = await collectEvents(result.stream);
+    assert.equal(events[0]?.type, "thinking");
+    assert.equal(events.at(-1)?.type, "error");
+    assert.match(String(events.at(-1)?.message), /too long/);
     assert.equal((await store.getCreditAccount(userId))?.balanceCents, 10_000);
+  });
+
+  it("heartbeats before slow upstream headers, then answers the photo in one line", async () => {
+    const { store, userId } = await fundedStore();
+    let headersArrived = false;
+    const slowFetch = (async () => {
+      await new Promise((r) => setTimeout(r, 250));
+      headersArrived = true;
+      return new Response(
+        `data: ${JSON.stringify({ type: "response.output_text.delta", delta: "**25**" })}\n\ndata: ${COMPLETED}\n\n`,
+        { status: 200, headers: { "content-type": "text/event-stream" } },
+      );
+    }) as typeof fetch;
+    const result = await runHostedChatStream(
+      store, ENV, userId,
+      { messages: [{ role: "user", content: [
+        { type: "input_text", text: "Answer this photo in one line." },
+        { type: "input_image", image_url: "data:image/jpeg;base64,/9j/2Q==" },
+      ] }], requestId: "req-slow-vision-1" },
+      slowFetch,
+      NOW,
+      undefined,
+      { heartbeatMs: 30 },
+    );
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    const reader = result.stream.getReader();
+    const first = await reader.read();
+    assert.equal(headersArrived, false);
+    assert.match(new TextDecoder().decode(first.value), /"thinking"/);
+    let rest = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      rest += new TextDecoder().decode(value);
+    }
+    assert.match(rest, /\*\*25\*\*/);
+    assert.match(rest, /"done"/);
   });
 });
 

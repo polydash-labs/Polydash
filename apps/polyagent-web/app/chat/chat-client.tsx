@@ -82,8 +82,8 @@ const MAX_MESSAGE_CHARS = 32_000;
 // First-response deadline for a chat turn: if the server hasn't
 // answered at all in this long, surface an error instead of spinning
 // on "Thinking…" forever (Grok live test, Dec 13 2026: 50 s+ at $0).
-const FIRST_RESPONSE_TIMEOUT_MS = 30_000;
-const AUTO_SEND_KEY = "polyagent:chat:auto-send-attach:v1";
+const FIRST_RESPONSE_TIMEOUT_MS = 60_000;
+const AUTO_SEND_KEY = "polyagent:chat:auto-send-attach:v2";
 
 interface SearchCounts {
   webCalls: number;
@@ -311,17 +311,11 @@ function syncSignature(convs: Conversation[]): string {
   return convs.map((conv) => `${conv.id}:${conv.updatedAt}:${conv.messages.length}`).join(",");
 }
 
-/** Poly — the friendly face of the chat. Pure inline SVG, no asset. */
+/** Poly — the real site mascot (glossy black creature, green glow). */
 function PolyAvatar({ size = 34 }: { size?: number }) {
   return (
-    <svg className="poly-avatar" width={size} height={size} viewBox="0 0 48 48" role="img" aria-label="Poly">
-      <rect x="4" y="6" width="40" height="36" rx="14" fill="#00e676" />
-      <circle cx="17" cy="22" r="3.2" fill="#06281a" />
-      <circle cx="31" cy="22" r="3.2" fill="#06281a" />
-      <path d="M16 31c2.5 3 5.5 4.5 8 4.5S29.5 34 32 31" fill="none" stroke="#06281a" strokeWidth="3" strokeLinecap="round" />
-      <circle cx="11" cy="29" r="2.6" fill="#7dffc4" opacity=".8" />
-      <circle cx="37" cy="29" r="2.6" fill="#7dffc4" opacity=".8" />
-    </svg>
+    // eslint-disable-next-line @next/next/no-img-element
+    <img className="poly-avatar" src="/mascot.webp" alt="Poly" width={size} height={size} />
   );
 }
 
@@ -363,10 +357,10 @@ export default function ChatClient() {
   const [attachedFile, setAttachedFile] = useState<ExtractedFile | null>(null);
   // Smooth attach (Dec 22, 2026): instant preview while the photo is
   // compressed / the file is extracted on-device, then (by default)
-  // auto-send — one tap from camera roll to answer. Toggle persists.
+  // attach first so Jon can type a question, then Send. Auto-send is opt-in.
   const [attachBusy, setAttachBusy] = useState<"photo" | "file" | null>(null);
   const [autoSendAttach, setAutoSendAttach] = useState<boolean>(() =>
-    typeof window === "undefined" ? true : localStorage.getItem(AUTO_SEND_KEY) !== "off",
+    typeof window === "undefined" ? false : localStorage.getItem(AUTO_SEND_KEY) === "on",
   );
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [failedTurn, setFailedTurn] = useState<{ text: string; photo: { dataUrl: string; name: string } | null; file: ExtractedFile | null } | null>(null);
@@ -1756,6 +1750,7 @@ export default function ChatClient() {
       const photo = { dataUrl: await photoToDataUrl(file), name: file.name || "Photo" };
       setAttachedPhoto(photo);
       if (autoSendAttach) void send(input, { photo });
+      else requestAnimationFrame(() => composerRef.current?.focus());
     } catch {
       setAttachedPhoto(null);
       setStreamError("That photo could not be read — try a JPEG or PNG photo.");
@@ -1774,6 +1769,7 @@ export default function ChatClient() {
       setAttachedFile(extracted);
       setAttachedPhoto(null);
       if (autoSendAttach) void send(input, { file: extracted });
+      else requestAnimationFrame(() => composerRef.current?.focus());
     } catch (err) {
       setStreamError(err instanceof Error ? err.message : "That file could not be read.");
     } finally {
@@ -1817,6 +1813,7 @@ export default function ChatClient() {
       setAttachedFile(null);
       stopCamera();
       if (autoSendAttach) void send(input, { photo });
+      else requestAnimationFrame(() => composerRef.current?.focus());
     } catch {
       setStreamError("That photo could not be read — try again.");
     } finally {
@@ -3096,7 +3093,7 @@ export default function ChatClient() {
             <div className="chat-photo-preview" role="status" aria-live="polite">
               {attachedPhoto && <img src={attachedPhoto.dataUrl} alt="Attached photo preview" decoding="async" />}
               <span>
-                {attachBusy === "photo" ? "Preparing photo on this device…" : attachBusy === "file" ? "Reading file on this device…" : attachedPhoto ? "Photo ready — not stored." : attachedFile ? <>File ready: <strong>{attachedFile.name}</strong> ({attachedFile.text.length.toLocaleString("en-US")} characters{attachedFile.truncated ? ", truncated" : ""}) — read on this device, never uploaded.</> : ""}
+                {attachBusy === "photo" ? "Preparing photo on this device…" : attachBusy === "file" ? "Reading file on this device…" : attachedPhoto ? "Photo ready — type a question or tap Send." : attachedFile ? <>File ready: <strong>{attachedFile.name}</strong> ({attachedFile.text.length.toLocaleString("en-US")} characters{attachedFile.truncated ? ", truncated" : ""}) — read on this device, never uploaded.</> : ""}
               </span>
               {attachBusy && <span className="attach-spinner" aria-hidden="true" />}
               {!attachBusy && (attachedPhoto || attachedFile) && (
@@ -3143,7 +3140,7 @@ export default function ChatClient() {
                 onChange={(event) => setInput(event.target.value)}
                 placeholder={attachedPhoto ? "Ask about this photo, or just send…" : attachedFile ? "Ask about this file, or just send…" : "Message Poly…"}
                 rows={1}
-                disabled={streaming || voiceLive}
+                disabled={voiceLive}
                 onPaste={(event) => {
                   const item = [...event.clipboardData.items].find((i) => i.type.startsWith("image/"));
                   const pasted = item?.getAsFile();
