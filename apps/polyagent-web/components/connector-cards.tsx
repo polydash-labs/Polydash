@@ -40,7 +40,6 @@ function statusPill(item: Connector, status: Status): { text: string; className:
   if (item.nativeFirst) return { text: "Desktop setup", className: "conn-pill" };
   if (status === "checking") return { text: "Checking…", className: "conn-pill" };
   if (status === "configured") return { text: "Ready to connect", className: "conn-pill conn-pill-ok" };
-  if (status === "not-set-up") return { text: "Not set up yet", className: "conn-pill conn-pill-off" };
   return { text: "Status unknown", className: "conn-pill" };
 }
 
