@@ -2,7 +2,7 @@ import ChatClient from "./chat-client";
 import { pageMetadata } from "@/lib/page-metadata";
 
 export const metadata = pageMetadata(
-  "Hosted chat · Polyagent",
+  "Chat with Poly",
   "Chat with a hosted model, paid in Poly credits — every reply shows its cost. Chats save here, or sync across devices locked with your passphrase.",
   "/chat",
 );
