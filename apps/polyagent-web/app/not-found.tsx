@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Page not found · Polyagent",
+  title: "Page not found · Poly",
   description: "Nothing on polyagent.cloud lives at this address.",
   robots: { index: false, follow: false },
 };

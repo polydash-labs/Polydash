@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Video edit panel for Polyagent chat: upload a clip (direct to
+ * Video edit panel for Poly chat: upload a clip (direct to
  * Vercel Blob), set trim/caption/title/aspect, preview the spec,
  * approve, render via Shotstack, poll, play/download the output.
  * Also: ask a question about the uploaded clip and analyze it with

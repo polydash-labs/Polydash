@@ -155,7 +155,7 @@ export function SiteHeader() {
     <header className="site">
       <Link className="brand" href="/">
         <img src="/mascot-avatar.webp?v=2" alt="" width={44} height={44} style={{ borderRadius: "50%" }} />
-        <strong>Polyagent</strong>
+        <strong>Poly</strong>
       </Link>
       <nav className="nav-desktop" aria-label="Main">
         {LINKS.map((link) =>

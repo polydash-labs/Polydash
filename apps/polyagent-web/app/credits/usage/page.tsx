@@ -2,7 +2,7 @@ import UsageClient from "./usage-client";
 import { pageMetadata } from "@/lib/page-metadata";
 
 export const metadata = pageMetadata(
-  "Your API usage · Polyagent",
+  "Your API usage · Poly",
   "Every hosted API call on your account — chat, search, voice, image, and Polypad tool calls — with the model, tokens, and cost.",
   "/credits/usage",
 );
@@ -29,7 +29,7 @@ export default function UsagePage() {
       </p>
       <UsageClient />
       <p>
-        <a href="/credits/pay">Top up Polyagent Chat Credits →</a>
+        <a href="/credits/pay">Top up Poly Chat Credits →</a>
       </p>
     </main>
   );

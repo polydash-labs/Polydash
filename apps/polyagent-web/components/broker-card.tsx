@@ -74,7 +74,7 @@ export function BrokerCardView({
    * this card may be a different one, so this never gates Approve.
    */
   limitsLeft?: { leftUsd: number; capUsd: number } | null;
-  /** Polyagent session token, for the signing flow. */
+  /** Poly session token, for the signing flow. */
   token?: string | null;
   onAction: (
     card: BrokerCard,
@@ -250,7 +250,7 @@ export function BrokerCardView({
               <div><dt>To</dt><dd>{card.fields.recipient_address.slice(0, 8)}…{card.fields.recipient_address.slice(-6)}</dd></div>
             )}
             {card.fields.sender_address && (
-              <div><dt>From</dt><dd>Polyagent agent wallet {card.fields.sender_address.slice(0, 8)}…{card.fields.sender_address.slice(-6)}</dd></div>
+              <div><dt>From</dt><dd>Poly agent wallet {card.fields.sender_address.slice(0, 8)}…{card.fields.sender_address.slice(-6)}</dd></div>
             )}
             {card.fields.per_payment_cap_usdc && (
               <div><dt>Your caps</dt><dd>{card.fields.per_payment_cap_usdc} USDC each · {card.fields.daily_cap_usdc} USDC/day ({card.fields.spent_today_usdc} sent today)</dd></div>
@@ -276,7 +276,7 @@ export function BrokerCardView({
           <dd>{card.fees.network_estimate_usd != null ? `~$${card.fees.network_estimate_usd}` : card.fields.mode === "mainnet" ? "Paid in USDC on Arc mainnet (gas is USDC)" : card.type === "usdc_pay" || card.fields.network ? "Paid in test USDC on Arc" : "Shown when you sign"}</dd>
         </div>
         <div className="broker-row-fee">
-          <dt>Polyagent fee</dt>
+          <dt>Poly fee</dt>
           <dd>
             ${card.fees.broker_fee_usd}
             {Number(card.fees.broker_fee_usd) > 0 && card.fees.broker_fee_bps > 0
@@ -454,14 +454,14 @@ export function BrokerCardView({
 
       <footer className="broker-card-foot">
         {card.fields.mode === "mainnet"
-          ? "Arc mainnet · real USDC — sent from Polyagent's agent wallet under hard caps ($1 per payment, $5 per day). Payments can't be undone."
+          ? "Arc mainnet · real USDC — sent from Poly's agent wallet under hard caps ($1 per payment, $5 per day). Payments can't be undone."
           : card.type === "usdc_pay" || card.fields.network
             ? "Arc testnet demo — test USDC only, no real money. Say \"real USDC\" for Arc mainnet."
           : card.type === "info"
             ? "Read-only — nothing was sent or signed."
             : card.type === "link"
-              ? "This finishes on the page above, signed by you. Polyagent never holds your money."
-              : "You sign in your wallet. Polyagent never holds your money."}
+              ? "This finishes on the page above, signed by you. Poly never holds your money."
+              : "You sign in your wallet. Poly never holds your money."}
       </footer>
     </section>
   );

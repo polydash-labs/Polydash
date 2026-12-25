@@ -244,7 +244,7 @@ async function DownloadsSection() {
           </>
         ) : (
           <>
-            No Polyagent release is published yet. Builds will appear on{" "}
+            No Poly release is published yet. Builds will appear on{" "}
             <a href={RELEASES_PAGE}>GitHub Releases</a> when a <span className="mono">polyagent-v</span> tag is pushed.
           </>
         )}
@@ -258,7 +258,7 @@ function Download({ os, asset }: { os: string; asset: { name: string; browser_do
     return (
       <a className="download" href={RELEASES_PAGE}>
         <strong>{os}</strong>
-        <span>No installer in the latest Polyagent release. See GitHub Releases.</span>
+        <span>No installer in the latest Poly release. See GitHub Releases.</span>
       </a>
     );
   }

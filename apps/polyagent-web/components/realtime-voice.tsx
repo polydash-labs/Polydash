@@ -409,7 +409,7 @@ export default function RealtimeVoicePanel({
         <div className="voice-transcript" aria-label="Voice transcript">
           {turns.map((turn, i) => (
             <p key={i} className={turn.role === "user" ? "msg-text" : "msg-thinking"}>
-              <strong>{turn.role === "user" ? "You" : "Polyagent"}:</strong> {turn.content}
+              <strong>{turn.role === "user" ? "You" : "Poly"}:</strong> {turn.content}
             </p>
           ))}
         </div>

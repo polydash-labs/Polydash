@@ -1,7 +1,7 @@
 // Wallet sign-in session markers in the browser.
 //
 // Two pieces of state, kept separate on purpose:
-// - "polyagent:session" holds the Polyagent session token (same key the
+// - "polyagent:session" holds the Poly session token (same key the
 //   Privy flow uses in app/chat/chat-client.tsx and
 //   app/credits/pay/pay-client.tsx, so a wallet sign-in is a normal
 //   sign-in to the rest of the site).

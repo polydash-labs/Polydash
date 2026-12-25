@@ -2,7 +2,7 @@ import RoutinesClient from "./routines-client";
 import { pageMetadata } from "@/lib/page-metadata";
 
 export const metadata = pageMetadata(
-  "Routines · Polyagent",
+  "Routines · Poly",
   "Scheduled routines that run on the server and report back here — the hosted version of the desktop app's routines.",
   "/routines",
 );
@@ -20,12 +20,12 @@ export default function RoutinesPage() {
     <main className="prose">
       <h1>Routines</h1>
       <p>
-        A routine is a job you give Polyagent once, in plain words, and it
+        A routine is a job you give Poly once, in plain words, and it
         does it again on a schedule — every day, every hour, or every
         week. It runs on the server, even when the app is closed, and the
         result lands in the inbox below. For example, a morning check-in:
         “Every day at 8:00 AM, send me a short briefing on the latest
-        Polyagent news and anything I need to decide today.”
+        Poly news and anything I need to decide today.”
       </p>
       <h2>How it works</h2>
       <p>

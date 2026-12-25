@@ -1,8 +1,8 @@
 import { pageMetadata } from "@/lib/page-metadata";
 
 export const metadata = pageMetadata(
-  "Approvals · Polyagent",
-  "What Polyagent does on its own, and what waits for your approval first: anything that sends, posts, spends, or signs opens a dialog.",
+  "Approvals · Poly",
+  "What Poly does on its own, and what waits for your approval first: anything that sends, posts, spends, or signs opens a dialog.",
   "/approvals",
 );
 
@@ -10,7 +10,7 @@ export default function ApprovalsPage() {
   return (
     <main className="prose">
       <h1>Approvals</h1>
-      <p>Polyagent runs a read on its own. Anything that sends, posts, spends, or signs opens a dialog first. Deny is focused, so Enter does not confirm a spend.</p>
+      <p>Poly runs a read on its own. Anything that sends, posts, spends, or signs opens a dialog first. Deny is focused, so Enter does not confirm a spend.</p>
       <h2>What waits</h2>
       <ul>
         <li><strong>Spend.</strong> Polypad prepare tools, payments, and starting the E2B computer (it can incur a charge).</li>

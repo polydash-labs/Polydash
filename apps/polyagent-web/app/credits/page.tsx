@@ -3,8 +3,8 @@ import { CREDIT_PACKS } from "@/lib/credits/packs";
 import { pageMetadata } from "@/lib/page-metadata";
 
 export const metadata = pageMetadata(
-  "Polyagent Chat Credits · Polyagent",
-  "Polyagent Chat Credits pay for hosted chat — chatting without your own AI key. See your balance, top up, or check what you've used.",
+  "Poly Chat Credits · Poly",
+  "Poly Chat Credits pay for hosted chat — chatting without your own AI key. See your balance, top up, or check what you've used.",
   "/credits",
 );
 
@@ -42,14 +42,14 @@ export default function CreditsPage() {
       <details className="wallet-terms">
         <summary>How credits work</summary>
         <p>
-          Polyagent Chat Credits pay for hosted chat — chatting without your own AI key. Every
+          Poly Chat Credits pay for hosted chat — chatting without your own AI key. Every
           hosted reply, search, transcription, read-aloud, image, or Polypad tool call draws
           from your balance. New accounts can claim a free $5 before topping up.
         </p>
         <p>
           Pay from your own wallet with ETH, USDG, or $Polydash on Robinhood Chain — you sign
           every payment; nothing is charged automatically. Crypto only — no card payment. Chat
-          Credits are for Polyagent chat only (separate from Polypad Report Credits), cannot be
+          Credits are for Poly chat only (separate from Polypad Report Credits), cannot be
           transferred or cashed out, and currently have no expiry date.{" "}
           <a href="/credits/pay">Top up any amount from $1 to $1,000 →</a>
         </p>

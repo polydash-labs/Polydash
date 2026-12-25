@@ -473,7 +473,7 @@ header.site nav .btn { padding: 6px 14px; border-radius: 999px; font-size: 14px;
    muse has it setup here too. Where the chat looks like a text message
    setup and the connectors section when clicked on in the tabs looks
    commercial looking." So: user messages are right-side bubbles,
-   Polyagent replies are clean full-width text (Muse style — markdown,
+   Poly replies are clean full-width text (Muse style — markdown,
    sources, and cost lines read better unboxed), the composer is a
    sticky dock above a bottom tab bar, and the chat list is a drawer.
    Everything mobile is scoped to the existing 800px breakpoint; the

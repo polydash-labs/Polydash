@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Pay for Polyagent Chat Credits from the connected crypto wallet — one tap,
+ * Pay for Poly Chat Credits from the connected crypto wallet — one tap,
  * the wallet shows its own confirmation, nothing auto-executes.
  * Sends ETH / USDG / $Polydash on Robinhood Chain to the treasury;
  * the existing watcher/submit flow credits the balance after
@@ -189,7 +189,7 @@ function PrivyWalletPay(props: Props) {
         {busy ? "Waiting for your wallet…" : sent ? "Payment sent ✓" : label(props)}
       </button>
       <p className="broker-card-note">
-        Pays from your Polyagent wallet ({truncateAddress(wallet.address)}) on Robinhood Chain.
+        Pays from your Poly wallet ({truncateAddress(wallet.address)}) on Robinhood Chain.
         {!isLinked ? " Link this wallet in step 1 first so the payment credits." : ""}
       </p>
       <Status error={error} sent={sent} />

@@ -43,8 +43,8 @@ export function EmailSignInGate({ onSession }: { onSession: (sessionToken: strin
   return (
     <div>
       <p>
-        No Polyagent session yet. Sign in with email — we&rsquo;ll make you a wallet on
-        Robinhood Chain if you don&rsquo;t have one — or open this page from the Polyagent app.
+        No Poly session yet. Sign in with email — we&rsquo;ll make you a wallet on
+        Robinhood Chain if you don&rsquo;t have one — or open this page from the Poly app.
       </p>
       <p>
         <button
@@ -59,7 +59,7 @@ export function EmailSignInGate({ onSession }: { onSession: (sessionToken: strin
       </p>
       <p>
         Your wallet is made for you when you sign in — locked to your email, and only you can
-        open it. Polyagent never sees your key.
+        open it. Poly never sees your key.
       </p>
     </div>
   );
@@ -76,7 +76,7 @@ export function WalletSignInGate({ onSession }: { onSession: (sessionToken: stri
           Ledger, and more, on Robinhood Chain.
         </p>
         <p className="notice">
-          Wallet sign-in isn&rsquo;t set up yet — the Polyagent team still needs to add a
+          Wallet sign-in isn&rsquo;t set up yet — the Poly team still needs to add a
           WalletConnect project ID. Email sign-in above still works.
         </p>
       </div>
