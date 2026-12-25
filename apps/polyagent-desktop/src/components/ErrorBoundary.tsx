@@ -13,18 +13,18 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
   }
 
   componentDidCatch(error: Error): void {
-    console.error("Polyagent UI error", error);
+    console.error("Poly UI error", error);
   }
 
   render(): ReactNode {
     if (!this.state.error) return this.props.children;
     return (
       <div className="boot">
-        <p>Something went wrong in the Polyagent window.</p>
+        <p>Something went wrong in the Poly window.</p>
         <p>{this.state.error.message}</p>
         <p>Your chats and settings are saved on this computer.</p>
         <button className="primary" type="button" onClick={() => window.location.reload()}>
-          Reload Polyagent
+          Reload Poly
         </button>
       </div>
     );
