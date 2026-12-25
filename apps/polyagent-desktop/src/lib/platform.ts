@@ -101,17 +101,17 @@ export async function stdioRequest(id: string, message: Record<string, unknown>)
 }
 
 export async function oauthListen(): Promise<number> {
-  if (!inTauri()) throw new Error("Connect from the installed Polyagent app so the browser can return here.");
+  if (!inTauri()) throw new Error("Connect from the installed Poly app so the browser can return here.");
   return invoke<number>("oauth_loopback_start");
 }
 
 export async function oauthWait(timeoutMs: number): Promise<{ code: string; state: string; ticket: string; error: string; email: string }> {
-  if (!inTauri()) throw new Error("Connect from the installed Polyagent app so the browser can return here.");
+  if (!inTauri()) throw new Error("Connect from the installed Poly app so the browser can return here.");
   return invoke("oauth_loopback_wait", { timeoutMs });
 }
 
 export async function openExternal(url: string): Promise<void> {
-  if (!inTauri()) throw new Error("Connect from the installed Polyagent app so the browser can return here.");
+  if (!inTauri()) throw new Error("Connect from the installed Poly app so the browser can return here.");
   await invoke("open_external", { url });
 }
 
