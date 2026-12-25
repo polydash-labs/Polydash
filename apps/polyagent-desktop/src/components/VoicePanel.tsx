@@ -148,7 +148,7 @@ export function VoicePanel(props: {
       <div className="voice-lines">
         {lines.length === 0 && <p>Speak when you are ready. Tools that change anything still wait for approval.</p>}
         {lines.map((line, index) => (
-          <p key={`${line.role}-${index}`}><b>{line.role === "user" ? "You" : "Polyagent"}.</b> {line.text}</p>
+          <p key={`${line.role}-${index}`}><b>{line.role === "user" ? "You" : "Poly"}.</b> {line.text}</p>
         ))}
       </div>
     </section>
