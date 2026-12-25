@@ -1,5 +1,5 @@
 import { ConnectorCards } from "@/components/connector-cards";
-import { CONNECTORS } from "@/lib/connectors";
+import { CONNECTORS, CONNECTOR_TRUTH_SUMMARY } from "@/lib/connectors";
 import { credentials, isProvider } from "@/lib/oauth-broker";
 import { pageMetadata } from "@/lib/page-metadata";
 
@@ -46,11 +46,7 @@ export default function ConnectorsPage() {
       <ConnectorCards initialStatus={initialStatus} />
       <footer className="conn-foot">
         <p>
-          Honest status, in one place: X, GitHub, Slack, and Google connect right here on mobile.
-          Telegram and Discord work with your own free bot token (about 2 minutes to create, paste
-          it in Poly chat ••• → Wallet &amp; Connectors). Notion, Vercel, and Linear sign in
-          through the desktop app with each service&apos;s own login. Spotify is not set up yet —
-          its sign-in app still needs to be created, so it does not work today.
+          {CONNECTOR_TRUTH_SUMMARY}
         </p>
         <p>
           Custom connector URLs and local commands are allowed in the desktop app too. Nothing is

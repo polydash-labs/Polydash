@@ -2566,7 +2566,7 @@ export default function ChatClient() {
             )}
           </span>
         ))}
-        <span>Notion, Vercel, Linear, Spotify: sign-in apps not set up yet — <a href="/connectors">honest status</a>.</span>
+        <span>Notion, Vercel, Linear: desktop sign-in. Spotify: not set up yet — <a href="/connectors">honest status</a>.</span>
         {connError && <span className="notice">{connError}</span>}
       </div>
 

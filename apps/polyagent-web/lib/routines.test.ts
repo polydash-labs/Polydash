@@ -68,7 +68,7 @@ describe("routine schedules (plain-language picker)", () => {
     assert.match((parseSchedule({ kind: "daily", time: "25:00" }) as { error: string }).error, /time/i);
     assert.match((parseSchedule({ kind: "hourly", minute: 60 }) as { error: string }).error, /minute/i);
     assert.match((parseSchedule({ kind: "weekly", time: "08:00", weekday: 7 }) as { error: string }).error, /day of the week/i);
-    assert.match((parseSchedule({ kind: "monthly" }) as { error: string }).error, /daily, hourly, or weekly/i);
+    assert.match((parseSchedule({ kind: "monthly" }) as { error: string }).error, /daily, hourly, weekly, interval, or event/i);
   });
 
   it("falls back to UTC for a missing or unknown timezone", () => {

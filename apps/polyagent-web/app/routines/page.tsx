@@ -21,8 +21,10 @@ export default function RoutinesPage() {
       <h1>Routines</h1>
       <p>
         A routine is a job you give Poly once, in plain words, and it
-        does it again on a schedule — every day, every hour, or every
-        week. It runs on the server, even when the app is closed, and the
+        does it again on a schedule — every few minutes, every day, every
+        hour, every week, or when an event fires (webhook, GitHub, Gmail,
+        wallet inflow, price, DLMM range, fund mint/redeem, escrow status).
+        The server checks every minute. It runs on the server, even when the app is closed, and the
         result lands in the inbox below. For example, a morning check-in:
         “Every day at 8:00 AM, send me a short briefing on the latest
         Poly news and anything I need to decide today.”
