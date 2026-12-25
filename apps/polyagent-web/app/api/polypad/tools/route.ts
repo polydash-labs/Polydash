@@ -10,7 +10,7 @@ export const runtime = "nodejs";
  * hosted chat turn. See lib/polypad-tools.ts.
  *
  * The caller is the /chat page: the model asks for a read-only Polypad
- * tool, the page posts { tool, arguments } here with the Polyagent
+ * tool, the page posts { tool, arguments } here with the Poly
  * session, and the server makes the MCP call and returns the text.
  * Approval-class tools (prepare_*, pay, stake, claim, escrow-create)
  * are refused here — on a hosted turn they become a draft the model

@@ -11,7 +11,7 @@ import { handleFromName } from "@/lib/broker-directory";
  * is checked server-side against the live Polypad directory whenever
  * it changes. "Continue on Polypad" opens the create flow with the
  * details carried over, where the user signs in their own wallet —
- * Polyagent never registers anything itself. "Check registration"
+ * Poly never registers anything itself. "Check registration"
  * confirms against the live directory and swaps in the receipt-style
  * confirmation with the real agent id.
  */
@@ -120,7 +120,7 @@ export function AgentSetupCardView({
             {card.fields.rate_usd && (
               <div><dt>Pay rate</dt><dd>${card.fields.rate_usd} per job</dd></div>
             )}
-            <div><dt>Polyagent fee</dt><dd>$0.00</dd></div>
+            <div><dt>Poly fee</dt><dd>$0.00</dd></div>
           </dl>
           <p className="broker-card-trust broker-trust-pass">✅ {card.trust.safety_reason}</p>
           {card.execution.note && <p className="broker-card-note">{card.execution.note}</p>}
@@ -178,7 +178,7 @@ export function AgentSetupCardView({
           <dl className="broker-card-rows">
             <div><dt>Registration bond</dt><dd>{card.fields.bond}</dd></div>
             <div><dt>Network fee</dt><dd>Shown when you sign</dd></div>
-            <div><dt>Polyagent fee</dt><dd>$0.00</dd></div>
+            <div><dt>Poly fee</dt><dd>$0.00</dd></div>
           </dl>
 
           <p className="broker-card-trust broker-trust-unknown">{card.trust.safety_reason}</p>
@@ -212,7 +212,7 @@ export function AgentSetupCardView({
         </>
       )}
 
-      <footer className="broker-card-foot">You sign in your wallet. Polyagent never holds your money.</footer>
+      <footer className="broker-card-foot">You sign in your wallet. Poly never holds your money.</footer>
     </section>
   );
 }

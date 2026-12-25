@@ -293,7 +293,7 @@ export function AgentPicker({
           </ul>
           <p className="broker-card-foot">
             Scores are the Agent Credit Score from Polypad, updated daily. You sign in your
-            wallet. Polyagent never holds your money.
+            wallet. Poly never holds your money.
           </p>
         </>
       )}

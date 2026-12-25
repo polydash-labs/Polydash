@@ -9,7 +9,7 @@
 // app pages vs ~150 KiB on marketing pages).
 //
 // Now the providers mount only when they are actually needed:
-//   - a Polyagent session already exists in this browser (returning
+//   - a Poly session already exists in this browser (returning
 //     user, or the desktop app handed one over with ?session=), or
 //   - the user taps a sign-in button (the plain gate buttons in
 //     sign-in-gate.tsx / site-header.tsx call `activate()`).

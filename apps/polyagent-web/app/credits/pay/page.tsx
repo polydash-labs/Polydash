@@ -2,8 +2,8 @@ import PayClient from "./pay-client";
 import { pageMetadata } from "@/lib/page-metadata";
 
 export const metadata = pageMetadata(
-  "Top up Polyagent Chat Credits · Polyagent",
-  "Buy Polyagent Chat Credits with ETH, USDG, or $Polydash on Robinhood Chain. Tokens go to the Polyagent treasury; the server credits your balance.",
+  "Top up Poly Chat Credits · Poly",
+  "Buy Poly Chat Credits with ETH, USDG, or $Polydash on Robinhood Chain. Tokens go to the Poly treasury; the server credits your balance.",
   "/credits/pay",
 );
 
@@ -16,9 +16,9 @@ export const metadata = pageMetadata(
 export default function PayPage() {
   return (
     <main className="prose">
-      <h1>Top up Polyagent Chat Credits</h1>
+      <h1>Top up Poly Chat Credits</h1>
       <p>
-        Polyagent Chat Credits pay for hosted chat — chatting without your own AI key. Three steps: link
+        Poly Chat Credits pay for hosted chat — chatting without your own AI key. Three steps: link
         your wallet in the app (or sign in here with email), send ETH, USDG, or $Polydash on
         Robinhood Chain to the treasury, and we add the dollars to your balance when the transfer
         confirms. Crypto only — no card payment.
@@ -56,7 +56,7 @@ export default function PayPage() {
           instead of dropping your draft.
         </li>
         <li>
-          Chat Credits are an off-chain balance for Polyagent chat only — separate from Polypad Report
+          Chat Credits are an off-chain balance for Poly chat only — separate from Polypad Report
           Credits, not transferable, no cash value, and currently no expiry date. Refunds: a signed crypto
           transfer cannot be reversed and credited Chat Credits are final — they are not refundable to
           crypto or cash, so top up only what you plan to spend. If a payment was sent but not credited

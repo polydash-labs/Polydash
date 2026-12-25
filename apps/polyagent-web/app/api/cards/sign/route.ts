@@ -25,7 +25,7 @@ export const runtime = "nodejs";
  *   Signing can never bypass approval, and nothing auto-executes.
  * - The signer must be a wallet linked to the account (wallet
  *   sign-in or the Privy embedded wallet). The wallet signs in the
- *   browser; Polyagent never signs and never holds funds.
+ *   browser; Poly never signs and never holds funds.
  * - Escrow is two-stage: approve creates the job, screening decides,
  *   and only a screened-in job gets lock steps to sign. The lock
  *   steps from job creation are deliberately discarded.
@@ -59,7 +59,7 @@ export async function POST(request: Request) {
         json(
           {
             error:
-              "That wallet isn't linked to your Polyagent account. Sign in with that wallet (or link it in Credits), then sign. Nothing was sent.",
+              "That wallet isn't linked to your Poly account. Sign in with that wallet (or link it in Credits), then sign. Nothing was sent.",
           },
           409,
         ),
@@ -289,7 +289,7 @@ export async function POST(request: Request) {
         signing_url: prepared.signingUrl,
         note: prepared.headline
             ? `${prepared.headline} — check the steps below, then sign in your wallet. Nothing moves until you sign.`
-            : "Check the steps below, then sign in your wallet. Nothing moves until you sign, and Polyagent never holds your money.",
+            : "Check the steps below, then sign in your wallet. Nothing moves until you sign, and Poly never holds your money.",
       },
     });
   } catch (err) {

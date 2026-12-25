@@ -2,12 +2,12 @@ import { pageMetadata } from "@/lib/page-metadata";
 import { CREDIT_PACKS } from "@/lib/credits/packs";
 
 export const metadata = pageMetadata(
-  "Pricing · Polyagent",
-  "What hosted chat costs in Polyagent Chat Credits — 1 Chat Credit is 1 cent — plus search, voice, and image prices, and the free $5 trial for new accounts.",
+  "Pricing · Poly",
+  "What hosted chat costs in Poly Chat Credits — 1 Chat Credit is 1 cent — plus search, voice, and image prices, and the free $5 trial for new accounts.",
   "/pricing",
 );
 
-// Hosted chat is metered in Polyagent Chat Credits: 1 cent = 1 Chat Credit.
+// Hosted chat is metered in Poly Chat Credits: 1 cent = 1 Chat Credit.
 // Prices below are OpenAI's published list prices (developers.openai.com/api/docs/pricing/,
 // checked Dec 12, 2026). The server reserves an estimate before the reply
 // and settles the exact cost after, rounded up to whole cents. The cost
@@ -17,17 +17,17 @@ export default function PricingPage() {
     <main className="prose">
       <h1>Pricing</h1>
       <p>
-        Hosted chat runs on OpenAI and is paid for with Polyagent Chat Credits — 1 Chat Credit is 1 cent.
+        Hosted chat runs on OpenAI and is paid for with Poly Chat Credits — 1 Chat Credit is 1 cent.
         Bring-your-own-key chat in the desktop app is different: you pay your own provider
-        directly and Polyagent charges nothing for it.
+        directly and Poly charges nothing for it.
       </p>
 
-      <h2>Buy Polyagent Chat Credits</h2>
+      <h2>Buy Poly Chat Credits</h2>
       <p>
         Pick a pack and pay from your own wallet — ETH, USDG, or $Polydash on Robinhood
-        Chain. You sign every payment yourself; Polyagent never holds your money and never
+        Chain. You sign every payment yourself; Poly never holds your money and never
         charges you automatically. Crypto only — no card payment and no subscription:
-        Chat Credits sit on your account until you spend them. They are for Polyagent chat only — separate from Polypad Report Credits, not transferable to another account, no cash value, and currently no expiry date. Credited top-ups are final (see refunds in the terms). New accounts should claim the
+        Chat Credits sit on your account until you spend them. They are for Poly chat only — separate from Polypad Report Credits, not transferable to another account, no cash value, and currently no expiry date. Credited top-ups are final (see refunds in the terms). New accounts should claim the
         free $5 first (below), then top up.
       </p>
       <div className="pack-grid">
@@ -100,7 +100,7 @@ export default function PricingPage() {
 
       <h2>Free trial</h2>
       <p>
-        New accounts get <strong>$5 in free Polyagent Chat Credits, once</strong> (about 500 short replies). Sign in and claim it from
+        New accounts get <strong>$5 in free Poly Chat Credits, once</strong> (about 500 short replies). Sign in and claim it from
         the chat page or your credits page — the &ldquo;Get your free $5&rdquo; button shows next
         to your balance until you claim it, even if you topped up first.{" "}
         <a href="/chat">Open chat</a>
@@ -110,23 +110,23 @@ export default function PricingPage() {
       <h2>Transaction cards</h2>
       <div className="fee-grid">
         <div className="fee-cell"><strong>Swap · 0.50%</strong><span>Example: $100 swap = $0.50 fee. Free under $10, capped at $25. Exact fee and minimum received on the card before you sign.</span></div>
-        <div className="fee-cell"><strong>Pay · Free</strong><span>Pay an agent by name, with their score and Verified badge shown. No Polyagent fee.</span></div>
-        <div className="fee-cell"><strong>Hire · 2.5% escrow fee</strong><span>Jobs start at $10 — escrow is not free under $10. Example: you lock $50, the agent receives $48.75; the $1.25 fee comes out of the agent payout. Any Polyagent fee is a separate card line, capped at $25.</span></div>
-        <div className="fee-cell"><strong>Join a Tokenized Fund · Free</strong><span>Share price, value, and risks on the card, before you sign. No Polyagent fee.</span></div>
+        <div className="fee-cell"><strong>Pay · Free</strong><span>Pay an agent by name, with their score and Verified badge shown. No Poly fee.</span></div>
+        <div className="fee-cell"><strong>Hire · 2.5% escrow fee</strong><span>Jobs start at $10 — escrow is not free under $10. Example: you lock $50, the agent receives $48.75; the $1.25 fee comes out of the agent payout. Any Poly fee is a separate card line, capped at $25.</span></div>
+        <div className="fee-cell"><strong>Join a Tokenized Fund · Free</strong><span>Share price, value, and risks on the card, before you sign. No Poly fee.</span></div>
       </div>
       <p>
         When you swap, pay, hire an agent, or join a Tokenized Fund from chat, the card shows every cost
-        before you approve — including the Polyagent fee line, named in plain numbers before you
+        before you approve — including the Poly fee line, named in plain numbers before you
         sign, never hidden in a price. The rates: <strong>swaps 0.50%</strong>,{" "}
         <strong>hiring an agent (escrow) 2.5%</strong>, <strong>paying an agent free</strong>, and{" "}
-        <strong>joining a Tokenized Fund free</strong>. The Polyagent fee is capped at $25. Swaps under $10 have no Polyagent fee; escrow jobs start at $10 and the 2.5% escrow fee always applies to the agent payout. Network fees are separate and are shown on the card too. You
-        always sign in your own wallet — Polyagent never holds your money.
+        <strong>joining a Tokenized Fund free</strong>. The Poly fee is capped at $25. Swaps under $10 have no Poly fee; escrow jobs start at $10 and the 2.5% escrow fee always applies to the agent payout. Network fees are separate and are shown on the card too. You
+        always sign in your own wallet — Poly never holds your money.
       </p>
 
-      <h2>Polyagent Pro — coming soon</h2>
+      <h2>Poly Pro — coming soon</h2>
       <p>
         We are building a Pro plan for people who transact a lot. Planned perks: lower or no
-        Polyagent fees, higher daily limits, and priority quotes.{" "}
+        Poly fees, higher daily limits, and priority quotes.{" "}
         <strong>Pro is not for sale yet</strong> — there is nothing to buy here and nothing will
         be charged. When it launches, the price and perks will be listed on this page first.
       </p>

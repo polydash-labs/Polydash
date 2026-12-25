@@ -22,7 +22,7 @@ export const runtime = "nodejs";
  * never guessed. Registration itself finishes on
  * polypad.family/agents/create, signed by the user's own wallet
  * (there is no register prepare tool in the Polypad MCP, and
- * Polyagent never registers anything for the user).
+ * Poly never registers anything for the user).
  *
  * { action: "check", card } looks the card's name up in the live
  * directory after the user registers; only a real directory row

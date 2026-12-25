@@ -2,7 +2,7 @@
 //
 // The standard path, per Jon (Dec 7): the modal comes from the Reown
 // AppKit SDK, not hand-rolled connectors. A browser task is creating the
-// Polyagent project in Reown Cloud under crixis31@gmail.com and setting
+// Poly project in Reown Cloud under crixis31@gmail.com and setting
 // NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID (and WALLETCONNECT_PROJECT_ID) in
 // Vercel, Preview + Production.
 //
@@ -39,7 +39,7 @@ if (wagmiAdapter) {
     defaultNetwork: hoodChain,
     projectId: WALLETCONNECT_PROJECT_ID,
     metadata: {
-      name: "Polyagent",
+      name: "Poly",
       description: "Your own AI agent. Live on Arbitrum and Robinhood Chain.",
       url: "https://polyagent.cloud",
       icons: ["https://polyagent.cloud/icon.png"],

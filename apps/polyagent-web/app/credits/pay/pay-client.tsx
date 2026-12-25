@@ -17,7 +17,7 @@ import { DEFAULT_PACK_DOLLARS, parseTopupAmount } from "@/lib/credits/packs";
 
 /**
  * Top-up flow, 3 steps:
- *   1. Link a wallet — one signature, done in the Polyagent app or by
+ *   1. Link a wallet — one signature, done in the Poly app or by
  *      signing in here with Privy (email) and linking the wallet it made.
  *   2. Send — the amount in dollars, treasury address + QR. Three assets,
  *      all on Robinhood Chain, all to the same treasury: ETH, USDG, $Polydash.
@@ -33,7 +33,7 @@ import { DEFAULT_PACK_DOLLARS, parseTopupAmount } from "@/lib/credits/packs";
  * ?session=<token>. The token is saved in this browser only, the
  * ?session= part is stripped from the address bar at once, and there
  * is no token field on the page. Signing in with Privy here does the
- * same thing: the Privy access token is exchanged for a Polyagent
+ * same thing: the Privy access token is exchanged for a Poly
  * session at /api/credits/privy/session.
  */
 
@@ -110,7 +110,7 @@ function outcomeMessage(outcome: string, amountCents: number | undefined, reason
       }
     case "ignored":
       return reason === "not_to_treasury"
-        ? "That transaction didn't go to the Polyagent treasury."
+        ? "That transaction didn't go to the Poly treasury."
         : "That transaction didn't send ETH, USDG, or $Polydash to the treasury.";
     default:
       return "No transfer to the treasury was found in that transaction yet.";
@@ -383,12 +383,12 @@ export default function PayClient() {
         ) : (
           <>
             <p>
-              Topping up needs your Polyagent session, and the app hands it to this page when you
+              Topping up needs your Poly session, and the app hands it to this page when you
               open Top&nbsp;up from inside the app. There is nothing to paste here.
             </p>
             <p>
-              Email sign-in on this page isn&rsquo;t set up yet — the Polyagent team still needs to
-              finish it. Open this page from the Polyagent app instead.
+              Email sign-in on this page isn&rsquo;t set up yet — the Poly team still needs to
+              finish it. Open this page from the Poly app instead.
             </p>
           </>
         )}
@@ -425,7 +425,7 @@ export default function PayClient() {
             ) : (
               <>
                 <p>
-                  In the Polyagent app, link the wallet you will send from. It asks for one
+                  In the Poly app, link the wallet you will send from. It asks for one
                   signature — that only proves you own the wallet. It moves no money.
                 </p>
                 <PrivyWalletLinkGate sessionToken={token} linked={linked} onLinked={() => void checkLinkAgain()} />
@@ -510,7 +510,7 @@ export default function PayClient() {
                     <p className="send-amount">Review before you sign</p>
                     <p>You pay: <strong>{formatUsd(amount)}</strong> in {asset === "eth" ? "ETH" : asset === "usdg" ? "USDG" : "$Polydash"} on Robinhood Chain, from your linked wallet.</p>
                     <p>
-                      You receive: <strong>{Math.round(amount * 100).toLocaleString()} Polyagent Chat Credits ({formatUsd(amount)})</strong>
+                      You receive: <strong>{Math.round(amount * 100).toLocaleString()} Poly Chat Credits ({formatUsd(amount)})</strong>
                       {asset === "usdg"
                         ? " — exact, because $1 of USDG is $1 of credit."
                         : " as the target — ETH and $Polydash are priced when the payment lands, so the final credits can differ a little."}
@@ -587,7 +587,7 @@ export default function PayClient() {
                         {copied ? "Copied" : "Copy"}
                       </button>
                     </p>
-                    <p>On Robinhood Chain, to the Polyagent treasury — the same address for all three assets.</p>
+                    <p>On Robinhood Chain, to the Poly treasury — the same address for all three assets.</p>
                     {coinbaseDeepLink && (
                       <p>
                         On your phone?{" "}
@@ -625,7 +625,7 @@ export default function PayClient() {
             {done ? (
               <p>
                 <strong>{dollars(creditedCents)} added.</strong> Your balance is now{" "}
-                <strong>{dollars(balance.balanceCents)}</strong>. Go back to the Polyagent app to
+                <strong>{dollars(balance.balanceCents)}</strong>. Go back to the Poly app to
                 keep chatting.
               </p>
             ) : (

@@ -248,7 +248,7 @@ export default function RoutinesClient() {
           <textarea
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
-            placeholder="Send me a short morning briefing: the latest Polyagent news and anything I need to decide today."
+            placeholder="Send me a short morning briefing: the latest Poly news and anything I need to decide today."
             maxLength={2000}
             rows={3}
           />

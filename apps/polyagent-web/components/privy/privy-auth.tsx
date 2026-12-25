@@ -5,7 +5,7 @@
 // `privyEnabled` before mounting anything that calls a Privy hook, so
 // with no app ID the site behaves exactly as before and no Privy code
 // runs. When configured, sign-in exchanges the Privy access token for a
-// Polyagent session at POST /api/credits/privy/session — the same
+// Poly session at POST /api/credits/privy/session — the same
 // session the desktop app hands the pay page — and the Privy wallet
 // links through the existing nonce + personal_sign flow, never a second
 // auth system.
@@ -37,7 +37,7 @@ export function PrivyKeyNote({ className }: { className?: string }) {
   return (
     <p className={className}>
       Your wallet is made for you when you sign in — locked to your email, and only you can open it.
-      Polyagent never sees your key.
+      Poly never sees your key.
     </p>
   );
 }
@@ -73,7 +73,7 @@ function HeaderPrivyButtonInner() {
 export function HeaderPrivyButton() {
   if (!privyEnabled) {
     return (
-      <span className="header-privy-off" title="Email sign-in isn't configured yet — the Polyagent team still needs to set it up.">
+      <span className="header-privy-off" title="Email sign-in isn't configured yet — the Poly team still needs to set it up.">
         Sign-in not set up yet
       </span>
     );
@@ -136,8 +136,8 @@ function PrivySignInPanelInner({ onSession }: { onSession: (sessionToken: string
     return (
       <div>
         <p>
-          No Polyagent session yet. Sign in with email — we&rsquo;ll make you a wallet on
-          Robinhood Chain if you don&rsquo;t have one — or open this page from the Polyagent app.
+          No Poly session yet. Sign in with email — we&rsquo;ll make you a wallet on
+          Robinhood Chain if you don&rsquo;t have one — or open this page from the Poly app.
         </p>
         <p>
           <button type="button" className="btn" onClick={() => void login()}>
@@ -164,7 +164,7 @@ function PrivySignInPanelInner({ onSession }: { onSession: (sessionToken: string
   );
 }
 
-/** Pay-page sign-in: Privy login, then exchange for a Polyagent session. */
+/** Pay-page sign-in: Privy login, then exchange for a Poly session. */
 export function PrivySignInPanel({ onSession }: { onSession: (sessionToken: string) => void }) {
   if (!privyEnabled) return null;
   return <PrivySignInPanelInner onSession={onSession} />;

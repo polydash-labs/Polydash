@@ -33,7 +33,7 @@ export const maxDuration = 180;
  *
  * Default: Circle / Arc TESTNET demo. Only an explicit "mainnet" /
  * "real USDC" ask builds an Arc MAINNET card (real USDC from
- * Polyagent's own dedicated agent wallet, hard caps $1/payment,
+ * Poly's own dedicated agent wallet, hard caps $1/payment,
  * $5/day, env-gated OFF until Jon funds it and switches it on).
  *
  * { text } builds a server-authored card: recipient resolved exactly

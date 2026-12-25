@@ -1923,7 +1923,7 @@ export default function ChatClient() {
     const moneyBlocked = photo || file ? "attachment" : moneyIntentBlockReason(text);
     // Broker cards: "Pay Pilot Agent $25", "Hire Pilot Agent $50 to …",
     // and "Buy 1 share of the Polyfund" build server-authored cards
-    // (trust/live lookups server-side, Polyagent fee $0.00) instead of
+    // (trust/live lookups server-side, Poly fee $0.00) instead of
     // a metered model turn. Nothing is sent — approval is a separate
     // tap, then the user's wallet signs.
     if (parseUsdcPayIntent(text) && !opts?.regenerate && !moneyBlocked) {
@@ -1976,7 +1976,7 @@ export default function ChatClient() {
     }
     // Deep-link cards (PR 3): agent-wallet creation/controls, Agent
     // Card Account, credits top-ups, job deliver/dispute finish on
-    // the exact Polypad/Polyagent page — keys and payment flows
+    // the exact Polypad/Poly page — keys and payment flows
     // never pass through chat.
     const linkIntent = !opts?.regenerate && !moneyBlocked ? parseLinkIntent(text) : null;
     if (linkIntent) {

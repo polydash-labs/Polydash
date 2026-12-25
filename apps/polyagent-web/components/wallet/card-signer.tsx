@@ -274,7 +274,7 @@ function PrivyWalletSigner(props: SignerProps) {
       >
         {busy ? phaseLabel(phase, props.card) : phaseLabel(phase, props.card)}
       </button>
-      <p className="broker-card-note">Signs with your Polyagent wallet ({truncateAddress(wallet.address)}).</p>
+      <p className="broker-card-note">Signs with your Poly wallet ({truncateAddress(wallet.address)}).</p>
       {error && <p className="broker-card-note" role="status">{error}</p>}
     </div>
   );

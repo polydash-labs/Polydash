@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import AdminClient from "./admin-client";
 
 export const metadata: Metadata = {
-  title: "Credits admin · Polyagent",
-  description: "Polyagent credits admin: outstanding and spent balances, credited totals, treasury balances, and payments.",
+  title: "Credits admin · Poly",
+  description: "Poly credits admin: outstanding and spent balances, credited totals, treasury balances, and payments.",
   alternates: { canonical: "https://polyagent.cloud/credits/admin" },
   robots: { index: false, follow: false },
 };

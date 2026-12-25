@@ -34,7 +34,7 @@ export async function POST(request: Request) {
       return cors(json({ error: err instanceof Error ? `Could not read that transaction: ${err.message}` : "Could not read that transaction." }, 502));
     }
     if (outcomes.length === 0) {
-      return cors(json({ ok: true, outcome: "not_found", message: "No transfer to the Polyagent treasury was found in that transaction. It may not be confirmed yet, or it was a different token." }));
+      return cors(json({ ok: true, outcome: "not_found", message: "No transfer to the Poly treasury was found in that transaction. It may not be confirmed yet, or it was a different token." }));
     }
     return cors(json({ ok: true, outcomes }));
   } catch (err) {

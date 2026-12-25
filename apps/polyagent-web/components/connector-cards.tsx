@@ -83,7 +83,7 @@ function sheetBody(item: Connector, status: Status): { steps: string[]; ctaLabel
   if (item.nativeFirst) {
     return {
       steps: [
-        `Open the Polyagent desktop app: Connectors → ${item.name} → Sign in.`,
+        `Open the Poly desktop app: Connectors → ${item.name} → Sign in.`,
         `It uses ${item.name}'s own login first — no setup needed on polyagent.cloud to try it.`,
         "Honest note: we have not tested this sign-in end to end yet, so it may not work first try.",
       ],

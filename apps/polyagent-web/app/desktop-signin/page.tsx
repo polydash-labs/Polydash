@@ -12,7 +12,7 @@ export default function DesktopSignInPage() {
   }, []);
   return (
     <main style={{ maxWidth: 560, margin: "60px auto", padding: 24, fontFamily: "system-ui" }}>
-      <h1>Sign in to Polyagent desktop</h1>
+      <h1>Sign in to Poly desktop</h1>
       {result ? (
         <div>
           <p>Signed in as <strong>{result.email}</strong>. Enter this code in the desktop app within 15 minutes:</p>

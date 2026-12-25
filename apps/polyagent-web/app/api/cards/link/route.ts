@@ -13,7 +13,7 @@ export const runtime = "nodejs";
  * The body is { id, jobId? } where id must be in the link catalog;
  * URLs come from the catalog only, never the client. The card is
  * stored under the account and carries no approval or signing state —
- * it explains why the step happens on Polypad/Polyagent and links
+ * it explains why the step happens on Polypad/Poly and links
  * straight there. Nothing is executed here.
  */
 export async function POST(request: Request) {

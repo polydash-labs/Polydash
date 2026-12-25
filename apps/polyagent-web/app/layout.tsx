@@ -31,7 +31,7 @@ export const metadata: Metadata = {
     description: "Your own AI agent. Live on Arbitrum and Robinhood Chain.",
     url: site,
     siteName: "Poly",
-    images: [{ url: "/og.webp", width: 1200, height: 630, alt: "Polyagent" }],
+    images: [{ url: "/og.webp", width: 1200, height: 630, alt: "Poly" }],
   },
   twitter: {
     card: "summary_large_image",

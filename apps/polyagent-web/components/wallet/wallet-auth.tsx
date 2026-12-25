@@ -124,7 +124,7 @@ function HeaderWalletButtonNotConfigured() {
       </button>
       {showNote && (
         <span className="wallet-note" role="status">
-          Wallet sign-in isn&rsquo;t set up yet — the Polyagent team still needs to add a
+          Wallet sign-in isn&rsquo;t set up yet — the Poly team still needs to add a
           WalletConnect project ID. Email sign-in still works.
           <button type="button" onClick={() => setShowNote(false)}>
             Dismiss
@@ -386,7 +386,7 @@ export function WalletSignInPanel({ onSession }: { onSession: (sessionToken: str
           Ledger, and more, on Robinhood Chain.
         </p>
         <p className="notice">
-          Wallet sign-in isn&rsquo;t set up yet — the Polyagent team still needs to add a
+          Wallet sign-in isn&rsquo;t set up yet — the Poly team still needs to add a
           WalletConnect project ID. Email sign-in above still works.
         </p>
       </div>

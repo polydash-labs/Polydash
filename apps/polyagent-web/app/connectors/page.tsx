@@ -4,8 +4,8 @@ import { credentials, isProvider } from "@/lib/oauth-broker";
 import { pageMetadata } from "@/lib/page-metadata";
 
 export const metadata = pageMetadata(
-  "Connectors · Polyagent",
-  "Connect GitHub, Gmail, Google Drive, Google Calendar, Slack, Notion, X, Vercel, Telegram, Discord, Linear, Spotify, and Polypad to Polyagent.",
+  "Connectors · Poly",
+  "Connect GitHub, Gmail, Google Drive, Google Calendar, Slack, Notion, X, Vercel, Telegram, Discord, Linear, Spotify, and Polypad to Poly.",
   "/connectors",
 );
 
@@ -35,7 +35,7 @@ export default function ConnectorsPage() {
         <p className="tagline">Connectors</p>
         <h1>Connect your apps</h1>
         <p className="lede">
-          Give Polyagent read access to the tools you already use. Tap Connect on any card to see
+          Give Poly read access to the tools you already use. Tap Connect on any card to see
           exactly what it asks for before you approve anything.
         </p>
         <p className="conn-hero-note">
