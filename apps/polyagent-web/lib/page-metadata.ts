@@ -24,8 +24,8 @@ export function pageMetadata(title: string, description: string, path: string): 
       title,
       description,
       url,
-      siteName: "Polyagent",
-      images: [{ url: "/og.webp", width: 1200, height: 630, alt: "Polyagent" }],
+      siteName: "Poly",
+      images: [{ url: "/og.webp", width: 1200, height: 630, alt: "Poly" }],
     },
     twitter: {
       card: "summary_large_image",

@@ -1,5 +1,5 @@
 /**
- * Neon/Postgres persistence for Polyagent video-edit jobs.
+ * Neon/Postgres persistence for Poly video-edit jobs.
  * Own table + connection (same DATABASE_URL as account store) so the
  * account-store interface stays untouched.
  */

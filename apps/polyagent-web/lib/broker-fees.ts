@@ -12,7 +12,7 @@
  *
  * When a fee does apply it is collected as one extra, plainly
  * described USDG transfer step at signing time (lib/broker-signing.ts),
- * signed by the user's own wallet like every other step. Polyagent
+ * signed by the user's own wallet like every other step. Poly
  * never holds the money. A card whose USD value is not known
  * server-side (e.g. a fund share priced in ETH, a swap with no USDG
  * side) is never charged a guessed fee — it stays $0.00.
@@ -28,7 +28,7 @@ export const PROPOSED_BROKER_FEE_ENV: Record<string, string> = {
   POLYAGENT_BROKER_FEE_BPS_FUND: "0", // no double-charge on fund entry
   POLYAGENT_BROKER_FEE_CAP_USD: "25", // per-transaction cap
   POLYAGENT_BROKER_FEE_FREE_UNDER_USD: "10", // no fee under $10
-  // POLYAGENT_BROKER_FEE_RECIPIENT: "<disclosed Polyagent/Polydash address — Jon to set>"
+  // POLYAGENT_BROKER_FEE_RECIPIENT: "<disclosed Poly/Polydash address — Jon to set>"
 };
 
 export const DEFAULT_FEE_CAP_USD = 25;
@@ -136,7 +136,7 @@ export function computeBrokerFee(
     return {
       ...ZERO_FEE(bps),
       waivedUnderThreshold: true,
-      note: `No Polyagent fee under $${config.freeUnderUsd.toFixed(0)}.`,
+      note: `No Poly fee under $${config.freeUnderUsd.toFixed(0)}.`,
     };
   }
   const raw = (amountUsd * bps) / 10_000;
@@ -150,8 +150,8 @@ export function computeBrokerFee(
     waivedUnderThreshold: false,
     recipient: config.recipient,
     note: capped
-      ? `Capped at $${config.capUsd.toFixed(2)} — this is how Polyagent earns. No other hidden fees.`
-      : "This is how Polyagent earns. No other hidden fees.",
+      ? `Capped at $${config.capUsd.toFixed(2)} — this is how Poly earns. No other hidden fees.`
+      : "This is how Poly earns. No other hidden fees.",
   };
 }
 

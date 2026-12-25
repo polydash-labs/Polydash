@@ -4,7 +4,7 @@ import { nextRunAt, type RoutineRecord, type RoutineRunRecord, type RoutineRunSt
 import type { BrokerCard } from "./broker-cards.ts";
 
 /**
- * Account, ciphertext, and Polyagent credits storage.
+ * Account, ciphertext, and Poly credits storage.
  *
  * The memory store is for tests and for `next dev` before a database is set.
  * It lives in one process. Production on Vercel needs POLYAGENT_DATABASE_URL
@@ -13,7 +13,7 @@ import type { BrokerCard } from "./broker-cards.ts";
  * Credits (docs/polyagent-credits.md, v1): off-chain USD-cent ledger on this
  * same Postgres. Balances are integer cents. A payment is uniquely keyed by
  * (chain_id, tx_hash, log_index); the payment row, the ledger row, and the
- * balance update commit in one database transaction. Polyagent credits are a
+ * balance update commit in one database transaction. Poly credits are a
  * separate ledger from Polypad's PolyCredit* tables and from X402_PAY_TO.
  */
 

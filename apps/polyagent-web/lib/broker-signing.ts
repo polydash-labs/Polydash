@@ -5,7 +5,7 @@
  * prepares UNSIGNED transactions through the existing Polypad prepare
  * tools (pay / swap / fund mint / escrow lock). The user's own wallet
  * signs them in the browser (Reown/wagmi or the Privy embedded
- * wallet). Polyagent never signs, never holds funds, and never
+ * wallet). Poly never signs, never holds funds, and never
  * auto-executes: no prepare runs before approval, and no transaction
  * exists until the wallet signature.
  *
@@ -370,7 +370,7 @@ export function brokerFeeStep(
   if (!isAddress(recipient) || !isAddress(signer)) {
     return {
       error:
-        "This card has a Polyagent fee but no fee recipient on record, so it can't be signed. Ask again for a fresh card — nothing was sent.",
+        "This card has a Poly fee but no fee recipient on record, so it can't be signed. Ask again for a fresh card — nothing was sent.",
     };
   }
   const cents = Math.round(feeUsd * 100);
@@ -392,7 +392,7 @@ export function brokerFeeStep(
   });
   return {
     kind: "broker_fee",
-    description: `Pay the Polyagent fee of $${feeUsd.toFixed(2)} in USDG — this is how Polyagent earns. No other hidden fees.`,
+    description: `Pay the Poly fee of $${feeUsd.toFixed(2)} in USDG — this is how Poly earns. No other hidden fees.`,
     chain_id: HOOD_CHAIN_ID,
     from: signer,
     to: USDG_HOOD_ADDRESS,

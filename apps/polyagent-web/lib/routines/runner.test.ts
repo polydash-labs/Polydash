@@ -70,7 +70,7 @@ const RESEARCH_ENV: Record<string, string | undefined> = {
   POLYAGENT_CREDITS_SEARCH_USD_PER_CALL: "0.01",
   POLYAGENT_CREDITS_SEARCH_MAX_CALLS: "10",
   RESEND_API_KEY: "test-resend-key",
-  POLYAGENT_EMAIL_FROM: "Polyagent <noreply@polyagent.cloud>",
+  POLYAGENT_EMAIL_FROM: "Poly <noreply@polyagent.cloud>",
 };
 
 /**
@@ -333,7 +333,7 @@ describe("routine email delivery", () => {
     assert.equal(summary.done, 1);
     assert.equal(resendCalls.length, 1);
     assert.equal(resendCalls[0].to, "ada@example.com");
-    assert.match(String(resendCalls[0].subject), /Polyagent routine: Briefing/);
+    assert.match(String(resendCalls[0].subject), /Poly routine: Briefing/);
     assert.match(String(resendCalls[0].text), /Morning news: quiet\./);
     const runs = await store.listRoutineRuns("user-1", routine.id, 5);
     assert.equal(runs[0].status, "done");

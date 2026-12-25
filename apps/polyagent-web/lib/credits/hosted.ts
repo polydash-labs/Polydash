@@ -3,7 +3,7 @@
  *
  * Endpoint: POST /api/credits/chat. The server key
  * POLYAGENT_OPENAI_API_KEY lives only on the server; clients send the
- * Polyagent session token.
+ * Poly session token.
  *
  * Reserve-then-settle: reserve the maximum this request may cost first
  * (conditional decrement — if no row updates, OpenAI is never called),

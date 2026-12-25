@@ -1,5 +1,5 @@
 /**
- * Wallet linking for Polyagent credits v1.
+ * Wallet linking for Poly credits v1.
  *
  * A wallet links only with a one-time personal_sign signature over a
  * server nonce (same idea as Polypad's nonce flow). Pasting an address is
@@ -15,7 +15,7 @@ import { bearerSession } from "../account.ts";
 export const WALLET_NONCE_TTL_MS = 15 * 60 * 1000;
 
 export function walletNonceMessage(nonce: string): string {
-  return `Link this wallet to Polyagent.\n\nNonce: ${nonce}\n\nThis signature only proves you control the wallet. It does not move funds.`;
+  return `Link this wallet to Poly.\n\nNonce: ${nonce}\n\nThis signature only proves you control the wallet. It does not move funds.`;
 }
 
 function json(body: unknown, status = 200): Response {

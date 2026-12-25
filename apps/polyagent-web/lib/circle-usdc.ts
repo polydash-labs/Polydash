@@ -3,7 +3,7 @@
  *
  * "Pay 0.10 USDC to 0x…" / "Send 5 USDC to @pilot" builds a broker
  * card like every other transaction: amount, network, cap check,
- * Polyagent fee line, one-tap Approve, receipt with explorer link.
+ * Poly fee line, one-tap Approve, receipt with explorer link.
  *
  * Execution is deliberately narrow. Default is the testnet demo,
  * gated by server env (POLYAGENT_CIRCLE_DEMO_MODE=testnet plus a
@@ -13,7 +13,7 @@
  * Arc MAINNET (real USDC, Dec 14, 2026) is a separate, explicit
  * path: only when the user says "mainnet" / "real USDC" does the
  * card build for Arc mainnet, and approve executes server-side
- * from Polyagent's own dedicated agent wallet (lib/arc-mainnet-exec)
+ * from Poly's own dedicated agent wallet (lib/arc-mainnet-exec)
  * — NOT a Circle Wallets live key. It is env-gated OFF by default
  * (POLYAGENT_ARC_MAINNET_MODE=enabled + the agent wallet key in
  * server env + an allowlisted approver email) with hard caps of
@@ -452,8 +452,8 @@ export function buildUsdcPayCard(
       safety_reason: blocked
         ? (refusal ?? "No exact recipient address — nothing was sent.")
         : mainnet
-          ? `${ARC_MAINNET.networkLabel}: this sends REAL USDC on Arc mainnet from Polyagent's agent wallet, capped at ${opts.caps.perPaymentUsdc.toFixed(2)} USDC per payment and ${opts.caps.dailyUsdc.toFixed(2)} USDC per day. Double-check the address — payments can't be undone.`
-          : `Testnet demo: test USDC on ${ARC_TESTNET.label}, sent from Polyagent's Circle demo wallet under your caps. No real money moves. Double-check the address — payments can't be undone.`,
+          ? `${ARC_MAINNET.networkLabel}: this sends REAL USDC on Arc mainnet from Poly's agent wallet, capped at ${opts.caps.perPaymentUsdc.toFixed(2)} USDC per payment and ${opts.caps.dailyUsdc.toFixed(2)} USDC per day. Double-check the address — payments can't be undone.`
+          : `Testnet demo: test USDC on ${ARC_TESTNET.label}, sent from Poly's Circle demo wallet under your caps. No real money moves. Double-check the address — payments can't be undone.`,
       checked_at: new Date(now).toISOString(),
     },
     execution: { approved_at: null, tx_hash: null, note: null },

@@ -1,5 +1,5 @@
 /**
- * Agent setup card (Dec 14, 2026 — Jon live test: Polyagent said it
+ * Agent setup card (Dec 14, 2026 — Jon live test: Poly said it
  * "can't create or register directly from this chat"). Setting up an
  * agent is a broker action like pay/hire/fund, so it gets a card:
  * name, what it does, pay rate, handle preview, and the honest cost
@@ -121,7 +121,7 @@ function newCardId(now: number): string {
 
 /**
  * The setup card. State stays pending_approval: the user's tap opens
- * the Polypad create flow in their own wallet — Polyagent never
+ * the Polypad create flow in their own wallet — Poly never
  * registers anything itself.
  */
 export function buildAgentSetupCard(
@@ -182,7 +182,7 @@ export function buildAgentSetupCard(
       safety_reason:
         status === "taken"
           ? "That name is taken. Nothing was registered."
-          : "Registration finishes on Polypad, signed by your own wallet. Polyagent never holds your money or your agent.",
+          : "Registration finishes on Polypad, signed by your own wallet. Poly never holds your money or your agent.",
       checked_at: new Date(now).toISOString(),
     },
     execution: { approved_at: null, tx_hash: null, note: null },

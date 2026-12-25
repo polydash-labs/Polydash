@@ -1,5 +1,5 @@
 /**
- * Wallet-first sign-in for Polyagent credits (Polypad-style multi-wallet
+ * Wallet-first sign-in for Poly credits (Polypad-style multi-wallet
  * sign-in, built into the site itself).
  *
  * The site's Privy app cannot be reconfigured right now — Privy will not
@@ -37,7 +37,7 @@ import { trialCents } from "./constants.ts";
 export const WALLET_SIGNIN_NONCE_TTL_MS = 15 * 60 * 1000;
 
 export function walletSignInMessage(address: string, nonce: string): string {
-  return `Sign in to Polyagent (polyagent.cloud).\n\nAddress: ${address.toLowerCase()}\nNonce: ${nonce}\n\nThis signature only proves you control the wallet. It does not move funds.`;
+  return `Sign in to Poly (polyagent.cloud).\n\nAddress: ${address.toLowerCase()}\nNonce: ${nonce}\n\nThis signature only proves you control the wallet. It does not move funds.`;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -107,7 +107,7 @@ export async function walletSignIn(
   if (ownerId) {
     user = await store.getUserById(ownerId);
     if (!user) {
-      return json({ error: "That wallet's account is missing. Contact the Polyagent team." }, 500);
+      return json({ error: "That wallet's account is missing. Contact the Poly team." }, 500);
     }
   } else {
     user = {

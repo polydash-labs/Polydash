@@ -1,5 +1,5 @@
 /**
- * TwelveLabs video analysis for Polyagent chat (Pegasus model).
+ * TwelveLabs video analysis for Poly chat (Pegasus model).
  * Server-only REST client: the API key comes from env
  * TWELVELABS_API_KEY, is sent as the x-api-key header, and is never
  * logged or returned. Pure request parsing/payload helpers live here

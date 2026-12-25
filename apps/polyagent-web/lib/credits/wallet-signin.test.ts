@@ -59,7 +59,7 @@ describe("wallet sign-in", () => {
     assert.equal(res.status, 200);
     assert.equal(body.address, account.address.toLowerCase());
     assert.ok(body.nonce && body.nonce.length >= 16);
-    assert.ok((body.message ?? "").includes("Sign in to Polyagent"));
+    assert.ok((body.message ?? "").includes("Sign in to Poly"));
     assert.ok((body.message ?? "").includes(account.address.toLowerCase()));
     assert.ok((body.message ?? "").includes(body.nonce as string));
     // A sign-in signature must never double as a link signature.

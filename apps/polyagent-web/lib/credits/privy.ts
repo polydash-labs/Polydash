@@ -1,5 +1,5 @@
 /**
- * Privy sign-in (server) for Polyagent credits v1.
+ * Privy sign-in (server) for Poly credits v1.
  *
  * Privy is off until configured, same pattern as Polypad: if
  * NEXT_PUBLIC_PRIVY_APP_ID or PRIVY_APP_SECRET is unset, Privy endpoints

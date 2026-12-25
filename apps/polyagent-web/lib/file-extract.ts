@@ -1,5 +1,5 @@
 /**
- * Attach-a-file reading for Polyagent chat (Dec 22, 2026).
+ * Attach-a-file reading for Poly chat (Dec 22, 2026).
  * Extraction happens entirely on the user's device: the file never
  * uploads anywhere — only the extracted text (capped) rides the one
  * chat request, fenced as untrusted data. Supports txt/md/csv/json/

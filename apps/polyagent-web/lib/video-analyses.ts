@@ -1,5 +1,5 @@
 /**
- * Neon/Postgres persistence for Polyagent TwelveLabs video analyses.
+ * Neon/Postgres persistence for Poly TwelveLabs video analyses.
  * Own table + connection (same DATABASE_URL as account store), mirroring
  * lib/video-edit-jobs.ts so the account-store interface stays untouched.
  */

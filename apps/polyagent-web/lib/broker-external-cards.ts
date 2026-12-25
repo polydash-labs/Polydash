@@ -8,7 +8,7 @@
  * flows, and job delivery/dispute carries work product and a review
  * panel. Those get a server-authored deep-link card instead: plain
  * explanation of what happens there and why, one big button to the
- * exact Polypad/Polyagent page, no fake in-chat execution.
+ * exact Polypad/Poly page, no fake in-chat execution.
  *
  * Info cards turn key read-only Polypad tool results (token, fund,
  * safety, score/trust, jobs, portfolio, staking, stock prices…) into
@@ -41,7 +41,7 @@ export const BROKER_LINK_ACTIONS: BrokerLinkAction[] = [
     url: "https://polypad.family/agents/create",
     buttonLabel: "Create on Polypad",
     why: "Wallet creation makes signing keys. Keys must never pass through chat, so this step happens in Polypad's wallet wizard, signed by you.",
-    warnings: ["Never paste a private key or seed phrase into chat — Polyagent will never ask for one."],
+    warnings: ["Never paste a private key or seed phrase into chat — Poly will never ask for one."],
   },
   {
     id: "agent-wallet-controls",
@@ -65,7 +65,7 @@ export const BROKER_LINK_ACTIONS: BrokerLinkAction[] = [
   },
   {
     id: "polyagent-credits",
-    label: "Top up Polyagent credits",
+    label: "Top up Poly credits",
     group: "Credits",
     blurb: "Add Poly credits for hosted chat replies.",
     url: "https://polyagent.cloud/credits/pay",

@@ -1,5 +1,5 @@
 /**
- * Shotstack video editing for Polyagent chat.
+ * Shotstack video editing for Poly chat.
  * Pure spec/timeline helpers + server submit/poll. The API key comes
  * from env SHOTSTACK_API_KEY and is never logged or returned.
  */

@@ -25,7 +25,7 @@ export const CONNECTOR_CAPABILITIES: Record<string, string> = {
   github: "search issues/PRs and identify your account, read-only (github_search, github_me)",
   slack: "search messages, read-only (slack_search_messages)",
   google: "search/read Gmail, list/read Drive, read Calendar, read-only",
-  instagram: "nothing yet — Instagram is not set up in Polyagent (needs a Meta app + review)",
+  instagram: "nothing yet — Instagram is not set up in Poly (needs a Meta app + review)",
 };
 
 export function connectorStatusPrompt(entries: ConnectorStatusEntry[]): string {

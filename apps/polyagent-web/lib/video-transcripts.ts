@@ -1,5 +1,5 @@
 /**
- * Neon/Postgres persistence for Polyagent Deepgram video transcripts.
+ * Neon/Postgres persistence for Poly Deepgram video transcripts.
  * Own table + connection (same DATABASE_URL as account store), mirroring
  * lib/video-analyses.ts so the account-store interface stays untouched.
  */

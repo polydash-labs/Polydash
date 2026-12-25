@@ -86,7 +86,7 @@ export interface BrokerCard {
     signer?: string | null;
     /**
      * Unsigned transactions the server prepared from this stored card
-     * after approval. The wallet signs them one by one; Polyagent
+     * after approval. The wallet signs them one by one; Poly
      * never signs and never holds the money.
      */
     signing_steps?: SigningStep[] | null;
@@ -341,7 +341,7 @@ export function buildPayCard(
 export const ESCROW_MIN_USD = 10;
 export const ESCROW_MAX_USD = 100;
 /** Polypad escrow fee: 2.5% of the price, taken from the agent's share
- * at release. This is Polypad's escrow fee, not the Polyagent broker
+ * at release. This is Polypad's escrow fee, not the Poly broker
  * fee (which stays $0.00 until Jon turns it on). */
 export const ESCROW_FEE_BPS = 250;
 
@@ -375,7 +375,7 @@ export function parseEscrowIntent(text: string): EscrowIntent | null {
  * escrow and releases to the agent when the user approves the work
  * (72-hour decision window after delivery, then dispute/panel). The
  * split is explicit: user locks the full price, agent receives the
- * price minus Polypad's 2.5% escrow fee, Polyagent fee $0.00.
+ * price minus Polypad's 2.5% escrow fee, Poly fee $0.00.
  */
 export function buildEscrowCard(
   intent: EscrowIntent,
@@ -639,7 +639,7 @@ export function approveCard(
       execution: {
         approved_at: new Date(now).toISOString(),
         tx_hash: null,
-        note: "Approved — nothing has moved yet. Sign in your wallet to finish; Polyagent never holds your money.",
+        note: "Approved — nothing has moved yet. Sign in your wallet to finish; Poly never holds your money.",
       },
     },
   };

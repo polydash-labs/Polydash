@@ -1,5 +1,5 @@
 /**
- * Mux direct upload for Polyagent chat (Dec 23, 2026). Real API
+ * Mux direct upload for Poly chat (Dec 23, 2026). Real API
  * https://api.mux.com/video/v1, HTTP Basic MUX_TOKEN_ID:SECRET.
  * Assets use signed playback policy ONLY (private). Signed playback
  * tokens need MUX_SIGNING_KEY_ID + MUX_SIGNING_PRIVATE_KEY (RS256);
