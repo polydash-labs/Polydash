@@ -263,11 +263,11 @@ fn localfs_read_sync(path: String, grants: Vec<String>) -> Result<serde_json::Va
         return Err("That is a folder, not a file.".into());
     }
     if meta.len() > MAX_LOCAL_READ_BYTES {
-        return Err("That file is larger than 1 MB. Polyagent only reads files up to 1 MB.".into());
+        return Err("That file is larger than 1 MB. Poly only reads files up to 1 MB.".into());
     }
     let bytes = std::fs::read(&file).map_err(|err| err.to_string())?;
     if bytes.iter().take(8192).any(|byte| *byte == 0) {
-        return Err("That file is not plain text — it looks like a photo, archive, or app file. Polyagent can only read text files.".into());
+        return Err("That file is not plain text — it looks like a photo, archive, or app file. Poly can only read text files.".into());
     }
     let content = String::from_utf8_lossy(&bytes).into_owned();
     let truncated = content.chars().count() > 20_000;
@@ -443,7 +443,7 @@ fn localfs_run_sync(
     grants: Vec<String>,
 ) -> Result<serde_json::Value, String> {
     if runtime != "node" && runtime != "python3" {
-        return Err("Polyagent can run Python or JavaScript on this computer.".into());
+        return Err("Poly can run Python or JavaScript on this computer.".into());
     }
     if !id.chars().all(|ch| ch.is_ascii_hexdigit()) || id.len() != 16 {
         return Err("Bad code run id.".into());
@@ -698,7 +698,7 @@ async fn computer_call(
         if method == "status" && keychain_get_sync("e2b")?.is_none() {
             return Ok(serde_json::json!({
                 "status": "needs_key",
-                "message": "Add an E2B API key in Settings. Polyagent starts a desktop sandbox only after you press Start."
+                "message": "Add an E2B API key in Settings. Poly starts a desktop sandbox only after you press Start."
             }));
         }
         let mut guard = computer.lock().map_err(|_| "computer lock".to_string())?;
@@ -969,11 +969,11 @@ fn read_oauth_callback(mut stream: TcpStream) -> Option<OauthCallback> {
         ),
         Some(_) => (
             "200 OK",
-            "<!doctype html><meta charset=\"utf-8\"><title>Polyagent</title><body style=\"background:#0a0a0a;color:#fff;font-family:sans-serif\"><p>Polyagent did not connect. You can close this window.</p>",
+            "<!doctype html><meta charset=\"utf-8\"><title>Poly</title><body style=\"background:#0a0a0a;color:#fff;font-family:sans-serif\"><p>Poly did not connect. You can close this window.</p>",
         ),
         None => (
             "404 Not Found",
-            "<!doctype html><meta charset=\"utf-8\"><title>Polyagent</title><body style=\"background:#0a0a0a;color:#fff;font-family:sans-serif\"><p>Waiting for sign-in to finish\u{2026}</p>",
+            "<!doctype html><meta charset=\"utf-8\"><title>Poly</title><body style=\"background:#0a0a0a;color:#fff;font-family:sans-serif\"><p>Waiting for sign-in to finish\u{2026}</p>",
         ),
     };
     let response = format!(
@@ -1166,18 +1166,18 @@ pub fn run() {
         }
         Err(err) => {
             startup_log(&format!("failed to start: {err}"));
-            panic!("error while running Polyagent: {err}");
+            panic!("error while running Poly: {err}");
         }
     }
 }
 
 fn setup_tray(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    let show = MenuItem::with_id(app, "show", "Show Polyagent", true, None::<&str>)?;
+    let show = MenuItem::with_id(app, "show", "Show Poly", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&show, &quit])?;
     let mut tray = TrayIconBuilder::with_id("polyagent")
         .menu(&menu)
-        .tooltip("Polyagent")
+        .tooltip("Poly")
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => show_main(app),
             "quit" => app.exit(0),
