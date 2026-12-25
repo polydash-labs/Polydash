@@ -346,7 +346,7 @@ function Chat() {
   const modeReason = agent.hostedMode
     ? "Research and hands-free need your own xAI key — add it in Settings. Draw, hold-to-talk, and read-aloud run on Poly credits."
     : !xai
-      ? "Research, drawing, and voice need the xAI provider — pick xAI in Settings."
+      ? "Research and voice need the xAI provider — pick xAI in Settings. Draw works with Poly credits or xAI."
       : null;
   const chatReason = !canChat ? "To chat, sign in with Poly credits or add an API key in Settings." : null;
   // A message the proxy refused for low balance comes back to the
@@ -409,7 +409,7 @@ function Chat() {
     setAttachError(null);
     // "draw me X" in plain chat is a draw in hosted mode too — the
     // proxy bills one image through Poly credits.
-    const drawNow = draw || (agent.hostedMode && isDrawRequest(next));
+    const drawNow = draw || ((agent.hostedMode || xai) && isDrawRequest(next));
     void agent.send(next, { images, files, research: research && !drawNow, draw: drawNow });
   }
   async function holdMic(down: boolean) {
@@ -586,7 +586,7 @@ function Chat() {
       >
         <div className="modes">
           <button type="button" className={research ? "mode on" : "mode"} aria-pressed={research} disabled={!xai || agent.busy || agent.hostedMode} onClick={() => { setResearch((value) => !value); setDraw(false); }}>Research</button>
-          <button type="button" className={draw ? "mode on" : "mode"} aria-pressed={draw} disabled={!xai || agent.busy} onClick={() => { setDraw((value) => !value); setResearch(false); }}>Draw</button>
+          <button type="button" className={draw ? "mode on" : "mode"} aria-pressed={draw} disabled={(!xai && !agent.hostedMode) || agent.busy} onClick={() => { setDraw((value) => !value); setResearch(false); }}>Draw</button>
           <button type="button" className={handsFree ? "mode on" : "mode"} aria-pressed={handsFree} disabled={!xai || agent.busy || agent.hostedMode} onClick={() => setHandsFree((value) => !value)}>Hands-free</button>
           <button
             type="button"

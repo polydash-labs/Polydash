@@ -38,7 +38,9 @@ describe("oauth", () => {
   });
 
   it("selects scopes, refreshes only near expiry, and registers a public client", () => {
-    expect(selectScopes("default", ["other"])).toBe("default");
+    expect(selectScopes("read write", ["read"])).toBe("read");
+    expect(selectScopes("default", ["other"])).toBe("other");
+    expect(selectScopes("default", [])).toBe("default");
     expect(selectScopes(undefined, ["openid", "email"])).toBe("openid email");
     expect(tokenNeedsRefresh(1_000, 1_000)).toBe(true);
     expect(tokenNeedsRefresh(120_000, 1_000)).toBe(false);

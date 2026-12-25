@@ -122,6 +122,9 @@ describe("isDrawRequest", () => {
     assert.equal(isDrawRequest("generate an image of a boat"), true);
     assert.equal(isDrawRequest("create a picture of the moon"), true);
     assert.equal(isDrawRequest("make a poster for a bake sale"), true);
+    assert.equal(isDrawRequest("Can you create an image of a baseball player?"), true);
+    assert.equal(isDrawRequest("Please make me a poster"), true);
+    assert.equal(isDrawRequest("I want an image of a stadium"), true);
   });
 
   it("does not match ordinary chat about drawing", () => {
