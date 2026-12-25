@@ -17,7 +17,7 @@
  *   "I understand" tap first). Only then does POST /api/cards/sign
  *   prepare unsigned transactions — reading the tool and arguments
  *   from the stored card only, re-validated here, never from the
- *   client at signing time. The user's wallet signs; Polyagent never
+ *   client at signing time. The user's wallet signs; Poly never
  *   signs, never holds money, never auto-executes.
  * - `confirmLarge` is never accepted from the client and never stored
  *   on the card. It is added at prepare time only, after the explicit
@@ -26,7 +26,7 @@
  * - Stock-token trades require a non-US attestation checkbox. The
  *   server fails closed without it, at card build and again at
  *   signing. No copy anywhere claims US availability.
- * - Polyagent fee: $0.00 unless a mapped known-USD trade fee applies
+ * - Poly fee: $0.00 unless a mapped known-USD trade fee applies
  *   (stock-token trades carry a known USD amount and use the trade
  *   "quote" rate). A fee is never guessed from an ETH or token amount.
  *
@@ -429,7 +429,7 @@ export const BROKER_ACTIONS: BrokerActionDef[] = [
       }
     },
     warnings: () => [
-      "The price is set by the link, not by Polyagent. Check the amount in your wallet before you sign — if it looks wrong, don't sign.",
+      "The price is set by the link, not by Poly. Check the amount in your wallet before you sign — if it looks wrong, don't sign.",
     ],
   },
   {
@@ -857,7 +857,7 @@ function validateField(field: ActionField, raw: unknown): FieldResult {
     field.kind !== "bytes32" &&
     field.kind !== "market_ref"
   ) {
-    return { error: `“${label}” looks like a private key. Never enter a key here — Polyagent never needs one.` };
+    return { error: `“${label}” looks like a private key. Never enter a key here — Poly never needs one.` };
   }
   switch (field.kind) {
     case "checkbox": {
@@ -1152,7 +1152,7 @@ export function buildActionCard(
   const feeNote =
     fee.note ??
     (feeAmountUsd == null && brokerFeeBps("quote", env) > 0
-      ? "No Polyagent fee on this one."
+      ? "No Poly fee on this one."
       : null);
   const card: BrokerCard = {
     card_id: `card_${now.toString(36)}_${Math.random().toString(36).slice(2, 10)}`,

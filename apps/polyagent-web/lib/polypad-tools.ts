@@ -24,7 +24,7 @@
  *   24,000 chars, the same clip the desktop applies. Nothing is
  *   stored or logged.
  *
- * The route (app/api/polypad/tools/route.ts) requires a Polyagent
+ * The route (app/api/polypad/tools/route.ts) requires a Poly
  * session first, so an anonymous caller cannot use this server as a
  * free MCP proxy.
  */

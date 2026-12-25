@@ -1,5 +1,5 @@
 /**
- * Deepgram transcription for Polyagent chat (Nova-3, pre-recorded).
+ * Deepgram transcription for Poly chat (Nova-3, pre-recorded).
  * Server-only REST client: the API key comes from env DEEPGRAM_API_KEY,
  * is sent as `Authorization: Token <key>`, and is never logged or
  * returned. Caption (SRT/VTT) formatting helpers live here too; the API

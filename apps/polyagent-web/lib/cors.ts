@@ -3,7 +3,7 @@
  *
  * The API is bearer-token authenticated, but `access-control-allow-origin: *`
  * still lets any website drive the API from a visitor's browser once it
- * holds a token, and it misstates the trust boundary. Only Polyagent's own
+ * holds a token, and it misstates the trust boundary. Only Poly's own
  * clients get cross-origin access:
  *
  * - the web app itself (polyagent.cloud + www),

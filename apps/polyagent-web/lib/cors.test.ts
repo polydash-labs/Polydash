@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { corsAllowOrigin, isAllowedOrigin } from "./cors.ts";
 
-test("allowlist: Polyagent web, desktop, mobile, and localhost origins pass", () => {
+test("allowlist: Poly web, desktop, mobile, and localhost origins pass", () => {
   for (const origin of [
     "https://polyagent.cloud",
     "https://www.polyagent.cloud",

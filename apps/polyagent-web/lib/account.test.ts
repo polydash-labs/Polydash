@@ -461,7 +461,7 @@ describe("github sign-in desktop return", () => {
       `https://polyagent.cloud/api/account/oauth/github/callback?code=gh-code&state=${encodeURIComponent(state)}`,
     ), fetchImpl, 2_000);
     assert.equal(callback.status, 200);
-    assert.match(await callback.text(), /Enter this code in Polyagent/);
+    assert.match(await callback.text(), /Enter this code in Poly/);
   });
 
   it("explains in plain words when GitHub sign-in is not configured", async () => {

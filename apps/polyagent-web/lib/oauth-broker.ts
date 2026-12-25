@@ -264,7 +264,7 @@ export function authorizeRedirect(input: {
 }
 
 function setupHtml(provider: string): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Setup needed</title></head><body style="margin:0;background:#0a0a0a;color:#fff;font-family:Inter,sans-serif"><main style="max-width:36rem;margin:4rem auto;padding:1rem"><h1>Setup needed</h1><p>Polyagent does not have a ${provider} OAuth client configured yet.</p></main></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Setup needed</title></head><body style="margin:0;background:#0a0a0a;color:#fff;font-family:Inter,sans-serif"><main style="max-width:36rem;margin:4rem auto;padding:1rem"><h1>Setup needed</h1><p>Poly does not have a ${provider} OAuth client configured yet.</p></main></body></html>`;
 }
 
 // Hosted Google in web chat is deliberately off (flag-gated token
@@ -273,7 +273,7 @@ function setupHtml(provider: string): string {
 // not a 503 JSON naming an env var — and API callers get
 // status:"setup_needed". The desktop Google flow is untouched.
 function hostedGoogleOffHtml(): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Not turned on yet</title></head><body style="margin:0;background:#0a0a0a;color:#fff;font-family:Inter,sans-serif"><main style="max-width:36rem;margin:4rem auto;padding:1rem"><h1>Not turned on yet</h1><p>Google tools in hosted chat are not turned on yet. Google sign-in works in the Polyagent desktop app, where the token stays in your operating system keychain.</p><p><a href="/connectors" style="color:#7ee2a8">See connector status</a></p></main></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Not turned on yet</title></head><body style="margin:0;background:#0a0a0a;color:#fff;font-family:Inter,sans-serif"><main style="max-width:36rem;margin:4rem auto;padding:1rem"><h1>Not turned on yet</h1><p>Google tools in hosted chat are not turned on yet. Google sign-in works in the Poly desktop app, where the token stays in your operating system keychain.</p><p><a href="/connectors" style="color:#7ee2a8">See connector status</a></p></main></body></html>`;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -312,7 +312,7 @@ export async function handleStart(request: Request, providerName: string, env: R
     // plain words instead of raw JSON; API callers still get JSON.
     if (!wantsJson) {
       return new Response(
-        `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Connect from the app</title></head><body style="margin:0;background:#0a0a0a;color:#fff;font-family:Inter,sans-serif"><main style="max-width:36rem;margin:4rem auto;padding:1rem"><h1>This connect link was cut short</h1><p>Update Polyagent to the latest version, then connect ${providerName} again from Connectors in the desktop app.</p><p><a style="color:#34d399" href="https://polyagent.cloud/#download">Get the latest Polyagent</a></p></main></body></html>`,
+        `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Connect from the app</title></head><body style="margin:0;background:#0a0a0a;color:#fff;font-family:Inter,sans-serif"><main style="max-width:36rem;margin:4rem auto;padding:1rem"><h1>This connect link was cut short</h1><p>Update Poly to the latest version, then connect ${providerName} again from Connectors in the desktop app.</p><p><a style="color:#34d399" href="https://polyagent.cloud/#download">Get the latest Poly</a></p></main></body></html>`,
         { status: 400, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } },
       );
     }
@@ -329,7 +329,7 @@ export async function handleStart(request: Request, providerName: string, env: R
     // would fail with 403 instead of working.
     if (providerName === "google" && !hostedGoogleEnabled(env)) {
       if (wantsJson) {
-        return json({ status: "setup_needed", provider: providerName, hostedEnabled: false, error: "Google tools in hosted chat are not turned on yet. Google sign-in works in the Polyagent desktop app." });
+        return json({ status: "setup_needed", provider: providerName, hostedEnabled: false, error: "Google tools in hosted chat are not turned on yet. Google sign-in works in the Poly desktop app." });
       }
       return new Response(hostedGoogleOffHtml(), { status: 200, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
     }
@@ -456,7 +456,7 @@ async function accountFor(provider: BrokerProvider, accessToken: string, fetchIm
       return body.email ?? "";
     }
     if (provider === "github") {
-      const response = await fetchImpl("https://api.github.com/user", { headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/vnd.github+json", "User-Agent": "Polyagent" } });
+      const response = await fetchImpl("https://api.github.com/user", { headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/vnd.github+json", "User-Agent": "Poly" } });
       if (!response.ok) return "";
       const body = (await response.json()) as { login?: string };
       return body.login ?? "";
@@ -599,7 +599,7 @@ export async function handleRevoke(request: Request, providerName: string, env: 
           Authorization: `Basic ${Buffer.from(`${creds.id}:${creds.secret}`).toString("base64")}`,
           Accept: "application/vnd.github+json",
           "Content-Type": "application/json",
-          "User-Agent": "Polyagent",
+          "User-Agent": "Poly",
         },
         body: JSON.stringify({ access_token: token }),
       });
@@ -646,7 +646,7 @@ export async function handleRevoke(request: Request, providerName: string, env: 
       // Neither Linear nor Spotify offers a token-revocation endpoint,
       // so there is nothing server-side to revoke. Say so honestly:
       // the desktop deletes its keychain copy either way, and the
-      // user removes Polyagent in the provider's settings to kill the
+      // user removes Poly in the provider's settings to kill the
       // live token. Do not claim a revoke that did not happen.
       return json({ revoked: false });
     }

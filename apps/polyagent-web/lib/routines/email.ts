@@ -20,25 +20,25 @@ import { dollars, type RoutineRecord, type RoutineRunRecord } from "../routines.
 /** Plain-text body: the result first, then what it cost and where to read it. */
 export function routineResultEmailBody(routine: RoutineRecord, run: RoutineRunRecord): string {
   const lines = [
-    `Your Polyagent routine "${routine.name}" ran.`,
+    `Your Poly routine "${routine.name}" ran.`,
     "",
   ];
   if (run.status === "draft") {
-    lines.push("This result is a draft — it asks for an approval-class action, so nothing was done. Open Polyagent chat to approve it.");
+    lines.push("This result is a draft — it asks for an approval-class action, so nothing was done. Open Poly chat to approve it.");
     lines.push("");
   }
   lines.push(run.resultText ?? "(No result text.)");
   lines.push("");
   lines.push(`Cost ${dollars(run.costCents)}.`);
   if (run.balanceAfterCents !== null) lines.push(`Balance after: ${dollars(run.balanceAfterCents)}.`);
-  lines.push("Read it in Polyagent: https://polyagent.cloud/routines");
+  lines.push("Read it in Poly: https://polyagent.cloud/routines");
   return lines.join("\n");
 }
 
 export function routineResultEmailSubject(routine: RoutineRecord, run: RoutineRunRecord): string {
   return run.status === "draft"
-    ? `Polyagent routine: ${routine.name} (draft — needs your approval)`
-    : `Polyagent routine: ${routine.name}`;
+    ? `Poly routine: ${routine.name} (draft — needs your approval)`
+    : `Poly routine: ${routine.name}`;
 }
 
 /**

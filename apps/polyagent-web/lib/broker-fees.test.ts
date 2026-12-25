@@ -46,14 +46,14 @@ test("simulated on: bps math, per-type rates, pay/fund stay free", () => {
   assert.equal(computeBrokerFee("receipt", 200, ON).feeUsd, "0.00");
   const fee = computeBrokerFee("quote", 200, ON);
   assert.equal(fee.recipient, RECIPIENT);
-  assert.match(fee.note!, /how Polyagent earns/);
+  assert.match(fee.note!, /how Poly earns/);
 });
 
 test("simulated on: under $10 is free, $10 exactly is charged", () => {
   const waived = computeBrokerFee("escrow", 9.99, ON);
   assert.equal(waived.feeUsd, "0.00");
   assert.equal(waived.waivedUnderThreshold, true);
-  assert.match(waived.note!, /No Polyagent fee under \$10/);
+  assert.match(waived.note!, /No Poly fee under \$10/);
   assert.equal(computeBrokerFee("escrow", 10, ON).feeUsd, "0.25");
 });
 
@@ -143,7 +143,7 @@ test("fee signing step: none at $0, one USDG transfer when owed, fail closed wit
     assert.equal(step.kind, "broker_fee");
     assert.equal(step.chain_id, 4663);
     assert.equal(step.value, "0");
-    assert.match(step.description, /Polyagent fee of \$1\.25/);
+    assert.match(step.description, /Poly fee of \$1\.25/);
     // transfer(recipient, 1.25 USDG = 1_250_000 base units)
     assert.ok(step.data.toLowerCase().includes(RECIPIENT.slice(2)));
     assert.ok(step.data.endsWith((1_250_000n).toString(16).padStart(64, "0")));

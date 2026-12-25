@@ -1,5 +1,5 @@
 /**
- * Polyagent credits v1 — constants and env parsing.
+ * Poly credits v1 — constants and env parsing.
  * Source of truth: docs/polyagent-credits.md. Public defaults only; no
  * secrets here. Anything unset must 503/skip cleanly, never invent a value.
  */
@@ -9,7 +9,7 @@ export const POLYDASH_ADDRESS = "0x319525528f42167eF7fC18b77b889958080568e4" as 
 export const USDG_HOOD_ADDRESS = "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168" as const;
 export const HOOD_CHAIN_ID = 4663;
 export const TREASURY_DEFAULT = "0x976A793c51C5266382B6A949D8C3F13428bC8Aa5" as const;
-/** NOT the Polyagent treasury. Polypad's X402_PAY_TO — never use it here. */
+/** NOT the Poly treasury. Polypad's X402_PAY_TO — never use it here. */
 export const POLYDASH_WETH_POOL_ID =
   "0xc37d18932ac3bf4d8482ae1b210bbc640a367e708fedda95cfa6724f685274b5" as const;
 export const STATE_VIEW = "0xf3334192d15450cdd385c8b70e03f9a6bd9e673b" as const;

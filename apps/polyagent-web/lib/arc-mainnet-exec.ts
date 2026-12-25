@@ -1,7 +1,7 @@
 /**
  * Arc mainnet execution for the Pay USDC card. Server-only.
  *
- * Real USDC from Polyagent's OWN dedicated agent wallet — not a
+ * Real USDC from Poly's OWN dedicated agent wallet — not a
  * Circle Wallets live key. Runs ONLY behind arcMainnetGate
  * (POLYAGENT_ARC_MAINNET_MODE=enabled + agent wallet key in server
  * env + allowlisted approver). The private key is read from env,

@@ -40,7 +40,7 @@ export interface Connector {
 
 /**
  * The one tap that works from the panel, on any device. Connecting a
- * service happens in the Polyagent desktop app (Mac/Windows) — there is
+ * service happens in the Poly desktop app (Mac/Windows) — there is
  * no phone app and the web cannot finish an OAuth flow on its own — so
  * every panel links there instead of dead-ending at a sentence. The
  * built-in connector links to hosted chat, which does work on the phone.

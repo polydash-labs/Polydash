@@ -1,4 +1,4 @@
-// Privy sign-in for Polyagent (same pattern as Polypad).
+// Privy sign-in for Poly (same pattern as Polypad).
 //
 // The Privy app ID is a PUBLIC client ID, not a secret — but until it is
 // set, every Privy path in the site is off and the site behaves exactly as
@@ -15,7 +15,7 @@ import { defineChain } from "viem";
 export const PRIVY_APP_ID = process.env.NEXT_PUBLIC_PRIVY_APP_ID ?? "";
 export const privyEnabled = PRIVY_APP_ID.length > 0;
 
-/** Robinhood Chain — the only chain Polyagent credits use. */
+/** Robinhood Chain — the only chain Poly credits use. */
 export const hoodChain = defineChain({
   id: 4663,
   name: "Robinhood Chain",

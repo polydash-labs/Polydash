@@ -114,8 +114,8 @@ async function deliverCode(env: Env, email: string, plainCode: string): Promise<
   if (env.RESEND_API_KEY && env.POLYAGENT_EMAIL_FROM) {
     await sendEmail(env, {
       to: email,
-      subject: "Your Polyagent sign-in code",
-      text: `Your Polyagent code is ${plainCode}. It expires in 15 minutes. If you did not ask for this, ignore this email.`,
+      subject: "Your Poly sign-in code",
+      text: `Your Poly code is ${plainCode}. It expires in 15 minutes. If you did not ask for this, ignore this email.`,
     });
     return "email";
   }
@@ -384,7 +384,7 @@ export async function githubCallback(store: AccountStore, env: Env, request: Req
   const incoming = new URL(request.url);
   const codeValue = incoming.searchParams.get("code") ?? "";
   const state = incoming.searchParams.get("state") ?? "";
-  if (!codeValue || !state || !(await store.takeOauthState(await sha256Hex(state), now))) return html("That GitHub sign-in expired. Start again from Polyagent.", 400);
+  if (!codeValue || !state || !(await store.takeOauthState(await sha256Hex(state), now))) return html("That GitHub sign-in expired. Start again from Poly.", 400);
   const redirectUri = new URL("/api/account/oauth/github/callback", publicOrigin(env, request)).toString();
   const exchanged = await fetchImpl("https://github.com/login/oauth/access_token", {
     method: "POST",
@@ -410,7 +410,7 @@ export async function githubCallback(store: AccountStore, env: Env, request: Req
     back.searchParams.set("state", parts[2]);
     return Response.redirect(back, 302);
   }
-  return html(`Signed in as ${escapeHtml(email)}. Enter this code in Polyagent: ${escapeHtml(plain)}`);
+  return html(`Signed in as ${escapeHtml(email)}. Enter this code in Poly: ${escapeHtml(plain)}`);
 }
 
 function publicOrigin(env: Env, request: Request): string {

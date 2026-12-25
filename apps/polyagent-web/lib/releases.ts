@@ -1,4 +1,4 @@
-/** Pick Polyagent installers out of this monorepo's GitHub releases. */
+/** Pick Poly installers out of this monorepo's GitHub releases. */
 
 export interface ReleaseAsset {
   name: string;
