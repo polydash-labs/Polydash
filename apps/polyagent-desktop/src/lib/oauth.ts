@@ -116,10 +116,22 @@ export function canonicalResource(mcpUrl: string, advertised?: string): string {
   return url.toString();
 }
 
-/** Challenge scope wins. Otherwise the protected-resource scope list. */
+/**
+ * Challenge scope wins, capped to the protected-resource scope list when
+ * one is advertised — a server must not widen access beyond what its own
+ * resource metadata declares (Linear challenges `read write` while its
+ * resource advertises only `read`; we stay read-only). If capping would
+ * leave nothing, fall back to the advertised list.
+ */
 export function selectScopes(challenge: string | undefined, supported: string[] | undefined): string {
-  if (challenge?.trim()) return challenge.trim();
-  return (supported ?? []).filter(Boolean).join(" ");
+  const advertised = (supported ?? []).filter(Boolean);
+  if (challenge?.trim()) {
+    const requested = challenge.trim().split(/\s+/);
+    if (advertised.length === 0) return requested.join(" ");
+    const capped = requested.filter((scope) => advertised.includes(scope));
+    return (capped.length > 0 ? capped : advertised).join(" ");
+  }
+  return advertised.join(" ");
 }
 
 export function supportsPublicDcr(metadata: AuthorizationServerMetadata): boolean {
@@ -131,7 +143,7 @@ export function supportsPublicDcr(metadata: AuthorizationServerMetadata): boolea
 
 export function dynamicClientRegistrationBody(redirectUri: string): Record<string, unknown> {
   return {
-    client_name: "Polyagent",
+    client_name: "Poly",
     redirect_uris: [redirectUri],
     grant_types: ["authorization_code", "refresh_token"],
     response_types: ["code"],

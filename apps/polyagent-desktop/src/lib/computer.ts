@@ -123,7 +123,7 @@ export class SetupComputer implements CloudComputer {
 }
 
 export const COMPUTER_SETUP_MESSAGE =
-  "Add an E2B API key in Settings. Polyagent will start a desktop sandbox for this install when you press Start. Nothing is provisioned until then.";
+  "Add an E2B API key in Settings. Poly will start a desktop sandbox for this install when you press Start. Nothing is provisioned until then.";
 
 function asStatus(value: unknown): ComputerStatus {
   if (!value || typeof value !== "object") return { status: "error", message: "The computer host returned nothing." };

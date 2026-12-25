@@ -1,4 +1,4 @@
-# Polyagent desktop
+# Poly desktop
 
 A personal agent for one computer: chat, MCP tools, an E2B desktop sandbox, a local SQLite memory, cron routines, and a read-only view of an Arbitrum ERC-4337 agent wallet.
 
@@ -61,7 +61,7 @@ OpenAI, OpenRouter, and a custom OpenAI-compatible base URL stay on `/chat/compl
 
 Web search and X search are xAI server-side tools, `{"type":"web_search"}` and `{"type":"x_search"}`. Both toggles in Settings are on by default. They run inside the request. The old `search_parameters` field is not sent. Sources come from citation annotations on the answer (and from `citations` when xAI includes that list) and show as a collapsed list of links under the message.
 
-Client tools still pause the response. Polyagent runs them only after the approval gate, then continues with `function_call_output` and `previous_response_id`. xAI stores that response for 30 days so the round-trip can continue. Search itself does not open the approval dialog.
+Client tools still pause the response. Poly runs them only after the approval gate, then continues with `function_call_output` and `previous_response_id`. xAI stores that response for 30 days so the round-trip can continue. Search itself does not open the approval dialog.
 
 Stop aborts the stream. The partial answer stays in the thread and is marked Stopped. A stopped turn does not run a tool that had not started.
 
@@ -103,7 +103,7 @@ On xAI, web search and X search sit beside these tools. The model can search and
 
 ## Local files on this computer
 
-Polyagent can also read files and run code on the user's own machine — no cloud sandbox, no key, no charge. Nothing is shared by default. In Settings → **Your files on this computer** the user adds one folder at a time; the home folder, the whole disk, and system folders can never be shared, and removing a folder is one click.
+Poly can also read files and run code on the user's own machine — no cloud sandbox, no key, no charge. Nothing is shared by default. In Settings → **Your files on this computer** the user adds one folder at a time; the home folder, the whole disk, and system folders can never be shared, and removing a folder is one click.
 
 - `local_list_files`, `local_read_file`, `local_search_files` read inside shared folders only. Reads run free, like other reads. Files are capped at 1 MB and 20,000 characters; binary files are refused with a plain sentence.
 - `local_write_file` changes a file inside a shared folder, and only after the approval dialog.
@@ -147,7 +147,7 @@ The scheduler checks every 20 seconds while the window is open or hidden to the 
 
 Tool calls in a task use the same approval gate as chat. Reads pass. Sends, spends, signs, and other mutating calls wait in a queue until you approve or deny them. A task does not get a pre-approved tool scope. The dialog still comes forward, including when you are in another chat. Deny still skips the tool.
 
-The global hotkey is Ctrl+Shift+P on Windows and Linux, and Command+Shift+P on macOS. Win+Shift+P is no longer registered. If the OS refuses the shortcut, Polyagent logs the error and keeps running. A second launch shows and focuses the window that is already open, including one hidden to the tray. Closing the window still hides it. Quit stays on the tray menu.
+The global hotkey is Ctrl+Shift+P on Windows and Linux, and Command+Shift+P on macOS. Win+Shift+P is no longer registered. If the OS refuses the shortcut, Poly logs the error and keeps running. A second launch shows and focuses the window that is already open, including one hidden to the tray. Closing the window still hides it. Quit stays on the tray menu.
 
 Startup and panic lines are appended to `polyagent.log` in the app data directory (`%APPDATA%\family.polypad.polyagent` on Windows, `~/Library/Application Support/family.polypad.polyagent` on macOS, `$XDG_DATA_HOME/family.polypad.polyagent` or `~/.local/share/family.polypad.polyagent` on Linux). Release builds hide the console and abort on panic, so that file is the trace when a launch fails.
 
@@ -205,7 +205,7 @@ The updater endpoint is:
 
 `https://github.com/polydash-labs/Polydash/releases/download/polyagent-stable/latest.json`
 
-It is not `releases/latest`, because this repository also publishes contract releases. The release workflow copies `latest.json` onto the `polyagent-stable` release and then marks the newest non-Polyagent release as GitHub's Latest again.
+It is not `releases/latest`, because this repository also publishes contract releases. The release workflow copies `latest.json` onto the `polyagent-stable` release and then marks the newest non-Poly release as GitHub's Latest again.
 
 ## Release
 
@@ -216,7 +216,7 @@ git tag polyagent-v0.1.12
 git push origin polyagent-v0.1.12
 ```
 
-Or run the **Polyagent release** workflow with `workflow_dispatch`. It builds, on `tauri-apps/tauri-action`:
+Or run the **Poly release** workflow with `workflow_dispatch`. It builds, on `tauri-apps/tauri-action`:
 
 - macOS universal (`--target universal-apple-darwin`)
 - Windows x64

@@ -165,14 +165,15 @@ export function imageConfigError(pricing: VoiceImagePricing): string | null {
  * is the image prompt — nothing is stripped from it.
  */
 export function isDrawRequest(text: string): boolean {
-  const trimmed = text.trim();
+  const trimmed = text.trim().replace(/^(please\s+|can you\s+|could you\s+|i want\s+|i need\s+|i'd like\s+|i would like\s+)/i, "");
   if (!trimmed) return false;
+  if (/^(an?|the)\s+(image|picture|photo|drawing|painting|portrait|illustration|artwork|poster|logo)\b/i.test(trimmed)) return true;
   if (/^\s*(draw|paint|sketch)\s+(me|a|an|the|us|my)\b/i.test(trimmed)) {
     // "Draw a conclusion / line / breath / map" is not a picture.
     if (/\b(conclusion|line|attention|breath|blood|comparison|distinction|map|diagram of (a|the) process)\b/i.test(trimmed)) return false;
     return true;
   }
-  return /^\s*(generate|create|make)\b.*\b(image|picture|photo|drawing|painting|portrait|illustration|artwork|poster|logo)\b/i.test(trimmed);
+  return /^\s*(generate|create|make)\b.*\b(image|picture|photo|drawing|painting|portrait|illustration|artwork|poster|logo)\b/i.test(trimmed) || /^\s*(generate|create|make)\s+(me|us)\s+(a|an|the)\b/i.test(trimmed);
 }
 
 export interface ParsedAudio {

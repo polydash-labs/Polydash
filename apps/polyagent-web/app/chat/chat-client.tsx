@@ -155,13 +155,14 @@ function dollars(cents: number): string {
  * front, or a generate/create/make verb with an image noun.
  */
 function isDrawRequest(text: string): boolean {
-  const trimmed = text.trim();
+  const trimmed = text.trim().replace(/^(please\s+|can you\s+|could you\s+|i want\s+|i need\s+|i'd like\s+|i would like\s+)/i, "");
   if (!trimmed) return false;
+  if (/^(an?|the)\s+(image|picture|photo|drawing|painting|portrait|illustration|artwork|poster|logo)\b/i.test(trimmed)) return true;
   if (/^\s*(draw|paint|sketch)\s+(me|a|an|the|us|my)\b/i.test(trimmed)) {
     if (/\b(conclusion|line|attention|breath|blood|comparison|distinction|map|diagram of (a|the) process)\b/i.test(trimmed)) return false;
     return true;
   }
-  return /^\s*(generate|create|make)\b.*\b(image|picture|photo|drawing|painting|portrait|illustration|artwork|poster|logo)\b/i.test(trimmed);
+  return /^\s*(generate|create|make)\b.*\b(image|picture|photo|drawing|painting|portrait|illustration|artwork|poster|logo)\b/i.test(trimmed) || /^\s*(generate|create|make)\s+(me|us)\s+(a|an|the)\b/i.test(trimmed);
 }
 
 /** "2 web searches ($0.02)" for the cost line. */
@@ -3208,6 +3209,7 @@ export default function ChatClient() {
                       <button type="button" role="menuitem" onClick={() => { setAttachMenuOpen(false); libraryInputRef.current?.click(); }}>🖼 Photo</button>
                       <button type="button" role="menuitem" onClick={() => { setAttachMenuOpen(false); fileInputRef.current?.click(); }}>📄 File</button>
                       <button type="button" role="menuitem" onClick={() => { setAttachMenuOpen(false); setVideoEditOpen(true); }}>🎬 Edit video</button>
+                      <button type="button" role="menuitem" onClick={() => { setAttachMenuOpen(false); setInput("Create an image of "); composerRef.current?.focus(); }}>🎨 Create image</button>
                       <span className="chat-plus-section" aria-hidden="true">Quick actions</span>
                       <button type="button" role="menuitem" disabled={streaming}
                         title="Every transaction you can do in chat"

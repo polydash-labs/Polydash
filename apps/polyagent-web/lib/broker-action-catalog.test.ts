@@ -29,6 +29,8 @@ const FEE_ENV = {
 const PR1_TOOLS = [
   "polypad_prepare_buy",
   "polypad_prepare_sell",
+  "polypad_prepare_swap",
+  "polypad_prepare_fund_mint",
   "polypad_prepare_nft_buy",
   "polypad_prepare_nft_create",
   "polypad_prepare_fund_create",
@@ -62,6 +64,8 @@ const PR1_TOOLS = [
 const VALID_INPUTS: Record<string, Record<string, unknown>> = {
   polypad_prepare_buy: { token: "POLYDASH", amountEth: "0.01", slippageBps: "1" },
   polypad_prepare_sell: { token: "POLYDASH", percentOfBalance: 50 },
+  polypad_prepare_swap: { tokenIn: "ETH", tokenOut: "USDG", amountIn: "0.01" },
+  polypad_prepare_fund_mint: { fund: FUND, quantity: 2 },
   polypad_prepare_nft_buy: { listingId: 12 },
   polypad_prepare_nft_create: {
     name: "My Collection",
@@ -116,7 +120,7 @@ test("catalog covers exactly the PR1+PR2 write tools, each with fields and plain
     assert.notEqual(def.verdict, "block" as never, `${def.tool} must never block`);
     // Dedicated-card tools are never duplicated in the generic catalog.
     assert.ok(
-      !["polypad_prepare_swap", "polypad_pay_agent", "polypad_prepare_fund_mint", "polypad_agent_earn_create_job"].includes(def.tool),
+      !["polypad_pay_agent", "polypad_agent_earn_create_job"].includes(def.tool),
     );
   }
   const caution = BROKER_ACTIONS.filter((d) => d.verdict === "caution").map((d) => d.tool).sort();
@@ -152,6 +156,7 @@ test("every PR1 tool builds a pending card that parses and round-trips", () => {
 test("validation rejects unknown tools, unknown/server-only fields, and bad values", () => {
   assert.equal(validateActionArgs("polypad_longbow_markets", {}).ok, false);
   assert.equal(validateActionArgs("polypad_prepare_swap", {}).ok, false);
+  assert.equal(validateActionArgs("polypad_prepare_swap", { tokenIn: "ETH", tokenOut: "USDG", amountIn: "0.01" }).ok, true);
   assert.equal(validateActionArgs(null, {}).ok, false);
   // Server-only args can never come from the client.
   for (const key of ["from", "ref", "walletToken", "returnUrl", "confirmLarge", "chain", "factory"]) {
@@ -169,8 +174,12 @@ test("validation rejects unknown tools, unknown/server-only fields, and bad valu
   assert.equal(validateActionArgs("polypad_prepare_fund_redeem", { fund: "not-an-address" }).ok, false);
   assert.equal(validateActionArgs("x402_cross_chain_pay", { url: "http://api.example.com/paid" }).ok, false);
   assert.equal(validateActionArgs("x402_cross_chain_pay", { url: "not a url" }).ok, false);
-  assert.equal(validateActionArgs("polypad_prepare_sell", { token: "X", percentOfBalance: 101 }).ok, false);
-  assert.equal(validateActionArgs("polypad_prepare_sell", { token: "X", percentOfBalance: 0 }).ok, false);
+  assert.equal(validateActionArgs("polypad_prepare_sell",
+  "polypad_prepare_swap",
+  "polypad_prepare_fund_mint", { token: "X", percentOfBalance: 101 }).ok, false);
+  assert.equal(validateActionArgs("polypad_prepare_sell",
+  "polypad_prepare_swap",
+  "polypad_prepare_fund_mint", { token: "X", percentOfBalance: 0 }).ok, false);
   assert.equal(validateActionArgs("polypad_stake_stake", { pool: "P", amount: "1e5" }).ok, false);
   // A private-key-shaped value is refused, never forwarded.
   const keyLike = validateActionArgs("polypad_prepare_buy", {
@@ -334,8 +343,6 @@ test("signing allowlist is exactly dedicated tools + catalog; others refused wit
     [
       "polypad_agent_earn_create_job",
       "polypad_pay_agent",
-      "polypad_prepare_fund_mint",
-      "polypad_prepare_swap",
       ...PR1_TOOLS,
     ].sort(),
   );
@@ -359,6 +366,8 @@ test("intent routing opens the right form prefilled; questions stay chat", () =>
     ["buy POLYDASH with 0.01 ETH", "polypad_prepare_buy"],
     ["Sell 50% of my POLYDASH", "polypad_prepare_sell"],
     ["Sell all of my OAK", "polypad_prepare_sell"],
+    ["Swap 0.01 ETH for USDG", "polypad_prepare_swap"],
+    ["Buy 2 shares of the fund 0x7C1D31629AC68AebE83F230eDbc7eacFC26285ef", "polypad_prepare_fund_mint"],
     ["Buy NFT listing 12", "polypad_prepare_nft_buy"],
     ["Mint an NFT from 0x4C87aff7009DE1c58E052FEe202349a10b28Be9c", "polypad_prepare_nft_buy"],
     ["Create an NFT collection", "polypad_prepare_nft_create"],

@@ -32,6 +32,9 @@ describe("isDrawRequest", () => {
     expect(isDrawRequest("Draw a lighthouse at dusk")).toBe(true);
     expect(isDrawRequest("generate an image of a boat")).toBe(true);
     expect(isDrawRequest("create a picture of the moon")).toBe(true);
+    expect(isDrawRequest("Can you create an image of a baseball player?")).toBe(true);
+    expect(isDrawRequest("Please make me a poster")).toBe(true);
+    expect(isDrawRequest("I want an image of a stadium")).toBe(true);
   });
 
   it("does not match ordinary chat about drawing", () => {

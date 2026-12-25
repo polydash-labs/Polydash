@@ -138,6 +138,25 @@ const slippageField: ActionField = {
 const LARGE_CONFIRM_WARNING =
   "This is a large amount. Approving this card is your confirmation of the amount — check it carefully before you approve.";
 
+function swapDecimals(token: string): number | null {
+  const sym = token.trim().toUpperCase();
+  if (["ETH","WETH","POLYDASH","ARB"].includes(sym)) return 18;
+  if (["USDG","USDC","USDT0"].includes(sym)) return 6;
+  return null;
+}
+function toBaseUnits(amount: string, decimals: number): string | null {
+  if (!DECIMAL.test(amount)) return null;
+  const [whole, frac = ""] = amount.split(".");
+  if (frac.length > decimals) return null;
+  return (BigInt(whole) * 10n ** BigInt(decimals) + BigInt(frac.padEnd(decimals, "0") || "0")).toString();
+}
+function fromBaseUnits(base: string, decimals: number): string {
+  if (!/^[0-9]+$/.test(base)) return base;
+  const v = BigInt(base); const d = 10n ** BigInt(decimals);
+  const frac = (v % d).toString().padStart(decimals, "0").replace(/0+$/, "");
+  return frac ? `${v / d}.${frac}` : `${v / d}`;
+}
+
 export const BROKER_ACTIONS: BrokerActionDef[] = [
   {
     tool: "polypad_prepare_buy",
@@ -180,6 +199,34 @@ export const BROKER_ACTIONS: BrokerActionDef[] = [
     ],
     hero: (a) => `Sell ${s(a, "percentOfBalance")}% of your ${s(a, "token")}`,
     warnings: () => [],
+  },
+  {
+    tool: "polypad_prepare_swap",
+    label: "Swap tokens",
+    group: "Trade",
+    blurb: "Swap one token for another at the best route. You check the card, approve, then sign in your wallet.",
+    verdict: "unknown",
+    trustReason: "No safety check runs on this card. Prices move fast — check both tokens carefully, lookalike names are a common scam.",
+    fields: [
+      { name: "tokenIn", label: "Token you give (ETH, USDG, POLYDASH, or address)", kind: "token_ref", required: true, placeholder: "ETH" },
+      { name: "tokenOut", label: "Token you get", kind: "token_ref", required: true, placeholder: "USDG" },
+      { name: "amountIn", label: "Amount to swap", kind: "decimal", required: true, placeholder: "0.01", help: "Plain amount, like 0.01 ETH or 100 USDG. For a token address, enter smallest units." },
+      { name: "chain", label: "Chain", kind: "select", defaultValue: "hood", options: [{ value: "hood", label: "Robinhood Chain" }, { value: "arbitrum", label: "Arbitrum" }] },
+      slippageField,
+    ],
+    hero: (a) => { const d = swapDecimals(s(a, "tokenIn")); return `Swap ${d == null ? s(a, "amountIn") : fromBaseUnits(s(a, "amountIn"), d)} ${s(a, "tokenIn")} for ${s(a, "tokenOut")}`; },
+    warnings: () => [],
+    validateExtra: (a) => {
+      const d = swapDecimals(s(a, "tokenIn"));
+      if (d == null) {
+        if (!/^[0-9]+$/.test(s(a, "amountIn"))) return "For a token address, enter the amount in smallest units (a whole number). Nothing was sent.";
+        return null;
+      }
+      const base = toBaseUnits(s(a, "amountIn"), d);
+      if (!base || base === "0") return "Check the swap amount. Nothing was sent.";
+      a.amountIn = base;
+      return null;
+    },
   },
   {
     tool: "polypad_prepare_stock_token_trade",
@@ -324,6 +371,21 @@ export const BROKER_ACTIONS: BrokerActionDef[] = [
         return "Add a Strategy number, or list the assets the tokenized fund should hold so we can match a Strategy.";
       return null;
     },
+  },
+  {
+    tool: "polypad_prepare_fund_mint",
+    label: "Buy tokenized fund shares",
+    group: "Tokenized funds",
+    blurb: "Buy shares of a tokenized fund. You check the card, approve, then sign in your wallet.",
+    verdict: "unknown",
+    trustReason: "No safety check runs on this card. A tokenized fund can lose value — read its Strategy and holdings before you sign. Never a promise of returns.",
+    fields: [
+      { name: "fund", label: "Tokenized fund address", kind: "address", required: true, placeholder: "0x…" },
+      { name: "quantity", label: "How many shares", kind: "integer", min: 1, max: 10000, defaultValue: "1" },
+      { name: "chain", label: "Chain", kind: "select", defaultValue: "hood", options: [{ value: "hood", label: "Robinhood Chain" }, { value: "arbitrum", label: "Arbitrum" }] },
+    ],
+    hero: (a) => `Buy ${s(a, "quantity") || "1"} tokenized fund share(s)`,
+    warnings: () => [],
   },
   {
     tool: "polypad_prepare_fund_mint_from_earnings",
@@ -1090,6 +1152,7 @@ export function revalidateStoredActionArgs(
     if (value === undefined) continue;
     if (field.kind === "percent_bps" && typeof value === "number") form[field.name] = String(value / 100);
     else if (field.kind === "eth_wei" && typeof value === "string") form[field.name] = weiToEth(value);
+    else if (tool === "polypad_prepare_swap" && field.name === "amountIn" && typeof value === "string") { const d = swapDecimals(String(storedArgs.tokenIn ?? "")); form[field.name] = d == null ? value : fromBaseUnits(value, d); }
     else form[field.name] = value;
   }
   // Unknown keys on the stored card are a tamper signal: reject.
@@ -1215,6 +1278,15 @@ export function parseActionIntent(
   // All-transactions picker.
   if (/^(all transactions|show (me )?(all )?(the )?transactions|transaction menu)$/i.test(trimmed)) {
     return intent("picker");
+  }
+  if (/\bswap\b/.test(lower)) {
+    const m = /swap\s+([0-9]+(?:\.[0-9]+)?)\s+\$?([A-Za-z0-9._-]{1,30})\s+(?:for|to|into)\s+\$?([A-Za-z0-9._-]{1,30})/i.exec(trimmed);
+    if (m) return intent("polypad_prepare_swap", { amountIn: m[1], tokenIn: m[2].toUpperCase(), tokenOut: m[3].toUpperCase() });
+    return intent("polypad_prepare_swap");
+  }
+  if (/\b(buy|mint|join)\b/.test(lower) && /\bshares?\b/.test(lower) && /\bfund\b/.test(lower)) {
+    const quantity = /([0-9]+)\s+shares?/i.exec(trimmed)?.[1];
+    return intent("polypad_prepare_fund_mint", { ...(address ? { fund: address } : {}), ...(quantity ? { quantity } : {}) });
   }
   // Stock tokens first: "buy $100 of AAPL stock", "sell TSLA stock tokens".
   if (/\bstock\b/.test(lower) && /\b(buy|sell|trade)\b/.test(lower)) {

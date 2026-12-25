@@ -30,8 +30,8 @@ export async function runUpdateCheck(deps: UpdaterDeps): Promise<string> {
     await update.downloadAndInstall();
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
-    return `Version ${update.version} is available, but the install did not finish${detail ? `: ${detail}` : "."} Try again, or download it from the Polyagent GitHub release.`;
+    return `Version ${update.version} is available, but the install did not finish${detail ? `: ${detail}` : "."} Try again, or download it from the Poly GitHub release.`;
   }
   await deps.relaunch();
-  return `Version ${update.version} installed. Restarting Polyagent…`;
+  return `Version ${update.version} installed. Restarting Poly…`;
 }

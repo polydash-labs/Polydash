@@ -106,13 +106,13 @@ export function App() {
           </svg>
           Menu
         </button>
-        <span className="mobile-title">Polyagent</span>
+        <span className="mobile-title">Poly</span>
       </div>
       <aside className={menuOpen ? "sidebar open" : "sidebar"}>
         <div className="brand">
           <div className="mark"><img src="/mascot-avatar.webp?v=2" alt="" width={44} height={44} style={{ borderRadius: "50%" }} /></div>
           <div>
-            <h1>Polyagent</h1>
+            <h1>Poly</h1>
             <p>Live on Arbitrum and Robinhood Chain</p>
           </div>
         </div>
@@ -245,7 +245,7 @@ function Setup() {
     <div className="setup">
       <div className="setup-card">
         <Mascot mood="idle" />
-        <h2>Welcome to Polyagent</h2>
+        <h2>Welcome to Poly</h2>
         <p>Pick how chats are paid for. You can change this later in Settings.</p>
         <p>{MORNING_CHECKIN_DESCRIPTION} {MORNING_CHECKIN_RUNS_WHILE_NOTE} You can pause or delete it anytime in Routines.</p>
         <div className="cards">
@@ -346,7 +346,7 @@ function Chat() {
   const modeReason = agent.hostedMode
     ? "Research and hands-free need your own xAI key — add it in Settings. Draw, hold-to-talk, and read-aloud run on Poly credits."
     : !xai
-      ? "Research, drawing, and voice need the xAI provider — pick xAI in Settings."
+      ? "Research and voice need the xAI provider — pick xAI in Settings. Draw works with Poly credits or xAI."
       : null;
   const chatReason = !canChat ? "To chat, sign in with Poly credits or add an API key in Settings." : null;
   // A message the proxy refused for low balance comes back to the
@@ -409,7 +409,7 @@ function Chat() {
     setAttachError(null);
     // "draw me X" in plain chat is a draw in hosted mode too — the
     // proxy bills one image through Poly credits.
-    const drawNow = draw || (agent.hostedMode && isDrawRequest(next));
+    const drawNow = draw || ((agent.hostedMode || xai) && isDrawRequest(next));
     void agent.send(next, { images, files, research: research && !drawNow, draw: drawNow });
   }
   async function holdMic(down: boolean) {
@@ -509,7 +509,7 @@ function Chat() {
             <div className="cards">
               <button className="card" type="button" onClick={() => agent.setView("connectors")}><strong>Connect other apps</strong><span>Link Gmail, Slack, GitHub, and more.</span></button>
               <button className="card" type="button" onClick={() => agent.setView("computer")}><strong>Your own computer in the cloud</strong><span>A private computer that runs your errands.</span></button>
-              <button className="card" type="button" onClick={() => agent.setView("memory")}><strong>Notes stay on this computer</strong><span>Save notes Polyagent remembers.</span></button>
+              <button className="card" type="button" onClick={() => agent.setView("memory")}><strong>Notes stay on this computer</strong><span>Save notes Poly remembers.</span></button>
               <button className="card" type="button" onClick={() => agent.setView("wallet")}><strong>Your wallet — read-only for now</strong><span>Check a balance. Sending is off.</span></button>
             </div>
           </div>
@@ -518,7 +518,7 @@ function Chat() {
           <article key={message.id} className={message.role === "user" ? "msg user" : "msg"}>
             <div className="who who-row">
               {message.role === "assistant" && <Mascot size={34} />}
-              <span>{message.role === "tool" ? "Tool" : message.role === "user" ? "You" : "Polyagent"}</span>
+              <span>{message.role === "tool" ? "Tool" : message.role === "user" ? "You" : "Poly"}</span>
             </div>
             {message.role === "tool" ? <ToolBody content={message.content} /> : (
               <>
@@ -545,7 +545,7 @@ function Chat() {
         ))}
         {agent.draft && (
           <article className="msg">
-            <div className="who who-row"><Mascot mood="think" size={34} /><span>Polyagent</span></div>
+            <div className="who who-row"><Mascot mood="think" size={34} /><span>Poly</span></div>
             <Markdown text={agent.draft} />
           </article>
         )}
@@ -553,7 +553,7 @@ function Chat() {
           <VoicePanel
             voice={agent.settings.voiceId}
             micDeviceId={agent.settings.micDeviceId}
-            instructions="You are Polyagent, a personal agent on the user's computer. Be brief. Tools that change data, spend, send, or sign wait until the user approves them. If they deny one, do not retry it."
+            instructions="You are Poly, a personal agent on the user's computer. Be brief. Tools that change data, spend, send, or sign wait until the user approves them. If they deny one, do not retry it."
             tools={agent.tools.map((tool) => ({ name: tool.publicName, description: tool.description, parameters: tool.inputSchema }))}
             webSearch={agent.settings.webSearch}
             mint={agent.mintVoiceSecret}
@@ -586,7 +586,7 @@ function Chat() {
       >
         <div className="modes">
           <button type="button" className={research ? "mode on" : "mode"} aria-pressed={research} disabled={!xai || agent.busy || agent.hostedMode} onClick={() => { setResearch((value) => !value); setDraw(false); }}>Research</button>
-          <button type="button" className={draw ? "mode on" : "mode"} aria-pressed={draw} disabled={!xai || agent.busy} onClick={() => { setDraw((value) => !value); setResearch(false); }}>Draw</button>
+          <button type="button" className={draw ? "mode on" : "mode"} aria-pressed={draw} disabled={(!xai && !agent.hostedMode) || agent.busy} onClick={() => { setDraw((value) => !value); setResearch(false); }}>Draw</button>
           <button type="button" className={handsFree ? "mode on" : "mode"} aria-pressed={handsFree} disabled={!xai || agent.busy || agent.hostedMode} onClick={() => setHandsFree((value) => !value)}>Hands-free</button>
           <button
             type="button"
@@ -849,7 +849,7 @@ function MicPicker({ deviceId, onChange }: { deviceId: string; onChange: (id: st
 }
 
 function composerPlaceholder(hasKey: boolean, providerLabel: string, draw: boolean, research: boolean, hosted = false): string {
-  const mode = draw ? "Describe an image" : research ? "What should I research?" : "Message Polyagent";
+  const mode = draw ? "Describe an image" : research ? "What should I research?" : "Message Poly";
   if (hasKey) return mode;
   if (hosted) return `${mode} · Poly credits`;
   return `${mode}. Add a ${providerLabel} API key in Settings`;
@@ -984,7 +984,7 @@ function Tasks() {
       </div>
       <div className="panel">
         <h3>Task</h3>
-        <p>Run a prompt in the background, once at a time, or on a schedule. Schedules run while Polyagent is open or in the tray. Tool calls still wait for approval. A cloud runner can claim the same rows later; this app only runs local tasks.</p>
+        <p>Run a prompt in the background, once at a time, or on a schedule. Schedules run while Poly is open or in the tray. Tool calls still wait for approval. A cloud runner can claim the same rows later; this app only runs local tasks.</p>
         <label className="field">Name<input ref={taskNameRef} value={taskName} onChange={(event) => setTaskName(event.target.value)} /></label>
         <label className="field">When
           <select value={schedule} onChange={(event) => setSchedule(event.target.value as "background" | "once" | SchedulePattern | "custom")}>
@@ -1132,7 +1132,7 @@ function Routines() {
     <div className="stage">
       <div className="panel">
         <h3>Scheduled prompt</h3>
-        <p>Runs on a schedule while Polyagent is open or sitting in the tray. They use the same approval dialog as chat.</p>
+        <p>Runs on a schedule while Poly is open or sitting in the tray. They use the same approval dialog as chat.</p>
         <label className="field">Name<input ref={nameRef} value={name} onChange={(event) => setName(event.target.value)} /></label>
         <label className="field">When
           <select value={pattern} onChange={(event) => setPattern(event.target.value as SchedulePattern | "custom")}>
@@ -1372,7 +1372,7 @@ function Settings() {
       </div>
       <div className="panel">
         <h3>Account</h3>
-        <p>Polyagent works with no account. Sign in only to sync chats, projects, notes, and tasks. The sync passphrase stays in this device’s keychain. The server stores ciphertext. API keys stay here unless you opt in.</p>
+        <p>Poly works with no account. Sign in only to sync chats, projects, notes, and tasks. The sync passphrase stays in this device’s keychain. The server stores ciphertext. API keys stay here unless you opt in.</p>
         {agent.accountEmail ? <p className="ok">Signed in as {agent.accountEmail}.</p> : <p>Not signed in. Everything on this screen still stays on this computer.</p>}
         <div className="row">
           <a className="primary" href="https://polyagent.cloud/desktop-signin" target="_blank" rel="noreferrer">Connect wallet to sign in</a>
@@ -1464,9 +1464,9 @@ function Settings() {
       </div>
       <div className="panel">
         <h3>Your files on this computer</h3>
-        <p>Polyagent can read files in the folders you choose. It will always ask before changing, deleting, or running anything. Files are never sent anywhere except to the model you are chatting with, as part of a reply. Your whole home folder and system folders can never be shared — pick one folder at a time.</p>
+        <p>Poly can read files in the folders you choose. It will always ask before changing, deleting, or running anything. Files are never sent anywhere except to the model you are chatting with, as part of a reply. Your whole home folder and system folders can never be shared — pick one folder at a time.</p>
         {agent.localFolders.length === 0
-          ? <p>No folders shared yet. Add one below and Polyagent can read the files inside it.</p>
+          ? <p>No folders shared yet. Add one below and Poly can read the files inside it.</p>
           : (
             <ul>
               {agent.localFolders.map((shared) => (

@@ -61,7 +61,7 @@ export function planLocalRun(input: {
 }): { ok: true; plan: LocalRunPlan } | { ok: false; message: string } {
   const language = input.language.trim().toLowerCase();
   if (language !== "python" && language !== "javascript") {
-    return { ok: false, message: "Polyagent can run Python or JavaScript on this computer. Pick one of those." };
+    return { ok: false, message: "Poly can run Python or JavaScript on this computer. Pick one of those." };
   }
   const code = input.code ?? "";
   if (!code.trim()) return { ok: false, message: "There is no code to run." };
@@ -69,7 +69,7 @@ export function planLocalRun(input: {
     return { ok: false, message: "That program is longer than 20,000 characters. Shorten it and try again." };
   }
   if (!input.grants.length) {
-    return { ok: false, message: "Polyagent can't run code on this computer yet. Add a folder in Settings → Your files on this computer, then ask again." };
+    return { ok: false, message: "Poly can't run code on this computer yet. Add a folder in Settings → Your files on this computer, then ask again." };
   }
   const folder = input.folder?.trim() ? normalizePath(input.folder) : input.grants[0].path;
   const gate = checkLocalRead(input.grants, folder);

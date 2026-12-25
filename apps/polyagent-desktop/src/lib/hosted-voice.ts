@@ -2,8 +2,8 @@
  * Hosted voice + image for the desktop app (Poly credits, no BYO key).
  *
  * When the desktop has no stored xAI key, voice and image go through
- * the Polyagent proxy instead of api.x.ai — the same hosted path as
- * chat (see ./hosted.ts). The Polyagent session token is the
+ * the Poly proxy instead of api.x.ai — the same hosted path as
+ * chat (see ./hosted.ts). The Poly session token is the
  * credential; the server xAI key never leaves the server.
  *
  *   POST /api/credits/voice/transcribe { audioBase64, mimeType, durationSeconds }
@@ -49,13 +49,14 @@ export function hostedVoiceUrl(baseUrl: string, path: string): string {
  * conclusion" and "tell me about drawing" are not draw requests.
  */
 export function isDrawRequest(text: string): boolean {
-  const trimmed = text.trim();
+  const trimmed = text.trim().replace(/^(please\s+|can you\s+|could you\s+|i want\s+|i need\s+|i'd like\s+|i would like\s+)/i, "");
   if (!trimmed) return false;
+  if (/^(an?|the)\s+(image|picture|photo|drawing|painting|portrait|illustration|artwork|poster|logo)\b/i.test(trimmed)) return true;
   if (/^\s*(draw|paint|sketch)\s+(me|a|an|the|us|my)\b/i.test(trimmed)) {
     if (/\b(conclusion|line|attention|breath|blood|comparison|distinction|map|diagram of (a|the) process)\b/i.test(trimmed)) return false;
     return true;
   }
-  return /^\s*(generate|create|make)\b.*\b(image|picture|photo|drawing|painting|portrait|illustration|artwork|poster|logo)\b/i.test(trimmed);
+  return /^\s*(generate|create|make)\b.*\b(image|picture|photo|drawing|painting|portrait|illustration|artwork|poster|logo)\b/i.test(trimmed) || /^\s*(generate|create|make)\s+(me|us)\s+(a|an|the)\b/i.test(trimmed);
 }
 
 /** A recorded Blob as base64 (no data-URL prefix). */

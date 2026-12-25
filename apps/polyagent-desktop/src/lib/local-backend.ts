@@ -12,7 +12,7 @@
 import type { LocalFilesBackend } from "./local-files";
 import { inTauri } from "./platform";
 
-const NOT_INSTALLED = "Local files work in the installed desktop app. Open Polyagent from your computer and add a folder in Settings.";
+const NOT_INSTALLED = "Local files work in the installed desktop app. Open Poly from your computer and add a folder in Settings.";
 
 async function invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke: call } = await import("@tauri-apps/api/core");

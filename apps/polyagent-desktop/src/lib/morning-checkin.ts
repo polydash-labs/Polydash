@@ -2,7 +2,7 @@
  * The first-run example routine: the morning check-in.
  *
  * A new user sees the agent working while they are away, not just
- * answering. Every morning at 7:00 AM local time — while Polyagent is
+ * answering. Every morning at 7:00 AM local time — while Poly is
  * open or sitting in the tray — it looks at what the user's agents did
  * overnight and leaves a short, plain summary as a new chat.
  *
@@ -41,11 +41,11 @@ export const MORNING_CHECKIN_CRON = buildCron("daily", "07:00");
 
 /** Plain words for the Routines list and first-run setup. No jargon. */
 export const MORNING_CHECKIN_DESCRIPTION =
-  "Every morning at 7, Polyagent looks at what your agents did overnight and writes you a short summary.";
+  "Every morning at 7, Poly looks at what your agents did overnight and writes you a short summary.";
 
 /** Plain words for the one limit a new user has to understand. */
 export const MORNING_CHECKIN_RUNS_WHILE_NOTE =
-  "Runs only while Polyagent is open or sitting in the tray. It can't run while the computer is off or the app is closed.";
+  "Runs only while Poly is open or sitting in the tray. It can't run while the computer is off or the app is closed.";
 
 /**
  * The prompt the routine runs. It tells the model what to check, what
