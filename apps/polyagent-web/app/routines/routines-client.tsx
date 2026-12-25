@@ -6,13 +6,14 @@ import { EmailSignInGate } from "@/components/auth/sign-in-gate";
 
 const SESSION_KEY = "polyagent:session";
 
-type ScheduleKind = "daily" | "hourly" | "weekly";
+type ScheduleKind = "daily" | "hourly" | "weekly" | "interval" | "event";
+const ROUTINE_EVENTS = ["webhook","github","gmail","wallet_inflow","price_threshold","dlmm_range_exit","fund_mint","fund_redeem","escrow_status"];
 
 interface Routine {
   id: string;
   name: string;
   prompt: string;
-  schedule: { kind: ScheduleKind; time?: string; minute?: number; weekday?: number; timezone?: string };
+  schedule: { kind: ScheduleKind; time?: string; minute?: number; weekday?: number; intervalMinutes?: number; event?: string; timezone?: string };
   scheduleDescription: string;
   research: boolean;
   emailResults: boolean;
@@ -86,6 +87,8 @@ export default function RoutinesClient() {
   const [time, setTime] = useState("08:00");
   const [minute, setMinute] = useState("0");
   const [weekday, setWeekday] = useState("1");
+  const [intervalMinutes, setIntervalMinutes] = useState("15");
+  const [eventName, setEventName] = useState("webhook");
   const [research, setResearch] = useState(false);
   const [emailResults, setEmailResults] = useState(false);
 
@@ -147,11 +150,11 @@ export default function RoutinesClient() {
     setError("");
     setNotice("");
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-    const schedule = kind === "hourly"
-      ? { kind, minute: Number(minute), timezone }
-      : kind === "weekly"
-        ? { kind, time, weekday: Number(weekday), timezone }
-        : { kind, time, timezone };
+    const schedule = kind === "hourly" ? { kind, minute: Number(minute), timezone }
+      : kind === "weekly" ? { kind, time, weekday: Number(weekday), timezone }
+      : kind === "interval" ? { kind, intervalMinutes: Number(intervalMinutes), timezone }
+      : kind === "event" ? { kind, event: eventName, timezone }
+      : { kind, time, timezone };
     setBusy(true);
     const { ok, body } = await call("/api/routines", {
       method: "POST",
@@ -259,9 +262,11 @@ export default function RoutinesClient() {
             <option value="daily">Every day</option>
             <option value="hourly">Every hour</option>
             <option value="weekly">Every week</option>
+            <option value="interval">Every N minutes</option>
+            <option value="event">When an event fires</option>
           </select>
         </label>
-        {kind !== "hourly" && (
+        {(kind === "daily" || kind === "weekly") && (
           <label>
             Time
             <input type="time" value={time} onChange={(e) => setTime(e.target.value)} />
@@ -279,6 +284,8 @@ export default function RoutinesClient() {
             />
           </label>
         )}
+        {kind === "interval" && (<label>Every how many minutes? (5–1,440)<input type="number" min={5} max={1440} value={intervalMinutes} onChange={(e) => setIntervalMinutes(e.target.value)} /></label>)}
+        {kind === "event" && (<label>Event trigger<select value={eventName} onChange={(e) => setEventName(e.target.value)}>{ROUTINE_EVENTS.map((e) => <option key={e} value={e}>{e}</option>)}</select></label>)}
         {kind === "weekly" && (
           <label>
             Day

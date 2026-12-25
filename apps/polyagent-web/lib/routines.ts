@@ -52,7 +52,9 @@
 
 // --- Types ---
 
-export type RoutineScheduleKind = "daily" | "hourly" | "weekly";
+export type RoutineScheduleKind = "daily" | "hourly" | "weekly" | "interval" | "event";
+export const ROUTINE_EVENTS = ["webhook","github","gmail","wallet_inflow","price_threshold","dlmm_range_exit","fund_mint","fund_redeem","escrow_status"] as const;
+export type RoutineEvent = typeof ROUTINE_EVENTS[number];
 
 export interface RoutineSchedule {
   kind: RoutineScheduleKind;
@@ -62,6 +64,10 @@ export interface RoutineSchedule {
   minute?: number;
   /** Weekday, 0 = Sunday … 6 = Saturday (weekly). */
   weekday?: number;
+  /** Interval routines: every N minutes (5-1440). */
+  intervalMinutes?: number;
+  /** Event routines: fired only via POST /api/routines/trigger. */
+  event?: RoutineEvent;
   /** IANA timezone the time is read in, e.g. "America/Los_Angeles". */
   timezone?: string;
 }
@@ -156,15 +162,25 @@ export function validTimezone(value: string): boolean {
 
 /** Normalize a client-supplied schedule, or return a plain-language error. */
 export function parseSchedule(value: unknown): { schedule: RoutineSchedule } | { error: string } {
-  if (!value || typeof value !== "object") return { error: "Pick a schedule: daily, hourly, or weekly." };
+  if (!value || typeof value !== "object") return { error: "Pick a schedule: daily, hourly, weekly, interval, or event." };
   const raw = value as Record<string, unknown>;
   const kind = raw.kind;
-  if (kind !== "daily" && kind !== "hourly" && kind !== "weekly") {
-    return { error: "Pick a schedule: daily, hourly, or weekly." };
+  if (kind !== "daily" && kind !== "hourly" && kind !== "weekly" && kind !== "interval" && kind !== "event") {
+    return { error: "Pick a schedule: daily, hourly, weekly, interval, or event." };
   }
   const timezone = typeof raw.timezone === "string" && raw.timezone !== "" && validTimezone(raw.timezone)
     ? raw.timezone
     : "UTC";
+  if (kind === "interval") {
+    const intervalMinutes = typeof raw.intervalMinutes === "number" ? Math.trunc(raw.intervalMinutes) : Number(raw.intervalMinutes);
+    if (!Number.isInteger(intervalMinutes) || intervalMinutes < 5 || intervalMinutes > 1440) return { error: "Interval routines run every 5 to 1,440 minutes." };
+    return { schedule: { kind, intervalMinutes, timezone } };
+  }
+  if (kind === "event") {
+    const event = typeof raw.event === "string" ? raw.event : "";
+    if (!(ROUTINE_EVENTS as readonly string[]).includes(event)) return { error: `Pick an event trigger: ${ROUTINE_EVENTS.join(", ")}.` };
+    return { schedule: { kind, event: event as RoutineEvent, timezone } };
+  }
   if (kind === "hourly") {
     const minute = typeof raw.minute === "number" ? Math.trunc(raw.minute) : Number(raw.minute);
     if (!Number.isInteger(minute) || minute < 0 || minute > 59) {
@@ -268,6 +284,9 @@ function parseTime(time: string): { hour: number; minute: number } {
 
 /** Next scheduled run strictly after `fromMs`. Never returns a past time. */
 export function nextRunAt(schedule: RoutineSchedule, fromMs: number): number {
+  if (schedule.kind === "interval") return fromMs + Math.max(5, schedule.intervalMinutes ?? 60) * 60_000;
+  // Event routines never fire from cron; trigger endpoint runs them.
+  if (schedule.kind === "event") return fromMs + 10 * 365 * 24 * 60 * 60_000;
   const timeZone = schedule.timezone ?? "UTC";
   const from = partsInZone(fromMs, timeZone);
   if (schedule.kind === "hourly") {
@@ -318,6 +337,8 @@ export function formatTime12h(hour: number, minute: number): string {
 export function describeSchedule(schedule: RoutineSchedule): string {
   const timeZone = schedule.timezone ?? "UTC";
   const zoneSuffix = timeZone === "UTC" ? "" : ` (${timeZone})`;
+  if (schedule.kind === "interval") return `Every ${schedule.intervalMinutes ?? 60} minutes`;
+  if (schedule.kind === "event") return `When event fires: ${schedule.event ?? "webhook"}`;
   if (schedule.kind === "hourly") {
     return `Every hour at :${String(schedule.minute ?? 0).padStart(2, "0")}${zoneSuffix}`;
   }

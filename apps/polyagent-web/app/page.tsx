@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { CONNECTORS } from "@/lib/connectors";
+import { CONNECTORS, connectorStatusLabel } from "@/lib/connectors";
 import { chooseRelease, formatBytes, pickDownloads, releaseVersion, RELEASES_PAGE, type GithubRelease } from "@/lib/releases";
 
 export const revalidate = 300;
@@ -190,12 +190,12 @@ export default function HomePage() {
 
       <section id="connectors">
         <h2>Connectors</h2>
-        <p className="lede">Connect opens the browser. You approve, and the desktop app comes back signed in. Tokens stay in the OS keychain.</p>
+        <p className="lede">X, GitHub, Slack, and Google connect in chat. Notion, Vercel, and Linear use desktop sign-in. Spotify is not set up yet.</p>
         <div className="grid">
           {CONNECTORS.map((item) => (
             <a className="card card-link" key={item.id} href={`/connectors#connector-${item.id}`}>
               <h3>{item.name}</h3>
-              <p>{item.detail}</p>
+              <p><strong>{connectorStatusLabel(item)}.</strong> {item.detail}</p>
             </a>
           ))}
         </div>

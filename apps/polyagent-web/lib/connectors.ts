@@ -50,6 +50,18 @@ export function connectCta(item: Connector): { label: string; href: string } {
   return { label: "Get the desktop app", href: "/#download" };
 }
 
+/** Single source of truth for connector status copy everywhere. */
+export const CONNECTOR_TRUTH_SUMMARY =
+  "X, GitHub, Slack, and Google (Gmail, Drive, Calendar — read-only) connect in hosted/mobile chat. Telegram and Discord use your own bot token. Notion, Vercel, and Linear sign in through the desktop app with each service's own login (Linear read-only; first sign-in not yet proven end to end). Spotify is not set up yet and does not work today.";
+
+export function connectorStatusLabel(item: Connector): string {
+  if (item.id === "spotify") return "Not set up yet";
+  if (item.nativeFirst) return "Desktop sign-in";
+  if (item.connect.kind === "token") return "Your bot token";
+  if (item.connect.kind === "builtin") return "Built in";
+  return "Connects in chat";
+}
+
 export const CONNECTORS: Connector[] = [
   { id: "polypad", name: "Polypad", tagline: "Crypto tools on Robinhood Chain — no sign-in needed.", group: "featured", access: ["Public on-chain reads — prices, pools, funds", "No token, no account, nothing to approve"], detail: "Built in. Public reads on Robinhood Chain need no token.", connect: { kind: "builtin", href: "/chat", label: "Use Polypad tools in hosted chat" } },
   { id: "github", name: "GitHub", tagline: "Repos, issues, and pull requests.", group: "work", access: ["Full repository access, including private repos (the repo scope)", "Your profile, email, and organizations (read-only)", "You approve this on GitHub — nothing is granted silently"], detail: "Connect opens GitHub. The token stays in the desktop keychain. It asks for full repository access (the repo scope, including private repos) — you approve that on GitHub.", connect: { kind: "broker", provider: "github" } },
@@ -62,6 +74,6 @@ export const CONNECTORS: Connector[] = [
   { id: "vercel", name: "Vercel", tagline: "Projects and deployments.", group: "work", access: ["Signs in with Vercel’s own login, in the desktop app", "Your Vercel email address", "Not tested end to end yet — it may not work first try"], detail: "Connect uses Vercel's hosted MCP login.", nativeFirst: true, connect: { kind: "broker", provider: "vercel" } },
   { id: "telegram", name: "Telegram", tagline: "Messages through your own bot.", group: "social", access: ["You create your own free bot first (about 2 minutes in @BotFather)", "Read-only, except sending a message — that always asks you first", "The bot token stays in your OS keychain, never sent to polyagent.cloud"], detail: "First create your own free bot — about 2 minutes in @BotFather on Telegram — then paste its bot token in the desktop app. Read-only, except sending a message, which always asks you first.", connect: { kind: "token" } },
   { id: "discord", name: "Discord", tagline: "Servers and channels through your own bot.", group: "social", access: ["You create your own free bot first (about 2 minutes in the Discord developer portal)", "Read-only, except sending a message — that always asks you first", "The bot token stays in your OS keychain, never sent to polyagent.cloud"], detail: "First create your own free bot — about 2 minutes in the Discord developer portal — then paste its bot token in the desktop app. Read-only, except sending a message, which always asks you first.", connect: { kind: "token" } },
-  { id: "linear", name: "Linear", tagline: "Issues and projects.", group: "work", access: ["Read scope only — list and search issues and projects", "No write access is ever requested"], detail: "Not set up yet. Its sign-in app still needs to be created, so it does not work today.", nativeFirst: true, connect: { kind: "broker", provider: "linear" } },
+  { id: "linear", name: "Linear", tagline: "Issues and projects.", group: "work", access: ["Read scope only — list and search issues and projects", "No write access is ever requested", "Not tested end to end yet — it may not work first try"], detail: "Connect uses Linear's hosted MCP login in the desktop app, read-only.", nativeFirst: true, connect: { kind: "broker", provider: "linear" } },
   { id: "spotify", name: "Spotify", tagline: "Playlists, library, and playback.", group: "social", access: ["Read your playlists, library, and what is playing", "Play and pause — both always ask you first"], detail: "Not set up yet — its sign-in app still needs to be created, so it does not work today. When it is ready, Connect will open Spotify. Read scopes, plus playback control so play and pause can work — both always ask you first.", connect: { kind: "broker", provider: "spotify" } },
 ];

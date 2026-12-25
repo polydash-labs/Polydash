@@ -4,7 +4,7 @@
   "crons": [
     {
       "path": "/api/routines/run",
-      "schedule": "0 * * * *"
+      "schedule": "* * * * *"
     },
     {
       "path": "/api/credits/watch",

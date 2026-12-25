@@ -1,4 +1,5 @@
 import { pageMetadata } from "@/lib/page-metadata";
+import { CONNECTOR_TRUTH_SUMMARY } from "@/lib/connectors";
 
 export const metadata = pageMetadata(
   "Privacy · Polyagent",
@@ -43,12 +44,10 @@ export default function PrivacyPage() {
         on the device that made them; they are not synced.
       </p>
       <p>
-        Connectors: Polypad lookups in hosted chat are public on-chain
-        reads. If you connect Google in hosted chat, the sign-in lives in
-        that browser tab only — it is not stored on the server and is gone
-        when you close or reload the tab, and access is read-only. Other
-        connectors (GitHub, Slack, Notion, and the rest) connect in the
-        desktop app, where their tokens stay in your OS keychain.
+        Connectors: {CONNECTOR_TRUTH_SUMMARY} Hosted/mobile sign-ins live
+        in that browser tab only — not stored on the server, gone when you
+        close or reload the tab. Desktop connector tokens stay in your OS
+        keychain. Polypad lookups in hosted chat are public on-chain reads.
       </p>
       <p>
         Payments and paid jobs in hosted chat are prepared as cards with

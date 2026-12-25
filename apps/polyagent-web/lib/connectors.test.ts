@@ -36,7 +36,8 @@ describe("connectors page catalog", () => {
     assert.match(telegram?.detail ?? "", /bot token/);
     assert.match(telegram?.detail ?? "", /always asks you first/);
     const linear = CONNECTORS.find((item) => item.id === "linear");
-    assert.match(linear?.detail ?? "", /Not set up yet/);
+    assert.match(linear?.detail ?? "", /hosted MCP login/);
+    assert.match(linear?.detail ?? "", /read-only/);
     const spotify = CONNECTORS.find((item) => item.id === "spotify");
     assert.match(spotify?.detail ?? "", /always ask you first/);
   });

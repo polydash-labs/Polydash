@@ -1,0 +1,17 @@
+# Poly
+> Non-custodial AI agent with native onchain money execution via Polypad. User approves and signs; Poly never holds funds or keys.
+
+## Product
+- Chat: https://polyagent.cloud/chat
+- Connectors (honest status): https://polyagent.cloud/connectors
+- Approvals & signing handoff: https://polyagent.cloud/approvals
+- Routines (minute interval + event triggers): https://polyagent.cloud/routines
+- Pricing: https://polyagent.cloud/pricing
+- Privacy: https://polyagent.cloud/privacy
+- Terms: https://polyagent.cloud/terms
+
+## Connector truth
+X, GitHub, Slack, and Google (Gmail, Drive, Calendar — read-only) connect in hosted/mobile chat. Telegram and Discord use your own bot token. Notion, Vercel, and Linear sign in through the desktop app (Linear read-only; first sign-in not yet proven end to end). Spotify is not set up yet.
+
+## Money rails
+97 Polypad MCP tools prepare swaps, Tokenized Fund mint/redeem, agent payments, escrow, staking, DLMM, and lending. Fees: swaps 0.50% (free under $10), escrow 2.5%, agent pay and fund join free, Poly fee capped at $25. Contracts unaudited beyond internal review. Agent-wallet sending is off until guarded writes ship.

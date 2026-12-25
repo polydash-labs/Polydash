@@ -1,4 +1,5 @@
 import { pageMetadata } from "@/lib/page-metadata";
+import { CONNECTOR_TRUTH_SUMMARY } from "@/lib/connectors";
 
 export const metadata = pageMetadata(
   "Terms · Polyagent",
@@ -17,7 +18,7 @@ export default function TermsPage() {
     <main className="prose">
       <h1>Terms</h1>
       <p>
-        Last updated December 15, 2026. These are the plain-language terms
+        Last updated December 25, 2026. These are the plain-language terms
         for Polyagent: hosted chat on polyagent.cloud, Polyagent Chat Credits, and
         the Polyagent desktop app. Polyagent is part of Polydash. If a
         statement here and a statement on the page where you pay ever
@@ -37,10 +38,11 @@ export default function TermsPage() {
           promised or guaranteed.
         </li>
         <li>
-          Payments and paid jobs are never executed from hosted chat.
-          The model can draft one with the exact amount and fee;
-          approving it happens in the desktop app, signed by your own
-          wallet. Polyagent does not hold your wallet keys.
+          Payments and paid jobs are never auto-executed. Hosted chat
+          drafts a card with the exact amount and fee; you approve it,
+          then sign with your own wallet in chat, on mobile approvals,
+          or after handing the same pending card to the desktop app.
+          Polyagent does not hold your wallet keys.
         </li>
         <li>
           The contracts Polyagent connects to are unaudited. Check any
@@ -95,12 +97,9 @@ export default function TermsPage() {
       <ul>
         <li>
           Connector status is stated honestly on the{" "}
-          <a href="/connectors">connectors page</a>: some connectors
-          connect from the desktop app today, Google tools in hosted
-          chat are not turned on yet, and Linear and Spotify are not set
-          up yet. A connector that says &ldquo;not set up yet&rdquo;
-          does not work today, whatever an older post or screenshot
-          shows.
+          <a href="/connectors">connectors page</a>: {CONNECTOR_TRUTH_SUMMARY}{" "}
+          A connector that says &ldquo;not set up yet&rdquo; does not work
+          today, whatever an older post or screenshot shows.
         </li>
         <li>
           Desktop connector tokens stay in your operating system
