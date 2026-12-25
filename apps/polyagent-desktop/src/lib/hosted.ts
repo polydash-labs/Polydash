@@ -2,8 +2,8 @@
  * Hosted Poly credits chat (v1, streaming).
  *
  * When no bring-your-own key is stored, chat goes through the
- * Polyagent hosted proxy (OpenAI) instead of a provider directly.
- * The Polyagent session token is the credential; the server OpenAI
+ * Poly hosted proxy (OpenAI) instead of a provider directly.
+ * The Poly session token is the credential; the server OpenAI
  * key never leaves the server
  * and is never written into the keychain, the secure store, or a sync
  * blob. BYO mode (a stored provider:xai key) never touches this module.
@@ -13,7 +13,7 @@
  * toolResults for continuation turns and optional tools):
  *
  *   POST {origin}/api/credits/chat/stream
- *     Authorization: Bearer <Polyagent session token>
+ *     Authorization: Bearer <Poly session token>
  *     Body: { messages: [{ role, content }], model?, tools?, toolResults? }
  *       tools: [{ name, description, input_schema }] (OpenAI
  *       function-style, supplied by the client).
@@ -46,7 +46,7 @@
  *     as-is instead of being mislabelled as an OpenAI outage.
  *
  *   GET {origin}/api/credits/balance
- *     Authorization: Bearer <Polyagent session token>
+ *     Authorization: Bearer <Poly session token>
  *     Success: { ok, balanceCents, ... }.
  *     401: the session token is invalid.
  *
@@ -166,7 +166,7 @@ export async function fetchHostedBalance(
 
 export function hostedErrorMessage(status: number, body: string): string {
   const trimmed = body.replace(/\s+/g, " ").trim().slice(0, 280);
-  if (status === 401) return "The Polyagent session expired. Sign in again.";
+  if (status === 401) return "The Poly session expired. Sign in again.";
   if (status === 402) return "Your Poly credits balance is too low to reserve this reply.";
   if (status === 503) {
     // The proxy's 503s are plain-language config errors ("Web search
@@ -518,7 +518,7 @@ export function hostedChatMessages(messages: ChatMessage[]): HostedWireMessage[]
 
 /**
  * The hosted mirror of responsesCompleter: same return shape, but the
- * request goes to the Polyagent proxy's SSE route with the session
+ * request goes to the Poly proxy's SSE route with the session
  * token, and text streams in chunk by chunk like the BYO path.
  * Function tools are only the ones the caller passes in — hosted
  * turns send read-only Polypad and Google tools; anything
