@@ -172,7 +172,7 @@ describe("retry classification", () => {
     expect(isRetryableError(new Error("The provider returned 503: down"))).toBe(true);
     expect(isRetryableError(new Error("The hosted chat proxy returned 502."))).toBe(true);
     expect(isRetryableError(new Error("OpenAI is unavailable right now."))).toBe(true);
-    expect(isRetryableError(new Error("The Polyagent session expired. Sign in again."))).toBe(false);
+    expect(isRetryableError(new Error("The Poly session expired. Sign in again."))).toBe(false);
     expect(isRetryableError(new Error("The hosted chat proxy returned 402."))).toBe(false);
     expect(isRetryableError(new Error("The provider returned 401."))).toBe(false);
     expect(isRetryableError(new Error("The hosted chat rate limit was hit."))).toBe(false);
