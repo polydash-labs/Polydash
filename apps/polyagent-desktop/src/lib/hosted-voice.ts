@@ -2,8 +2,8 @@
  * Hosted voice + image for the desktop app (Poly credits, no BYO key).
  *
  * When the desktop has no stored xAI key, voice and image go through
- * the Polyagent proxy instead of api.x.ai — the same hosted path as
- * chat (see ./hosted.ts). The Polyagent session token is the
+ * the Poly proxy instead of api.x.ai — the same hosted path as
+ * chat (see ./hosted.ts). The Poly session token is the
  * credential; the server xAI key never leaves the server.
  *
  *   POST /api/credits/voice/transcribe { audioBase64, mimeType, durationSeconds }
