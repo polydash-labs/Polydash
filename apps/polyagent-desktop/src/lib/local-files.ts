@@ -1,7 +1,7 @@
 /**
  * Local files on this computer: per-folder permission, plain words.
  *
- * The rule is simple: Polyagent can read files only inside folders the user
+ * The rule is simple: Poly can read files only inside folders the user
  * chose in Settings, and it always asks before changing, deleting, or
  * running anything. Nothing here is a default — no folder is shared until
  * the user adds it, and the home folder and the whole disk can never be
@@ -155,7 +155,7 @@ export function grantableFolder(path: string, home: string): { ok: true } | { ok
     return { ok: false, message: "Type the full folder path, starting from the top of the disk — for example /Users/you/Documents/projects." };
   }
   if (NEVER_GRANTABLE.some((blocked) => folder.toLowerCase() === blocked)) {
-    return { ok: false, message: "That is a system folder. Polyagent never reads system folders." };
+    return { ok: false, message: "That is a system folder. Poly never reads system folders." };
   }
   if (homePath) {
     if (samePath(folder, homePath)) {
@@ -203,15 +203,15 @@ export function removeGrantedFolder(folders: GrantedFolder[], path: string): Gra
 
 function noFoldersMessage(action: "read" | "change"): string {
   return action === "read"
-    ? "Polyagent can't read files on this computer yet. Add a folder in Settings → Your files on this computer, then ask again."
-    : "Polyagent can't change files on this computer yet. Add a folder in Settings → Your files on this computer, then ask again.";
+    ? "Poly can't read files on this computer yet. Add a folder in Settings → Your files on this computer, then ask again."
+    : "Poly can't change files on this computer yet. Add a folder in Settings → Your files on this computer, then ask again.";
 }
 
 function outsideMessage(action: "read" | "change", folders: GrantedFolder[]): string {
   const list = folders.map((folder) => folder.path).join(", ");
   return action === "read"
-    ? `That file is outside the folders you shared (${list}). Polyagent can only read files inside those folders. Add the folder in Settings first, or pick a file inside one you already shared.`
-    : `That file is outside the folders you shared (${list}). Polyagent can only change files inside those folders. Add the folder in Settings first.`;
+    ? `That file is outside the folders you shared (${list}). Poly can only read files inside those folders. Add the folder in Settings first, or pick a file inside one you already shared.`
+    : `That file is outside the folders you shared (${list}). Poly can only change files inside those folders. Add the folder in Settings first.`;
 }
 
 /** The lexical gate for reads: the path must sit inside a granted folder. */
