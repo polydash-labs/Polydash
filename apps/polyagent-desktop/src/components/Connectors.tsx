@@ -179,7 +179,7 @@ export function Connectors() {
       // Neither Linear nor Spotify offers a token-revocation endpoint,
       // so the broker cannot kill the token server-side. The keychain
       // copy is gone; the live token stays valid until it expires or
-      // the user removes Polyagent in the provider's settings.
+      // the user removes Poly in the provider's settings.
       setInfo(
         server.brokerProvider === "linear"
           ? "Disconnected in this app. Also remove Poly in Linear → Settings → Security — the token itself is still valid until you do."
