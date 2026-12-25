@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Polyagent uses the microphone to transcribe speech and for hands-free voice.</string>
+  <string>Poly uses the microphone to transcribe speech and for hands-free voice.</string>
 </dict>
 </plist>
