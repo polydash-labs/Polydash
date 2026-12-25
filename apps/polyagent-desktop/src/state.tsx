@@ -228,7 +228,7 @@ interface AgentApi {
   startComputer: () => Promise<void>;
   stopComputer: () => Promise<void>;
   computerShell: (command: string) => Promise<string>;
-  /** Folders on this computer the user shared with Polyagent. */
+  /** Folders on this computer the user shared with Poly. */
   localFolders: GrantedFolder[];
   /** Share a folder. Returns a plain-language error, or null when it worked. */
   grantLocalFolder: (path: string) => Promise<string | null>;
@@ -277,7 +277,7 @@ const Ctx = createContext<AgentApi | null>(null);
 
 export function useAgent(): AgentApi {
   const value = useContext(Ctx);
-  if (!value) throw new Error("Polyagent is not ready.");
+  if (!value) throw new Error("Poly is not ready.");
   return value;
 }
 
@@ -449,7 +449,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
 
   /**
    * Hosted voice/image applies when chat itself is hosted: the
-   * hosted provider with no stored key and a Polyagent session. A stored key
+   * hosted provider with no stored key and a Poly session. A stored key
    * always wins (BYO voice/image, unmetered). The session token is
    * read fresh each call so signing out mid-session cannot reuse one.
    */
@@ -518,7 +518,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
         },
         deny: () => finish(false),
       });
-      void notify("Polyagent needs approval", `${decision.kind}: ${name}`);
+      void notify("Poly needs approval", `${decision.kind}: ${name}`);
       setView("chat");
     });
     return result;
@@ -1254,7 +1254,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
       await withTimeout(
         (async () => {
           await refreshKeyStatus().catch(() => {
-            if (!cancelled) setSyncNote("Could not read saved keys from the keychain. You can keep using Polyagent; check Settings if a key looks missing.");
+            if (!cancelled) setSyncNote("Could not read saved keys from the keychain. You can keep using Poly; check Settings if a key looks missing.");
           });
           const savedSession = await keychainGet(SESSION_ACCOUNT).catch(() => null);
           if (cancelled) return;
@@ -1482,7 +1482,7 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
    * GitHub sign-in that returns to the app: listen on loopback first,
    * open the broker in the system browser, and redeem the code it sends
    * back. The old flow just opened the start page and left the user on a
-   * web page with no way back into Polyagent.
+   * web page with no way back into Poly.
    */
   const openGithubSignIn = useCallback(async (): Promise<string | null> => {
     if (!inTauri()) {
@@ -1492,12 +1492,12 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     try {
       const port = await oauthListen();
       const state = crypto.randomUUID().replaceAll("-", "");
-      setSyncNote("Finish GitHub sign-in in your browser \u2014 Polyagent will pick it up from there.");
+      setSyncNote("Finish GitHub sign-in in your browser \u2014 Poly will pick it up from there.");
       await openExternal(githubSignInUrl(accountBase(), { port, state }));
       const back = await oauthWait(180_000);
       if (back.error) throw new Error(back.error === "access_denied" ? "GitHub sign-in was cancelled." : "GitHub declined the sign-in.");
       if (back.state !== state) throw new Error("GitHub sign-in did not match this attempt. Try again.");
-      if (!back.email || !back.code) throw new Error("GitHub sign-in did not return to Polyagent. Try again, or sign in with your wallet or email.");
+      if (!back.email || !back.code) throw new Error("GitHub sign-in did not return to Poly. Try again, or sign in with your wallet or email.");
       return await verifySignIn(back.email, back.code);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Could not sign in with GitHub.";
@@ -1506,10 +1506,10 @@ export function PolyagentProvider({ children }: { children: ReactNode }) {
     }
   }, [accountBase, verifySignIn]);
 
-  /** Share one folder with Polyagent. The typed path is resolved to its real path first, so `~` and symlinks cannot smuggle in a wider folder. */
+  /** Share one folder with Poly. The typed path is resolved to its real path first, so `~` and symlinks cannot smuggle in a wider folder. */
   const grantLocalFolder = useCallback(async (path: string): Promise<string | null> => {
     const store = storeRef.current;
-    if (!store) return "Polyagent is still starting. Try again in a moment.";
+    if (!store) return "Poly is still starting. Try again in a moment.";
     const typed = path.trim();
     if (!typed) return "Type the folder path first — for example /Users/you/Documents/projects.";
     try {
