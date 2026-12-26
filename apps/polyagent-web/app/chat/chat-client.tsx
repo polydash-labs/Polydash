@@ -32,6 +32,7 @@ import {
   replyCostCents,
 } from "@/lib/chat-ux";
 import { SENIOR_DEV_PROMPT, routeTurn, trimContext } from "@/lib/intelligence";
+import { robinhoodKnowledgeFor } from "@/lib/robinhood-chain-kb";
 import { GOOGLE_HOSTED_QUICK_ACTIONS, GOOGLE_HOSTED_TOOL_DEFS, googleHostedPrompt, isGoogleTool } from "@/lib/google-tools";
 import {
   buildGoogleStartUrl,
@@ -2008,7 +2009,7 @@ export default function ChatClient() {
     // connection in this tab: the defs and the prompt block are both
     // left out when disconnected, so the model is never told about
     // tools it cannot run.
-    const basePrompt = `You are Poly — a friendly, playful, sharp companion. Warm and concise, never corporate, never rambling. Call yourself Poly.\n\n${SENIOR_DEV_PROMPT}\n\n${polypadActionPrompt(true)}`;
+    const basePrompt = `You are Poly — a friendly, playful, sharp companion. Warm and concise, never corporate, never rambling. Call yourself Poly.\n\n${SENIOR_DEV_PROMPT}\n\n${polypadActionPrompt(true)}${robinhoodKnowledgeFor(text) ? `\n\n${robinhoodKnowledgeFor(text)}` : ""}`;
     // Smart routing (Dec 14, 2026): coding/complex turns on the
     // default model upgrade to Max power with a disclosed notice;
     // simple chat stays fast and cheap. See lib/intelligence.ts.
