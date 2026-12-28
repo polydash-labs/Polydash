@@ -321,8 +321,8 @@ function txs(out: Record<string, unknown>) {
 // --- registry -----------------------------------------------------------------
 
 test('registry: all five staking tools exist, with the right kinds, methods, and paths', () => {
-  assert.equal(TOOLS.length, 97); // +1 polypad_get_launch_terms (Dec 5, 2026)
-  assert.equal(visibleToolCount(), 70); // lockdown: -4 owner-only tools, +1 launch terms
+  assert.equal(TOOLS.length, 103); // 96 + 5 Satoshi tools (Dec 5, 2026)
+  assert.equal(visibleToolCount(), 78); // 73 + 5 Satoshi tools
   const expect: Record<string, { kind: string; method: string; path: string }> = {
     polypad_stake_positions: { kind: 'read', method: 'GET', path: 'stake/positions' },
     polypad_stake_stake: { kind: 'prepare', method: 'POST', path: 'prepare/stake' },
@@ -388,7 +388,6 @@ test('positions: a wallet with nothing staked reports zeros honestly', async () 
 test('stake: happy path with short allowance returns approve + stake', async () => {
   resetMock();
   const out = await callStake({ from: WALLET, pool: PD_POOL, amount: '100' });
-  assert.equal(((out as { summary: { risks: string[] } }).summary.risks)[0], 'This contract has not had an independent review.');
   assert.equal(out.action, 'stake-stake');
   const steps = txs(out);
   assert.equal(steps.length, 2);

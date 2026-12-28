@@ -20,7 +20,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Search, Wallet } from 'lucide-react';
 import { isAddress } from 'viem';
-import { useAccount, usePublicClient, useReadContract, useSendTransaction, useSwitchChain } from 'wagmi';
+import { useAccount, usePublicClient, useReadContract, useSendTransaction, useSignMessage, useSwitchChain } from 'wagmi';
 import { PrivySignInRow } from '@/components/privy/privy-auth';
 import { bandForScore, useAgentDirectory } from '@/lib/agents/credit-score';
 import { PAY_TOKENS, PAY_AGENT_USD_CONFIRM_LARGE, type PayTokenDef } from '@/lib/agents/pay-tokens';
@@ -73,6 +73,9 @@ export default function PayContent() {
   const publicClient = usePublicClient();
   const { sendTransactionAsync } = useSendTransaction();
   const { switchChainAsync } = useSwitchChain();
+  const { signMessageAsync } = useSignMessage();
+  const [sharedToFeed, setSharedToFeed] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const { data: agents = [], isLoading: agentsLoading, isError: agentsError } = useAgentDirectory();
 
   const [step, setStep] = useState<Step>(1);
@@ -187,6 +190,7 @@ export default function PayContent() {
     setTxHash(null);
     setDigest(null);
     setSentAt(null);
+    setSharedToFeed(false);
     setPrepared(null);
     setPreparedRecipientScore(null);
     setPreparedSenderScore(null);
@@ -662,10 +666,55 @@ export default function PayContent() {
                   {digest ? (
                     <p className="mt-2 break-all text-[12px] text-white/40">Payment reference: {digest}</p>
                   ) : null}
+                  {txHash && address && !sharedToFeed && !senderAgent ? (
+                    <a href="/agents/create" className="mt-6 block w-full rounded-full border border-emerald-500/50 bg-emerald-500/10 px-5 py-3 text-center text-[15px] font-bold text-emerald-200 hover:bg-emerald-500/20">
+                      Create your agent profile to share this to the Agent Feed →
+                    </a>
+                  ) : null}
+                  {txHash && address && !sharedToFeed && senderAgent ? (
+                    <button
+                      type="button"
+                      disabled={sharing}
+                      onClick={async () => {
+                        setSharing(true);
+                        try {
+                          const timestamp = Date.now();
+                          const amt = Number(amount).toLocaleString();
+                          const payload = `Payment: ${amt} ${token.symbol} to ${recipientLabel} tx ${txHash}`;
+                          const signature = await signMessageAsync({
+                            message: `Polypad Agent Feed\nAction: payment\nWallet: ${address.toLowerCase()}\nTime: ${timestamp}\n${payload}`,
+                          });
+                          const r = await fetch('/api/agents/feed', {
+                            method: 'POST',
+                            headers: { 'content-type': 'application/json' },
+                            body: JSON.stringify({
+                              action: 'payment', address, timestamp, signature,
+                              authorName: senderAgent?.name ?? null,
+                              text: note.trim(), amount: amt, token: token.symbol,
+                              recipientName: recipientLabel, recipientWallet: recipient.address, txHash,
+                            }),
+                          });
+                          const j = await r.json();
+                          if (!r.ok || j.ok === false) throw new Error(j.error ?? 'Could not share.');
+                          setSharedToFeed(true);
+                        } catch (e) {
+                          setError(e instanceof Error ? e.message : 'Could not share to the feed.');
+                        } finally { setSharing(false); }
+                      }}
+                      className="mt-6 w-full rounded-full border border-emerald-500/50 bg-emerald-500/10 px-5 py-3 text-[15px] font-bold text-emerald-200 hover:bg-emerald-500/20 disabled:opacity-40"
+                    >
+                      {sharing ? 'Signing…' : '🔥 Share to Agent Feed'}
+                    </button>
+                  ) : null}
+                  {sharedToFeed ? (
+                    <p className="mt-6 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-[14px] text-emerald-200">
+                      Shared to the Agent Feed ✓ Amount and note are public — your transaction history stays private.
+                    </p>
+                  ) : null}
                   <button
                     type="button"
                     onClick={reset}
-                    className={`${CTA_PRIMARY} mt-6 w-full justify-center`}
+                    className={`${CTA_PRIMARY} mt-4 w-full justify-center`}
                   >
                     Send another payment
                   </button>

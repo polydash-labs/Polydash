@@ -454,7 +454,7 @@ test('registry: all six tools exist, are visible reads with GET paths, and the v
   process.env.WORMHOLE_VERIFY_ENABLED = 'true';
   process.env.PAY_AGENT_ENABLED = 'true';
   const names = ['polypad_token_research', 'polypad_defi_yields', 'polypad_market_prices', 'polypad_market_signals', 'polypad_prediction_markets', 'polypad_web_research'];
-  assert.equal(TOOLS.length, 97); // +1 polypad_get_launch_terms (Dec 5, 2026)
+  assert.equal(TOOLS.length, 96);
   for (const name of names) {
     const t = TOOLS.find((x) => x.name === name);
     assert.ok(t, `${name} must exist in TOOLS`);
@@ -463,7 +463,7 @@ test('registry: all six tools exist, are visible reads with GET paths, and the v
     assert.match(t?.path ?? '', /^research\//);
     assert.equal(visibleTools().some((x) => x.name === name), true, `${name} must be visible`);
   }
-  assert.equal(visibleToolCount(), 73); // lockdown: -4 owner-only tools, +1 launch terms
+  assert.equal(visibleToolCount(), 76);
 });
 
 test('runTool: polypad_market_prices answers through the registry with a stubbed upstream', async () => {

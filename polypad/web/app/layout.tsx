@@ -6,7 +6,6 @@ import { ChunkLoadErrorHandler } from '@/components/chunk-load-error-handler'
 import { TelegramWebApp } from '@/components/telegram-webapp'
 import { Web3Providers } from '@/components/providers'
 import { SiteAssistant } from '@/components/site-assistant/site-assistant'
-import { MobileBackButton, MobileBottomNav } from '@/components/mobile-nav'
 import type { Metadata, Viewport } from 'next'
 import { SITE_SHARE, SITE_URL, ORGANIZATION_JSON_LD, WEBSITE_JSON_LD } from '@/lib/seo'
 import { siteVerification } from '@/lib/seo/verification'
@@ -68,8 +67,6 @@ export default function RootLayout({
         >
           <Web3Providers>
             {children}
-            <MobileBackButton />
-            <MobileBottomNav />
             <Toaster />
             <ChunkLoadErrorHandler />
             <SiteAssistant />

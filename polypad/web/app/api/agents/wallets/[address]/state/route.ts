@@ -3,9 +3,7 @@ import { isAddress } from 'viem';
 import { getWalletDetailState } from '@/lib/agent-wallet/server';
 
 export const dynamic = 'force-dynamic';
-/** 30s: legacy v1 wallets need wide chunked history scans; the route stays
- * well under this for v2 wallets and non-wallet addresses. */
-export const maxDuration = 30;
+export const maxDuration = 10;
 
 /**
  * Everything the wallet-detail page needs, read server-side from Robinhood

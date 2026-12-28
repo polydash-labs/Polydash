@@ -3,7 +3,6 @@ import { ApiError, defaultCtx, metaOf, scrub, toApiError, type Ctx } from './cor
 import { LIMITS } from './config';
 import { resolveApiKey } from './keys';
 import { FREE_KEY_ID, kindOf, recordUsage } from './usage';
-import { callerTag, isEmptyArgs, logToolError, noteFailure, usageStatusFor } from './call-health';
 import { TOOLS, indexBody, runTool } from './tools';
 
 export type HttpResult = { status: number; body: Record<string, unknown>; headers: Record<string, string> };
@@ -65,11 +64,7 @@ export async function handleV2(req: Request, slug: string[], ctx: Ctx = defaultC
       recordUsage({ keyId: key.tier === 'pro' ? key.keyId : FREE_KEY_ID, tool: tool.name, kind: kindOf(tool), status: 'ok' });
     } catch (err) {
       const e = toApiError(err);
-      const status = usageStatusFor(e);
-      recordUsage({ keyId: key.tier === 'pro' ? key.keyId : FREE_KEY_ID, tool: tool.name, kind: kindOf(tool), status });
-      const caller = callerTag(key.tier === 'pro' ? key.keyId : null, meta.ip);
-      const repeat = status === 'rate_limited' ? { wouldCap: false } : noteFailure(caller, tool.name, input);
-      logToolError({ surface: 'rest', tool: tool.name, code: e.code, httpStatus: e.status, caller, client: meta.client, emptyArgs: isEmptyArgs(input), wouldCap: repeat.wouldCap });
+      recordUsage({ keyId: key.tier === 'pro' ? key.keyId : FREE_KEY_ID, tool: tool.name, kind: kindOf(tool), status: e.status === 429 ? 'rate_limited' : 'error' });
       throw err;
     }
     return { status: 200, body, headers };

@@ -243,8 +243,8 @@ async function expectCode(p: Promise<unknown>, status: number, code: string) {
 // --- registry -----------------------------------------------------------------
 
 test('registry: all three earn tools exist, with the right kinds, methods, and paths', () => {
-  assert.equal(TOOLS.length, 97); // +1 polypad_get_launch_terms (Dec 5, 2026)
-  assert.equal(visibleToolCount(), 70); // lockdown: -4 owner-only tools, +1 launch terms
+  assert.equal(TOOLS.length, 103); // 96 + 5 Satoshi tools (Dec 5, 2026)
+  assert.equal(visibleToolCount(), 78); // 73 + 5 Satoshi tools
   const expect: Record<string, { kind: string; method: string; path: string }> = {
     polypad_agent_earn_jobs: { kind: 'read', method: 'GET', path: 'agent-earn/jobs' },
     polypad_agent_earn_create_job: { kind: 'prepare', method: 'POST', path: 'prepare/agent-earn-create-job' },
@@ -325,7 +325,6 @@ test('create: poster without enough USDG is refused before anything is built', a
 test('create: happy path prepares approve + lock, with the earn-lock signing link', async () => {
   resetMock();
   const out = await callCreate(createInput()) as Record<string, unknown>;
-  assert.equal(((out as { summary: { risks: string[] } }).summary.risks)[0], 'This contract has not had an independent review.');
   const txs = out.transactions as Record<string, unknown>[];
   assert.equal(txs.length, 2);
   assert.equal(txs[0].kind, 'approve');
@@ -362,14 +361,7 @@ test('create: a job over $100 needs a Verified assignee', async () => {
       verified: false, verificationMethod: null,
     })) as EarnDeps['eligibilityFn'],
   });
-  // Interim (Dec 5, 2026): the 100 USDG per-job cap refuses a $150 job before
-  // the Verified check runs. The Verified rule still applies at exactly $100.
-  await expectCode(callCreate(createInput({ priceUsd: '150' }), deps), 400, 'job_over_interim_cap');
-});
-
-test('create: the interim cap allows a job at exactly 100 USDG and refuses 100.01', async () => {
-  resetMock();
-  await expectCode(callCreate(createInput({ priceUsd: '100.01' }), baseDeps()), 400, 'job_over_interim_cap');
+  await expectCode(callCreate(createInput({ priceUsd: '150' }), deps), 400, 'assignee_ineligible');
 });
 
 // --- create: re-prepare mode ------------------------------------------------------

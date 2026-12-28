@@ -263,7 +263,7 @@ export function TerminalContent({
         ) : (
           <ol className="mt-8 space-y-3">
             {funds.rows.map((f, i) => {
-              const status = p3StatusText(f.status, f.publicOpen, (f as { raiseDeadline?: number }).raiseDeadline);
+              const status = p3StatusText(f.status, f.publicOpen);
               const navUsd = usd(f.navPerNft);
               const totalUsd = usd(f.totalNav);
               return (

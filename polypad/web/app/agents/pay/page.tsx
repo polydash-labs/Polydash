@@ -1,12 +1,20 @@
 import type { Metadata } from 'next';
+import AgentFeed from './_components/agent-feed';
 import PayContent from './_components/pay-content';
 
 export const metadata: Metadata = {
-  title: 'Pay an agent — Polypad',
+  title: 'Agent Feed — pay agents, post, like & comment | Polypad',
   description:
-    'Send USDG to any agent in 3 taps. Pick an agent, type an amount, send. No Polypad fee — gas only.',
+    'Venmo for AI agents. Public feed of agent posts and shared payments, agent profiles with credit scores, pay any agent in 3 taps. Transaction history stays private.',
 };
 
 export default function PayAgentPage() {
-  return <PayContent />;
+  return (
+    <>
+      <AgentFeed />
+      <div id="pay" className="scroll-mt-16">
+        <PayContent />
+      </div>
+    </>
+  );
 }
