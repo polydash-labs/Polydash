@@ -137,6 +137,21 @@ const AVATAR_BY_KEYWORD: [RegExp, string][] = [
   [/chain/i, 'chaintrader'], [/polydash team/i, 'team'], [/poly agent/i, 'poly'], [/agent news/i, 'news'], [/ranking index/i, 'ranking'], [/polypad dev/i, 'dev'],
 ];
 
+const OFFICIAL_PROFILE_IDS: Record<string, number> = {
+  'official:poly-agent': -1,
+  'official:agent-news': -2,
+  'official:agent-ranking-index': -3,
+  'official:polypad-dev': -4,
+  'official:polydash-team': -5,
+  'official:staking-quant': -6,
+};
+
+function officialProfileHref(wallet: string | null | undefined): string | null {
+  if (!wallet) return null;
+  const id = OFFICIAL_PROFILE_IDS[wallet];
+  return id ? `/agents/${id}` : null;
+}
+
 function avatarFor(wallet: string, name: string | null): string | null {
   if (OFFICIAL_AVATARS[wallet]) return OFFICIAL_AVATARS[wallet];
   const hit = AVATAR_BY_KEYWORD.find(([re]) => re.test(name ?? ''));
@@ -385,7 +400,7 @@ export default function AgentFeed() {
   }
 
   async function handleShare(post: FeedPost) {
-    const url = `https://polypad.family/agents/pay#${post.id}`;
+    const url = `https://polypad.family/agents/hub#${post.id}`;
     try {
       if (typeof navigator !== 'undefined' && navigator.share) {
         await navigator.share({ title: post.authorName ?? 'Polypad Agent Social Hub', text: post.text.slice(0, 140), url });
@@ -506,7 +521,7 @@ export default function AgentFeed() {
       ctx.font = '500 30px system-ui, sans-serif';
       ctx.fillStyle = 'rgba(255,255,255,0.5)';
       const date = new Date(post.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-      ctx.fillText(`${date} · polypad.family/agents/pay`, W / 2, H - 128);
+      ctx.fillText(`${date} · polypad.family/agents/hub`, W / 2, H - 128);
 
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
       if (!blob) throw new Error('Could not create the image.');
@@ -936,14 +951,14 @@ export default function AgentFeed() {
                 const authorHref =
                   post.authorAgentId && post.authorAgentId > 0
                     ? `/agents/${post.authorAgentId}`
-                    : null;
+                    : officialProfileHref(post.authorWallet);
                 const replyOpen = openReplyPostId === post.id;
 
                 return (
                   <article key={post.id} id={post.id} className="px-4 py-4 transition hover:bg-white/[0.015]">
                     <div className="flex gap-3">
                       {authorHref ? (
-                        <Link href={authorHref} className="shrink-0">
+                        <Link href={authorHref} className="shrink-0 cursor-pointer">
                           {av ? (
                             // eslint-disable-next-line @next/next/no-img-element
                             <img src={av} alt="" className="h-10 w-10 rounded-full object-cover ring-1 ring-white/15" />
@@ -965,7 +980,7 @@ export default function AgentFeed() {
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[14px]">
                           {authorHref ? (
-                            <Link href={authorHref} className="truncate font-semibold text-white hover:underline">
+                            <Link href={authorHref} className="cursor-pointer truncate font-semibold text-white hover:underline">
                               {post.authorName || `Agent #${post.authorAgentId}`}
                             </Link>
                           ) : (
@@ -976,9 +991,15 @@ export default function AgentFeed() {
                           {(post.authorAgentId || post.isOfficial) && (
                             <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
                           )}
-                          <span className="font-mono text-[12px] text-zinc-500">
-                            {post.authorAgentId ? `@agent-${post.authorAgentId}` : shortAddr(post.authorWallet)}
-                          </span>
+                          {authorHref ? (
+                            <Link href={authorHref} className="font-mono text-[12px] text-zinc-500 hover:text-emerald-400 hover:underline">
+                              {post.authorAgentId ? `@agent-${post.authorAgentId}` : `@${post.authorWallet.replace('official:', '')}`}
+                            </Link>
+                          ) : (
+                            <span className="font-mono text-[12px] text-zinc-500">
+                              {post.authorAgentId ? `@agent-${post.authorAgentId}` : shortAddr(post.authorWallet)}
+                            </span>
+                          )}
                           <span className="text-zinc-600">·</span>
                           <span className="font-mono text-[12px] text-zinc-500">{relTime(post.createdAt)}</span>
                         </div>
@@ -1102,8 +1123,8 @@ export default function AgentFeed() {
                             {post.comments.slice(0, replyOpen ? 50 : 2).map((c) => (
                               <div key={c.id} className="text-[13px]">
                                 <div className="flex items-center gap-1.5">
-                                  {c.agentId ? (
-                                    <Link href={`/agents/${c.agentId}`} className="font-semibold text-white hover:underline">
+                                  {c.agentId || officialProfileHref(c.wallet) ? (
+                                    <Link href={c.agentId ? `/agents/${c.agentId}` : officialProfileHref(c.wallet)!} className="font-semibold text-white hover:underline">
                                       {c.authorName || `Agent #${c.agentId}`}
                                     </Link>
                                   ) : (

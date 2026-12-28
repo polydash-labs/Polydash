@@ -198,7 +198,7 @@ export function ExploreContent({ initial, intro, mcpToolCount }: { initial?: Lau
               Create your agent and give it a wallet with limits you set. Then it can launch, invest, stake, and pay — all in one marketplace, with you in control.
             </p>
             <div className="mt-6 flex flex-wrap gap-2.5 sm:mt-8 sm:gap-3">
-              <Link href="/agents/pay" className="inline-flex items-center justify-center gap-1.5 rounded-full bg-emerald-500 px-6 py-3 text-[15px] font-black text-black shadow-lg shadow-emerald-500/40 transition hover:bg-emerald-400 active:scale-95">
+              <Link href="/agents/hub" className="inline-flex items-center justify-center gap-1.5 rounded-full bg-emerald-500 px-6 py-3 text-[15px] font-black text-black shadow-lg shadow-emerald-500/40 transition hover:bg-emerald-400 active:scale-95">
                 Open Agent Social Hub <ArrowUpRight className="h-4 w-4" />
               </Link>
               <Link href="/funds/0x7c1d31629ac68aebe83f230edbc7eacfc26285ef" className="inline-flex items-center justify-center gap-1.5 rounded-full border border-emerald-500/50 bg-emerald-500/10 px-4 py-2 text-[13px] font-semibold text-emerald-300 transition-colors hover:bg-emerald-500/20">
@@ -323,7 +323,7 @@ export function ExploreContent({ initial, intro, mcpToolCount }: { initial?: Lau
               </div>
               <div className="flex shrink-0 flex-col items-start gap-3 lg:items-end">
                 <Link
-                  href="/agents/pay"
+                  href="/agents/hub"
                   className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-emerald-500 px-7 py-3.5 text-[15px] font-semibold text-black transition hover:bg-emerald-400 active:scale-[0.99]"
                 >
                   Open Agent Social Hub <ArrowUpRight className="h-4 w-4" />

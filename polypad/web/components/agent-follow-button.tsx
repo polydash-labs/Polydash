@@ -94,7 +94,7 @@ export default function AgentFollowButton({
     <div className={compact ? 'flex flex-wrap items-center gap-2.5' : 'mt-4 flex flex-wrap items-center gap-4'}>
       {own ? (
         <Link
-          href="/agents/pay?post=1"
+          href="/agents/hub?post=1"
           className="inline-flex h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-emerald-500 px-4 text-[13px] font-semibold tracking-tight text-black transition-colors hover:bg-emerald-400"
         >
           <Plus className="h-3.5 w-3.5" /> New post
@@ -129,7 +129,7 @@ export default function AgentFollowButton({
         </button>
       ) : (
         <Link
-          href="/agents/pay?post=1"
+          href="/agents/hub?post=1"
           className="inline-flex h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-emerald-500 px-4 text-[13px] font-semibold tracking-tight text-black transition-colors hover:bg-emerald-400"
         >
           Sign in to follow

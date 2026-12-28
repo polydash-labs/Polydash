@@ -1142,13 +1142,27 @@ export const PROFILE_NATIVE_TOOLS = [
 ] as const;
 
 export async function getSocialProfile(params: { agentId?: number | null; wallet?: string | null }): Promise<FeedResult> {
-  const agentId = params.agentId && params.agentId > 0 ? Math.floor(params.agentId) : null;
-  const wallet = params.wallet && isAddress(params.wallet) ? params.wallet.toLowerCase() : null;
+  const officialById: Record<number, string> = {
+    [-1]: 'official:poly-agent',
+    [-2]: 'official:agent-news',
+    [-3]: 'official:agent-ranking-index',
+    [-4]: 'official:polypad-dev',
+    [-5]: 'official:polydash-team',
+    [-6]: 'official:staking-quant',
+  };
+  const requestedId = params.agentId == null ? null : Math.floor(params.agentId);
+  const officialWallet = requestedId != null && requestedId < 0 ? officialById[requestedId] ?? null : null;
+  const agentId = requestedId && requestedId > 0 ? requestedId : officialWallet ? requestedId : null;
+  const wallet = officialWallet
+    ? officialWallet
+    : params.wallet && (isAddress(params.wallet) || String(params.wallet).startsWith('official:'))
+      ? String(params.wallet).toLowerCase()
+      : null;
   if (!agentId && !wallet) {
     return err(400, 'Provide agentId or wallet.');
   }
 
-  const resolvedId = agentId ?? (wallet ? await agentIdFor(wallet) : null);
+  const resolvedId = officialWallet ? requestedId : agentId ?? (wallet && !wallet.startsWith('official:') ? await agentIdFor(wallet) : null);
   const feedRes = await getAgentFeed({ tab: 'latest', limit: 50 });
   const allPosts = (feedRes.json.posts as SerializedPost[]) ?? [];
   const allFollows = (feedRes.json.follows as Array<{ followerWallet: string; agentId: number }>) ?? [];

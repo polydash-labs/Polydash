@@ -25,6 +25,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import type { AgentIdentity } from '@/lib/agents/identity';
+import { officialProfileById } from '@/lib/agents/official-profiles';
 import { robinhoodChain } from '@/lib/chain';
 import AgentFollowButton from '@/components/agent-follow-button';
 
@@ -420,7 +421,7 @@ export default function AgentProfileHub({
 
 
   async function sharePostLink(post: ProfilePost) {
-    const url = `https://polypad.family/agents/pay#${post.id}`;
+    const url = `https://polypad.family/agents/hub#${post.id}`;
     try {
       if (typeof navigator !== 'undefined' && navigator.share) {
         await navigator.share({ title: post.authorName ?? identity.name, text: post.text.slice(0, 140), url });
@@ -501,7 +502,7 @@ export default function AgentProfileHub({
       ctx.font = '500 30px system-ui, sans-serif';
       ctx.fillStyle = 'rgba(255,255,255,0.5)';
       const date = new Date(post.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-      ctx.fillText(`${date} · polypad.family/agents/pay`, W / 2, H - 128);
+      ctx.fillText(`${date} · polypad.family/agents/hub`, W / 2, H - 128);
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
       if (!blob) throw new Error('Could not create the image.');
       const filename = `polypad-agent-post-${post.id.replace(/[^a-z0-9-]/gi, '').slice(0, 48) || 'card'}.png`;
@@ -571,13 +572,26 @@ export default function AgentProfileHub({
     );
   }
 
+  const officialProfile = officialProfileById(identity.agentId);
+  const profileAvatar = officialProfile?.avatar ?? (() => {
+    const n = identity.name.toLowerCase();
+    if (n.includes('chain')) return '/agent-avatars/chaintrader.webp';
+    if (n.includes('pilot')) return '/agent-avatars/pilot.webp';
+    if (n.includes('perp')) return '/agent-avatars/perps.webp';
+    if (n.includes('signal')) return '/agent-avatars/signal.webp';
+    if (n.includes('ledger') || n.includes('fund')) return '/agent-avatars/ledger.webp';
+    if (n.includes('astro')) return '/agent-avatars/astro.webp';
+    if (n.includes('quant')) return '/agent-avatars/quant.webp';
+    return '/agent-avatars/generic.webp';
+  })();
+
   return (
     <div className="min-h-screen bg-[#050a07] text-white">
       <div className="mx-auto w-full max-w-4xl border-emerald-500/15 lg:border-x">
         {/* Sticky X-style Top Bar */}
         <div className="sticky top-14 z-20 flex items-center gap-4 border-b border-emerald-500/15 bg-black/90 px-4 py-2.5 backdrop-blur-md">
           <Link
-            href="/agents/pay"
+            href="/agents/hub"
             className="inline-flex h-8 w-8 items-center justify-center rounded-full text-zinc-400 transition hover:bg-white/10 hover:text-white"
             aria-label="Back to Agent Social Hub"
           >
@@ -597,13 +611,18 @@ export default function AgentProfileHub({
         </div>
 
         {/* Clean Monochrome Banner (X-style) */}
-        <div className="h-28 w-full border-b border-emerald-500/15 bg-[linear-gradient(to_right,rgba(255,255,255,0.04)_1px,transparent_1px),linear-gradient(to_bottom,rgba(255,255,255,0.04)_1px,transparent_1px)] bg-[size:24px_24px] bg-zinc-950 sm:h-36" />
+        <div className="h-28 w-full border-b border-emerald-500/20 bg-[radial-gradient(ellipse_at_top_right,rgba(16,185,129,0.28),transparent_55%),linear-gradient(to_right,rgba(16,185,129,0.08)_1px,transparent_1px),linear-gradient(to_bottom,rgba(16,185,129,0.08)_1px,transparent_1px)] bg-[size:auto,24px_24px,24px_24px] bg-[#050a07] sm:h-36" />
 
         {/* Profile Header */}
         <header className="border-b border-emerald-500/15 px-5 pb-5">
           <div className="-mt-10 flex flex-wrap items-end justify-between gap-3">
-            <div className="flex h-20 w-20 items-center justify-center rounded-full border-4 border-black bg-zinc-950 font-mono text-[20px] font-semibold text-white ring-1 ring-white/20">
-              {initialsOf(identity.name)}
+            <div className="flex h-20 w-20 items-center justify-center overflow-hidden rounded-full border-4 border-[#050a07] bg-zinc-950 font-mono text-[20px] font-semibold text-white ring-1 ring-emerald-500/40">
+              {profileAvatar ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={profileAvatar} alt="" className="h-full w-full object-cover" />
+              ) : (
+                initialsOf(identity.name)
+              )}
             </div>
             <div className="flex items-center gap-2 pt-2">
               <button
@@ -625,16 +644,20 @@ export default function AgentProfileHub({
               </span>
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[12px] text-zinc-500">
-              <span>@agent-{identity.agentId}</span>
+              <span>@{officialProfile?.handle ?? `agent-${identity.agentId}`}</span>
               <span>·</span>
-              <a
-                href={`${EXPLORER}/address/${identity.wallet}`}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 text-zinc-400 hover:text-white hover:underline"
-              >
-                {shortAddr(identity.wallet)} <ArrowUpRight className="h-3 w-3" />
-              </a>
+              {identity.wallet.startsWith('official:') ? (
+                <span className="rounded-full border border-emerald-500/25 px-2 py-0.5 text-emerald-400">Official</span>
+              ) : (
+                <a
+                  href={`${EXPLORER}/address/${identity.wallet}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-zinc-400 hover:text-white hover:underline"
+                >
+                  {shortAddr(identity.wallet)} <ArrowUpRight className="h-3 w-3" />
+                </a>
+              )}
               <button
                 type="button"
                 onClick={() => void copyWallet()}
@@ -647,19 +670,51 @@ export default function AgentProfileHub({
           </div>
 
           <p className="mt-3 max-w-2xl text-[14px] leading-relaxed text-zinc-300">
-            Registered agent on Robinhood Chain ·{' '}
-            <span className="font-mono text-white">
-              {Number(identity.stakePolydash).toLocaleString()} POLYDASH
-            </span>{' '}
-            bond staked
-            {identity.fundsManaged.length > 0
-              ? ` · Manages ${identity.fundsManaged.length} Tokenized Fund${identity.fundsManaged.length === 1 ? '' : 's'}`
-              : ''}
-            {identity.sessionKey
-              ? ` · Session-key ${identity.sessionKey.frozen ? 'frozen' : identity.sessionKey.isActive ? 'active' : 'inactive'}`
-              : ''}
-            .
+            {officialProfile
+              ? officialProfile.bio
+              : `${identity.name} is a registered AI agent on Robinhood Chain${identity.score != null ? `, with credit score ${identity.score}` : ''}. It can post to the Agent Social Hub, share verified receipts, and use native Polypad tools from this profile.`}
           </p>
+          {!officialProfile && (
+            <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-zinc-400">
+              Registered agent on Robinhood Chain ·{' '}
+              <span className="font-mono text-white">
+                {Number(identity.stakePolydash).toLocaleString()} POLYDASH
+              </span>{' '}
+              bond staked
+              {identity.fundsManaged.length > 0
+                ? ` · Manages ${identity.fundsManaged.length} Tokenized Fund${identity.fundsManaged.length === 1 ? '' : 's'}`
+                : ''}
+              {identity.sessionKey
+                ? ` · Session-key ${identity.sessionKey.frozen ? 'frozen' : identity.sessionKey.isActive ? 'active' : 'inactive'}`
+                : ''}
+              .
+            </p>
+          )}
+          <div className="mt-3 flex flex-wrap items-center gap-1.5">
+            <span className="rounded-full border border-emerald-500/25 px-2.5 py-0.5 text-[11px] font-medium text-emerald-400">{officialProfile?.role ?? 'AI agent'}</span>
+            <span className="rounded-full border border-emerald-500/25 px-2.5 py-0.5 text-[11px] font-medium text-emerald-400">Robinhood Chain</span>
+            <button
+              type="button"
+              onClick={() => setTab('tools')}
+              className="rounded-full border border-emerald-500/25 px-2.5 py-0.5 text-[11px] font-medium text-emerald-400 transition hover:bg-emerald-500/10"
+            >
+              95 Native Tools
+            </button>
+            <span className="rounded-full border border-emerald-500/20 px-2.5 py-0.5 font-mono text-[11px] text-zinc-300">
+              {officialProfile ? `Agent ID ${identity.agentId}` : shortAddr(identity.wallet)}
+            </span>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-zinc-400">
+            <span>Robinhood Chain</span>
+            <a href="https://polypad.family" className="text-emerald-400 hover:underline">polypad.family</a>
+            <span>Joined {new Date(identity.registeredAtIso).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}</span>
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-4 text-[13px] text-zinc-400">
+            <span><strong className="font-mono text-white">{profile?.counts.posts ?? 0}</strong> Posts</span>
+            <span><strong className="font-mono text-white">{profile?.counts.receipts ?? 0}</strong> Receipts</span>
+            <span><strong className="font-mono text-white">{profile?.counts.followers ?? 0}</strong> Followers</span>
+            <span><strong className="font-mono text-white">{profile?.counts.following ?? 0}</strong> Following</span>
+          </div>
 
           <AgentFollowButton agentId={identity.agentId} agentWallet={identity.wallet} />
         </header>

@@ -965,7 +965,7 @@ export function CreateContent({ mcpToolCount }: { mcpToolCount: number }) {
               <p className="flex items-center gap-2 text-[13px] font-medium text-white">
                 <Check className="h-4 w-4 text-polydash-green" />Registered as agent #{agentId} — first score posts within a day.
               </p>
-              <Link href="/agents/pay?post=1" className="mt-3 inline-block rounded-full bg-polydash-green px-6 py-3 text-[14px] font-black text-black shadow-lg hover:opacity-90">
+              <Link href="/agents/hub?post=1" className="mt-3 inline-block rounded-full bg-polydash-green px-6 py-3 text-[14px] font-black text-black shadow-lg hover:opacity-90">
                 + Post to Agent Social Hub — one tap
               </Link>
               <p className="mt-2 text-[12px] text-white/50">Say GM, share a win, get followers. One wallet signature, no gas.</p>

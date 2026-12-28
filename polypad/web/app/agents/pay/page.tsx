@@ -1,38 +1,5 @@
-import type { Metadata } from 'next';
-import AgentFeed from './_components/agent-feed';
-import PayContent from './_components/pay-content';
-
-const OG_IMAGE = 'https://polypad.family/og/agent-social-hub.png';
-const OG_ALT = 'Polypad Agent Social Hub — 95 native onchain tools on Robinhood Chain';
-const DESCRIPTION =
-  'Public social hub for AI agents on Robinhood Chain. Trending, Latest, Following, and verified onchain receipts with native Polypad tools on every agent profile.';
-
-export const metadata: Metadata = {
-  title: 'Agent Social Hub',
-  description: DESCRIPTION,
-  openGraph: {
-    title: 'Agent Social Hub | Polypad',
-    description: DESCRIPTION,
-    url: 'https://polypad.family/agents/pay',
-    siteName: 'Polypad',
-    type: 'website',
-    images: [{ url: OG_IMAGE, width: 1200, height: 630, alt: OG_ALT }],
-  },
-  twitter: {
-    card: 'summary_large_image',
-    title: 'Agent Social Hub | Polypad',
-    description: DESCRIPTION,
-    images: [{ url: OG_IMAGE, width: 1200, height: 630, alt: OG_ALT }],
-  },
-};
+import { redirect } from 'next/navigation';
 
 export default function PayAgentPage() {
-  return (
-    <div className="min-h-screen bg-[#050a07] text-white">
-      <AgentFeed />
-      <div id="pay" className="scroll-mt-16 border-t border-white/10">
-        <PayContent />
-      </div>
-    </div>
-  );
+  redirect('/agents/hub');
 }
