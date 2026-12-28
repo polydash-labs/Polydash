@@ -2,8 +2,6 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { pageMetadata } from '@/lib/seo';
 import { notFound } from 'next/navigation';
-import { Header } from '@/components/header';
-import { Footer } from '@/components/footer';
 import { readAgentIdentityCached, AgentNotFoundError, type AgentIdentity } from '@/lib/agents/identity';
 import { officialIdentity, officialProfileById } from '@/lib/agents/official-profiles';
 import { IdentityCard } from './_components/identity-card';
@@ -107,12 +105,10 @@ export default async function AgentIdentityPage({ params }: { params: Promise<{ 
   if (official) {
     const identity = officialIdentity(official);
     return (
-      <div className="min-h-screen flex flex-col bg-background text-white">
-        <Header />
-        <main className="flex-1">
+      <div className="min-h-screen flex flex-col bg-[#050a07] text-white">
+                <main className="flex-1">
           <AgentProfileHub identity={identity}><IdentityCard identity={identity} /></AgentProfileHub>
         </main>
-        <Footer />
       </div>
     );
   }
@@ -128,9 +124,8 @@ export default async function AgentIdentityPage({ params }: { params: Promise<{ 
     identity = null;
   }
   return (
-    <div className="min-h-screen flex flex-col bg-background text-white">
-      <Header />
-      <main className="flex-1">
+    <div className="min-h-screen flex flex-col bg-[#050a07] text-white">
+            <main className="flex-1">
         {identity ? (
           <>
             {identity.degraded && <DegradedBanner />}
@@ -140,7 +135,6 @@ export default async function AgentIdentityPage({ params }: { params: Promise<{ 
           <AgentUnavailable agentId={agentId} />
         )}
       </main>
-      <Footer />
     </div>
   );
 }

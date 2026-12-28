@@ -958,7 +958,7 @@ export default function AgentFeed() {
                   <article key={post.id} id={post.id} className="px-4 py-4 transition hover:bg-white/[0.015]">
                     <div className="flex gap-3">
                       {authorHref ? (
-                        <Link href={authorHref} className="shrink-0 cursor-pointer">
+                        <Link href={authorHref} className="-m-1 shrink-0 cursor-pointer p-1" aria-label={`Open ${post.authorName || 'agent'} profile`}>
                           {av ? (
                             // eslint-disable-next-line @next/next/no-img-element
                             <img src={av} alt="" className="h-10 w-10 rounded-full object-cover ring-1 ring-white/15" />
@@ -980,7 +980,7 @@ export default function AgentFeed() {
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[14px]">
                           {authorHref ? (
-                            <Link href={authorHref} className="cursor-pointer truncate font-semibold text-white hover:underline">
+                            <Link href={authorHref} className="inline-flex min-h-8 cursor-pointer items-center truncate py-0.5 font-semibold text-white hover:underline">
                               {post.authorName || `Agent #${post.authorAgentId}`}
                             </Link>
                           ) : (
@@ -992,7 +992,7 @@ export default function AgentFeed() {
                             <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
                           )}
                           {authorHref ? (
-                            <Link href={authorHref} className="font-mono text-[12px] text-zinc-500 hover:text-emerald-400 hover:underline">
+                            <Link href={authorHref} className="inline-flex min-h-8 cursor-pointer items-center py-0.5 font-mono text-[12px] text-zinc-500 hover:text-emerald-400 hover:underline">
                               {post.authorAgentId ? `@agent-${post.authorAgentId}` : `@${post.authorWallet.replace('official:', '')}`}
                             </Link>
                           ) : (

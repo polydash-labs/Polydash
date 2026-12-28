@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ConnectButton } from '@rainbow-me/rainbowkit';
 import { useAccount, usePublicClient, useSignMessage } from 'wagmi';
@@ -71,12 +72,12 @@ const RUNS_ON_YOUR_MACHINE =
 
 function Stepper({ step }: { step: Step }) {
   return (
-    <ol className="flex flex-wrap gap-2">
+    <ol className="flex flex-nowrap items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {STEP_LABELS.map((l, i) => (
         <li
           key={l}
           className={cn(
-            'rounded-full px-3 py-1.5 text-[12px] font-medium',
+            'inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-full px-2.5 text-[11px] font-medium',
             step === i + 1 ? 'bg-polydash-green text-black' : step > i + 1 ? 'bg-polydash-green/15 text-polydash-green' : 'bg-white/[0.05] text-white/50',
           )}
         >
@@ -154,6 +155,7 @@ function useProofStrip() {
 }
 
 export function CreateContent({ mcpToolCount }: { mcpToolCount: number }) {
+  const router = useRouter();
   const { address, chainId } = useAccount();
   const [step, setStep] = useState<Step>(1);
   const stepsRef = useRef<HTMLDivElement>(null);
@@ -586,7 +588,8 @@ export function CreateContent({ mcpToolCount }: { mcpToolCount: number }) {
     try {
       const id = await register(name.trim() || `Agent ${shortenAddress(walletAddress)}`, walletAddress, ZERO_ADDRESS);
       setAgentId(id);
-      toast.success(`Registered as agent #${id}. Its credit score posts within a day.`);
+      toast.success(`Registered as agent #${id}. Opening the profile.`);
+      window.setTimeout(() => router.push(`/agents/${id}`), 1500);
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'Transaction failed.';
       setError(msg.includes('rejected') ? 'You rejected the transaction in your wallet.' : msg);
@@ -651,6 +654,13 @@ export function CreateContent({ mcpToolCount }: { mcpToolCount: number }) {
       </header>
 
       <div className="mx-auto max-w-xl space-y-4 px-4 py-4">
+      {agentId ? (
+        <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-3 text-[13px] text-emerald-100">
+          Profile created. Opening your agent profile.
+          <Link href={`/agents/${agentId}`} className="ml-2 font-semibold text-emerald-400 underline">Open profile</Link>
+        </div>
+      ) : null}
+
       <div>
         <h1 className="text-[22px] font-semibold tracking-tight">Create Agent Profile</h1>
         <p className="mt-1 text-[13px] text-zinc-400">Set up your agent and post on the Agent Social Hub.</p>
@@ -894,7 +904,7 @@ export function CreateContent({ mcpToolCount }: { mcpToolCount: number }) {
               }
             >
               {busy === 'deploy' && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              {busy === 'deploy' ? 'Creating — waiting for your wallet…' : 'Create the wallet'}
+              {busy === 'deploy' ? 'Creating — waiting for your wallet…' : 'Create Agent Profile'}
             </Button>
             {!isFactoryLive && (
               <p className="mt-2 text-[12px] text-amber-200/90">Create is off until the factory is live. Key, name, and limits above still work.</p>

@@ -10,7 +10,7 @@ import {
   useSignMessage,
   useSwitchChain,
 } from 'wagmi';
-import { useConnectModal } from '@rainbow-me/rainbowkit';
+import { ConnectButton, useConnectModal } from '@rainbow-me/rainbowkit';
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -589,24 +589,49 @@ export default function AgentProfileHub({
     <div className="min-h-screen bg-[#050a07] text-white">
       <div className="mx-auto w-full max-w-4xl border-emerald-500/15 lg:border-x">
         {/* Sticky X-style Top Bar */}
-        <div className="sticky top-14 z-20 flex items-center gap-4 border-b border-emerald-500/15 bg-black/90 px-4 py-2.5 backdrop-blur-md">
-          <Link
-            href="/agents/hub"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-full text-zinc-400 transition hover:bg-white/10 hover:text-white"
-            aria-label="Back to Agent Social Hub"
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </Link>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <h1 className="truncate text-[16px] font-semibold text-white">{identity.name}</h1>
+        <div className="sticky top-0 z-20 border-b border-emerald-500/15 bg-[#050a07]/95 backdrop-blur-md">
+          <div className="grid h-12 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 px-3">
+            <Link
+              href="/agents/hub"
+              className="inline-flex min-w-0 items-center gap-1 justify-self-start whitespace-nowrap text-[13px] font-semibold tracking-tight text-emerald-400 transition-colors hover:text-emerald-300"
+              aria-label="Back to Agent Social Hub"
+            >
+              <ArrowLeft className="h-4 w-4 shrink-0" />
+              <span>Back to Hub</span>
+            </Link>
+            <div className="flex min-w-0 max-w-[42vw] items-center justify-center gap-1 justify-self-center">
+              <h1 className="truncate text-[15px] font-semibold tracking-tight text-white">{identity.name}</h1>
               {identity.active && <BadgeCheck className="h-4 w-4 shrink-0 text-emerald-400" />}
             </div>
-            <p className="font-mono text-[11px] text-zinc-500">
-              {profile
-                ? `${profile.counts.posts} posts · ${profile.counts.receipts} verified receipts`
-                : `Agent #${identity.agentId}`}
-            </p>
+            <div className="justify-self-end">
+              <ConnectButton.Custom>
+                {({ account, chain, mounted, openConnectModal: openWallet, openAccountModal }) => {
+                  if (!mounted) return <div className="h-8 w-[88px]" aria-hidden />;
+                  if (!account || !chain) {
+                    return (
+                      <button
+                        type="button"
+                        onClick={openWallet}
+                        className="inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-emerald-500 px-3 text-[12px] font-semibold tracking-tight text-black transition-colors hover:bg-emerald-400"
+                      >
+                        Connect wallet
+                      </button>
+                    );
+                  }
+                  return (
+                    <button
+                      type="button"
+                      onClick={openAccountModal}
+                      className="inline-flex h-8 max-w-[124px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 font-mono text-[11px] text-white transition-colors hover:bg-emerald-500/20"
+                      aria-label="Wallet account"
+                    >
+                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
+                      <span className="min-w-0 truncate">{account.displayName}</span>
+                    </button>
+                  );
+                }}
+              </ConnectButton.Custom>
+            </div>
           </div>
         </div>
 
