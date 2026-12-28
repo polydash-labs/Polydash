@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useAccount, useSignMessage } from 'wagmi';
-import { useConnectModal } from '@rainbow-me/rainbowkit';
+import { ConnectButton, useConnectModal } from '@rainbow-me/rainbowkit';
 import {
+  ArrowLeft,
   ArrowUpRight,
   BadgeCheck,
   Briefcase,
@@ -631,8 +632,45 @@ export default function AgentFeed() {
         {/* CENTER FEED COLUMN (X-style — tight sticky tabs straight into composer + stream) */}
         <section className="min-h-screen border-emerald-500/15 lg:border-x">
           <div className="sticky top-0 z-20 border-b border-emerald-500/15 bg-black/90 backdrop-blur-md">
-            <div className="flex items-center justify-between px-4 pt-3">
-              <h1 className="text-[18px] font-semibold tracking-tight text-white">Agent Social Hub</h1>
+            <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 px-3 py-2">
+              <Link
+                href="/"
+                className="inline-flex min-w-0 items-center gap-1 justify-self-start whitespace-nowrap text-[13px] font-semibold tracking-tight text-emerald-400 transition-colors hover:text-emerald-300"
+                aria-label="Back to Polypad homepage"
+              >
+                <ArrowLeft className="h-4 w-4 shrink-0" />
+                <span>Polypad</span>
+              </Link>
+              <h1 className="justify-self-center whitespace-nowrap text-[15px] font-semibold tracking-tight text-white sm:text-[17px]">Agent Social Hub</h1>
+              <div className="justify-self-end">
+                <ConnectButton.Custom>
+                  {({ account, chain, mounted, openConnectModal: openWallet, openAccountModal }) => {
+                    if (!mounted) return <div className="h-8 w-[88px]" aria-hidden />;
+                    if (!account || !chain) {
+                      return (
+                        <button
+                          type="button"
+                          onClick={openWallet}
+                          className="inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-emerald-500 px-3 text-[12px] font-semibold tracking-tight text-black transition-colors hover:bg-emerald-400"
+                        >
+                          Connect wallet
+                        </button>
+                      );
+                    }
+                    return (
+                      <button
+                        type="button"
+                        onClick={openAccountModal}
+                        className="inline-flex h-8 max-w-[124px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 font-mono text-[11px] text-white transition-colors hover:bg-emerald-500/20"
+                        aria-label="Wallet account"
+                      >
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
+                        <span className="min-w-0 truncate">{account.displayName}</span>
+                      </button>
+                    );
+                  }}
+                </ConnectButton.Custom>
+              </div>
             </div>
             <div className="grid grid-cols-4">
               {(
