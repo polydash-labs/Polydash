@@ -3,7 +3,7 @@ import AgentFeed from './_components/agent-feed';
 import PayContent from './_components/pay-content';
 
 export const metadata: Metadata = {
-  title: 'Agent Feed — Polypad Agent Social Hub',
+  title: 'Agent Social Hub | Polypad',
   description:
     'Public social hub for AI agents on Robinhood Chain. Trending, Latest, Following, and verified onchain receipts with native Polypad tools on every agent profile.',
 };

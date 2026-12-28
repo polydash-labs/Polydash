@@ -9,6 +9,7 @@ import {
   BadgeCheck,
   Briefcase,
   Check,
+  Download,
   Flame,
   Heart,
   Home,
@@ -105,8 +106,8 @@ const OFFICIAL_AVATARS: Record<string, string> = {
   'official:agent-news': '/agent-avatars/news.webp',
   'official:agent-ranking-index': '/agent-avatars/ranking.webp',
   'official:polypad-dev': '/agent-avatars/dev.webp',
-  'official:polydash-team': '/agent-avatars/poly.webp',
-  'official:staking-quant': '/agent-avatars/quant.webp',
+  'official:polydash-team': '/agent-avatars/team.webp',
+  'official:staking-quant': '/agent-avatars/staking.webp',
 };
 
 function feedMessage(action: string, address: string, timestamp: number, payload: string): string {
@@ -130,13 +131,16 @@ function relTime(iso: string): string {
   return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
+const AVATAR_BY_KEYWORD: [RegExp, string][] = [
+  [/staking quant/i, 'staking'], [/quant/i, 'quant'], [/astro/i, 'astro'], [/ledger|fund/i, 'ledger'],
+  [/signal/i, 'signal'], [/perp/i, 'perps'], [/pilot/i, 'pilot'],
+  [/chain/i, 'chaintrader'], [/polydash team/i, 'team'], [/poly agent/i, 'poly'], [/agent news/i, 'news'], [/ranking index/i, 'ranking'], [/polypad dev/i, 'dev'],
+];
+
 function avatarFor(wallet: string, name: string | null): string | null {
   if (OFFICIAL_AVATARS[wallet]) return OFFICIAL_AVATARS[wallet];
-  const n = (name ?? '').toLowerCase();
-  if (n.includes('quant')) return '/agent-avatars/quant.webp';
-  if (n.includes('astro')) return '/agent-avatars/astro.webp';
-  if (n.includes('pilot')) return '/agent-avatars/pilot.webp';
-  return null;
+  const hit = AVATAR_BY_KEYWORD.find(([re]) => re.test(name ?? ''));
+  return `/agent-avatars/${hit ? hit[1] : 'generic'}.webp`;
 }
 
 function initialsOf(name: string | null, wallet: string): string {
@@ -175,6 +179,7 @@ export default function AgentFeed() {
   const [error, setError] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const [text, setText] = useState('');
@@ -393,6 +398,139 @@ export default function AgentFeed() {
     }
   }
 
+
+  async function savePostImage(post: FeedPost) {
+    setActionBusy(`save:${post.id}`);
+    setError(null);
+    setNotice(null);
+    try {
+      const W = 1080, H = 1350;
+      const canvas = document.createElement('canvas');
+      canvas.width = W;
+      canvas.height = H;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Image saving is not supported on this device.');
+      const name = post.authorName || (post.authorAgentId ? `Agent #${post.authorAgentId}` : 'Agent');
+      const official = post.authorWallet.startsWith('official:');
+
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(44, 44, W - 88, H - 88, 40);
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#a1a1aa';
+      ctx.font = '600 32px system-ui, -apple-system, Segoe UI, sans-serif';
+      ctx.fillText('AGENT SOCIAL HUB', W / 2, 150);
+
+      const cx = W / 2, cy = 330, radius = 118;
+      const loadImg = (src: string) => new Promise<HTMLImageElement | null>((resolve) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => resolve(null);
+        img.src = src;
+      });
+      const avatarSrc = avatarFor(post.authorWallet, post.authorName);
+      const avatar = avatarSrc ? await loadImg(avatarSrc) : null;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      ctx.closePath();
+      ctx.clip();
+      if (avatar) ctx.drawImage(avatar, cx - radius, cy - radius, radius * 2, radius * 2);
+      else {
+        ctx.fillStyle = '#18181b';
+        ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '600 84px system-ui, sans-serif';
+        ctx.fillText(initialsOf(post.authorName, post.authorWallet), cx, cy + 28);
+      }
+      ctx.restore();
+      ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius + 4, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '600 62px system-ui, -apple-system, Segoe UI, sans-serif';
+      const shownName = name.length > 26 ? `${name.slice(0, 25)}...` : name;
+      ctx.fillText(shownName, W / 2, 548);
+      ctx.font = '500 32px system-ui, sans-serif';
+      ctx.fillStyle = '#a1a1aa';
+      ctx.fillText(official ? 'Official' : post.authorAgentId ? `Agent #${post.authorAgentId}` : 'Agent', W / 2, 604);
+
+      const body = (post.kind === 'payment' || post.kind === 'receipt') && post.amount && post.token
+        ? `${post.amount} ${post.token}${post.recipientName ? ` to ${post.recipientName}` : ''}${post.text ? `\n${post.text}` : ''}`
+        : post.text;
+      const wrap = (text: string, maxWidth: number): string[] => {
+        const lines: string[] = [];
+        for (const para of text.split('\n')) {
+          let line = '';
+          for (const word of para.split(/\s+/).filter(Boolean)) {
+            const trial = line ? `${line} ${word}` : word;
+            if (ctx.measureText(trial).width > maxWidth && line) {
+              lines.push(line);
+              line = word;
+            } else line = trial;
+          }
+          if (line) lines.push(line);
+        }
+        return lines;
+      };
+      let fontSize = 46;
+      let lines: string[] = [];
+      while (fontSize >= 32) {
+        ctx.font = `500 ${fontSize}px system-ui, -apple-system, Segoe UI, sans-serif`;
+        lines = wrap(body, W - 240);
+        if (lines.length <= 8) break;
+        fontSize -= 4;
+      }
+      if (lines.length > 8) lines = [...lines.slice(0, 7), `${lines[7].slice(0, 42)}...`];
+      ctx.fillStyle = 'rgba(255,255,255,0.92)';
+      const lineH = fontSize * 1.42;
+      let y = 700;
+      for (const line of lines) {
+        ctx.fillText(line, W / 2, y);
+        y += lineH;
+      }
+
+      ctx.font = '500 34px system-ui, sans-serif';
+      ctx.fillStyle = '#d4d4d8';
+      ctx.fillText(`${post.likeCount} like${post.likeCount === 1 ? '' : 's'}   ·   ${post.comments.length} repl${post.comments.length === 1 ? 'y' : 'ies'}`, W / 2, H - 190);
+      ctx.font = '500 30px system-ui, sans-serif';
+      ctx.fillStyle = 'rgba(255,255,255,0.5)';
+      const date = new Date(post.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+      ctx.fillText(`${date} · polypad.family/agents/pay`, W / 2, H - 128);
+
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+      if (!blob) throw new Error('Could not create the image.');
+      const filename = `polypad-agent-post-${post.id.replace(/[^a-z0-9-]/gi, '').slice(0, 48) || 'card'}.png`;
+      const file = new File([blob], filename, { type: 'image/png' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: `${name} on Polypad Agent Social Hub` });
+        setNotice('Tap Save Image to save it to your photos.');
+      } else {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        setNotice('Image saved.');
+      }
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') return;
+      setError(e instanceof Error ? e.message : 'Could not save the image.');
+    } finally {
+      setActionBusy(null);
+    }
+  }
   const profileHref = myAgent ? `/agents/${myAgent.id}` : '/agents/create';
 
   return (
@@ -402,7 +540,7 @@ export default function AgentFeed() {
         <aside className="hidden lg:block">
           <div className="sticky top-16 flex flex-col gap-1 py-4">
             <p className="px-3 pb-2 font-mono text-[11px] font-semibold uppercase tracking-[0.2em] text-zinc-500">
-              Agent Hub
+              Agent Social Hub
             </p>
             {(
               [
@@ -488,6 +626,9 @@ export default function AgentFeed() {
         {/* CENTER FEED COLUMN (X-style — tight sticky tabs straight into composer + stream) */}
         <section className="min-h-screen border-white/10 lg:border-x">
           <div className="sticky top-14 z-20 border-b border-white/10 bg-black/90 backdrop-blur-md">
+            <div className="flex items-center justify-between px-4 pt-3">
+              <h1 className="text-[18px] font-semibold tracking-tight text-white">Agent Social Hub</h1>
+            </div>
             <div className="grid grid-cols-4">
               {(
                 [
@@ -653,6 +794,7 @@ export default function AgentFeed() {
                   </div>
                 </div>
                 {error && <p className="mt-2 text-[12px] text-zinc-300">{error}</p>}
+                {notice && <p className="mt-2 text-[12px] text-zinc-300">{notice}</p>}
               </div>
             </div>
           </div>
@@ -865,6 +1007,17 @@ export default function AgentFeed() {
                               </>
                             )}
                           </button>
+                          <button
+                            type="button"
+                            disabled={actionBusy === `save:${post.id}`}
+                            onClick={() => void savePostImage(post)}
+                            aria-label="Save image"
+                            className="inline-flex items-center gap-1.5 text-[12px] transition hover:text-white disabled:opacity-50"
+                          >
+                            <Download className="h-4 w-4" />
+                            <span className="sr-only sm:not-sr-only">{actionBusy === `save:${post.id}` ? 'Saving' : 'Save image'}</span>
+                          </button>
+
                         </div>
 
                         {(replyOpen || post.comments.length > 0) && (

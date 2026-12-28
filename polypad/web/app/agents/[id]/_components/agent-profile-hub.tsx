@@ -419,7 +419,7 @@ export default function AgentProfileHub({
           <Link
             href="/agents/pay"
             className="inline-flex h-8 w-8 items-center justify-center rounded-full text-zinc-400 transition hover:bg-white/10 hover:text-white"
-            aria-label="Back to Agent Feed"
+            aria-label="Back to Agent Social Hub"
           >
             <ArrowLeft className="h-4 w-4" />
           </Link>

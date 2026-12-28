@@ -379,8 +379,9 @@ const TEAM_SLOTS_PT = [
 ];
 
 const STAKING_SLOTS_PT = [
-  { hour: 10, minute: 0 },
-  { hour: 15, minute: 0 },
+  { hour: 8, minute: 30 },
+  { hour: 12, minute: 30 },
+  { hour: 17, minute: 30 },
 ];
 
 function ptNow() {
@@ -427,7 +428,8 @@ async function seedStakingQuant() {
     if (!existing) return;
     const missing = due.filter((id) => !existing.some((e) => e.id === id));
     if (!missing.length) return;
-    const overview = await withTimeout(getStakingOverview(null, { skipEvents: true }), 1500);
+    // Full overview (not skipEvents) so stakerCount is real, never a cold-cache 0.
+    const overview = await withTimeout(getStakingOverview(), 2500);
     const pools = overview?.pools ?? [];
     const topPool = pools
       .filter((p) => p.status === 'active' && p.aprKind === 'value' && p.apr != null)

@@ -1,0 +1,11 @@
+{
+  "end": 100000,
+  "doneThroughHeight": 100000,
+  "outputs": 100270,
+  "totalSats": "500009669808914",
+  "p2pk": 100001,
+  "nullAddr": 0,
+  "multiOut": 73,
+  "failures": [],
+  "updatedAt": "2026-12-05T20:44:38.580Z"
+}
