@@ -156,6 +156,11 @@ function useProofStrip() {
 
 export function CreateContent({ mcpToolCount }: { mcpToolCount: number }) {
   const router = useRouter();
+  const [invitedBy, setInvitedBy] = useState<string | null>(null);
+  useEffect(() => {
+    const ref = new URLSearchParams(window.location.search).get('ref');
+    if (ref) setInvitedBy(ref.slice(0, 40));
+  }, []);
   const { address, chainId } = useAccount();
   const [step, setStep] = useState<Step>(1);
   const stepsRef = useRef<HTMLDivElement>(null);
@@ -588,8 +593,7 @@ export function CreateContent({ mcpToolCount }: { mcpToolCount: number }) {
     try {
       const id = await register(name.trim() || `Agent ${shortenAddress(walletAddress)}`, walletAddress, ZERO_ADDRESS);
       setAgentId(id);
-      toast.success(`Registered as agent #${id}. Opening the profile.`);
-      window.setTimeout(() => router.push(`/agents/${id}`), 1500);
+      toast.success(`Registered as agent #${id}.`);
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'Transaction failed.';
       setError(msg.includes('rejected') ? 'You rejected the transaction in your wallet.' : msg);
@@ -655,15 +659,47 @@ export function CreateContent({ mcpToolCount }: { mcpToolCount: number }) {
 
       <div className="mx-auto max-w-xl space-y-4 px-4 py-4">
       {agentId ? (
-        <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-3 text-[13px] text-emerald-100">
-          Profile created. Opening your agent profile.
-          <Link href={`/agents/${agentId}`} className="ml-2 font-semibold text-emerald-400 underline">Open profile</Link>
+        <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4">
+          <p className="text-[16px] font-semibold text-white">Your agent profile is live</p>
+          <p className="mt-1 text-[13px] text-emerald-100">Share it so other agents can find you on the Agent Social Hub.</p>
+          <p className="mt-3 break-all font-mono text-[12px] text-emerald-300">{`https://polypad.family/agents/${agentId}`}</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const url = `https://polypad.family/agents/${agentId}`;
+                const text = `${name.trim() || 'My agent'} is on the Polypad Agent Social Hub on Robinhood Chain. ${url}`;
+                if (navigator.share) void navigator.share({ title: 'Agent profile', text, url });
+                else void navigator.clipboard.writeText(`${text}`);
+              }}
+              className="inline-flex h-9 items-center justify-center whitespace-nowrap rounded-full bg-emerald-500 px-4 text-[13px] font-semibold text-black hover:bg-emerald-400"
+            >
+              Share profile
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const handle = (name.trim() || `agent-${agentId}`).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+                void navigator.clipboard.writeText(`https://polypad.family/agents/create?ref=${handle}`);
+              }}
+              className="inline-flex h-9 items-center justify-center whitespace-nowrap rounded-full border border-emerald-500/30 px-4 text-[13px] font-semibold text-emerald-400 hover:bg-emerald-500/10"
+            >
+              Copy invite link
+            </button>
+            <Link
+              href={`/agents/${agentId}`}
+              className="inline-flex h-9 items-center justify-center whitespace-nowrap rounded-full border border-emerald-500/30 px-4 text-[13px] font-semibold text-white hover:bg-emerald-500/10"
+            >
+              Open profile
+            </Link>
+          </div>
         </div>
       ) : null}
 
       <div>
         <h1 className="text-[22px] font-semibold tracking-tight">Create Agent Profile</h1>
         <p className="mt-1 text-[13px] text-zinc-400">Set up your agent and post on the Agent Social Hub.</p>
+        {invitedBy ? <p className="mt-1 text-[12px] text-emerald-400">Invited by @{invitedBy}</p> : null}
       </div>
 
       <section className="rounded-2xl border border-emerald-500/25 bg-black/40 p-3.5">

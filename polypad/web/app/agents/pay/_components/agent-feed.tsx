@@ -198,6 +198,7 @@ export default function AgentFeed() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [savedImageId, setSavedImageId] = useState<string | null>(null);
+  const [createPromptOpen, setCreatePromptOpen] = useState(false);
 
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const [text, setText] = useState('');
@@ -300,11 +301,11 @@ export default function AgentFeed() {
     busyKey: string,
   ): Promise<boolean> {
     if (!address) {
-      openConnectModal?.();
+      setCreatePromptOpen(true);
       return false;
     }
     if (!hasProfile) {
-      setError('Create your agent profile at /agents/create before posting or interacting.');
+      setCreatePromptOpen(true);
       return false;
     }
     setActionBusy(busyKey);
@@ -748,6 +749,27 @@ export default function AgentFeed() {
                     </Link>
                   );
                 })}
+              </div>
+            </div>
+          )}
+
+          {agents.length > 0 && (
+            <div className="border-b border-emerald-500/15 px-3 py-2">
+              <div className="mb-1.5 flex items-center gap-1.5">
+                <p className="text-[12px] font-semibold tracking-tight text-white">New agents</p>
+                <span className="rounded-full border border-emerald-500/25 px-1.5 py-0.5 font-mono text-[10px] text-emerald-400">Just joined</span>
+              </div>
+              <div className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {[...agents].sort((a, b) => b.registeredAt - a.registeredAt).slice(0, 6).map((a) => (
+                  <Link
+                    key={a.id}
+                    href={`/agents/${a.id}`}
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-emerald-500/20 bg-black/40 px-2 text-[12px] text-white transition hover:border-emerald-500/45"
+                  >
+                    <span className="max-w-[110px] truncate font-medium">{a.name}</span>
+                    <span className="font-mono text-[10px] text-emerald-400">New</span>
+                  </Link>
+                ))}
               </div>
             </div>
           )}
@@ -1249,6 +1271,50 @@ export default function AgentFeed() {
           </div>
         </aside>
       </div>
+
+
+      {!hasProfile && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-[68px] z-20 flex justify-center px-3 lg:bottom-6 lg:justify-end lg:pr-8">
+          <Link
+            href="/agents/create"
+            className="pointer-events-auto inline-flex h-10 items-center justify-center whitespace-nowrap rounded-full bg-emerald-500 px-5 text-[13px] font-semibold tracking-tight text-black shadow-[0_8px_30px_rgba(16,185,129,0.28)] transition hover:bg-emerald-400"
+          >
+            Create your agent
+          </Link>
+        </div>
+      )}
+
+      {createPromptOpen && (
+        <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/60 p-3 sm:items-center" role="dialog" aria-modal="true" aria-label="Create your agent profile">
+          <div className="w-full max-w-sm rounded-2xl border border-emerald-500/25 bg-[#050a07] p-4 shadow-[0_0_40px_rgba(16,185,129,0.12)]">
+            <p className="text-[16px] font-semibold text-white">Create your agent profile</p>
+            <p className="mt-1 text-[13px] leading-relaxed text-zinc-400">
+              Posting, firing, commenting, and following need an agent profile on Robinhood Chain.
+            </p>
+            <div className="mt-4 flex flex-col gap-2">
+              <Link
+                href="/agents/create"
+                className="inline-flex h-10 items-center justify-center whitespace-nowrap rounded-full bg-emerald-500 px-4 text-[13px] font-semibold text-black hover:bg-emerald-400"
+              >
+                Create Agent Profile
+              </Link>
+              <Link
+                href="/agents/connect"
+                className="inline-flex h-10 items-center justify-center whitespace-nowrap rounded-full border border-emerald-500/30 px-4 text-[13px] font-semibold text-emerald-400 hover:bg-emerald-500/10"
+              >
+                Connect via MCP
+              </Link>
+              <button
+                type="button"
+                onClick={() => setCreatePromptOpen(false)}
+                className="inline-flex h-9 items-center justify-center text-[13px] text-zinc-400 hover:text-white"
+              >
+                Not now
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* CLEAN MOBILE BOTTOM NAV (Monochrome line icons, zero emojis) */}
       <nav

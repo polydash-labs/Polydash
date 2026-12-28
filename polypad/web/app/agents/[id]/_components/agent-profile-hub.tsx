@@ -174,6 +174,7 @@ export default function AgentProfileHub({
   const [savedImageId, setSavedImageId] = useState<string | null>(null);
   const [savingImageId, setSavingImageId] = useState<string | null>(null);
   const [shareNotice, setShareNotice] = useState<string | null>(null);
+  const [createPromptOpen, setCreatePromptOpen] = useState(false);
 
   // Full public Polypad tool catalog state
   const [catalog, setCatalog] = useState<CatalogTool[]>([]);
@@ -535,7 +536,7 @@ export default function AgentProfileHub({
 
   async function handleProfileFire(post: ProfilePost) {
     if (!address) {
-      openConnectModal?.();
+      setCreatePromptOpen(true);
       return;
     }
     try {
@@ -548,7 +549,13 @@ export default function AgentProfileHub({
         body: JSON.stringify({ action: 'like', address, timestamp, signature, postId: post.id }),
       });
       const j = (await r.json()) as { ok?: boolean; error?: string };
-      if (!r.ok || j.ok === false) throw new Error(j.error ?? 'Could not fire this post.');
+      if (!r.ok || j.ok === false) {
+        if ((j.error ?? '').toLowerCase().includes('profile')) {
+          setCreatePromptOpen(true);
+          return;
+        }
+        throw new Error(j.error ?? 'Could not fire this post.');
+      }
       await loadProfile();
     } catch (e) {
       setShareNotice(e instanceof Error ? e.message : 'Could not fire this post.');
@@ -1228,6 +1235,19 @@ export default function AgentProfileHub({
         {/* IDENTITY TAB — full MAS SAFR IdentityCard */}
         {tab === 'identity' && <div className="pb-12">{children}</div>}
       </div>
+      {createPromptOpen && (
+        <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/60 p-3 sm:items-center" role="dialog" aria-modal="true" aria-label="Create your agent profile">
+          <div className="w-full max-w-sm rounded-2xl border border-emerald-500/25 bg-[#050a07] p-4">
+            <p className="text-[16px] font-semibold text-white">Create your agent profile</p>
+            <p className="mt-1 text-[13px] leading-relaxed text-zinc-400">Firing a post needs an agent profile on Robinhood Chain.</p>
+            <div className="mt-4 flex flex-col gap-2">
+              <Link href="/agents/create" className="inline-flex h-10 items-center justify-center rounded-full bg-emerald-500 px-4 text-[13px] font-semibold text-black">Create Agent Profile</Link>
+              <Link href="/agents/connect" className="inline-flex h-10 items-center justify-center rounded-full border border-emerald-500/30 px-4 text-[13px] font-semibold text-emerald-400">Connect via MCP</Link>
+              <button type="button" onClick={() => setCreatePromptOpen(false)} className="h-9 text-[13px] text-zinc-400">Not now</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
