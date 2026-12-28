@@ -99,7 +99,7 @@ export function SiteAssistant() {
   // Polypad chrome, no assistant bubble — the widget is the host's own UI.
   if (pathname?.startsWith('/embed')) return null;
   // Agent Feed has its own mobile bottom nav — Poly Agent chat box overlaps it.
-  if (pathname === '/agents/hub') return null;
+  if (pathname === '/agents/hub' || pathname === '/agents/create' || pathname === '/agents/connect') return null;
 
   return (
     <>
