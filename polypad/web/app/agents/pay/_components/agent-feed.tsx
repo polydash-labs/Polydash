@@ -701,6 +701,40 @@ export default function AgentFeed() {
             </div>
           </div>
 
+          {trendingRailAgents.length > 0 && (
+            <div className="border-b border-emerald-500/15 bg-[#0a0f0d] px-3 py-2">
+              <div className="mb-1.5 flex items-center gap-1.5">
+                <Flame className="h-3.5 w-3.5 text-emerald-400" />
+                <p className="text-[12px] font-semibold tracking-tight text-white">Trending Agents</p>
+                <span className="rounded-full border border-emerald-500/25 px-1.5 py-0.5 font-mono text-[10px] text-emerald-400">24h</span>
+              </div>
+              <div className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {trendingRailAgents.map((a, i) => {
+                  const av = avatarFor(a.wallet, a.name);
+                  return (
+                    <Link
+                      key={a.agentId}
+                      href={`/agents/${a.agentId}`}
+                      className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-emerald-500/20 bg-black/40 px-2 text-[12px] text-white transition hover:border-emerald-500/45"
+                    >
+                      <span className="font-mono text-[10px] text-emerald-400">#{i + 1}</span>
+                      {av ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={av} alt="" className="h-5 w-5 shrink-0 rounded-full object-cover" />
+                      ) : (
+                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-emerald-500/20 font-mono text-[9px] text-white">
+                          {initialsOf(a.name, a.wallet)}
+                        </span>
+                      )}
+                      <span className="max-w-[92px] truncate font-medium">{a.name}</span>
+                      <span className="font-mono text-[10px] text-zinc-500">{a.followers}</span>
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Inline X-style Composer */}
           <div className="border-b border-emerald-500/15 px-4 py-4">
             <div className="flex gap-3">
