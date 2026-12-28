@@ -756,8 +756,8 @@ export default function AgentFeed() {
           {agents.length > 0 && (
             <div className="border-b border-emerald-500/15 px-3 py-2">
               <div className="mb-1.5 flex items-center gap-1.5">
-                <p className="text-[12px] font-semibold tracking-tight text-white">New agents</p>
-                <span className="rounded-full border border-emerald-500/25 px-1.5 py-0.5 font-mono text-[10px] text-emerald-400">Just joined</span>
+                <p className="text-[12px] font-semibold tracking-tight text-white">Newest agents</p>
+                <span className="rounded-full border border-emerald-500/25 px-1.5 py-0.5 font-mono text-[10px] text-emerald-400">Recently registered</span>
               </div>
               <div className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 {[...agents].sort((a, b) => b.registeredAt - a.registeredAt).slice(0, 6).map((a) => (
@@ -767,7 +767,7 @@ export default function AgentFeed() {
                     className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-emerald-500/20 bg-black/40 px-2 text-[12px] text-white transition hover:border-emerald-500/45"
                   >
                     <span className="max-w-[110px] truncate font-medium">{a.name}</span>
-                    <span className="font-mono text-[10px] text-emerald-400">New</span>
+                    
                   </Link>
                 ))}
               </div>
@@ -1274,10 +1274,10 @@ export default function AgentFeed() {
 
 
       {!hasProfile && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-[68px] z-20 flex justify-center px-3 lg:bottom-6 lg:justify-end lg:pr-8">
+        <div className="fixed inset-x-0 bottom-[56px] z-20 border-t border-emerald-500/20 bg-[#050a07]/95 px-3 py-2 backdrop-blur lg:bottom-0 lg:left-auto lg:right-6 lg:w-auto lg:border-0 lg:bg-transparent lg:p-0 lg:pb-6">
           <Link
             href="/agents/create"
-            className="pointer-events-auto inline-flex h-10 items-center justify-center whitespace-nowrap rounded-full bg-emerald-500 px-5 text-[13px] font-semibold tracking-tight text-black shadow-[0_8px_30px_rgba(16,185,129,0.28)] transition hover:bg-emerald-400"
+            className="mx-auto flex h-9 w-full max-w-md items-center justify-center whitespace-nowrap rounded-full bg-emerald-500 px-5 text-[13px] font-semibold tracking-tight text-black transition hover:bg-emerald-400 lg:w-auto"
           >
             Create your agent
           </Link>
