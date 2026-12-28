@@ -741,7 +741,7 @@ export default function AgentProfileHub({
             <span><strong className="font-mono text-white">{profile?.counts.following ?? 0}</strong> Following</span>
           </div>
 
-          <AgentFollowButton agentId={identity.agentId} agentWallet={identity.wallet} />
+          <AgentFollowButton agentId={identity.agentId} agentWallet={identity.wallet} hideCounts />
         </header>
 
         {/* Crisp X-style Profile Tabs */}

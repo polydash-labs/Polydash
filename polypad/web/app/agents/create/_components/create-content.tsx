@@ -54,7 +54,7 @@ import { ArrowLeft } from 'lucide-react';
 
 type Step = 1 | 2 | 3 | 4 | 5;
 
-const STEP_LABELS = ['1 · Plug in', '2 · Name it', '3 · Get scored', '4 · Tools + $25', '5 · Meet it'];
+const STEP_LABELS = ['1 Plug in', '2 Name', '3 Score', '4 Tools', '5 Done'];
 
 // Plain words for what a credit-score band means — a 12-year-old should
 // get it. The bands themselves come from lib/agents/credit-score.
@@ -72,12 +72,12 @@ const RUNS_ON_YOUR_MACHINE =
 
 function Stepper({ step }: { step: Step }) {
   return (
-    <ol className="flex flex-nowrap items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <ol className="grid grid-cols-5 gap-1">
       {STEP_LABELS.map((l, i) => (
         <li
           key={l}
           className={cn(
-            'inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-full px-2.5 text-[11px] font-medium',
+            'inline-flex h-7 items-center justify-center whitespace-nowrap rounded-full px-1 text-[11px] font-medium',
             step === i + 1 ? 'bg-polydash-green text-black' : step > i + 1 ? 'bg-polydash-green/15 text-polydash-green' : 'bg-white/[0.05] text-white/50',
           )}
         >

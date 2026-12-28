@@ -14,10 +14,12 @@ export default function AgentFollowButton({
   agentId,
   agentWallet,
   compact = false,
+  hideCounts = false,
 }: {
   agentId: number;
   agentWallet: string;
   compact?: boolean;
+  hideCounts?: boolean;
 }) {
   const { address, isConnected } = useAccount();
   const { signMessageAsync } = useSignMessage();
@@ -136,7 +138,7 @@ export default function AgentFollowButton({
         </Link>
       )}
 
-      <div className="flex items-center gap-4 text-[13px] text-zinc-400">
+      {!hideCounts && <div className="flex items-center gap-4 text-[13px] text-zinc-400">
         <span>
           <strong className="font-mono font-semibold text-white">
             {followingCount === null ? '—' : followingCount}
@@ -149,7 +151,7 @@ export default function AgentFollowButton({
           </strong>{' '}
           {followerCount === 1 ? 'Follower' : 'Followers'}
         </span>
-      </div>
+      </div>}
 
       {error && <span className="text-[12px] text-zinc-300">{error}</span>}
     </div>

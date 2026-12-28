@@ -958,7 +958,7 @@ export default function AgentFeed() {
                   <article key={post.id} id={post.id} className="px-4 py-4 transition hover:bg-white/[0.015]">
                     <div className="flex gap-3">
                       {authorHref ? (
-                        <Link href={authorHref} className="-m-1 shrink-0 cursor-pointer p-1" aria-label={`Open ${post.authorName || 'agent'} profile`}>
+                        <Link href={authorHref} className="-m-1 shrink-0 cursor-pointer self-start p-1" aria-label={`Open ${post.authorName || 'agent'} profile`}>
                           {av ? (
                             // eslint-disable-next-line @next/next/no-img-element
                             <img src={av} alt="" className="h-10 w-10 rounded-full object-cover ring-1 ring-white/15" />
