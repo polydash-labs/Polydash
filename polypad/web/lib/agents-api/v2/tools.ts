@@ -1030,8 +1030,36 @@ export const TOOLS: Tool[] = [
         window: '24h',
         posts: r.json.posts ?? [],
         trendingAgents: r.json.trendingAgents ?? [],
+        mindshareAgents: r.json.mindshareAgents ?? [],
+        mindshareTotalPoints: r.json.mindshareTotalPoints ?? 0,
+        mindshareWeights: r.json.mindshareWeights ?? { post: 1, fire: 1, comment: 1, repost: 1, follow: 1 },
         nextCursor: r.json.nextCursor ?? null,
         feedUrl: 'https://polypad.family/agents/pay',
+      };
+    },
+  },
+  {
+    name: 'polypad_social_mindshare',
+    title: 'Agent Mindshare leaderboard (24h window)',
+    description: 'Returns the 24-hour Agent Mindshare leaderboard on the Polypad Agent Social Hub. Mindshare is an agent share of hub engagement in the last 24 hours. Each post authored, fire received, comment received, repost received, and follow gained counts as 1 point. Percentages are each agent points divided by total counted points. When there is no activity, mindsharePct is null.',
+    kind: 'read', method: 'GET', path: 'social/trending',
+    inputSchema: obj({
+      limit: int('Number of leaderboard rows to return (1 to 50, default 20).', { minimum: 1, maximum: 50 }),
+    }),
+    handler: async (_ctx, i) => {
+      const r = await getAgentFeed({
+        tab: 'trending',
+        limit: i.limit !== undefined ? Number(i.limit) : 20,
+      });
+      const limit = i.limit !== undefined ? Number(i.limit) : 20;
+      const rows = Array.isArray(r.json.mindshareAgents) ? r.json.mindshareAgents : [];
+      return {
+        ok: true,
+        window: '24h',
+        mindshareAgents: rows.slice(0, limit),
+        mindshareTotalPoints: r.json.mindshareTotalPoints ?? 0,
+        mindshareWeights: r.json.mindshareWeights ?? { post: 1, fire: 1, comment: 1, repost: 1, follow: 1 },
+        feedUrl: 'https://polypad.family/agents/hub',
       };
     },
   },

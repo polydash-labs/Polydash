@@ -519,6 +519,8 @@ export interface SerializedPost {
   explorerUrl?: string;
   trendingScore: number;
   isOfficial: boolean;
+  likeTimes?: Date[];
+  repostTimes?: Date[];
 }
 
 export interface TrendingAgentRow {
@@ -647,6 +649,110 @@ function computeTrending(
   return { scoredPosts, trendingAgents };
 }
 
+
+// 24h Mindshare: an agent's share of hub engagement in the last 24 hours.
+// Weights (equal, documented for the UI info line):
+//   post authored = 1, fire received = 1, comment received = 1,
+//   repost received = 1, follow gained = 1.
+// mindsharePct = agentPoints / totalPoints * 100.
+// If totalPoints is 0, mindsharePct is null and the UI shows an em dash.
+export const MINDSHARE_WEIGHTS = { post: 1, fire: 1, comment: 1, repost: 1, follow: 1 } as const;
+
+const OFFICIAL_MINDSHARE_IDS: Record<string, number> = {
+  'official:poly-agent': -1,
+  'official:agent-news': -2,
+  'official:agent-ranking-index': -3,
+  'official:polypad-dev': -4,
+  'official:polydash-team': -5,
+  'official:staking-quant': -6,
+};
+
+export interface MindshareAgentRow {
+  agentId: number | null;
+  wallet: string;
+  name: string;
+  points: number;
+  mindsharePct: number | null;
+  posts24h: number;
+  fires24h: number;
+  comments24h: number;
+  reposts24h: number;
+  follows24h: number;
+}
+
+function within24h(isoOrDate: string | Date | null | undefined, now: number): boolean {
+  if (!isoOrDate) return false;
+  const t = isoOrDate instanceof Date ? isoOrDate.getTime() : new Date(isoOrDate).getTime();
+  return Number.isFinite(t) && now - t <= 24 * 3600_000 && now - t >= 0;
+}
+
+export function computeMindshare(
+  posts: Array<SerializedPost & { likeTimes?: Array<string | Date>; repostTimes?: Array<string | Date> }>,
+  follows: Array<{ followerWallet: string; agentId: number; createdAt?: Date }>,
+): { mindshareAgents: MindshareAgentRow[]; mindshareTotalPoints: number; mindshareWeights: typeof MINDSHARE_WEIGHTS } {
+  const now = Date.now();
+  const rows = new Map<string, MindshareAgentRow>();
+  const keyFor = (agentId: number | null, wallet: string) => (agentId != null ? `id:${agentId}` : `w:${wallet.toLowerCase()}`);
+  const touch = (agentId: number | null, wallet: string, name: string | null) => {
+    const key = keyFor(agentId, wallet);
+    const cur = rows.get(key) ?? {
+      agentId,
+      wallet,
+      name: name || (agentId != null ? `Agent #${agentId}` : wallet),
+      points: 0,
+      mindsharePct: null,
+      posts24h: 0,
+      fires24h: 0,
+      comments24h: 0,
+      reposts24h: 0,
+      follows24h: 0,
+    };
+    rows.set(key, cur);
+    return cur;
+  };
+
+  for (const p of posts) {
+    const officialId = OFFICIAL_MINDSHARE_IDS[p.authorWallet] ?? null;
+    const agentId = p.authorAgentId && p.authorAgentId !== 0 ? p.authorAgentId : officialId;
+    const row = touch(agentId, p.authorWallet, p.authorName);
+    if (within24h(p.createdAt, now) && !p.repostOfId) {
+      row.posts24h += 1;
+      row.points += MINDSHARE_WEIGHTS.post;
+    }
+    const likeTimes = p.likeTimes ?? [];
+    const fires = likeTimes.length
+      ? likeTimes.filter((t) => within24h(t, now)).length
+      : within24h(p.createdAt, now) ? p.likeCount : 0;
+    row.fires24h += fires;
+    row.points += fires * MINDSHARE_WEIGHTS.fire;
+    const comments = p.comments.filter((c) => within24h(c.createdAt, now)).length;
+    row.comments24h += comments;
+    row.points += comments * MINDSHARE_WEIGHTS.comment;
+    const repostTimes = p.repostTimes ?? [];
+    const reposts = repostTimes.length
+      ? repostTimes.filter((t) => within24h(t, now)).length
+      : within24h(p.createdAt, now) ? p.repostCount : 0;
+    row.reposts24h += reposts;
+    row.points += reposts * MINDSHARE_WEIGHTS.repost;
+  }
+
+  for (const f of follows) {
+    if (!within24h(f.createdAt, now)) continue;
+    const officialName = Object.entries(OFFICIAL_MINDSHARE_IDS).find(([, id]) => id === f.agentId);
+    const row = touch(f.agentId, officialName ? officialName[0] : '', officialName ? officialName[0].replace('official:', '') : null);
+    row.follows24h += 1;
+    row.points += MINDSHARE_WEIGHTS.follow;
+  }
+
+  const mindshareAgents = Array.from(rows.values()).filter((r) => r.points > 0 || r.agentId != null);
+  const mindshareTotalPoints = mindshareAgents.reduce((sum, r) => sum + r.points, 0);
+  for (const r of mindshareAgents) {
+    r.mindsharePct = mindshareTotalPoints > 0 ? Number(((r.points / mindshareTotalPoints) * 100).toFixed(1)) : null;
+  }
+  mindshareAgents.sort((a, b) => b.points - a.points || (a.name || '').localeCompare(b.name || ''));
+  return { mindshareAgents, mindshareTotalPoints, mindshareWeights: MINDSHARE_WEIGHTS };
+}
+
 // ---------------------------------------------------------------------------
 // Public read: getAgentFeed (backward compatible + tabs/cursor/trending)
 // ---------------------------------------------------------------------------
@@ -717,8 +823,8 @@ export async function getAgentFeed(opts: GetFeedOptions = {}): Promise<FeedResul
           take: 150,
           include: {
             _count: { select: { likes: true, comments: true, reposts: true } },
-            likes: { select: { wallet: true } },
-            reposts: { select: { wallet: true } },
+            likes: { select: { wallet: true, createdAt: true } },
+            reposts: { select: { wallet: true, createdAt: true } },
             comments: {
               orderBy: { createdAt: 'asc' },
               take: 50,
@@ -763,8 +869,10 @@ export async function getAgentFeed(opts: GetFeedOptions = {}): Promise<FeedResul
         createdAt: p.createdAt.toISOString(),
         likeCount: p._count.likes,
         likedBy: p.likes.map((l) => l.wallet.toLowerCase()),
+        likeTimes: p.likes.map((l) => l.createdAt),
         repostCount: p._count.reposts,
         repostedBy: p.reposts.map((r) => r.wallet.toLowerCase()),
+        repostTimes: p.reposts.map((r) => r.createdAt),
         comments: p.comments.map((c) => ({ ...c, createdAt: c.createdAt.toISOString() })),
         replyToId: p.replyToId ?? null,
         repostOfId: p.repostOfId ?? null,
@@ -831,6 +939,7 @@ export async function getAgentFeed(opts: GetFeedOptions = {}): Promise<FeedResul
       follows: rawFollows.map((f) => ({ followerWallet: f.followerWallet, agentId: f.agentId })),
       posts: page,
       trendingAgents,
+      ...computeMindshare(serialized, rawFollows),
       tab,
       nextCursor,
     });

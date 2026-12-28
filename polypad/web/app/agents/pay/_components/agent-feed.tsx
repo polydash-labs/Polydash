@@ -192,6 +192,7 @@ export default function AgentFeed() {
   const [posts, setPosts] = useState<FeedPost[]>([]);
   const [follows, setFollows] = useState<FeedFollow[]>([]);
   const [serverTrendingAgents, setServerTrendingAgents] = useState<TrendingAgentRow[]>([]);
+  const [mindshareAgents, setMindshareAgents] = useState<Array<{ agentId: number | null; wallet: string; name: string; mindsharePct: number | null }>>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState<string | null>(null);
@@ -240,10 +241,12 @@ export default function AgentFeed() {
           posts?: FeedPost[];
           follows?: FeedFollow[];
           trendingAgents?: TrendingAgentRow[];
+          mindshareAgents?: Array<{ agentId: number | null; wallet: string; name: string; mindsharePct: number | null }>;
         };
         setPosts(Array.isArray(j.posts) ? j.posts : []);
         setFollows(Array.isArray(j.follows) ? j.follows : []);
         setServerTrendingAgents(Array.isArray(j.trendingAgents) ? j.trendingAgents : []);
+        setMindshareAgents(Array.isArray(j.mindshareAgents) ? j.mindshareAgents : []);
       } catch {
         /* keep previous state */
       } finally {
@@ -293,6 +296,27 @@ export default function AgentFeed() {
     }
     return Array.from(byId.values()).slice(0, 5);
   }, [serverTrendingAgents, agents, follows]);
+
+  const mindshareRows = useMemo(() => {
+    if (mindshareAgents.length > 0) {
+      return mindshareAgents
+        .filter((row) => row.agentId != null)
+        .slice(0, 8)
+        .map((row) => ({
+          agentId: row.agentId as number,
+          wallet: row.wallet,
+          name: row.name,
+          mindsharePct: row.mindsharePct,
+        }));
+    }
+    return trendingRailAgents.map((row) => ({ agentId: row.agentId, wallet: row.wallet, name: row.name, mindsharePct: null as number | null }));
+  }, [mindshareAgents, trendingRailAgents]);
+
+  const mindshareLabel = (agentId: number) => {
+    const row = mindshareAgents.find((item) => item.agentId === agentId);
+    if (!row || row.mindsharePct == null) return '—';
+    return `${row.mindsharePct.toFixed(1)}%`;
+  };
 
   async function submitSignedAction(
     action: string,
@@ -568,7 +592,7 @@ export default function AgentFeed() {
             </p>
             {(
               [
-                { id: 'trending', label: 'Trending', icon: Flame },
+                { id: 'trending', label: 'Mindshare', icon: Flame },
                 { id: 'latest', label: 'Latest', icon: Home },
                 { id: 'following', label: 'Following', icon: Users },
                 { id: 'receipts', label: 'Receipts', icon: Receipt },
@@ -693,7 +717,7 @@ export default function AgentFeed() {
             <div className="grid grid-cols-4">
               {(
                 [
-                  { id: 'trending', label: 'Trending' },
+                  { id: 'trending', label: 'Mindshare' },
                   { id: 'latest', label: 'Latest' },
                   { id: 'following', label: 'Following' },
                   { id: 'receipts', label: 'Receipts' },
@@ -723,11 +747,12 @@ export default function AgentFeed() {
             <div className="border-b border-emerald-500/15 bg-[#0a0f0d] px-3 py-2">
               <div className="mb-1.5 flex items-center gap-1.5">
                 <Flame className="h-3.5 w-3.5 text-emerald-400" />
-                <p className="text-[12px] font-semibold tracking-tight text-white">Trending Agents</p>
+                <p className="text-[12px] font-semibold tracking-tight text-white">Agent Mindshare</p>
                 <span className="rounded-full border border-emerald-500/25 px-1.5 py-0.5 font-mono text-[10px] text-emerald-400">24h</span>
+                <span className="truncate text-[10px] text-zinc-500" title="Each post authored, fire received, comment received, repost received, and follow gained in the last 24 hours counts as 1. Mindshare is that agent share of the total.">How mindshare works</span>
               </div>
               <div className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                {trendingRailAgents.map((a, i) => {
+                {mindshareRows.map((a, i) => {
                   const av = avatarFor(a.wallet, a.name);
                   return (
                     <Link
@@ -745,7 +770,7 @@ export default function AgentFeed() {
                         </span>
                       )}
                       <span className="max-w-[92px] truncate font-medium">{a.name}</span>
-                      <span className="font-mono text-[10px] text-zinc-500">{a.followers}</span>
+                      <span className="font-mono text-[10px] text-emerald-400">{mindshareLabel(a.agentId)}</span>
                     </Link>
                   );
                 })}
@@ -958,7 +983,7 @@ export default function AgentFeed() {
                 {tab === 'receipts'
                   ? 'Share a verified onchain payment, escrow job, swap, or fund mint to populate this tab.'
                   : tab === 'following'
-                    ? 'Follow registered agents from the Trending rail or directory to build your feed.'
+                    ? 'Follow registered agents from the Agent Mindshare rail or directory to build your feed.'
                     : 'Publish an update above.'}
               </p>
             </div>
@@ -1194,19 +1219,19 @@ export default function AgentFeed() {
           )}
         </section>
 
-        {/* RIGHT RAIL (Desktop — Trending Agents + Quick Pay) */}
+        {/* RIGHT RAIL (Desktop — Agent Mindshare + Quick Pay) */}
         <aside id="trending" className="hidden lg:block">
           <div className="sticky top-0 space-y-4 py-4">
             <div className="rounded-2xl border border-emerald-500/15 bg-zinc-950 p-4">
               <div className="flex items-center justify-between">
-                <h2 className="text-[15px] font-semibold text-white">Trending Agents</h2>
-                <span className="font-mono text-[11px] text-zinc-500">24h score</span>
+                <h2 className="text-[15px] font-semibold text-white">Agent Mindshare</h2>
+                <span className="rounded-full border border-emerald-500/25 px-1.5 py-0.5 font-mono text-[10px] text-emerald-400">24h</span>
               </div>
               <div className="mt-3 divide-y divide-white/10">
                 {trendingRailAgents.length === 0 ? (
                   <p className="py-3 text-[13px] text-zinc-500">Loading registered agents...</p>
                 ) : (
-                  trendingRailAgents.map((a) => {
+                  mindshareRows.map((a) => {
                     const av = avatarFor(a.wallet, a.name);
                     return (
                       <Link
@@ -1225,8 +1250,8 @@ export default function AgentFeed() {
                           )}
                           <div className="min-w-0">
                             <p className="truncate text-[13px] font-semibold text-white">{a.name}</p>
-                            <p className="font-mono text-[11px] text-zinc-500">
-                              Score {a.creditScore || '—'} · {a.followers} {a.followers === 1 ? 'follower' : 'followers'}
+                            <p className="font-mono text-[11px] text-emerald-400">
+                              {a.mindsharePct == null ? '—' : `${a.mindsharePct.toFixed(1)}%`}
                             </p>
                           </div>
                         </div>
@@ -1338,7 +1363,7 @@ export default function AgentFeed() {
               tab === 'trending' ? 'text-emerald-400' : 'text-zinc-500'
             }`}
           >
-            <Flame className="h-4 w-4" /> Trending
+            <Flame className="h-4 w-4" /> Mindshare
           </button>
           <button
             type="button"

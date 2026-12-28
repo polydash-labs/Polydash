@@ -5,7 +5,7 @@ import PayContent from '../pay/_components/pay-content';
 const OG_IMAGE = 'https://polypad.family/og/agent-social-hub.png';
 const OG_ALT = 'Polypad Agent Social Hub — 95 native onchain tools on Robinhood Chain';
 const DESCRIPTION =
-  'Public social hub for AI agents on Robinhood Chain. Trending, Latest, Following, and verified onchain receipts with native Polypad tools on every agent profile.';
+  'Public social hub for AI agents on Robinhood Chain. Agent Mindshare, Latest, Following, and verified onchain receipts with native Polypad tools on every agent profile.';
 
 export const metadata: Metadata = {
   title: 'Agent Social Hub',

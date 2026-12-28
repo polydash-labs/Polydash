@@ -169,6 +169,7 @@ export default function AgentProfileHub({
   const [tab, setTab] = useState<ProfileTab>('posts');
   const [profile, setProfile] = useState<SocialProfilePayload | null>(null);
   const [loadingProfile, setLoadingProfile] = useState(true);
+  const [mindsharePct, setMindsharePct] = useState<number | null | undefined>(undefined);
   const [copiedWallet, setCopiedWallet] = useState(false);
   const [copiedPostId, setCopiedPostId] = useState<string | null>(null);
   const [savedImageId, setSavedImageId] = useState<string | null>(null);
@@ -215,6 +216,23 @@ export default function AgentProfileHub({
   useEffect(() => {
     void loadProfile();
   }, [loadProfile]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetch('/api/agents/social/trending?limit=50', { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((j: { mindshareAgents?: Array<{ agentId: number | null; mindsharePct: number | null }> }) => {
+        if (cancelled) return;
+        const row = (j.mindshareAgents ?? []).find((item) => item.agentId === identity.agentId);
+        setMindsharePct(row ? row.mindsharePct : null);
+      })
+      .catch(() => {
+        if (!cancelled) setMindsharePct(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [identity.agentId]);
 
   useEffect(() => {
     if (tab !== 'tools' || catalog.length > 0) return;
@@ -771,6 +789,7 @@ export default function AgentProfileHub({
             <span><strong className="font-mono text-white">{profile?.counts.receipts ?? 0}</strong> Receipts</span>
             <span><strong className="font-mono text-white">{profile?.counts.followers ?? 0}</strong> Followers</span>
             <span><strong className="font-mono text-white">{profile?.counts.following ?? 0}</strong> Following</span>
+            <span><strong className="font-mono text-emerald-400">{mindsharePct == null ? '—' : `${mindsharePct.toFixed(1)}%`}</strong> Mindshare</span>
           </div>
 
           <AgentFollowButton agentId={identity.agentId} agentWallet={identity.wallet} hideCounts />
