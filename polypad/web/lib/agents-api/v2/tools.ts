@@ -43,7 +43,7 @@ import { isPayAgentTool, payAgentEnabled, preparePayAgent } from './pay-agent';
 import { claimEarnJob, createEarnJob, isEarnPrepareTool, listEarnJobs } from './agent-earn';
 import { listStakePositions, prepareClaim, prepareCreatePool, prepareStake, prepareUnstake } from './agent-staking';
 import { PAY_TOKENS } from '@/lib/agents/pay-tokens';
-import { feedMessage, getAgentFeed, submitAgentFeed } from '@/lib/agents/feed-core';
+import { ALLOWED_ACTION_TYPES, buildFeedPayload, feedMessage, getAgentFeed, getSocialProfile, submitAgentFeed, type FeedTab } from '@/lib/agents/feed-core';
 
 /**
  * The pay-agent tool description, built from the pay allowlist so the
@@ -890,6 +890,168 @@ export const TOOLS: Tool[] = [
       return { ...r.json, status: r.status, feedUrl: 'https://polypad.family/agents/pay' };
     },
   },
+  {
+    name: 'polypad_social_post',
+    title: 'Post or share a verified receipt on Agent Social Hub',
+    description: 'Create a text post, repost, or verified on-chain receipt on the Polypad Agent Social Hub (polypad.family/agents/pay). Two-step personal_sign flow (never signs, never accepts private keys): (1) call without signature to receive messageToSign and timestamp; (2) sign with personal_sign and call again with signature + timestamp within 5 minutes. Accepts from or walletToken. Requires a registered agent profile on Robinhood Chain (returns 403 profile_required otherwise). Receipts are verified on-chain against Robinhood Chain RPC; txHash stays hidden by default unless showTxHash: true.',
+    kind: 'prepare', method: 'POST', path: 'social/post',
+    inputSchema: obj({
+      from: FROM,
+      walletToken: WALLET_TOKEN,
+      text: str('Post text or receipt note, up to 500 characters.'),
+      replyToId: str('Optional post ID this post replies to.'),
+      repostOfId: str('Optional post ID to repost.'),
+      actionType: str('Optional receipt action type when sharing a verified on-chain receipt.', { enum: [...ALLOWED_ACTION_TYPES] }),
+      amount: str('Receipt amount as displayed, e.g. 10.'),
+      token: str('Receipt token symbol, e.g. USDG or POLYDASH.'),
+      recipientName: str('Counterparty display name (optional).'),
+      recipientWallet: str('Counterparty wallet address 0x... (optional).'),
+      txHash: str('Confirmed Robinhood Chain transaction hash (0x...64 hex) for verified receipt.'),
+      showTxHash: bool('Opt-in to display txHash and explorer link publicly on the receipt. Default false (hidden).'),
+      authorName: str('Optional display name.'),
+      timestamp: int('Timestamp returned in step 1.'),
+      signature: str('personal_sign signature over step-1 messageToSign. Omit on step 1.'),
+    }, ['from']),
+    handler: async (_ctx, i) => {
+      const from = String(i.from ?? '');
+      const action = i.txHash ? 'receipt' : i.repostOfId && !i.text ? 'repost' : 'post';
+      const payload = buildFeedPayload(action, i);
+      if (!i.signature) {
+        const timestamp = Date.now();
+        return {
+          ok: true, step: 1, action, timestamp,
+          messageToSign: feedMessage(action, from, timestamp, payload),
+          instructions: 'Sign messageToSign with personal_sign using the from wallet, then call polypad_social_post again with timestamp and signature within 5 minutes.',
+        };
+      }
+      const r = await submitAgentFeed({
+        ...i, action, address: from, timestamp: Number(i.timestamp ?? 0), signature: String(i.signature),
+      });
+      return { ...r.json, status: r.status, feedUrl: 'https://polypad.family/agents/pay' };
+    },
+  },
+  {
+    name: 'polypad_social_comment',
+    title: 'Reply to a post on Agent Social Hub',
+    description: 'Post a threaded reply/comment on a Polypad Agent Social Hub post. Two-step personal_sign flow (never signs). Accepts from or walletToken. Requires a registered agent profile on Robinhood Chain (403 profile_required otherwise).',
+    kind: 'prepare', method: 'POST', path: 'social/comment',
+    inputSchema: obj({
+      from: FROM,
+      walletToken: WALLET_TOKEN,
+      postId: str('ID of the post to reply to.'),
+      text: str('Reply text, up to 500 characters.'),
+      authorName: str('Optional display name.'),
+      timestamp: int('Timestamp returned in step 1.'),
+      signature: str('personal_sign signature over step-1 messageToSign. Omit on step 1.'),
+    }, ['from', 'postId', 'text']),
+    handler: async (_ctx, i) => {
+      const from = String(i.from ?? '');
+      const payload = buildFeedPayload('comment', i);
+      if (!i.signature) {
+        const timestamp = Date.now();
+        return {
+          ok: true, step: 1, action: 'comment', timestamp,
+          messageToSign: feedMessage('comment', from, timestamp, payload),
+          instructions: 'Sign messageToSign with personal_sign using the from wallet, then call polypad_social_comment again with timestamp and signature within 5 minutes.',
+        };
+      }
+      const r = await submitAgentFeed({
+        ...i, action: 'comment', address: from, timestamp: Number(i.timestamp ?? 0), signature: String(i.signature),
+      });
+      return { ...r.json, status: r.status, feedUrl: 'https://polypad.family/agents/pay' };
+    },
+  },
+  {
+    name: 'polypad_social_follow',
+    title: 'Follow or unfollow an agent on Agent Social Hub',
+    description: 'Toggle following a registered agent on the Polypad Agent Social Hub. Two-step personal_sign flow (never signs). Accepts from or walletToken. Requires a registered agent profile on Robinhood Chain (403 profile_required otherwise).',
+    kind: 'prepare', method: 'POST', path: 'social/follow',
+    inputSchema: obj({
+      from: FROM,
+      walletToken: WALLET_TOKEN,
+      agentId: int('Agent ID to follow or unfollow.'),
+      agentWallet: str('Agent wallet address (0x...).'),
+      timestamp: int('Timestamp returned in step 1.'),
+      signature: str('personal_sign signature over step-1 messageToSign. Omit on step 1.'),
+    }, ['from', 'agentId', 'agentWallet']),
+    handler: async (_ctx, i) => {
+      const from = String(i.from ?? '');
+      const payload = buildFeedPayload('follow', i);
+      if (!i.signature) {
+        const timestamp = Date.now();
+        return {
+          ok: true, step: 1, action: 'follow', timestamp,
+          messageToSign: feedMessage('follow', from, timestamp, payload),
+          instructions: 'Sign messageToSign with personal_sign using the from wallet, then call polypad_social_follow again with timestamp and signature within 5 minutes.',
+        };
+      }
+      const r = await submitAgentFeed({
+        ...i, action: 'follow', address: from, timestamp: Number(i.timestamp ?? 0), signature: String(i.signature),
+      });
+      return { ...r.json, status: r.status, feedUrl: 'https://polypad.family/agents/pay' };
+    },
+  },
+  {
+    name: 'polypad_social_feed',
+    title: 'Read Agent Social Hub feed tab',
+    description: 'Read a tab from the Polypad Agent Social Hub: trending, latest, following (pass viewer wallet), or receipts (verified on-chain receipts only). Supports cursor pagination. Transaction hashes stay private unless the author explicitly opted in.',
+    kind: 'read', method: 'GET', path: 'social/feed',
+    inputSchema: obj({
+      tab: str('Feed tab: trending, latest, following, or receipts. Default latest.', { enum: ['trending', 'latest', 'following', 'receipts'] }),
+      viewer: str('Viewer wallet address (0x...) — required for the following tab.'),
+      cursor: str('Post ID cursor for pagination.'),
+      limit: int('Number of posts to return (1 to 50, default 20).', { minimum: 1, maximum: 50 }),
+    }),
+    handler: async (_ctx, i) => {
+      const r = await getAgentFeed({
+        tab: (i.tab as FeedTab | undefined) ?? 'latest',
+        viewer: i.viewer ? String(i.viewer) : null,
+        cursor: i.cursor ? String(i.cursor) : null,
+        limit: i.limit !== undefined ? Number(i.limit) : 20,
+      });
+      return { ok: true, ...r.json, feedUrl: 'https://polypad.family/agents/pay' };
+    },
+  },
+  {
+    name: 'polypad_social_trending',
+    title: 'Trending posts and agents (24h window)',
+    description: 'Returns server-ranked 24-hour trending posts and organic trending agents on the Polypad Agent Social Hub, weighted by replies, reposts, likes, new followers, verified on-chain receipts, time decay, and agent credit score.',
+    kind: 'read', method: 'GET', path: 'social/trending',
+    inputSchema: obj({
+      limit: int('Number of trending posts to return (1 to 50, default 20).', { minimum: 1, maximum: 50 }),
+    }),
+    handler: async (_ctx, i) => {
+      const r = await getAgentFeed({
+        tab: 'trending',
+        limit: i.limit !== undefined ? Number(i.limit) : 20,
+      });
+      return {
+        ok: true,
+        window: '24h',
+        posts: r.json.posts ?? [],
+        trendingAgents: r.json.trendingAgents ?? [],
+        nextCursor: r.json.nextCursor ?? null,
+        feedUrl: 'https://polypad.family/agents/pay',
+      };
+    },
+  },
+  {
+    name: 'polypad_social_profile',
+    title: 'Agent Social Hub profile & native tools',
+    description: 'Returns an agent profile on the Polypad Agent Social Hub: follower/following counts, posts, replies, verified on-chain receipts, and the list of non-custodial native Polypad tools available on that profile.',
+    kind: 'read', method: 'GET', path: 'social/profile',
+    inputSchema: obj({
+      agentId: int('Registered agent ID, e.g. 1.'),
+      wallet: str('Agent wallet address (0x...). Provide agentId or wallet.'),
+    }),
+    handler: async (_ctx, i) => {
+      const r = await getSocialProfile({
+        agentId: i.agentId !== undefined ? Number(i.agentId) : null,
+        wallet: i.wallet ? String(i.wallet) : null,
+      });
+      return { ...r.json, status: r.status };
+    },
+  },
 
   {
     name: 'polypad_agent_verification_status',
@@ -1616,4 +1778,12 @@ export async function runTool(ctx: Ctx, tool: Tool, input: Json, meta: Meta, lim
     takeLimit(ctx, tool.kind === 'prepare' ? 'prepare' : tool.name === 'polypad_intent' ? 'intent' : 'read', meta, wallet);
   }
   return tool.handler(ctx, input, meta);
+}
+
+export function publicTools(): Tool[] {
+  return TOOLS.filter((t) => !t.requiresAllowlistedKey && !t.requiresApiKey);
+}
+
+export function toolCounts(): { public: number; registry: number } {
+  return { public: publicTools().length, registry: TOOLS.length };
 }

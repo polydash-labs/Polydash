@@ -6,6 +6,7 @@ import { Header } from '@/components/header';
 import { Footer } from '@/components/footer';
 import { readAgentIdentityCached, AgentNotFoundError, type AgentIdentity } from '@/lib/agents/identity';
 import { IdentityCard } from './_components/identity-card';
+import AgentProfileHub from './_components/agent-profile-hub';
 import { AgentCard, PageHero } from '@/app/agents/_components/agent-cards';
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
@@ -111,7 +112,7 @@ export default async function AgentIdentityPage({ params }: { params: Promise<{ 
         {identity ? (
           <>
             {identity.degraded && <DegradedBanner />}
-            <IdentityCard identity={identity} />
+            <AgentProfileHub identity={identity}><IdentityCard identity={identity} /></AgentProfileHub>
           </>
         ) : (
           <AgentUnavailable agentId={agentId} />

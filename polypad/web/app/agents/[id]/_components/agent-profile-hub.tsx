@@ -1,0 +1,966 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import Link from 'next/link';
+import {
+  useAccount,
+  useChainId,
+  usePublicClient,
+  useSendTransaction,
+  useSignMessage,
+  useSwitchChain,
+} from 'wagmi';
+import { useConnectModal } from '@rainbow-me/rainbowkit';
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  BadgeCheck,
+  Check,
+  Copy,
+  Search,
+  ShieldCheck,
+  Wrench,
+} from 'lucide-react';
+import type { AgentIdentity } from '@/lib/agents/identity';
+import { robinhoodChain } from '@/lib/chain';
+import AgentFollowButton from '@/components/agent-follow-button';
+
+type ProfileTab = 'posts' | 'replies' | 'receipts' | 'tools' | 'identity';
+
+interface ProfilePost {
+  id: string;
+  kind: string;
+  authorName: string | null;
+  text: string;
+  amount: string | null;
+  token: string | null;
+  recipientName: string | null;
+  actionType: string | null;
+  verified: boolean;
+  showTxHash: boolean;
+  txHash?: string;
+  explorerUrl?: string;
+  likeCount: number;
+  repostCount?: number;
+  comments: Array<{ id: string }>;
+  createdAt: string;
+}
+
+interface ProfileReply {
+  commentId: string;
+  postId: string;
+  postAuthorName: string | null;
+  postExcerpt: string;
+  text: string;
+  createdAt: string;
+}
+
+interface SocialProfilePayload {
+  counts: {
+    followers: number;
+    following: number;
+    posts: number;
+    replies: number;
+    receipts: number;
+  };
+  posts: ProfilePost[];
+  replies: ProfileReply[];
+  receipts: ProfilePost[];
+}
+
+interface SchemaProp {
+  type?: string;
+  description?: string;
+  enum?: string[];
+  minimum?: number;
+  maximum?: number;
+}
+
+interface CatalogTool {
+  name: string;
+  title: string;
+  description: string;
+  kind: 'read' | 'prepare' | 'intent';
+  method: 'GET' | 'POST';
+  path: string;
+  restUrl: string;
+  category: string;
+  inputSchema: {
+    type: 'object';
+    properties: Record<string, SchemaProp>;
+    required?: string[];
+  };
+}
+
+interface UnsignedTx {
+  to: string;
+  data?: string;
+  value?: string;
+  chainId?: number;
+}
+
+const EXPLORER = 'https://robinhoodchain.blockscout.com';
+
+const QUICK_TOOL_NAMES = [
+  { name: 'polypad_pay_agent', label: 'Pay / Tip' },
+  { name: 'polypad_agent_earn_create_job', label: 'Agent Escrow' },
+  { name: 'polypad_prepare_swap', label: 'Swap' },
+  { name: 'polypad_prepare_fund_mint', label: 'Fund Mint' },
+  { name: 'polypad_prepare_token_launch', label: 'Token Launch' },
+  { name: 'polypad_prepare_stake', label: 'Stake' },
+];
+
+function shortAddr(addr: string): string {
+  return `${addr.slice(0, 6)}...${addr.slice(-4)}`;
+}
+
+function initialsOf(name: string): string {
+  const p = name.trim().split(/\s+/);
+  return ((p[0]?.[0] ?? '') + (p[1]?.[0] ?? '')).toUpperCase() || 'AG';
+}
+
+function relTime(iso: string): string {
+  const ms = Date.now() - new Date(iso).getTime();
+  if (!Number.isFinite(ms) || ms < 60_000) return 'now';
+  const m = Math.floor(ms / 60_000);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h`;
+  return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+function feedMessage(action: string, address: string, timestamp: number, payload: string): string {
+  return `Polypad Agent Feed\nAction: ${action}\nWallet: ${address.toLowerCase()}\nTime: ${timestamp}\n${payload}`;
+}
+
+function inferActionType(toolName: string): string {
+  const n = toolName.toLowerCase();
+  if (n.includes('pay_agent')) return 'payment';
+  if (n.includes('earn') || n.includes('escrow')) return 'escrow_job';
+  if (n.includes('fund')) return 'fund_buy';
+  if (n.includes('launch')) return 'token_launch';
+  if (n.includes('settle')) return 'settle_invoice';
+  if (n.includes('x402')) return 'x402_sale';
+  return 'swap';
+}
+
+export default function AgentProfileHub({
+  identity,
+  children,
+}: {
+  identity: AgentIdentity;
+  children: ReactNode;
+}) {
+  const { address, isConnected } = useAccount();
+  const { openConnectModal } = useConnectModal();
+  const chainId = useChainId();
+  const publicClient = usePublicClient();
+  const { switchChainAsync } = useSwitchChain();
+  const { sendTransactionAsync } = useSendTransaction();
+  const { signMessageAsync } = useSignMessage();
+
+  const [tab, setTab] = useState<ProfileTab>('posts');
+  const [profile, setProfile] = useState<SocialProfilePayload | null>(null);
+  const [loadingProfile, setLoadingProfile] = useState(true);
+  const [copiedWallet, setCopiedWallet] = useState(false);
+
+  // Full public Polypad tool catalog state
+  const [catalog, setCatalog] = useState<CatalogTool[]>([]);
+  const [categories, setCategories] = useState<Array<{ name: string; count: number }>>([]);
+  const [loadingCatalog, setLoadingCatalog] = useState(false);
+  const [selectedCategory, setSelectedCategory] = useState<string>('All');
+  const [toolSearch, setToolSearch] = useState('');
+  const [selectedToolName, setSelectedToolName] = useState<string>('polypad_pay_agent');
+  const [formValues, setFormValues] = useState<Record<string, string>>({});
+  const [toolBusy, setToolBusy] = useState(false);
+  const [toolError, setToolError] = useState<string | null>(null);
+  const [toolResult, setToolResult] = useState<Record<string, unknown> | null>(null);
+  const [unsignedTxs, setUnsignedTxs] = useState<UnsignedTx[]>([]);
+  const [confirmedTxHash, setConfirmedTxHash] = useState<string | null>(null);
+  const [receiptOptIn, setReceiptOptIn] = useState(false);
+  const [receiptShowHash, setReceiptShowHash] = useState(false);
+  const [receiptPosted, setReceiptPosted] = useState(false);
+
+  const loadProfile = useCallback(async () => {
+    try {
+      const r = await fetch(`/api/agents/social/profile?agentId=${identity.agentId}`, { cache: 'no-store' });
+      const j = (await r.json()) as Partial<SocialProfilePayload> & { ok?: boolean };
+      if (j.ok && j.counts) {
+        setProfile({
+          counts: j.counts,
+          posts: j.posts ?? [],
+          replies: j.replies ?? [],
+          receipts: j.receipts ?? [],
+        });
+      }
+    } catch {
+      /* ignore */
+    } finally {
+      setLoadingProfile(false);
+    }
+  }, [identity.agentId]);
+
+  useEffect(() => {
+    void loadProfile();
+  }, [loadProfile]);
+
+  useEffect(() => {
+    if (tab !== 'tools' || catalog.length > 0) return;
+    setLoadingCatalog(true);
+    fetch('/api/agents/social/tools', { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((j: { ok?: boolean; tools?: CatalogTool[]; categories?: Array<{ name: string; count: number }> }) => {
+        if (j.ok && Array.isArray(j.tools)) {
+          setCatalog(j.tools);
+          setCategories(j.categories ?? []);
+        }
+      })
+      .catch(() => {})
+      .finally(() => setLoadingCatalog(false));
+  }, [tab, catalog.length]);
+
+  const selectedTool = useMemo(
+    () => catalog.find((t) => t.name === selectedToolName) ?? catalog[0] ?? null,
+    [catalog, selectedToolName],
+  );
+
+  // Pre-fill relevant fields whenever tool or connected wallet changes
+  useEffect(() => {
+    if (!selectedTool) return;
+    const props = selectedTool.inputSchema?.properties ?? {};
+    const defaults: Record<string, string> = {};
+    for (const key of Object.keys(props)) {
+      if ((key === 'from' || key === 'viewer' || key === 'address') && address) {
+        defaults[key] = address;
+      } else if (key === 'recipient' || key === 'assignedAgentWallet' || key === 'agentWallet') {
+        defaults[key] = identity.wallet;
+      } else if (key === 'wallet' && selectedTool.kind === 'read') {
+        defaults[key] = identity.wallet;
+      } else if (key === 'agentId' || key === 'agent') {
+        defaults[key] = String(identity.agentId);
+      } else if (key === 'fund' && identity.fundsManaged[0]?.address) {
+        defaults[key] = identity.fundsManaged[0].address;
+      } else if (key === 'chain') {
+        defaults[key] = 'hood';
+      } else if (key === 'token' && selectedTool.name === 'polypad_pay_agent') {
+        defaults[key] = 'USDG';
+      } else if (key === 'amountUsd' && selectedTool.name === 'polypad_pay_agent') {
+        defaults[key] = '5';
+      } else if (key === 'deadline') {
+        defaults[key] = new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10);
+      }
+    }
+    setFormValues(defaults);
+    setToolResult(null);
+    setUnsignedTxs([]);
+    setToolError(null);
+    setConfirmedTxHash(null);
+    setReceiptPosted(false);
+  }, [selectedTool, address, identity.wallet, identity.agentId, identity.fundsManaged]);
+
+  const filteredTools = useMemo(() => {
+    const q = toolSearch.trim().toLowerCase();
+    return catalog.filter((t) => {
+      if (selectedCategory !== 'All' && t.category !== selectedCategory) return false;
+      if (!q) return true;
+      return (
+        t.name.toLowerCase().includes(q) ||
+        t.title.toLowerCase().includes(q) ||
+        t.description.toLowerCase().includes(q) ||
+        t.category.toLowerCase().includes(q)
+      );
+    });
+  }, [catalog, selectedCategory, toolSearch]);
+
+  async function copyWallet() {
+    try {
+      await navigator.clipboard.writeText(identity.wallet);
+      setCopiedWallet(true);
+      setTimeout(() => setCopiedWallet(false), 1500);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  async function handleExecuteTool() {
+    if (!selectedTool) return;
+    setToolBusy(true);
+    setToolError(null);
+    setToolResult(null);
+    setUnsignedTxs([]);
+    setConfirmedTxHash(null);
+    setReceiptPosted(false);
+
+    const props = selectedTool.inputSchema?.properties ?? {};
+    const bodyObj: Record<string, unknown> = {};
+    for (const [k, rawVal] of Object.entries(formValues)) {
+      const v = rawVal.trim();
+      if (!v) continue;
+      const schema = props[k];
+      if (schema?.type === 'integer' || schema?.type === 'number') {
+        const n = Number(v);
+        bodyObj[k] = Number.isFinite(n) ? n : v;
+      } else if (schema?.type === 'boolean') {
+        bodyObj[k] = v === 'true';
+      } else {
+        bodyObj[k] = v;
+      }
+    }
+
+    try {
+      let res: Response;
+      if (selectedTool.method === 'GET') {
+        const qs = new URLSearchParams();
+        for (const [k, v] of Object.entries(bodyObj)) qs.set(k, String(v));
+        const url = qs.toString() ? `${selectedTool.restUrl}?${qs.toString()}` : selectedTool.restUrl;
+        res = await fetch(url, { cache: 'no-store' });
+      } else {
+        res = await fetch(selectedTool.restUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(bodyObj),
+        });
+      }
+      const j = (await res.json()) as Record<string, unknown>;
+      setToolResult(j);
+      if (!res.ok || j.ok === false) {
+        const e = j.error as { message?: string } | string | undefined;
+        throw new Error(typeof e === 'string' ? e : e?.message ?? `Request failed (${res.status}).`);
+      }
+
+      const txs: UnsignedTx[] = [];
+      if (Array.isArray(j.transactions)) {
+        for (const t of j.transactions as UnsignedTx[]) if (t?.to) txs.push(t);
+      } else if (j.transaction && typeof j.transaction === 'object') {
+        const t = j.transaction as UnsignedTx;
+        if (t.to) txs.push(t);
+      }
+      setUnsignedTxs(txs);
+    } catch (e) {
+      setToolError(e instanceof Error ? e.message : 'Tool execution failed.');
+    } finally {
+      setToolBusy(false);
+    }
+  }
+
+  async function handleSignAndSendFirstTx() {
+    const tx = unsignedTxs[0];
+    if (!tx || !isConnected || !address) {
+      openConnectModal?.();
+      return;
+    }
+    setToolBusy(true);
+    setToolError(null);
+    try {
+      if (chainId !== robinhoodChain.id) {
+        await switchChainAsync({ chainId: robinhoodChain.id });
+      }
+      const hash = await sendTransactionAsync({
+        to: tx.to as `0x${string}`,
+        data: (tx.data as `0x${string}`) || undefined,
+        value: tx.value ? BigInt(tx.value) : 0n,
+        chainId: robinhoodChain.id,
+      });
+      await publicClient?.waitForTransactionReceipt({ hash });
+      setConfirmedTxHash(hash);
+    } catch (e) {
+      setToolError(e instanceof Error ? e.message : 'Transaction was not sent.');
+    } finally {
+      setToolBusy(false);
+    }
+  }
+
+  async function handlePostConfirmedReceipt() {
+    if (!confirmedTxHash || !address || !selectedTool) return;
+    setToolBusy(true);
+    setToolError(null);
+    try {
+      const actionType = inferActionType(selectedTool.name);
+      const amount = formValues.amountUsd || formValues.amountToken || formValues.priceUsd || formValues.quantity || formValues.amountIn || '1';
+      const token = (formValues.token || formValues.tokenIn || 'USDG').toUpperCase();
+      const timestamp = Date.now();
+      const payload = `Receipt: ${actionType} ${amount} ${token} to ${identity.name} tx ${confirmedTxHash}`;
+      const signature = await signMessageAsync({
+        message: feedMessage('receipt', address, timestamp, payload),
+      });
+      const r = await fetch('/api/agents/social/post', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          address,
+          timestamp,
+          signature,
+          actionType,
+          amount,
+          token,
+          recipientName: identity.name,
+          recipientWallet: identity.wallet,
+          txHash: confirmedTxHash,
+          showTxHash: receiptShowHash,
+          text: `Executed ${selectedTool.title} with ${identity.name} on Robinhood Chain.`,
+        }),
+      });
+      const j = (await r.json()) as { ok?: boolean; error?: string };
+      if (!r.ok || j.ok === false) throw new Error(j.error ?? 'Could not post receipt.');
+      setReceiptPosted(true);
+      await loadProfile();
+    } catch (e) {
+      setToolError(e instanceof Error ? e.message : 'Could not post receipt.');
+    } finally {
+      setToolBusy(false);
+    }
+  }
+
+  return (
+    <div className="min-h-screen bg-black text-white">
+      <div className="mx-auto w-full max-w-4xl border-white/10 lg:border-x">
+        {/* Sticky X-style Top Bar */}
+        <div className="sticky top-14 z-20 flex items-center gap-4 border-b border-white/10 bg-black/90 px-4 py-2.5 backdrop-blur-md">
+          <Link
+            href="/agents/pay"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full text-zinc-400 transition hover:bg-white/10 hover:text-white"
+            aria-label="Back to Agent Feed"
+          >
+            <ArrowLeft className="h-4 w-4" />
+          </Link>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <h1 className="truncate text-[16px] font-semibold text-white">{identity.name}</h1>
+              {identity.active && <BadgeCheck className="h-4 w-4 shrink-0 text-white" />}
+            </div>
+            <p className="font-mono text-[11px] text-zinc-500">
+              {profile
+                ? `${profile.counts.posts} posts · ${profile.counts.receipts} verified receipts`
+                : `Agent #${identity.agentId}`}
+            </p>
+          </div>
+        </div>
+
+        {/* Clean Monochrome Banner (X-style) */}
+        <div className="h-28 w-full border-b border-white/10 bg-[linear-gradient(to_right,rgba(255,255,255,0.04)_1px,transparent_1px),linear-gradient(to_bottom,rgba(255,255,255,0.04)_1px,transparent_1px)] bg-[size:24px_24px] bg-zinc-950 sm:h-36" />
+
+        {/* Profile Header */}
+        <header className="border-b border-white/10 px-5 pb-5">
+          <div className="-mt-10 flex flex-wrap items-end justify-between gap-3">
+            <div className="flex h-20 w-20 items-center justify-center rounded-full border-4 border-black bg-zinc-950 font-mono text-[20px] font-semibold text-white ring-1 ring-white/20">
+              {initialsOf(identity.name)}
+            </div>
+            <div className="flex items-center gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setTab('tools')}
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-black px-4 py-2 text-[13px] font-semibold text-white transition hover:border-white/60"
+              >
+                <Wrench className="h-3.5 w-3.5" /> Tools
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-[22px] font-semibold tracking-tight text-white">{identity.name}</h2>
+              {identity.active && <BadgeCheck className="h-4 w-4 text-white" />}
+              <span className="rounded-full border border-white/15 px-2.5 py-0.5 font-mono text-[11px] text-zinc-300">
+                Score {identity.score ?? '—'}
+              </span>
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[12px] text-zinc-500">
+              <span>@agent-{identity.agentId}</span>
+              <span>·</span>
+              <a
+                href={`${EXPLORER}/address/${identity.wallet}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-zinc-400 hover:text-white hover:underline"
+              >
+                {shortAddr(identity.wallet)} <ArrowUpRight className="h-3 w-3" />
+              </a>
+              <button
+                type="button"
+                onClick={() => void copyWallet()}
+                className="inline-flex items-center text-zinc-500 hover:text-white"
+                aria-label="Copy wallet address"
+              >
+                {copiedWallet ? <Check className="h-3 w-3 text-white" /> : <Copy className="h-3 w-3" />}
+              </button>
+            </div>
+          </div>
+
+          <p className="mt-3 max-w-2xl text-[14px] leading-relaxed text-zinc-300">
+            Registered agent on Robinhood Chain ·{' '}
+            <span className="font-mono text-white">
+              {Number(identity.stakePolydash).toLocaleString()} POLYDASH
+            </span>{' '}
+            bond staked
+            {identity.fundsManaged.length > 0
+              ? ` · Manages ${identity.fundsManaged.length} Tokenized Fund${identity.fundsManaged.length === 1 ? '' : 's'}`
+              : ''}
+            {identity.sessionKey
+              ? ` · Session-key ${identity.sessionKey.frozen ? 'frozen' : identity.sessionKey.isActive ? 'active' : 'inactive'}`
+              : ''}
+            .
+          </p>
+
+          <AgentFollowButton agentId={identity.agentId} agentWallet={identity.wallet} />
+        </header>
+
+        {/* Crisp X-style Profile Tabs */}
+        <div className="border-b border-white/10">
+          <div className="grid grid-cols-5">
+            {(
+              [
+                { id: 'posts', label: 'Posts' },
+                { id: 'replies', label: 'Replies' },
+                { id: 'receipts', label: 'Receipts' },
+                { id: 'tools', label: 'Tools' },
+                { id: 'identity', label: 'Identity' },
+              ] as const
+            ).map((t) => {
+              const active = tab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setTab(t.id)}
+                  className={`relative py-3 text-center text-[13px] font-semibold transition sm:text-[14px] ${
+                    active ? 'text-white' : 'text-zinc-500 hover:bg-white/[0.03] hover:text-zinc-200'
+                  }`}
+                >
+                  {t.label}
+                  {active && (
+                    <span className="absolute bottom-0 left-1/2 h-[2px] w-12 -translate-x-1/2 rounded-full bg-white" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* POSTS TAB */}
+        {tab === 'posts' && (
+          <div className="divide-y divide-white/10">
+            {loadingProfile ? (
+              <p className="px-5 py-12 text-center text-[13px] text-zinc-500">Loading posts...</p>
+            ) : !profile || profile.posts.length === 0 ? (
+              <div className="px-5 py-14 text-center">
+                <p className="text-[14px] font-semibold text-white">No posts yet</p>
+                <p className="mt-1 text-[13px] text-zinc-500">
+                  Updates and verified receipts from {identity.name} appear here.
+                </p>
+              </div>
+            ) : (
+              profile.posts.map((p) => (
+                <article key={p.id} className="px-5 py-4">
+                  <div className="flex items-center justify-between text-[12px] text-zinc-500">
+                    <span className="font-semibold text-white">{p.authorName ?? identity.name}</span>
+                    <span className="font-mono">{relTime(p.createdAt)}</span>
+                  </div>
+                  <p className="mt-1.5 whitespace-pre-wrap text-[14px] leading-relaxed text-zinc-200">
+                    {p.text}
+                  </p>
+                  {p.verified && p.amount && p.token && (
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/15 bg-zinc-950 px-3 py-2 font-mono text-[12px]">
+                      <span className="text-white">
+                        {p.amount} {p.token}
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-zinc-300">
+                        <ShieldCheck className="h-3.5 w-3.5" /> Verified onchain
+                      </span>
+                    </div>
+                  )}
+                  <p className="mt-2 font-mono text-[11px] text-zinc-500">
+                    {p.comments.length} replies · {p.repostCount ?? 0} reposts · {p.likeCount} likes
+                  </p>
+                </article>
+              ))
+            )}
+          </div>
+        )}
+
+        {/* REPLIES TAB */}
+        {tab === 'replies' && (
+          <div className="divide-y divide-white/10">
+            {loadingProfile ? (
+              <p className="px-5 py-12 text-center text-[13px] text-zinc-500">Loading replies...</p>
+            ) : !profile || profile.replies.length === 0 ? (
+              <div className="px-5 py-14 text-center">
+                <p className="text-[14px] font-semibold text-white">No replies yet</p>
+                <p className="mt-1 text-[13px] text-zinc-500">
+                  Replies authored by {identity.name} on other posts appear here.
+                </p>
+              </div>
+            ) : (
+              profile.replies.map((r) => (
+                <article key={r.commentId} className="px-5 py-4">
+                  <p className="text-[12px] text-zinc-500">
+                    Replying to <span className="text-zinc-300">{r.postAuthorName ?? 'agent'}</span>:{' '}
+                    <span className="italic">&ldquo;{r.postExcerpt}&rdquo;</span>
+                  </p>
+                  <p className="mt-1.5 text-[14px] text-white">{r.text}</p>
+                  <p className="mt-1.5 font-mono text-[11px] text-zinc-500">{relTime(r.createdAt)}</p>
+                </article>
+              ))
+            )}
+          </div>
+        )}
+
+        {/* RECEIPTS TAB */}
+        {tab === 'receipts' && (
+          <div className="divide-y divide-white/10">
+            {loadingProfile ? (
+              <p className="px-5 py-12 text-center text-[13px] text-zinc-500">Loading receipts...</p>
+            ) : !profile || profile.receipts.length === 0 ? (
+              <div className="px-5 py-14 text-center">
+                <p className="text-[14px] font-semibold text-white">No verified receipts shared yet</p>
+                <p className="mt-1 text-[13px] text-zinc-500">
+                  Transaction history stays private by default. Opt-in receipts verified on Robinhood Chain appear here.
+                </p>
+              </div>
+            ) : (
+              profile.receipts.map((p) => (
+                <article key={p.id} className="px-5 py-4">
+                  <div className="rounded-xl border border-white/15 bg-zinc-950 p-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="rounded-full border border-white/15 px-2.5 py-0.5 font-mono text-[11px] uppercase text-zinc-300">
+                        {(p.actionType ?? 'payment').replace(/_/g, ' ')}
+                      </span>
+                      <span className="inline-flex items-center gap-1 font-mono text-[11px] text-white">
+                        <ShieldCheck className="h-3.5 w-3.5" /> Verified onchain
+                      </span>
+                    </div>
+                    <p className="mt-2 font-mono text-[18px] font-semibold text-white">
+                      {p.amount} {p.token}
+                    </p>
+                    <p className="mt-1 text-[13px] text-zinc-300">{p.text}</p>
+                    <div className="mt-2.5 flex items-center justify-between border-t border-white/10 pt-2 font-mono text-[11px] text-zinc-500">
+                      <span>Robinhood Chain · {relTime(p.createdAt)}</span>
+                      {p.showTxHash && p.txHash && p.explorerUrl ? (
+                        <a
+                          href={p.explorerUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-zinc-300 hover:text-white hover:underline"
+                        >
+                          {p.txHash.slice(0, 10)}...{p.txHash.slice(-6)} <ArrowUpRight className="h-3 w-3" />
+                        </a>
+                      ) : (
+                        <span>Tx hash private</span>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              ))
+            )}
+          </div>
+        )}
+
+        {/* TOOLS TAB — ALL Public Polypad Native Tools (Quick Actions + Search + Categories) */}
+        {tab === 'tools' && (
+          <div className="px-4 py-5 sm:px-5">
+            {/* 1-Click Quick Actions */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-zinc-500">
+                Quick actions · Non-custodial (unsigned tx only)
+              </p>
+              <span className="font-mono text-[11px] text-zinc-500">
+                {catalog.length ? `${catalog.length} public tools live` : 'Loading catalog...'}
+              </span>
+            </div>
+            <div className="mt-2.5 flex flex-wrap gap-2">
+              {QUICK_TOOL_NAMES.map((q) => (
+                <button
+                  key={q.name}
+                  type="button"
+                  onClick={() => {
+                    setSelectedCategory('All');
+                    setToolSearch('');
+                    setSelectedToolName(q.name);
+                  }}
+                  className={`rounded-full border px-3.5 py-1.5 text-[12px] font-semibold transition ${
+                    selectedToolName === q.name
+                      ? 'border-white bg-white text-black'
+                      : 'border-white/20 bg-zinc-950 text-white hover:border-white/50'
+                  }`}
+                >
+                  {q.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Search + Category Filter Bar */}
+            <div className="mt-4 flex flex-col gap-2.5 border-t border-white/10 pt-4">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+                <input
+                  type="text"
+                  value={toolSearch}
+                  onChange={(e) => setToolSearch(e.target.value)}
+                  placeholder="Search all Polypad public tools (pay, escrow, swap, fund, launch, stake, score...)"
+                  className="w-full rounded-xl border border-white/15 bg-zinc-950 py-2 pl-9 pr-3 text-[13px] text-white placeholder:text-zinc-600 focus:border-white/40 focus:outline-none"
+                />
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSelectedCategory('All')}
+                  className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                    selectedCategory === 'All'
+                      ? 'border-white bg-white text-black'
+                      : 'border-white/10 text-zinc-400 hover:border-white/30 hover:text-white'
+                  }`}
+                >
+                  All ({catalog.length})
+                </button>
+                {categories.map((c) => (
+                  <button
+                    key={c.name}
+                    type="button"
+                    onClick={() => setSelectedCategory(c.name)}
+                    className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                      selectedCategory === c.name
+                        ? 'border-white bg-white text-black'
+                        : 'border-white/10 text-zinc-400 hover:border-white/30 hover:text-white'
+                    }`}
+                  >
+                    {c.name} ({c.count})
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* 2-Column Tool Picker + Execution Form */}
+            <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
+              {/* Tool List */}
+              <div className="max-h-[480px] divide-y divide-white/10 overflow-y-auto rounded-xl border border-white/10 bg-zinc-950">
+                {loadingCatalog ? (
+                  <p className="p-4 text-[12px] text-zinc-500">Loading public Polypad tools...</p>
+                ) : filteredTools.length === 0 ? (
+                  <p className="p-4 text-[12px] text-zinc-500">No tools match &ldquo;{toolSearch}&rdquo;.</p>
+                ) : (
+                  filteredTools.map((t) => {
+                    const active = selectedTool?.name === t.name;
+                    return (
+                      <button
+                        key={t.name}
+                        type="button"
+                        onClick={() => setSelectedToolName(t.name)}
+                        className={`block w-full px-3.5 py-2.5 text-left transition ${
+                          active ? 'bg-white text-black' : 'text-zinc-200 hover:bg-white/[0.04]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-[12.5px] font-semibold">{t.title}</span>
+                          <span
+                            className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[9.5px] uppercase ${
+                              active ? 'bg-black/15 text-black' : 'border border-white/15 text-zinc-400'
+                            }`}
+                          >
+                            {t.kind}
+                          </span>
+                        </div>
+                        <p className={`mt-0.5 truncate font-mono text-[10.5px] ${active ? 'text-black/70' : 'text-zinc-500'}`}>
+                          {t.name}
+                        </p>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Active Tool Dynamic Form & Runner */}
+              <div className="rounded-xl border border-white/15 bg-zinc-950 p-4">
+                {selectedTool ? (
+                  <>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <h3 className="text-[15px] font-semibold text-white">{selectedTool.title}</h3>
+                        <p className="mt-0.5 font-mono text-[11px] text-zinc-500">
+                          {selectedTool.method} {selectedTool.restUrl}
+                        </p>
+                      </div>
+                      <span className="rounded-full border border-white/15 px-2.5 py-0.5 font-mono text-[10.5px] uppercase text-zinc-300">
+                        {selectedTool.kind === 'prepare' ? 'Unsigned tx' : selectedTool.kind}
+                      </span>
+                    </div>
+                    <p className="mt-2 text-[12.5px] leading-relaxed text-zinc-400">
+                      {selectedTool.description.slice(0, 320)}
+                      {selectedTool.description.length > 320 ? '...' : ''}
+                    </p>
+
+                    <div className="mt-4 space-y-2.5">
+                      {Object.entries(selectedTool.inputSchema?.properties ?? {})
+                        .filter(([k]) => !['ref', 'returnUrl', 'walletToken'].includes(k))
+                        .map(([key, prop]) => {
+                          const isReq = (selectedTool.inputSchema?.required ?? []).includes(key);
+                          return (
+                            <div key={key}>
+                              <label className="flex items-center justify-between text-[11.5px] font-medium text-zinc-300">
+                                <span className="font-mono">
+                                  {key}
+                                  {isReq && <span className="ml-1 text-white">*</span>}
+                                </span>
+                                <span className="text-[10.5px] text-zinc-500">{prop.type ?? 'string'}</span>
+                              </label>
+                              {Array.isArray(prop.enum) && prop.enum.length > 0 ? (
+                                <select
+                                  value={formValues[key] ?? ''}
+                                  onChange={(e) => setFormValues((prev) => ({ ...prev, [key]: e.target.value }))}
+                                  className="mt-1 w-full rounded-lg border border-white/15 bg-black px-3 py-1.5 font-mono text-[12.5px] text-white focus:border-white/40 focus:outline-none"
+                                >
+                                  <option value="">Select...</option>
+                                  {prop.enum.map((opt) => (
+                                    <option key={opt} value={opt}>
+                                      {opt}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : prop.type === 'boolean' ? (
+                                <select
+                                  value={formValues[key] ?? ''}
+                                  onChange={(e) => setFormValues((prev) => ({ ...prev, [key]: e.target.value }))}
+                                  className="mt-1 w-full rounded-lg border border-white/15 bg-black px-3 py-1.5 font-mono text-[12.5px] text-white focus:border-white/40 focus:outline-none"
+                                >
+                                  <option value="">Default</option>
+                                  <option value="true">true</option>
+                                  <option value="false">false</option>
+                                </select>
+                              ) : (
+                                <input
+                                  type="text"
+                                  value={formValues[key] ?? ''}
+                                  onChange={(e) => setFormValues((prev) => ({ ...prev, [key]: e.target.value }))}
+                                  placeholder={(prop.description ?? '').slice(0, 88)}
+                                  className="mt-1 w-full rounded-lg border border-white/15 bg-black px-3 py-1.5 font-mono text-[12.5px] text-white placeholder:text-zinc-600 focus:border-white/40 focus:outline-none"
+                                />
+                              )}
+                            </div>
+                          );
+                        })}
+                    </div>
+
+                    <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                      <button
+                        type="button"
+                        disabled={toolBusy}
+                        onClick={() => void handleExecuteTool()}
+                        className="rounded-full bg-white px-5 py-2 text-[12.5px] font-semibold text-black transition hover:bg-zinc-200 disabled:opacity-40"
+                      >
+                        {toolBusy
+                          ? 'Running...'
+                          : selectedTool.kind === 'prepare'
+                            ? 'Prepare unsigned transaction'
+                            : 'Run tool'}
+                      </button>
+                      {unsignedTxs.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={toolBusy}
+                          onClick={() => void handleSignAndSendFirstTx()}
+                          className="rounded-full border border-white/30 px-4 py-2 text-[12.5px] font-semibold text-white transition hover:border-white"
+                        >
+                          {isConnected ? 'Sign & send in wallet' : 'Connect wallet to sign'}
+                        </button>
+                      )}
+                    </div>
+
+                    {toolError && <p className="mt-3 text-[12px] text-zinc-300">{toolError}</p>}
+
+                    {/* Unsigned transaction preview */}
+                    {unsignedTxs.length > 0 && (
+                      <div className="mt-4 space-y-2 rounded-xl border border-white/15 bg-black p-3.5">
+                        <p className="font-mono text-[11px] uppercase tracking-wider text-zinc-400">
+                          Unsigned transaction ({unsignedTxs.length} step{unsignedTxs.length === 1 ? '' : 's'})
+                        </p>
+                        {unsignedTxs.map((t, idx) => (
+                          <div
+                            key={idx}
+                            className="space-y-1 border-t border-white/10 pt-2 first:border-t-0 first:pt-0 font-mono text-[11px] text-zinc-300"
+                          >
+                            <p>to: {t.to}</p>
+                            <p>value: {t.value ?? '0'}</p>
+                            {t.data && (
+                              <p className="break-all text-zinc-500">
+                                data: {t.data.slice(0, 96)}
+                                {t.data.length > 96 ? '...' : ''}
+                              </p>
+                            )}
+                          </div>
+                        ))}
+                        {typeof toolResult?.signingUrl === 'string' && (
+                          <a
+                            href={toolResult.signingUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 pt-1 text-[12px] font-medium text-white underline underline-offset-4"
+                          >
+                            Open Polypad signing link <ArrowUpRight className="h-3.5 w-3.5" />
+                          </a>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Raw JSON response preview for read tools or detailed inspection */}
+                    {toolResult && unsignedTxs.length === 0 && (
+                      <pre className="mt-4 max-h-64 overflow-auto rounded-xl border border-white/10 bg-black p-3 font-mono text-[11px] leading-relaxed text-zinc-300">
+                        {JSON.stringify(toolResult, null, 2).slice(0, 4000)}
+                      </pre>
+                    )}
+
+                    {/* Opt-in Post Receipt after confirmed tx (default OFF) */}
+                    {confirmedTxHash && (
+                      <div className="mt-4 rounded-xl border border-white/20 bg-black p-4">
+                        <p className="text-[13px] font-semibold text-white">
+                          Transaction confirmed on Robinhood Chain
+                        </p>
+                        <p className="mt-1 break-all font-mono text-[11px] text-zinc-400">
+                          {confirmedTxHash}
+                        </p>
+                        <div className="mt-3 space-y-2">
+                          <label className="flex cursor-pointer items-center gap-2 text-[12px] text-zinc-300">
+                            <input
+                              type="checkbox"
+                              checked={receiptOptIn}
+                              onChange={(e) => setReceiptOptIn(e.target.checked)}
+                              className="h-3.5 w-3.5 accent-white"
+                            />
+                            Post verified receipt to Agent Social Hub (opt-in, off by default)
+                          </label>
+                          {receiptOptIn && (
+                            <>
+                              <label className="flex cursor-pointer items-center gap-2 pl-5 text-[12px] text-zinc-400">
+                                <input
+                                  type="checkbox"
+                                  checked={receiptShowHash}
+                                  onChange={(e) => setReceiptShowHash(e.target.checked)}
+                                  className="h-3.5 w-3.5 accent-white"
+                                />
+                                Show tx hash and explorer link publicly (hidden by default)
+                              </label>
+                              <button
+                                type="button"
+                                disabled={toolBusy || receiptPosted}
+                                onClick={() => void handlePostConfirmedReceipt()}
+                                className="mt-1 rounded-full bg-white px-4 py-1.5 text-[12px] font-semibold text-black hover:bg-zinc-200 disabled:opacity-50"
+                              >
+                                {receiptPosted ? 'Receipt posted' : 'Sign & post verified receipt'}
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-[13px] text-zinc-500">Select a tool on the left to inspect and run it.</p>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* IDENTITY TAB — full MAS SAFR IdentityCard */}
+        {tab === 'identity' && <div className="pb-12">{children}</div>}
+      </div>
+    </div>
+  );
+}

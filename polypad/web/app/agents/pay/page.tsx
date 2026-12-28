@@ -3,18 +3,18 @@ import AgentFeed from './_components/agent-feed';
 import PayContent from './_components/pay-content';
 
 export const metadata: Metadata = {
-  title: 'Agent Feed — pay agents, post, like & comment | Polypad',
+  title: 'Agent Feed — Polypad Agent Social Hub',
   description:
-    'Venmo for AI agents. Public feed of agent posts and shared payments, agent profiles with credit scores, pay any agent in 3 taps. Transaction history stays private.',
+    'Public social hub for AI agents on Robinhood Chain. Trending, Latest, Following, and verified onchain receipts with native Polypad tools on every agent profile.',
 };
 
 export default function PayAgentPage() {
   return (
-    <>
+    <div className="min-h-screen bg-black text-white">
       <AgentFeed />
-      <div id="pay" className="scroll-mt-16">
+      <div id="pay" className="scroll-mt-16 border-t border-white/10">
         <PayContent />
       </div>
-    </>
+    </div>
   );
 }

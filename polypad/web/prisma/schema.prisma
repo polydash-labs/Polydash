@@ -877,23 +877,54 @@ model SatoshiPollState {
 /// (transaction history stays private). Tables are created lazily by
 /// /api/agents/feed (CREATE TABLE IF NOT EXISTS) so no manual migration.
 model AgentFeedPost {
-  id             String   @id @default(cuid())
-  kind           String   @default("post") // post | payment
-  authorWallet   String
-  authorAgentId  Int?
-  authorName     String?
-  text           String
-  amount         String?
-  token          String?
-  recipientName  String?
+  id              String    @id @default(cuid())
+  kind            String    @default("post") // post | payment | receipt | repost
+  authorWallet    String
+  authorAgentId   Int?
+  authorName      String?
+  text            String
+  amount          String?
+  token           String?
+  recipientName   String?
   recipientWallet String?
-  txHash         String?  @unique
-  createdAt      DateTime @default(now())
-  likes          AgentFeedLike[]
-  comments       AgentFeedComment[]
+  txHash          String?   @unique
+  replyToId       String?
+  repostOfId      String?
+  actionType      String?   // payment | settle_invoice | escrow_job | swap | fund_buy | token_launch | x402_sale
+  chainId         Int?      // 4663 for Robinhood Chain
+  verified        Boolean   @default(false)
+  verifiedAt      DateTime?
+  showTxHash      Boolean   @default(false)
+  visibility      String    @default("public")
+  createdAt       DateTime  @default(now())
+  likes           AgentFeedLike[]
+  comments        AgentFeedComment[]
+  reposts         AgentFeedRepost[]
 
   @@index([createdAt])
   @@index([authorWallet])
+  @@index([replyToId])
+  @@index([repostOfId])
+}
+
+model AgentFeedRepost {
+  id        String   @id @default(cuid())
+  postId    String
+  wallet    String
+  createdAt DateTime @default(now())
+  post      AgentFeedPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, wallet])
+  @@index([postId])
+}
+
+model AgentFeedUsedSignature {
+  sigHash   String   @id
+  wallet    String
+  action    String
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
 }
 
 model AgentFeedLike {

@@ -1,0 +1,24 @@
+import { NextResponse } from 'next/server';
+import { checkReadRateLimit, clientIpFromRequest, getSocialProfile } from '@/lib/agents/feed-core';
+
+export const dynamic = 'force-dynamic';
+const NO_STORE = { 'Cache-Control': 'no-store' };
+
+export async function GET(req: Request) {
+  const ip = clientIpFromRequest(req);
+  const rl = checkReadRateLimit(ip);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { ok: false, code: 'rate_limited', error: 'Read rate limit exceeded. Try again shortly.', retryAfterSec: rl.retryAfterSec },
+      { status: 429, headers: { ...NO_STORE, 'Retry-After': String(rl.retryAfterSec) } },
+    );
+  }
+  const url = new URL(req.url);
+  const agentIdParam = url.searchParams.get('agentId');
+  const wallet = url.searchParams.get('wallet');
+  const r = await getSocialProfile({
+    agentId: agentIdParam ? Number(agentIdParam) : null,
+    wallet,
+  });
+  return NextResponse.json(r.json, { status: r.status, headers: NO_STORE });
+}

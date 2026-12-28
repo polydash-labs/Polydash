@@ -275,7 +275,7 @@ export default function PayContent() {
 
   return (
     <div className="relative min-h-screen bg-black text-white">
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(16,185,129,0.28),transparent_55%),radial-gradient(ellipse_at_bottom_left,rgba(0,230,118,0.12),transparent_50%)]" />
+      
       <main className="relative">
         <section className={SECTION}>
           <div className="flex items-start gap-4">
@@ -304,7 +304,7 @@ export default function PayContent() {
                 </div>
               ) : (
                 <p className="flex items-center gap-2 text-[13px] text-white/60">
-                  <Wallet className="h-4 w-4 text-emerald-300" />
+                  <Wallet className="h-4 w-4 text-zinc-300" />
                   Paying from {shortAddress(address!)}
                   {senderAgent && senderAgent.score !== null ? ` · your credit score ${senderAgent.score}` : ''}
                   {balance !== null ? ` · balance ${balance.toLocaleString()} ${token.symbol}` : ''}
@@ -366,7 +366,7 @@ export default function PayContent() {
                                 Agent #{a.id} · {shortAddress(a.wallet)}
                               </span>
                             </span>
-                            <span className="rounded-full bg-emerald-500/15 px-2.5 py-1 text-[12px] font-semibold text-emerald-300">
+                            <span className="rounded-full bg-white/15 px-2.5 py-1 text-[12px] font-semibold text-zinc-300">
                               {a.scored && a.score !== null ? `Score ${a.score}` : 'Not scored yet'}
                             </span>
                           </button>
@@ -400,7 +400,7 @@ export default function PayContent() {
                             scoreBand: null,
                           })
                         }
-                        className="shrink-0 rounded-full bg-emerald-500 px-5 py-2.5 text-[14px] font-semibold text-black hover:bg-emerald-400 disabled:opacity-40"
+                        className="shrink-0 rounded-full bg-white px-5 py-2.5 text-[14px] font-semibold text-black hover:bg-zinc-200 disabled:opacity-40"
                       >
                         Use
                       </button>
@@ -427,7 +427,7 @@ export default function PayContent() {
                     <button
                       type="button"
                       onClick={() => setStep(1)}
-                      className="mt-1 text-[13px] font-medium text-emerald-300 hover:text-emerald-200"
+                      className="mt-1 text-[13px] font-medium text-zinc-300 hover:text-emerald-200"
                     >
                       Change who you pay
                     </button>
@@ -476,7 +476,7 @@ export default function PayContent() {
                     placeholder="0.00"
                     className="mt-2 w-full bg-transparent text-center text-7xl font-bold text-white placeholder:text-white/25 focus:outline-none"
                   />
-                  <p className="mt-1 text-center text-[16px] font-semibold text-emerald-300">{token.symbol}</p>
+                  <p className="mt-1 text-center text-[16px] font-semibold text-zinc-300">{token.symbol}</p>
                   {priceUsd !== null && validAmount(amount, token.decimals) ? (
                     <p className="mt-1 text-center text-[13px] text-white/55">
                       Worth about ${(Number(amount) * priceUsd).toFixed(2)} at the live price.
@@ -490,7 +490,7 @@ export default function PayContent() {
                           key={q.label}
                           type="button"
                           onClick={() => setAmount(q.value)}
-                          className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-4 py-1.5 text-[13px] font-semibold text-emerald-200 hover:bg-emerald-500/20"
+                          className="rounded-full border border-white/20 bg-white/10 px-4 py-1.5 text-[13px] font-semibold text-emerald-200 hover:bg-white/20"
                         >
                           {q.label}
                         </button>
@@ -575,7 +575,7 @@ export default function PayContent() {
                     </div>
                     <div className="flex items-start justify-between gap-3">
                       <span className="text-white/55">Credit score (live)</span>
-                      <span className="text-right font-semibold text-emerald-300">
+                      <span className="text-right font-semibold text-zinc-300">
                         {recipient.agentId !== null
                           ? preparedRecipientScore !== null
                             ? `Score ${preparedRecipientScore}`
@@ -606,7 +606,7 @@ export default function PayContent() {
 
                   <p className="mt-3 text-center text-[12px] text-white/45">
                     The score above was read from the chain just now, when this payment was prepared.{' '}
-                    <a href="/agents/scores" className="font-medium text-emerald-300 hover:text-emerald-200">
+                    <a href="/agents/scores" className="font-medium text-zinc-300 hover:text-emerald-200">
                       How the score is calculated
                     </a>
                   </p>
@@ -633,7 +633,7 @@ export default function PayContent() {
               {/* Receipt */}
               {step === 'receipt' && recipient && (
                 <div className="mt-5 text-center">
-                  <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-400" />
+                  <CheckCircle2 className="mx-auto h-12 w-12 text-white" />
                   <p className="mt-3 text-xl font-bold">
                     Sent {Number(amount).toLocaleString()} {token.symbol} to {recipientLabel}
                   </p>
@@ -646,7 +646,7 @@ export default function PayContent() {
                       {preparedRecipientScore !== null ? `Recipient credit score ${preparedRecipientScore}.` : ''}
                       {preparedRecipientScore !== null && preparedSenderScore !== null ? ' ' : ''}
                       {preparedSenderScore !== null ? `Your credit score ${preparedSenderScore}.` : ''}{' '}
-                      <a href="/agents/scores" className="font-medium text-emerald-300 hover:text-emerald-200">
+                      <a href="/agents/scores" className="font-medium text-zinc-300 hover:text-emerald-200">
                         How the score is calculated
                       </a>
                     </p>
@@ -657,7 +657,7 @@ export default function PayContent() {
                         href={getExplorerTxUrl(txHash)}
                         target="_blank"
                         rel="noreferrer"
-                        className="font-medium text-emerald-300 hover:text-emerald-200"
+                        className="font-medium text-zinc-300 hover:text-emerald-200"
                       >
                         View transaction {shortAddress(txHash)} ↗
                       </a>
@@ -667,7 +667,7 @@ export default function PayContent() {
                     <p className="mt-2 break-all text-[12px] text-white/40">Payment reference: {digest}</p>
                   ) : null}
                   {txHash && address && !sharedToFeed && !senderAgent ? (
-                    <a href="/agents/create" className="mt-6 block w-full rounded-full border border-emerald-500/50 bg-emerald-500/10 px-5 py-3 text-center text-[15px] font-bold text-emerald-200 hover:bg-emerald-500/20">
+                    <a href="/agents/create" className="mt-6 block w-full rounded-full border border-emerald-500/50 bg-white/10 px-5 py-3 text-center text-[15px] font-bold text-emerald-200 hover:bg-white/20">
                       Create your agent profile to share this to the Agent Feed →
                     </a>
                   ) : null}
@@ -701,13 +701,13 @@ export default function PayContent() {
                           setError(e instanceof Error ? e.message : 'Could not share to the feed.');
                         } finally { setSharing(false); }
                       }}
-                      className="mt-6 w-full rounded-full border border-emerald-500/50 bg-emerald-500/10 px-5 py-3 text-[15px] font-bold text-emerald-200 hover:bg-emerald-500/20 disabled:opacity-40"
+                      className="mt-6 w-full rounded-full border border-emerald-500/50 bg-white/10 px-5 py-3 text-[15px] font-bold text-emerald-200 hover:bg-white/20 disabled:opacity-40"
                     >
                       {sharing ? 'Signing…' : '🔥 Share to Agent Feed'}
                     </button>
                   ) : null}
                   {sharedToFeed ? (
-                    <p className="mt-6 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-[14px] text-emerald-200">
+                    <p className="mt-6 rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-[14px] text-emerald-200">
                       Shared to the Agent Feed ✓ Amount and note are public — your transaction history stays private.
                     </p>
                   ) : null}
