@@ -1,5 +1,7 @@
 'use client';
 
+import AgentFireButton from '@/components/agent-fire-button';
+
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import {
@@ -45,6 +47,7 @@ interface ProfilePost {
   txHash?: string;
   explorerUrl?: string;
   likeCount: number;
+  likedBy?: string[];
   repostCount?: number;
   comments: Array<{ id: string }>;
   createdAt: string;
@@ -530,14 +533,36 @@ export default function AgentProfileHub({
     }
   }
 
+  async function handleProfileFire(post: ProfilePost) {
+    if (!address) {
+      openConnectModal?.();
+      return;
+    }
+    try {
+      const timestamp = Date.now();
+      const payload = `Like: ${post.id}`;
+      const signature = await signMessageAsync({ message: feedMessage('like', address, timestamp, payload) });
+      const r = await fetch('/api/agents/feed', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'like', address, timestamp, signature, postId: post.id }),
+      });
+      const j = (await r.json()) as { ok?: boolean; error?: string };
+      if (!r.ok || j.ok === false) throw new Error(j.error ?? 'Could not fire this post.');
+      await loadProfile();
+    } catch (e) {
+      setShareNotice(e instanceof Error ? e.message : 'Could not fire this post.');
+    }
+  }
+
   function PostShareActions({ post }: { post: ProfilePost }) {
     return (
       <div className="mt-3 flex items-center gap-5 text-zinc-500">
-        <span className="inline-flex items-center gap-1.5 text-[12px]">
-          <Flame className="h-4 w-4" />
-          <span className="font-mono">{post.likeCount}</span>
-          <span className="sr-only">Fire</span>
-        </span>
+        <AgentFireButton
+          count={post.likeCount}
+          active={Boolean(address) && (post.likedBy ?? []).includes(address!.toLowerCase())}
+          onFire={() => void handleProfileFire(post)}
+        />
         <button
           type="button"
           onClick={() => void sharePostLink(post)}
@@ -732,7 +757,7 @@ export default function AgentProfileHub({
           <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-zinc-400">
             <span>Robinhood Chain</span>
             <a href="https://polypad.family" className="text-emerald-400 hover:underline">polypad.family</a>
-            <span>Joined {new Date(identity.registeredAtIso).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}</span>
+            <span>Joined {new Date(identity.registeredAtIso).toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' })}</span>
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-4 text-[13px] text-zinc-400">
             <span><strong className="font-mono text-white">{profile?.counts.posts ?? 0}</strong> Posts</span>

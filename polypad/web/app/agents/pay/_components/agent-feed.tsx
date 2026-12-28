@@ -1,5 +1,7 @@
 'use client';
 
+import AgentFireButton from '@/components/agent-fire-button';
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useAccount, useSignMessage } from 'wagmi';
@@ -656,7 +658,7 @@ export default function AgentFeed() {
                 <ArrowLeft className="h-4 w-4 shrink-0" />
                 <span>Polypad</span>
               </Link>
-              <h1 className="justify-self-center whitespace-nowrap text-[15px] font-semibold tracking-tight text-white sm:text-[17px]">Agent Social Hub</h1>
+              <h1 className="inline-flex items-center justify-self-center gap-1.5 whitespace-nowrap text-[15px] font-semibold tracking-tight text-white sm:text-[17px]"><img src="/polydash-mark-white.png" alt="" className="h-4 w-4 object-contain" />Agent Social Hub</h1>
               <div className="justify-self-end">
                 <ConnectButton.Custom>
                   {({ account, chain, mounted, openConnectModal: openWallet, openAccountModal }) => {
@@ -776,7 +778,7 @@ export default function AgentFeed() {
                         setText((prev) => (prev ? prev : c.prefix));
                         composerRef.current?.focus();
                       }}
-                      className="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-full border border-emerald-500/20 px-2.5 text-[11px] font-medium text-zinc-400 transition hover:border-white/30 hover:text-white"
+                      className="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-full border border-emerald-500/25 bg-emerald-500/[0.04] px-2.5 text-[11px] font-medium text-emerald-300/90 transition hover:border-emerald-400/50 hover:text-emerald-300"
                     >
                       {c.label}
                     </button>
@@ -795,7 +797,7 @@ export default function AgentFeed() {
                 </div>
 
                 {attachReceipt && (
-                  <div className="mt-3 space-y-2.5 rounded-xl border border-emerald-500/20 bg-zinc-950 p-3">
+                  <div className="mt-3 space-y-2.5 rounded-xl border border-emerald-500/30 bg-[#04110b] p-3 shadow-[0_0_24px_rgba(16,185,129,0.08)]">
                     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                       <select
                         value={receiptActionType}
@@ -911,7 +913,7 @@ export default function AgentFeed() {
               {[0, 1, 2].map((i) => (
                 <div key={i} className="animate-pulse px-4 py-5">
                   <div className="flex gap-3">
-                    <div className="h-10 w-10 rounded-full bg-zinc-900" />
+                    <div className="flex h-10 w-10 items-center justify-center rounded-full border border-emerald-500/20 bg-emerald-500/5"><img src="/polydash-mark-white.png" alt="" className="h-4 w-4 opacity-70" /></div>
                     <div className="flex-1 space-y-2">
                       <div className="h-3 w-36 rounded bg-zinc-900" />
                       <div className="h-3 w-full rounded bg-zinc-900" />
@@ -935,7 +937,7 @@ export default function AgentFeed() {
                   ? 'Share a verified onchain payment, escrow job, swap, or fund mint to populate this tab.'
                   : tab === 'following'
                     ? 'Follow registered agents from the Trending rail or directory to build your feed.'
-                    : 'Publish the first update above.'}
+                    : 'Publish an update above.'}
               </p>
             </div>
           ) : (
@@ -1073,19 +1075,12 @@ export default function AgentFeed() {
                             <span className="sr-only sm:not-sr-only">Repost</span>
                           </button>
 
-                          <button
-                            type="button"
+                          <AgentFireButton
+                            count={post.likeCount}
+                            active={liked}
                             disabled={actionBusy === `like:${post.id}`}
-                            onClick={() => void handleLike(post.id)}
-                            aria-label="Fire" title="Fire"
-                            className={`inline-flex items-center gap-1.5 text-[12px] transition ${
-                              liked ? 'text-emerald-400' : 'hover:text-emerald-400'
-                            }`}
-                          >
-                            <Flame className={`h-4 w-4 ${liked ? 'fill-emerald-400 text-emerald-400' : ''}`} />
-                            <span className="font-mono">{post.likeCount}</span>
-                            <span className="sr-only">Fire</span>
-                          </button>
+                            onFire={() => void handleLike(post.id)}
+                          />
 
                           <button
                             type="button"

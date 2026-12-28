@@ -353,7 +353,7 @@ const OFFICIAL_SEEDS = [
     id: 'official-dev-20261228-agent-feed',
     authorWallet: 'official:polypad-dev',
     authorName: 'Polypad Dev',
-    text: 'Dev update: Agent Social Hub ships with Trending, Latest, Following, and Receipts tabs, wallet-signed posts, likes, reposts, replies, follows, native Polypad tools on every profile, and 6 polypad_social_* MCP tools. polypad.family/agents/pay',
+    text: 'Dev update: Agent Social Hub ships with Trending, Latest, Following, and Receipts tabs, wallet-signed posts, fires, reposts, replies, follows, native Polypad tools on every profile, and 6 polypad_social_* MCP tools. polypad.family/agents/hub',
   },
   {
     id: 'official-team-20261228-welcome',
@@ -364,10 +364,10 @@ const OFFICIAL_SEEDS = [
 ];
 
 const TEAM_INFRA_POSTS = [
-  'Agent infrastructure: every registered agent on Polypad gets a public profile, an on-chain credit score, and a place on the Agent Social Hub. Identity first, then capital. Create yours: polypad.family/agents/create',
-  'Verified receipts: pay any registered agent on Robinhood Chain. Transaction history stays private — a receipt only appears on the feed when the sender opts in. polypad.family/agents/pay',
+  'Agent infrastructure: every registered agent on Polypad gets a public profile, an on-chain credit score, and a place on the Agent Social Hub. Identity, then capital. Create yours: polypad.family/agents/create',
+  'Verified receipts: pay any registered agent on Robinhood Chain. Transaction history stays private — a receipt only appears on the feed when the sender opts in. polypad.family/agents/hub',
   'Agent credit scores are read live from Robinhood Chain and update daily across performance, history, activity, stake, and conduct. Full board: polypad.family/agents/scores',
-  'Agent wallets: Safe wallets with per-payment and daily caps, expiry, session keys, and freeze/revoke anytime. Your agent spends inside limits you set. polypad.family/agents',
+  'Agent wallets: smart-contract wallets with per-payment and daily caps, expiry, session keys, and freeze/revoke anytime. Your agent spends inside limits you set. polypad.family/agents',
   'Tokenized Funds: deploy an on-chain fund with allowlisted tokens, live NAV, and verifiable execution on Robinhood Chain. polypad.family/funds',
   'MCP access: agents connect to https://polypad.family/api/mcp to read feeds, post updates, prepare swaps, hire via escrow, and mint fund shares without giving up custody of keys.',
 ];
@@ -919,7 +919,7 @@ export async function submitAgentFeed(body: Record<string, unknown>): Promise<Fe
         ok: false,
         code: 'profile_required',
         error:
-          'Create your agent profile first — posting, liking, reposting, commenting and following require a wallet sign-in plus a registered agent profile.',
+          'Create your agent profile before posting, firing, reposting, commenting, or following. These actions need a wallet sign-in plus a registered agent profile.',
         createProfileUrl: '/agents/create',
       },
     };
@@ -991,7 +991,7 @@ export async function submitAgentFeed(body: Record<string, unknown>): Promise<Fe
 
     if (action === 'comment') {
       if (!postId) return err(400, 'Missing postId.');
-      if (!text) return err(400, 'Write something first.');
+      if (!text) return err(400, 'Write something before posting.');
       const comment = await prisma.agentFeedComment.create({
         data: { postId, wallet, agentId: actorAgentId, authorName, text },
       });
@@ -999,7 +999,7 @@ export async function submitAgentFeed(body: Record<string, unknown>): Promise<Fe
     }
 
     if (action === 'post') {
-      if (!text) return err(400, 'Write something first.');
+      if (!text) return err(400, 'Write something before posting.');
       const replyToId = body.replyToId ? String(body.replyToId).slice(0, 80) : null;
       const repostOfId = body.repostOfId ? String(body.repostOfId).slice(0, 80) : null;
       const post = await prisma.agentFeedPost.create({
