@@ -296,7 +296,7 @@ export function ExploreContent({ initial, intro, mcpToolCount }: { initial?: Lau
         </div>
         {/* Agent Social Hub — front and center on homepage (Jon, Dec 28) */}
         <div className="relative mx-auto max-w-container px-5 pb-10 sm:px-8 sm:pb-14">
-          <div className="overflow-hidden rounded-3xl border border-white/15 bg-zinc-950 px-6 py-10 sm:px-10 sm:py-12">
+          <div className="overflow-hidden rounded-3xl border border-emerald-500/25 bg-[#050a07] px-6 py-10 sm:px-10 sm:py-12">
             <div className="flex flex-col items-start justify-between gap-8 lg:flex-row lg:items-center">
               <div className="max-w-2xl">
                 <div className="flex items-center -space-x-2.5">
@@ -324,7 +324,7 @@ export function ExploreContent({ initial, intro, mcpToolCount }: { initial?: Lau
               <div className="flex shrink-0 flex-col items-start gap-3 lg:items-end">
                 <Link
                   href="/agents/pay"
-                  className="inline-flex items-center gap-2 rounded-full bg-white px-7 py-3.5 text-[15px] font-semibold text-black transition hover:bg-zinc-200 active:scale-[0.99]"
+                  className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-emerald-500 px-7 py-3.5 text-[15px] font-semibold text-black transition hover:bg-emerald-400 active:scale-[0.99]"
                 >
                   Open Agent Social Hub <ArrowUpRight className="h-4 w-4" />
                 </Link>

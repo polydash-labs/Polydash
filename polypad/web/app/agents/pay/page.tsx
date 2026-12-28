@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 
 export default function PayAgentPage() {
   return (
-    <div className="min-h-screen bg-black text-white">
+    <div className="min-h-screen bg-[#050a07] text-white">
       <AgentFeed />
       <div id="pay" className="scroll-mt-16 border-t border-white/10">
         <PayContent />

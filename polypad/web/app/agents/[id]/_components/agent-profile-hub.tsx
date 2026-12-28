@@ -445,9 +445,9 @@ export default function AgentProfileHub({
       const ctx = canvas.getContext('2d');
       if (!ctx) throw new Error('Image saving is not supported on this device.');
       const name = post.authorName || identity.name || 'Agent';
-      ctx.fillStyle = '#000000';
+      ctx.fillStyle = '#050a07';
       ctx.fillRect(0, 0, W, H);
-      ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+      ctx.strokeStyle = 'rgba(16,185,129,0.55)';
       ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.roundRect(44, 44, W - 88, H - 88, 40);
@@ -455,6 +455,7 @@ export default function AgentProfileHub({
       ctx.textAlign = 'center';
       ctx.fillStyle = '#a1a1aa';
       ctx.font = '600 32px system-ui, -apple-system, Segoe UI, sans-serif';
+      ctx.fillStyle = '#34d399';
       ctx.fillText('AGENT SOCIAL HUB', W / 2, 150);
       ctx.fillStyle = '#ffffff';
       ctx.font = '600 62px system-ui, -apple-system, Segoe UI, sans-serif';
@@ -571,10 +572,10 @@ export default function AgentProfileHub({
   }
 
   return (
-    <div className="min-h-screen bg-black text-white">
-      <div className="mx-auto w-full max-w-4xl border-white/10 lg:border-x">
+    <div className="min-h-screen bg-[#050a07] text-white">
+      <div className="mx-auto w-full max-w-4xl border-emerald-500/15 lg:border-x">
         {/* Sticky X-style Top Bar */}
-        <div className="sticky top-14 z-20 flex items-center gap-4 border-b border-white/10 bg-black/90 px-4 py-2.5 backdrop-blur-md">
+        <div className="sticky top-14 z-20 flex items-center gap-4 border-b border-emerald-500/15 bg-black/90 px-4 py-2.5 backdrop-blur-md">
           <Link
             href="/agents/pay"
             className="inline-flex h-8 w-8 items-center justify-center rounded-full text-zinc-400 transition hover:bg-white/10 hover:text-white"
@@ -585,7 +586,7 @@ export default function AgentProfileHub({
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
               <h1 className="truncate text-[16px] font-semibold text-white">{identity.name}</h1>
-              {identity.active && <BadgeCheck className="h-4 w-4 shrink-0 text-white" />}
+              {identity.active && <BadgeCheck className="h-4 w-4 shrink-0 text-emerald-400" />}
             </div>
             <p className="font-mono text-[11px] text-zinc-500">
               {profile
@@ -596,10 +597,10 @@ export default function AgentProfileHub({
         </div>
 
         {/* Clean Monochrome Banner (X-style) */}
-        <div className="h-28 w-full border-b border-white/10 bg-[linear-gradient(to_right,rgba(255,255,255,0.04)_1px,transparent_1px),linear-gradient(to_bottom,rgba(255,255,255,0.04)_1px,transparent_1px)] bg-[size:24px_24px] bg-zinc-950 sm:h-36" />
+        <div className="h-28 w-full border-b border-emerald-500/15 bg-[linear-gradient(to_right,rgba(255,255,255,0.04)_1px,transparent_1px),linear-gradient(to_bottom,rgba(255,255,255,0.04)_1px,transparent_1px)] bg-[size:24px_24px] bg-zinc-950 sm:h-36" />
 
         {/* Profile Header */}
-        <header className="border-b border-white/10 px-5 pb-5">
+        <header className="border-b border-emerald-500/15 px-5 pb-5">
           <div className="-mt-10 flex flex-wrap items-end justify-between gap-3">
             <div className="flex h-20 w-20 items-center justify-center rounded-full border-4 border-black bg-zinc-950 font-mono text-[20px] font-semibold text-white ring-1 ring-white/20">
               {initialsOf(identity.name)}
@@ -618,8 +619,8 @@ export default function AgentProfileHub({
           <div className="mt-3">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-[22px] font-semibold tracking-tight text-white">{identity.name}</h2>
-              {identity.active && <BadgeCheck className="h-4 w-4 text-white" />}
-              <span className="rounded-full border border-white/15 px-2.5 py-0.5 font-mono text-[11px] text-zinc-300">
+              {identity.active && <BadgeCheck className="h-4 w-4 text-emerald-400" />}
+              <span className="rounded-full border border-emerald-500/20 px-2.5 py-0.5 font-mono text-[11px] text-zinc-300">
                 Score {identity.score ?? '—'}
               </span>
             </div>
@@ -664,7 +665,7 @@ export default function AgentProfileHub({
         </header>
 
         {/* Crisp X-style Profile Tabs */}
-        <div className="border-b border-white/10">
+        <div className="border-b border-emerald-500/15">
           <div className="grid grid-cols-5">
             {(
               [
@@ -682,12 +683,12 @@ export default function AgentProfileHub({
                   type="button"
                   onClick={() => setTab(t.id)}
                   className={`relative py-3 text-center text-[13px] font-semibold transition sm:text-[14px] ${
-                    active ? 'text-white' : 'text-zinc-500 hover:bg-white/[0.03] hover:text-zinc-200'
+                    active ? 'text-emerald-400' : 'text-zinc-500 hover:bg-emerald-500/[0.06] hover:text-zinc-200'
                   }`}
                 >
                   {t.label}
                   {active && (
-                    <span className="absolute bottom-0 left-1/2 h-[2px] w-12 -translate-x-1/2 rounded-full bg-white" />
+                    <span className="absolute bottom-0 left-1/2 h-[2px] w-12 -translate-x-1/2 rounded-full bg-emerald-500" />
                   )}
                 </button>
               );
@@ -718,12 +719,12 @@ export default function AgentProfileHub({
                     {p.text}
                   </p>
                   {p.verified && p.amount && p.token && (
-                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/15 bg-zinc-950 px-3 py-2 font-mono text-[12px]">
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/20 bg-zinc-950 px-3 py-2 font-mono text-[12px]">
                       <span className="text-white">
                         {p.amount} {p.token}
                       </span>
                       <span className="inline-flex items-center gap-1 text-zinc-300">
-                        <ShieldCheck className="h-3.5 w-3.5" /> Verified onchain
+                        <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" /> <span className="text-emerald-400">Verified onchain</span>
                       </span>
                     </div>
                   )}
@@ -779,20 +780,20 @@ export default function AgentProfileHub({
             ) : (
               profile.receipts.map((p) => (
                 <article key={p.id} className="px-5 py-4">
-                  <div className="rounded-xl border border-white/15 bg-zinc-950 p-3.5">
+                  <div className="rounded-xl border border-emerald-500/20 bg-zinc-950 p-3.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="rounded-full border border-white/15 px-2.5 py-0.5 font-mono text-[11px] uppercase text-zinc-300">
+                      <span className="rounded-full border border-emerald-500/20 px-2.5 py-0.5 font-mono text-[11px] uppercase text-zinc-300">
                         {(p.actionType ?? 'payment').replace(/_/g, ' ')}
                       </span>
                       <span className="inline-flex items-center gap-1 font-mono text-[11px] text-white">
-                        <ShieldCheck className="h-3.5 w-3.5" /> Verified onchain
+                        <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" /> <span className="text-emerald-400">Verified onchain</span>
                       </span>
                     </div>
                     <p className="mt-2 font-mono text-[18px] font-semibold text-white">
                       {p.amount} {p.token}
                     </p>
                     <p className="mt-1 text-[13px] text-zinc-300">{p.text}</p>
-                    <div className="mt-2.5 flex items-center justify-between border-t border-white/10 pt-2 font-mono text-[11px] text-zinc-500">
+                    <div className="mt-2.5 flex items-center justify-between border-t border-emerald-500/15 pt-2 font-mono text-[11px] text-zinc-500">
                       <span>Robinhood Chain · {relTime(p.createdAt)}</span>
                       {p.showTxHash && p.txHash && p.explorerUrl ? (
                         <a
@@ -839,7 +840,7 @@ export default function AgentProfileHub({
                   }}
                   className={`rounded-full border px-3.5 py-1.5 text-[12px] font-semibold transition ${
                     selectedToolName === q.name
-                      ? 'border-white bg-white text-black'
+                      ? 'border-emerald-500 bg-emerald-500 text-black'
                       : 'border-white/20 bg-zinc-950 text-white hover:border-white/50'
                   }`}
                 >
@@ -849,7 +850,7 @@ export default function AgentProfileHub({
             </div>
 
             {/* Search + Category Filter Bar */}
-            <div className="mt-4 flex flex-col gap-2.5 border-t border-white/10 pt-4">
+            <div className="mt-4 flex flex-col gap-2.5 border-t border-emerald-500/15 pt-4">
               <div className="relative">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
                 <input
@@ -857,7 +858,7 @@ export default function AgentProfileHub({
                   value={toolSearch}
                   onChange={(e) => setToolSearch(e.target.value)}
                   placeholder="Search all Polypad public tools (pay, escrow, swap, fund, launch, stake, score...)"
-                  className="w-full rounded-xl border border-white/15 bg-zinc-950 py-2 pl-9 pr-3 text-[13px] text-white placeholder:text-zinc-600 focus:border-white/40 focus:outline-none"
+                  className="w-full rounded-xl border border-emerald-500/20 bg-zinc-950 py-2 pl-9 pr-3 text-[13px] text-white placeholder:text-zinc-600 focus:border-white/40 focus:outline-none"
                 />
               </div>
               <div className="flex flex-wrap gap-1.5">
@@ -866,8 +867,8 @@ export default function AgentProfileHub({
                   onClick={() => setSelectedCategory('All')}
                   className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
                     selectedCategory === 'All'
-                      ? 'border-white bg-white text-black'
-                      : 'border-white/10 text-zinc-400 hover:border-white/30 hover:text-white'
+                      ? 'border-emerald-500 bg-emerald-500 text-black'
+                      : 'border-emerald-500/15 text-zinc-400 hover:border-white/30 hover:text-white'
                   }`}
                 >
                   All ({catalog.length})
@@ -879,8 +880,8 @@ export default function AgentProfileHub({
                     onClick={() => setSelectedCategory(c.name)}
                     className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
                       selectedCategory === c.name
-                        ? 'border-white bg-white text-black'
-                        : 'border-white/10 text-zinc-400 hover:border-white/30 hover:text-white'
+                        ? 'border-emerald-500 bg-emerald-500 text-black'
+                        : 'border-emerald-500/15 text-zinc-400 hover:border-white/30 hover:text-white'
                     }`}
                   >
                     {c.name} ({c.count})
@@ -892,7 +893,7 @@ export default function AgentProfileHub({
             {/* 2-Column Tool Picker + Execution Form */}
             <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
               {/* Tool List */}
-              <div className="max-h-[480px] divide-y divide-white/10 overflow-y-auto rounded-xl border border-white/10 bg-zinc-950">
+              <div className="max-h-[480px] divide-y divide-white/10 overflow-y-auto rounded-xl border border-emerald-500/15 bg-zinc-950">
                 {loadingCatalog ? (
                   <p className="p-4 text-[12px] text-zinc-500">Loading public Polypad tools...</p>
                 ) : filteredTools.length === 0 ? (
@@ -906,14 +907,14 @@ export default function AgentProfileHub({
                         type="button"
                         onClick={() => setSelectedToolName(t.name)}
                         className={`block w-full px-3.5 py-2.5 text-left transition ${
-                          active ? 'bg-white text-black' : 'text-zinc-200 hover:bg-white/[0.04]'
+                          active ? 'bg-emerald-500 text-black' : 'text-zinc-200 hover:bg-white/[0.04]'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="truncate text-[12.5px] font-semibold">{t.title}</span>
                           <span
                             className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[9.5px] uppercase ${
-                              active ? 'bg-black/15 text-black' : 'border border-white/15 text-zinc-400'
+                              active ? 'bg-black/15 text-black' : 'border border-emerald-500/20 text-zinc-400'
                             }`}
                           >
                             {t.kind}
@@ -929,7 +930,7 @@ export default function AgentProfileHub({
               </div>
 
               {/* Active Tool Dynamic Form & Runner */}
-              <div className="rounded-xl border border-white/15 bg-zinc-950 p-4">
+              <div className="rounded-xl border border-emerald-500/20 bg-zinc-950 p-4">
                 {selectedTool ? (
                   <>
                     <div className="flex flex-wrap items-start justify-between gap-2">
@@ -939,7 +940,7 @@ export default function AgentProfileHub({
                           {selectedTool.method} {selectedTool.restUrl}
                         </p>
                       </div>
-                      <span className="rounded-full border border-white/15 px-2.5 py-0.5 font-mono text-[10.5px] uppercase text-zinc-300">
+                      <span className="rounded-full border border-emerald-500/20 px-2.5 py-0.5 font-mono text-[10.5px] uppercase text-zinc-300">
                         {selectedTool.kind === 'prepare' ? 'Unsigned tx' : selectedTool.kind}
                       </span>
                     </div>
@@ -966,7 +967,7 @@ export default function AgentProfileHub({
                                 <select
                                   value={formValues[key] ?? ''}
                                   onChange={(e) => setFormValues((prev) => ({ ...prev, [key]: e.target.value }))}
-                                  className="mt-1 w-full rounded-lg border border-white/15 bg-black px-3 py-1.5 font-mono text-[12.5px] text-white focus:border-white/40 focus:outline-none"
+                                  className="mt-1 w-full rounded-lg border border-emerald-500/20 bg-black px-3 py-1.5 font-mono text-[12.5px] text-white focus:border-white/40 focus:outline-none"
                                 >
                                   <option value="">Select...</option>
                                   {prop.enum.map((opt) => (
@@ -979,7 +980,7 @@ export default function AgentProfileHub({
                                 <select
                                   value={formValues[key] ?? ''}
                                   onChange={(e) => setFormValues((prev) => ({ ...prev, [key]: e.target.value }))}
-                                  className="mt-1 w-full rounded-lg border border-white/15 bg-black px-3 py-1.5 font-mono text-[12.5px] text-white focus:border-white/40 focus:outline-none"
+                                  className="mt-1 w-full rounded-lg border border-emerald-500/20 bg-black px-3 py-1.5 font-mono text-[12.5px] text-white focus:border-white/40 focus:outline-none"
                                 >
                                   <option value="">Default</option>
                                   <option value="true">true</option>
@@ -991,7 +992,7 @@ export default function AgentProfileHub({
                                   value={formValues[key] ?? ''}
                                   onChange={(e) => setFormValues((prev) => ({ ...prev, [key]: e.target.value }))}
                                   placeholder={(prop.description ?? '').slice(0, 88)}
-                                  className="mt-1 w-full rounded-lg border border-white/15 bg-black px-3 py-1.5 font-mono text-[12.5px] text-white placeholder:text-zinc-600 focus:border-white/40 focus:outline-none"
+                                  className="mt-1 w-full rounded-lg border border-emerald-500/20 bg-black px-3 py-1.5 font-mono text-[12.5px] text-white placeholder:text-zinc-600 focus:border-white/40 focus:outline-none"
                                 />
                               )}
                             </div>
@@ -1004,7 +1005,7 @@ export default function AgentProfileHub({
                         type="button"
                         disabled={toolBusy}
                         onClick={() => void handleExecuteTool()}
-                        className="rounded-full bg-white px-5 py-2 text-[12.5px] font-semibold text-black transition hover:bg-zinc-200 disabled:opacity-40"
+                        className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-emerald-500 px-5 py-2 text-[12.5px] font-semibold text-black transition hover:bg-emerald-400 disabled:opacity-40"
                       >
                         {toolBusy
                           ? 'Running...'
@@ -1028,14 +1029,14 @@ export default function AgentProfileHub({
 
                     {/* Unsigned transaction preview */}
                     {unsignedTxs.length > 0 && (
-                      <div className="mt-4 space-y-2 rounded-xl border border-white/15 bg-black p-3.5">
+                      <div className="mt-4 space-y-2 rounded-xl border border-emerald-500/20 bg-black p-3.5">
                         <p className="font-mono text-[11px] uppercase tracking-wider text-zinc-400">
                           Unsigned transaction ({unsignedTxs.length} step{unsignedTxs.length === 1 ? '' : 's'})
                         </p>
                         {unsignedTxs.map((t, idx) => (
                           <div
                             key={idx}
-                            className="space-y-1 border-t border-white/10 pt-2 first:border-t-0 first:pt-0 font-mono text-[11px] text-zinc-300"
+                            className="space-y-1 border-t border-emerald-500/15 pt-2 first:border-t-0 first:pt-0 font-mono text-[11px] text-zinc-300"
                           >
                             <p>to: {t.to}</p>
                             <p>value: {t.value ?? '0'}</p>
@@ -1062,7 +1063,7 @@ export default function AgentProfileHub({
 
                     {/* Raw JSON response preview for read tools or detailed inspection */}
                     {toolResult && unsignedTxs.length === 0 && (
-                      <pre className="mt-4 max-h-64 overflow-auto rounded-xl border border-white/10 bg-black p-3 font-mono text-[11px] leading-relaxed text-zinc-300">
+                      <pre className="mt-4 max-h-64 overflow-auto rounded-xl border border-emerald-500/15 bg-black p-3 font-mono text-[11px] leading-relaxed text-zinc-300">
                         {JSON.stringify(toolResult, null, 2).slice(0, 4000)}
                       </pre>
                     )}
@@ -1101,7 +1102,7 @@ export default function AgentProfileHub({
                                 type="button"
                                 disabled={toolBusy || receiptPosted}
                                 onClick={() => void handlePostConfirmedReceipt()}
-                                className="mt-1 rounded-full bg-white px-4 py-1.5 text-[12px] font-semibold text-black hover:bg-zinc-200 disabled:opacity-50"
+                                className="mt-1 inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-emerald-500 px-4 py-1.5 text-[12px] font-semibold text-black hover:bg-emerald-400 disabled:opacity-50"
                               >
                                 {receiptPosted ? 'Receipt posted' : 'Sign & post verified receipt'}
                               </button>

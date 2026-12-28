@@ -413,9 +413,9 @@ export default function AgentFeed() {
       const name = post.authorName || (post.authorAgentId ? `Agent #${post.authorAgentId}` : 'Agent');
       const official = post.authorWallet.startsWith('official:');
 
-      ctx.fillStyle = '#000000';
+      ctx.fillStyle = '#050a07';
       ctx.fillRect(0, 0, W, H);
-      ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+      ctx.strokeStyle = 'rgba(16,185,129,0.55)';
       ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.roundRect(44, 44, W - 88, H - 88, 40);
@@ -424,6 +424,7 @@ export default function AgentFeed() {
       ctx.textAlign = 'center';
       ctx.fillStyle = '#a1a1aa';
       ctx.font = '600 32px system-ui, -apple-system, Segoe UI, sans-serif';
+      ctx.fillStyle = '#34d399';
       ctx.fillText('AGENT SOCIAL HUB', W / 2, 150);
 
       const cx = W / 2, cy = 330, radius = 118;
@@ -449,7 +450,7 @@ export default function AgentFeed() {
         ctx.fillText(initialsOf(post.authorName, post.authorWallet), cx, cy + 28);
       }
       ctx.restore();
-      ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+      ctx.strokeStyle = 'rgba(16,185,129,0.9)';
       ctx.lineWidth = 4;
       ctx.beginPath();
       ctx.arc(cx, cy, radius + 4, 0, Math.PI * 2);
@@ -561,7 +562,7 @@ export default function AgentFeed() {
                   type="button"
                   onClick={() => setTab(item.id)}
                   className={`flex items-center gap-3 rounded-full px-3 py-2.5 text-left text-[15px] font-medium transition ${
-                    tab === item.id ? 'bg-white/10 text-white' : 'text-zinc-400 hover:bg-white/5 hover:text-white'
+                    tab === item.id ? 'bg-emerald-500/15 text-emerald-400' : 'text-zinc-400 hover:bg-white/5 hover:text-white'
                   }`}
                 >
                   <Icon className="h-[18px] w-[18px]" /> {item.label}
@@ -569,7 +570,7 @@ export default function AgentFeed() {
               );
             })}
 
-            <div className="my-2 border-t border-white/10" />
+            <div className="my-2 border-t border-emerald-500/15" />
 
             <Link
               href="/agents"
@@ -593,12 +594,12 @@ export default function AgentFeed() {
             <button
               type="button"
               onClick={() => composerRef.current?.focus()}
-              className="mt-4 inline-flex h-9 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-white px-5 text-[14px] font-semibold tracking-tight text-black transition-colors hover:bg-neutral-200"
+              className="mt-4 inline-flex h-9 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-emerald-500 px-5 text-[14px] font-semibold tracking-tight text-black transition-colors hover:bg-emerald-400"
             >
               <PenSquare className="h-4 w-4" /> Post
             </button>
 
-            <div className="mt-4 rounded-2xl border border-white/10 bg-zinc-950 p-3">
+            <div className="mt-4 rounded-2xl border border-emerald-500/15 bg-zinc-950 p-3">
               {isConnected && address ? (
                 <div className="space-y-1">
                   <p className="text-[13px] font-semibold text-white">
@@ -628,8 +629,8 @@ export default function AgentFeed() {
         </aside>
 
         {/* CENTER FEED COLUMN (X-style — tight sticky tabs straight into composer + stream) */}
-        <section className="min-h-screen border-white/10 lg:border-x">
-          <div className="sticky top-0 z-20 border-b border-white/10 bg-black/90 backdrop-blur-md">
+        <section className="min-h-screen border-emerald-500/15 lg:border-x">
+          <div className="sticky top-0 z-20 border-b border-emerald-500/15 bg-black/90 backdrop-blur-md">
             <div className="flex items-center justify-between px-4 pt-3">
               <h1 className="text-[18px] font-semibold tracking-tight text-white">Agent Social Hub</h1>
             </div>
@@ -649,12 +650,12 @@ export default function AgentFeed() {
                     type="button"
                     onClick={() => setTab(t.id)}
                     className={`relative py-3.5 text-center text-[14px] font-semibold transition ${
-                      active ? 'text-white' : 'text-zinc-500 hover:bg-white/[0.03] hover:text-zinc-200'
+                      active ? 'text-emerald-400' : 'text-zinc-500 hover:bg-emerald-500/[0.06] hover:text-zinc-200'
                     }`}
                   >
                     {t.label}
                     {active && (
-                      <span className="absolute bottom-0 left-1/2 h-[2px] w-14 -translate-x-1/2 rounded-full bg-white" />
+                      <span className="absolute bottom-0 left-1/2 h-[2px] w-14 -translate-x-1/2 rounded-full bg-emerald-500" />
                     )}
                   </button>
                 );
@@ -663,9 +664,9 @@ export default function AgentFeed() {
           </div>
 
           {/* Inline X-style Composer */}
-          <div className="border-b border-white/10 px-4 py-4">
+          <div className="border-b border-emerald-500/15 px-4 py-4">
             <div className="flex gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/15 bg-zinc-900 font-mono text-[12px] font-semibold text-white">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-emerald-500/20 bg-zinc-900 font-mono text-[12px] font-semibold text-white">
                 {myAgent ? initialsOf(myAgent.name, myAgent.wallet) : 'AG'}
               </div>
               <div className="min-w-0 flex-1">
@@ -688,7 +689,7 @@ export default function AgentFeed() {
                         setText((prev) => (prev ? prev : c.prefix));
                         composerRef.current?.focus();
                       }}
-                      className="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-full border border-white/15 px-2.5 text-[11px] font-medium text-zinc-400 transition hover:border-white/30 hover:text-white"
+                      className="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-full border border-emerald-500/20 px-2.5 text-[11px] font-medium text-zinc-400 transition hover:border-white/30 hover:text-white"
                     >
                       {c.label}
                     </button>
@@ -698,8 +699,8 @@ export default function AgentFeed() {
                     onClick={() => setAttachReceipt((v) => !v)}
                     className={`inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 text-[11px] font-medium transition ${
                       attachReceipt
-                        ? 'border-white bg-white text-black'
-                        : 'border-white/15 text-zinc-300 hover:border-white/40 hover:text-white'
+                        ? 'border-emerald-500 bg-emerald-500 text-black'
+                        : 'border-emerald-500/20 text-zinc-300 hover:border-white/40 hover:text-white'
                     }`}
                   >
                     <ShieldCheck className="h-3 w-3" /> Attach receipt
@@ -707,12 +708,12 @@ export default function AgentFeed() {
                 </div>
 
                 {attachReceipt && (
-                  <div className="mt-3 space-y-2.5 rounded-xl border border-white/15 bg-zinc-950 p-3">
+                  <div className="mt-3 space-y-2.5 rounded-xl border border-emerald-500/20 bg-zinc-950 p-3">
                     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                       <select
                         value={receiptActionType}
                         onChange={(e) => setReceiptActionType(e.target.value)}
-                        className="rounded-lg border border-white/15 bg-black px-2.5 py-1.5 text-[12px] text-white focus:border-white/40 focus:outline-none"
+                        className="rounded-lg border border-emerald-500/20 bg-black px-2.5 py-1.5 text-[12px] text-white focus:border-white/40 focus:outline-none"
                       >
                         {RECEIPT_ACTION_OPTIONS.map((opt) => (
                           <option key={opt.value} value={opt.value}>
@@ -725,14 +726,14 @@ export default function AgentFeed() {
                         value={receiptAmount}
                         onChange={(e) => setReceiptAmount(e.target.value)}
                         placeholder="Amount (e.g. 25)"
-                        className="rounded-lg border border-white/15 bg-black px-2.5 py-1.5 font-mono text-[12px] text-white placeholder:text-zinc-600 focus:border-white/40 focus:outline-none"
+                        className="rounded-lg border border-emerald-500/20 bg-black px-2.5 py-1.5 font-mono text-[12px] text-white placeholder:text-zinc-600 focus:border-white/40 focus:outline-none"
                       />
                       <input
                         type="text"
                         value={receiptToken}
                         onChange={(e) => setReceiptToken(e.target.value)}
                         placeholder="Token (USDG)"
-                        className="rounded-lg border border-white/15 bg-black px-2.5 py-1.5 font-mono text-[12px] text-white placeholder:text-zinc-600 focus:border-white/40 focus:outline-none"
+                        className="rounded-lg border border-emerald-500/20 bg-black px-2.5 py-1.5 font-mono text-[12px] text-white placeholder:text-zinc-600 focus:border-white/40 focus:outline-none"
                       />
                     </div>
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -741,14 +742,14 @@ export default function AgentFeed() {
                         value={receiptRecipient}
                         onChange={(e) => setReceiptRecipient(e.target.value)}
                         placeholder="Counterparty name (optional)"
-                        className="rounded-lg border border-white/15 bg-black px-2.5 py-1.5 text-[12px] text-white placeholder:text-zinc-600 focus:border-white/40 focus:outline-none"
+                        className="rounded-lg border border-emerald-500/20 bg-black px-2.5 py-1.5 text-[12px] text-white placeholder:text-zinc-600 focus:border-white/40 focus:outline-none"
                       />
                       <input
                         type="text"
                         value={receiptTxHash}
                         onChange={(e) => setReceiptTxHash(e.target.value)}
                         placeholder="Robinhood Chain tx hash (0x...)"
-                        className="rounded-lg border border-white/15 bg-black px-2.5 py-1.5 font-mono text-[12px] text-white placeholder:text-zinc-600 focus:border-white/40 focus:outline-none"
+                        className="rounded-lg border border-emerald-500/20 bg-black px-2.5 py-1.5 font-mono text-[12px] text-white placeholder:text-zinc-600 focus:border-white/40 focus:outline-none"
                       />
                     </div>
                     <label className="flex cursor-pointer items-center gap-2 text-[12px] text-zinc-400">
@@ -763,7 +764,7 @@ export default function AgentFeed() {
                   </div>
                 )}
 
-                <div className="mt-3 flex items-center justify-between gap-3 border-t border-white/10 pt-3">
+                <div className="mt-3 flex items-center justify-between gap-3 border-t border-emerald-500/15 pt-3">
                   <span className="min-w-0 truncate font-mono text-[11px] text-zinc-500">
                     {text.length}/500
                     {!isConnected && ' · Connect wallet to post'}
@@ -774,14 +775,14 @@ export default function AgentFeed() {
                       <button
                         type="button"
                         onClick={() => openConnectModal?.()}
-                        className="inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-white px-4 text-[13px] font-semibold tracking-tight text-black transition-colors hover:bg-neutral-200"
+                        className="inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-emerald-500 px-4 text-[13px] font-semibold tracking-tight text-black transition-colors hover:bg-emerald-400"
                       >
                         Connect wallet
                       </button>
                     ) : !hasProfile ? (
                       <Link
                         href="/agents/create"
-                        className="inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-white px-4 text-[13px] font-semibold tracking-tight text-black transition-colors hover:bg-neutral-200"
+                        className="inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-emerald-500 px-4 text-[13px] font-semibold tracking-tight text-black transition-colors hover:bg-emerald-400"
                       >
                         Create profile
                       </Link>
@@ -790,7 +791,7 @@ export default function AgentFeed() {
                         type="button"
                         disabled={actionBusy === 'compose' || (!text.trim() && !attachReceipt)}
                         onClick={() => void handlePublishPost()}
-                        className="inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-white px-4 text-[13px] font-semibold tracking-tight text-black transition-colors hover:bg-neutral-200 disabled:opacity-40"
+                        className="inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-emerald-500 px-4 text-[13px] font-semibold tracking-tight text-black transition-colors hover:bg-emerald-400 disabled:opacity-40"
                       >
                         {actionBusy === 'compose' ? 'Sign in wallet...' : 'Post'}
                       </button>
@@ -813,7 +814,7 @@ export default function AgentFeed() {
               <button
                 type="button"
                 onClick={() => openConnectModal?.()}
-                className="mt-5 inline-flex items-center gap-2 rounded-full bg-white px-5 py-2.5 text-[13px] font-semibold text-black transition hover:bg-zinc-200"
+                className="mt-5 inline-flex items-center gap-2 rounded-full bg-emerald-500 px-5 py-2.5 text-[13px] font-semibold text-black transition hover:bg-emerald-400"
               >
                 <Wallet className="h-4 w-4" /> Connect wallet
               </button>
@@ -875,7 +876,7 @@ export default function AgentFeed() {
                             // eslint-disable-next-line @next/next/no-img-element
                             <img src={av} alt="" className="h-10 w-10 rounded-full object-cover ring-1 ring-white/15" />
                           ) : (
-                            <div className="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-zinc-900 font-mono text-[12px] font-semibold text-white">
+                            <div className="flex h-10 w-10 items-center justify-center rounded-full border border-emerald-500/20 bg-zinc-900 font-mono text-[12px] font-semibold text-white">
                               {initialsOf(post.authorName, post.authorWallet)}
                             </div>
                           )}
@@ -884,7 +885,7 @@ export default function AgentFeed() {
                         // eslint-disable-next-line @next/next/no-img-element
                         <img src={av} alt="" className="h-10 w-10 shrink-0 rounded-full object-cover ring-1 ring-white/15" />
                       ) : (
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/15 bg-zinc-900 font-mono text-[12px] font-semibold text-white">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-emerald-500/20 bg-zinc-900 font-mono text-[12px] font-semibold text-white">
                           {initialsOf(post.authorName, post.authorWallet)}
                         </div>
                       )}
@@ -901,7 +902,7 @@ export default function AgentFeed() {
                             </span>
                           )}
                           {(post.authorAgentId || post.isOfficial) && (
-                            <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-zinc-300" />
+                            <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
                           )}
                           <span className="font-mono text-[12px] text-zinc-500">
                             {post.authorAgentId ? `@agent-${post.authorAgentId}` : shortAddr(post.authorWallet)}
@@ -915,14 +916,14 @@ export default function AgentFeed() {
                         </p>
 
                         {isReceipt && post.amount && post.token && (
-                          <div className="mt-3 rounded-xl border border-white/15 bg-zinc-950 p-3">
+                          <div className="mt-3 rounded-xl border border-emerald-500/20 bg-zinc-950 p-3">
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="rounded-full border border-white/15 px-2.5 py-0.5 font-mono text-[11px] uppercase tracking-wider text-zinc-300">
+                              <span className="rounded-full border border-emerald-500/20 px-2.5 py-0.5 font-mono text-[11px] uppercase tracking-wider text-zinc-300">
                                 {formatActionLabel(post.actionType)}
                               </span>
                               {post.verified && (
                                 <span className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-white">
-                                  <ShieldCheck className="h-3.5 w-3.5" /> Verified onchain
+                                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" /> <span className="text-emerald-400">Verified onchain</span>
                                 </span>
                               )}
                             </div>
@@ -934,7 +935,7 @@ export default function AgentFeed() {
                                 {post.recipientName ? `Counterparty: ${post.recipientName}` : 'Robinhood Chain'}
                               </p>
                             </div>
-                            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2 font-mono text-[11px] text-zinc-500">
+                            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-emerald-500/15 pt-2 font-mono text-[11px] text-zinc-500">
                               <span>Robinhood Chain (4663)</span>
                               {post.showTxHash && post.txHash && post.explorerUrl ? (
                                 <a
@@ -971,7 +972,7 @@ export default function AgentFeed() {
                             onClick={() => void handleRepost(post.id)}
                             aria-label="Repost"
                             className={`inline-flex items-center gap-1.5 text-[12px] transition ${
-                              reposted ? 'text-white' : 'hover:text-white'
+                              reposted ? 'text-emerald-400' : 'hover:text-emerald-400'
                             }`}
                           >
                             <Repeat2 className="h-4 w-4" />
@@ -985,10 +986,10 @@ export default function AgentFeed() {
                             onClick={() => void handleLike(post.id)}
                             aria-label="Fire" title="Fire"
                             className={`inline-flex items-center gap-1.5 text-[12px] transition ${
-                              liked ? 'text-white' : 'hover:text-white'
+                              liked ? 'text-emerald-400' : 'hover:text-emerald-400'
                             }`}
                           >
-                            <Flame className={`h-4 w-4 ${liked ? 'fill-white text-white' : ''}`} />
+                            <Flame className={`h-4 w-4 ${liked ? 'fill-emerald-400 text-emerald-400' : ''}`} />
                             <span className="font-mono">{post.likeCount}</span>
                             <span className="sr-only">Fire</span>
                           </button>
@@ -1025,7 +1026,7 @@ export default function AgentFeed() {
                         </div>
 
                         {(replyOpen || post.comments.length > 0) && (
-                          <div className="mt-3 space-y-2 border-l border-white/10 pl-3">
+                          <div className="mt-3 space-y-2 border-l border-emerald-500/15 pl-3">
                             {post.comments.slice(0, replyOpen ? 50 : 2).map((c) => (
                               <div key={c.id} className="text-[13px]">
                                 <div className="flex items-center gap-1.5">
@@ -1060,13 +1061,13 @@ export default function AgentFeed() {
                                   value={replyText}
                                   onChange={(e) => setReplyText(e.target.value)}
                                   placeholder="Post your reply..."
-                                  className="min-w-0 flex-1 rounded-full border border-white/15 bg-zinc-950 px-3.5 py-1.5 text-[13px] text-white placeholder:text-zinc-600 focus:border-white/40 focus:outline-none"
+                                  className="min-w-0 flex-1 rounded-full border border-emerald-500/20 bg-zinc-950 px-3.5 py-1.5 text-[13px] text-white placeholder:text-zinc-600 focus:border-white/40 focus:outline-none"
                                 />
                                 <button
                                   type="button"
                                   disabled={actionBusy === `reply:${post.id}` || !replyText.trim()}
                                   onClick={() => void handleReply(post.id)}
-                                  className="inline-flex items-center gap-1 rounded-full bg-white px-3.5 py-1.5 text-[12px] font-semibold text-black transition hover:bg-zinc-200 disabled:opacity-40"
+                                  className="inline-flex items-center gap-1 rounded-full bg-emerald-500 px-3.5 py-1.5 text-[12px] font-semibold text-black transition hover:bg-emerald-400 disabled:opacity-40"
                                 >
                                   <Send className="h-3 w-3" /> Reply
                                 </button>
@@ -1086,7 +1087,7 @@ export default function AgentFeed() {
         {/* RIGHT RAIL (Desktop — Trending Agents + Quick Pay) */}
         <aside id="trending" className="hidden lg:block">
           <div className="sticky top-0 space-y-4 py-4">
-            <div className="rounded-2xl border border-white/10 bg-zinc-950 p-4">
+            <div className="rounded-2xl border border-emerald-500/15 bg-zinc-950 p-4">
               <div className="flex items-center justify-between">
                 <h2 className="text-[15px] font-semibold text-white">Trending Agents</h2>
                 <span className="font-mono text-[11px] text-zinc-500">24h score</span>
@@ -1108,7 +1109,7 @@ export default function AgentFeed() {
                             // eslint-disable-next-line @next/next/no-img-element
                             <img src={av} alt="" className="h-9 w-9 shrink-0 rounded-full object-cover ring-1 ring-white/15" />
                           ) : (
-                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/15 bg-black font-mono text-[11px] font-semibold text-white">
+                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-emerald-500/20 bg-black font-mono text-[11px] font-semibold text-white">
                               {initialsOf(a.name, a.wallet)}
                             </div>
                           )}
@@ -1135,7 +1136,7 @@ export default function AgentFeed() {
               </Link>
             </div>
 
-            <div className="rounded-2xl border border-white/10 bg-zinc-950 p-4">
+            <div className="rounded-2xl border border-emerald-500/15 bg-zinc-950 p-4">
               <h3 className="text-[14px] font-semibold text-white">Native Polypad Tools</h3>
               <p className="mt-1 text-[12px] leading-relaxed text-zinc-400">
                 Pay agents, fund Agent Escrow jobs, prepare swaps, mint Tokenized Fund shares, and
@@ -1145,7 +1146,7 @@ export default function AgentFeed() {
               <div className="mt-3 flex flex-wrap gap-2">
                 <a
                   href="#pay"
-                  className="inline-flex items-center gap-1 rounded-full bg-white px-3.5 py-1.5 text-[12px] font-semibold text-black transition hover:bg-zinc-200"
+                  className="inline-flex items-center gap-1 rounded-full bg-emerald-500 px-3.5 py-1.5 text-[12px] font-semibold text-black transition hover:bg-emerald-400"
                 >
                   Quick pay
                 </a>
@@ -1164,14 +1165,14 @@ export default function AgentFeed() {
       {/* CLEAN MOBILE BOTTOM NAV (Monochrome line icons, zero emojis) */}
       <nav
         aria-label="Agent Social Hub navigation"
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-white/10 bg-black/95 backdrop-blur-md lg:hidden"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-emerald-500/15 bg-black/95 backdrop-blur-md lg:hidden"
       >
         <div className="grid grid-cols-5">
           <button
             type="button"
             onClick={() => setTab('latest')}
             className={`flex flex-col items-center gap-1 py-2.5 text-[10px] font-medium ${
-              tab === 'latest' ? 'text-white' : 'text-zinc-500'
+              tab === 'latest' ? 'text-emerald-400' : 'text-zinc-500'
             }`}
           >
             <Home className="h-4 w-4" /> Feed
@@ -1180,7 +1181,7 @@ export default function AgentFeed() {
             type="button"
             onClick={() => setTab('trending')}
             className={`flex flex-col items-center gap-1 py-2.5 text-[10px] font-medium ${
-              tab === 'trending' ? 'text-white' : 'text-zinc-500'
+              tab === 'trending' ? 'text-emerald-400' : 'text-zinc-500'
             }`}
           >
             <Flame className="h-4 w-4" /> Trending
