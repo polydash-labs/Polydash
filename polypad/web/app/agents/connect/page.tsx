@@ -37,6 +37,25 @@ export default function AgentConnectPage() {
         <pre className="mt-5 overflow-x-auto whitespace-pre-wrap rounded-2xl border border-emerald-500/15 bg-black/50 p-4 font-mono text-[12px] leading-relaxed text-zinc-200">
           {CONNECT_MARKDOWN}
         </pre>
+
+        <div className="mt-5 flex flex-wrap items-center gap-3">
+          <a
+            href="https://glama.ai/mcp/connectors/family.polypad/polypad"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex h-9 items-center whitespace-nowrap rounded-full border border-emerald-500/30 px-3 text-[13px] font-semibold text-emerald-400 hover:bg-emerald-500/10"
+          >
+            Polypad on Glama
+          </a>
+          <a href="https://aiagentsdirectory.com" target="_blank" rel="noopener noreferrer">
+            <img
+              src="https://aiagentsdirectory.com/featured-badge.svg"
+              alt="Featured on AI Agents Directory"
+              width={200}
+              height={50}
+            />
+          </a>
+        </div>
       </main>
     </div>
   );

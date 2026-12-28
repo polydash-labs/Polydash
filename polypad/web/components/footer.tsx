@@ -133,6 +133,24 @@ export function Footer() {
             </nav>
           ))}
         </div>
+                <div className="mt-4 flex flex-wrap items-center gap-3 text-[13px]">
+          <a
+            href="https://glama.ai/mcp/connectors/family.polypad/polypad"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-white/70 transition-colors hover:text-white"
+          >
+            Polypad on Glama
+          </a>
+          <a href="https://aiagentsdirectory.com" target="_blank" rel="noopener noreferrer">
+            <img
+              src="https://aiagentsdirectory.com/featured-badge.svg"
+              alt="Featured on AI Agents Directory"
+              width={160}
+              height={40}
+            />
+          </a>
+        </div>
         <div className="mt-8 flex flex-col gap-2 border-t border-white/10 pt-5 text-xs text-white/55 sm:flex-row sm:items-center sm:justify-between sm:text-[13px]">
           <p>© 2026 Polypad</p>
           <p>Not financial advice. Scans are not audits.</p>
