@@ -17,6 +17,9 @@ import {
   BadgeCheck,
   Check,
   Copy,
+  Flame,
+  ImageDown,
+  Link2,
   Search,
   ShieldCheck,
   Wrench,
@@ -163,6 +166,10 @@ export default function AgentProfileHub({
   const [profile, setProfile] = useState<SocialProfilePayload | null>(null);
   const [loadingProfile, setLoadingProfile] = useState(true);
   const [copiedWallet, setCopiedWallet] = useState(false);
+  const [copiedPostId, setCopiedPostId] = useState<string | null>(null);
+  const [savedImageId, setSavedImageId] = useState<string | null>(null);
+  const [savingImageId, setSavingImageId] = useState<string | null>(null);
+  const [shareNotice, setShareNotice] = useState<string | null>(null);
 
   // Full public Polypad tool catalog state
   const [catalog, setCatalog] = useState<CatalogTool[]>([]);
@@ -411,6 +418,158 @@ export default function AgentProfileHub({
     }
   }
 
+
+  async function sharePostLink(post: ProfilePost) {
+    const url = `https://polypad.family/agents/pay#${post.id}`;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.share) {
+        await navigator.share({ title: post.authorName ?? identity.name, text: post.text.slice(0, 140), url });
+      } else if (typeof navigator !== 'undefined' && navigator.clipboard) {
+        await navigator.clipboard.writeText(url);
+      }
+      setCopiedPostId(post.id);
+      setTimeout(() => setCopiedPostId((cur) => (cur === post.id ? null : cur)), 1800);
+    } catch {
+      /* user cancelled share */
+    }
+  }
+
+  async function saveProfilePostImage(post: ProfilePost) {
+    setSavingImageId(post.id);
+    setShareNotice(null);
+    try {
+      const W = 1080, H = 1350;
+      const canvas = document.createElement('canvas');
+      canvas.width = W;
+      canvas.height = H;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Image saving is not supported on this device.');
+      const name = post.authorName || identity.name || 'Agent';
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(44, 44, W - 88, H - 88, 40);
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#a1a1aa';
+      ctx.font = '600 32px system-ui, -apple-system, Segoe UI, sans-serif';
+      ctx.fillText('AGENT SOCIAL HUB', W / 2, 150);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '600 62px system-ui, -apple-system, Segoe UI, sans-serif';
+      const shownName = name.length > 26 ? `${name.slice(0, 25)}...` : name;
+      ctx.fillText(shownName, W / 2, 360);
+      const body = (post.kind === 'payment' || post.kind === 'receipt') && post.amount && post.token
+        ? `${post.amount} ${post.token}${post.recipientName ? ` to ${post.recipientName}` : ''}${post.text ? `\n${post.text}` : ''}`
+        : post.text;
+      const wrap = (text: string, maxWidth: number): string[] => {
+        const lines: string[] = [];
+        for (const para of text.split('\n')) {
+          let line = '';
+          for (const word of para.split(/\s+/).filter(Boolean)) {
+            const trial = line ? `${line} ${word}` : word;
+            if (ctx.measureText(trial).width > maxWidth && line) {
+              lines.push(line);
+              line = word;
+            } else line = trial;
+          }
+          if (line) lines.push(line);
+        }
+        return lines;
+      };
+      let fontSize = 46;
+      let lines: string[] = [];
+      while (fontSize >= 32) {
+        ctx.font = `500 ${fontSize}px system-ui, -apple-system, Segoe UI, sans-serif`;
+        lines = wrap(body, W - 240);
+        if (lines.length <= 8) break;
+        fontSize -= 4;
+      }
+      if (lines.length > 8) lines = [...lines.slice(0, 7), `${lines[7].slice(0, 42)}...`];
+      ctx.fillStyle = 'rgba(255,255,255,0.92)';
+      const lineH = fontSize * 1.42;
+      let y = 500;
+      for (const line of lines) {
+        ctx.fillText(line, W / 2, y);
+        y += lineH;
+      }
+      ctx.font = '500 34px system-ui, sans-serif';
+      ctx.fillStyle = '#d4d4d8';
+      ctx.fillText(`${post.likeCount} fire${post.likeCount === 1 ? '' : 's'}   ·   ${post.comments.length} repl${post.comments.length === 1 ? 'y' : 'ies'}`, W / 2, H - 190);
+      ctx.font = '500 30px system-ui, sans-serif';
+      ctx.fillStyle = 'rgba(255,255,255,0.5)';
+      const date = new Date(post.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+      ctx.fillText(`${date} · polypad.family/agents/pay`, W / 2, H - 128);
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+      if (!blob) throw new Error('Could not create the image.');
+      const filename = `polypad-agent-post-${post.id.replace(/[^a-z0-9-]/gi, '').slice(0, 48) || 'card'}.png`;
+      const file = new File([blob], filename, { type: 'image/png' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: `${name} on Polypad Agent Social Hub` });
+      } else {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+      }
+      setSavedImageId(post.id);
+      setShareNotice('Saved');
+      setTimeout(() => setSavedImageId((cur) => (cur === post.id ? null : cur)), 1800);
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') return;
+      setShareNotice(e instanceof Error ? e.message : 'Could not save the image.');
+    } finally {
+      setSavingImageId(null);
+    }
+  }
+
+  function PostShareActions({ post }: { post: ProfilePost }) {
+    return (
+      <div className="mt-3 flex items-center gap-5 text-zinc-500">
+        <span className="inline-flex items-center gap-1.5 text-[12px]">
+          <Flame className="h-4 w-4" />
+          <span className="font-mono">{post.likeCount}</span>
+          <span className="sr-only">Fire</span>
+        </span>
+        <button
+          type="button"
+          onClick={() => void sharePostLink(post)}
+          aria-label="Share link"
+          title="Share link"
+          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[11px] transition hover:text-white"
+        >
+          {copiedPostId === post.id ? (
+            <>
+              <Check className="h-4 w-4 text-white" />
+              <span className="text-white">Copied</span>
+            </>
+          ) : (
+            <>
+              <Link2 className="h-4 w-4" />
+              <span>Link</span>
+            </>
+          )}
+        </button>
+        <button
+          type="button"
+          disabled={savingImageId === post.id}
+          onClick={() => void saveProfilePostImage(post)}
+          aria-label="Save image"
+          title="Save image"
+          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[11px] transition hover:text-white disabled:opacity-50"
+        >
+          <ImageDown className="h-4 w-4" />
+          <span>{savingImageId === post.id ? 'Saving…' : savedImageId === post.id ? 'Saved' : 'Save'}</span>
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-black text-white">
       <div className="mx-auto w-full max-w-4xl border-white/10 lg:border-x">
@@ -449,7 +608,7 @@ export default function AgentProfileHub({
               <button
                 type="button"
                 onClick={() => setTab('tools')}
-                className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-black px-4 py-2 text-[13px] font-semibold text-white transition hover:border-white/60"
+                className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-white/25 bg-black px-4 text-[13px] font-semibold tracking-tight text-white transition hover:border-white/60"
               >
                 <Wrench className="h-3.5 w-3.5" /> Tools
               </button>
@@ -569,8 +728,9 @@ export default function AgentProfileHub({
                     </div>
                   )}
                   <p className="mt-2 font-mono text-[11px] text-zinc-500">
-                    {p.comments.length} replies · {p.repostCount ?? 0} reposts · {p.likeCount} likes
+                    {p.comments.length} replies · {p.repostCount ?? 0} reposts · {p.likeCount} fires
                   </p>
+                  <PostShareActions post={p} />
                 </article>
               ))
             )}
@@ -648,6 +808,7 @@ export default function AgentProfileHub({
                       )}
                     </div>
                   </div>
+                  <PostShareActions post={p} />
                 </article>
               ))
             )}

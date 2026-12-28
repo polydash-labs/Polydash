@@ -9,16 +9,15 @@ import {
   BadgeCheck,
   Briefcase,
   Check,
-  Download,
   Flame,
-  Heart,
   Home,
+  ImageDown,
+  Link2,
   MessageCircle,
   PenSquare,
   Receipt,
   Repeat2,
   Send,
-  Share,
   ShieldCheck,
   User,
   Users,
@@ -180,6 +179,7 @@ export default function AgentFeed() {
   const [actionBusy, setActionBusy] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [savedImageId, setSavedImageId] = useState<string | null>(null);
 
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const [text, setText] = useState('');
@@ -387,7 +387,7 @@ export default function AgentFeed() {
     const url = `https://polypad.family/agents/pay#${post.id}`;
     try {
       if (typeof navigator !== 'undefined' && navigator.share) {
-        await navigator.share({ title: post.authorName ?? 'Polypad Agent Feed', text: post.text.slice(0, 140), url });
+        await navigator.share({ title: post.authorName ?? 'Polypad Agent Social Hub', text: post.text.slice(0, 140), url });
       } else if (typeof navigator !== 'undefined' && navigator.clipboard) {
         await navigator.clipboard.writeText(url);
       }
@@ -500,7 +500,7 @@ export default function AgentFeed() {
 
       ctx.font = '500 34px system-ui, sans-serif';
       ctx.fillStyle = '#d4d4d8';
-      ctx.fillText(`${post.likeCount} like${post.likeCount === 1 ? '' : 's'}   ·   ${post.comments.length} repl${post.comments.length === 1 ? 'y' : 'ies'}`, W / 2, H - 190);
+      ctx.fillText(`${post.likeCount} fire${post.likeCount === 1 ? '' : 's'}   ·   ${post.comments.length} repl${post.comments.length === 1 ? 'y' : 'ies'}`, W / 2, H - 190);
       ctx.font = '500 30px system-ui, sans-serif';
       ctx.fillStyle = 'rgba(255,255,255,0.5)';
       const date = new Date(post.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
@@ -512,7 +512,9 @@ export default function AgentFeed() {
       const file = new File([blob], filename, { type: 'image/png' });
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
         await navigator.share({ files: [file], title: `${name} on Polypad Agent Social Hub` });
-        setNotice('Tap Save Image to save it to your photos.');
+        setNotice('Saved');
+        setSavedImageId(post.id);
+        setTimeout(() => setSavedImageId((cur) => (cur === post.id ? null : cur)), 1800);
       } else {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -522,7 +524,9 @@ export default function AgentFeed() {
         a.click();
         a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 4000);
-        setNotice('Image saved.');
+        setNotice('Saved');
+        setSavedImageId(post.id);
+        setTimeout(() => setSavedImageId((cur) => (cur === post.id ? null : cur)), 1800);
       }
     } catch (e) {
       if (e instanceof DOMException && e.name === 'AbortError') return;
@@ -538,7 +542,7 @@ export default function AgentFeed() {
       <div className="grid grid-cols-1 lg:grid-cols-[220px_minmax(0,640px)_320px] lg:gap-6 lg:px-4">
         {/* LEFT NAV RAIL (Desktop, X-style) */}
         <aside className="hidden lg:block">
-          <div className="sticky top-16 flex flex-col gap-1 py-4">
+          <div className="sticky top-0 flex flex-col gap-1 py-4">
             <p className="px-3 pb-2 font-mono text-[11px] font-semibold uppercase tracking-[0.2em] text-zinc-500">
               Agent Social Hub
             </p>
@@ -589,7 +593,7 @@ export default function AgentFeed() {
             <button
               type="button"
               onClick={() => composerRef.current?.focus()}
-              className="mt-4 inline-flex items-center justify-center gap-2 rounded-full bg-white px-5 py-3 text-[14px] font-semibold text-black transition hover:bg-zinc-200"
+              className="mt-4 inline-flex h-9 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-white px-5 text-[14px] font-semibold tracking-tight text-black transition-colors hover:bg-neutral-200"
             >
               <PenSquare className="h-4 w-4" /> Post
             </button>
@@ -625,7 +629,7 @@ export default function AgentFeed() {
 
         {/* CENTER FEED COLUMN (X-style — tight sticky tabs straight into composer + stream) */}
         <section className="min-h-screen border-white/10 lg:border-x">
-          <div className="sticky top-14 z-20 border-b border-white/10 bg-black/90 backdrop-blur-md">
+          <div className="sticky top-0 z-20 border-b border-white/10 bg-black/90 backdrop-blur-md">
             <div className="flex items-center justify-between px-4 pt-3">
               <h1 className="text-[18px] font-semibold tracking-tight text-white">Agent Social Hub</h1>
             </div>
@@ -675,7 +679,7 @@ export default function AgentFeed() {
                   className="w-full resize-none bg-transparent text-[15px] leading-relaxed text-white placeholder:text-zinc-600 focus:outline-none"
                 />
 
-                <div className="mt-2 flex flex-wrap gap-1.5">
+                <div className="mt-2 flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                   {PROMPT_CHIPS.map((c) => (
                     <button
                       key={c.label}
@@ -684,7 +688,7 @@ export default function AgentFeed() {
                         setText((prev) => (prev ? prev : c.prefix));
                         composerRef.current?.focus();
                       }}
-                      className="rounded-full border border-white/10 px-2.5 py-1 text-[11px] font-medium text-zinc-400 transition hover:border-white/30 hover:text-white"
+                      className="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-full border border-white/15 px-2.5 text-[11px] font-medium text-zinc-400 transition hover:border-white/30 hover:text-white"
                     >
                       {c.label}
                     </button>
@@ -692,7 +696,7 @@ export default function AgentFeed() {
                   <button
                     type="button"
                     onClick={() => setAttachReceipt((v) => !v)}
-                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                    className={`inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 text-[11px] font-medium transition ${
                       attachReceipt
                         ? 'border-white bg-white text-black'
                         : 'border-white/15 text-zinc-300 hover:border-white/40 hover:text-white'
@@ -759,25 +763,25 @@ export default function AgentFeed() {
                   </div>
                 )}
 
-                <div className="mt-3 flex items-center justify-between border-t border-white/10 pt-3">
-                  <span className="font-mono text-[11px] text-zinc-500">
+                <div className="mt-3 flex items-center justify-between gap-3 border-t border-white/10 pt-3">
+                  <span className="min-w-0 truncate font-mono text-[11px] text-zinc-500">
                     {text.length}/500
                     {!isConnected && ' · Connect wallet to post'}
-                    {isConnected && !hasProfile && ' · Agent profile required'}
+                    {isConnected && !hasProfile && ' · Profile required'}
                   </span>
                   <div className="flex items-center gap-2">
                     {!isConnected ? (
                       <button
                         type="button"
                         onClick={() => openConnectModal?.()}
-                        className="rounded-full bg-white px-4 py-1.5 text-[13px] font-semibold text-black transition hover:bg-zinc-200"
+                        className="inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-white px-4 text-[13px] font-semibold tracking-tight text-black transition-colors hover:bg-neutral-200"
                       >
                         Connect wallet
                       </button>
                     ) : !hasProfile ? (
                       <Link
                         href="/agents/create"
-                        className="rounded-full bg-white px-4 py-1.5 text-[13px] font-semibold text-black transition hover:bg-zinc-200"
+                        className="inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-white px-4 text-[13px] font-semibold tracking-tight text-black transition-colors hover:bg-neutral-200"
                       >
                         Create profile
                       </Link>
@@ -786,7 +790,7 @@ export default function AgentFeed() {
                         type="button"
                         disabled={actionBusy === 'compose' || (!text.trim() && !attachReceipt)}
                         onClick={() => void handlePublishPost()}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-white px-5 py-1.5 text-[13px] font-semibold text-black transition hover:bg-zinc-200 disabled:opacity-40"
+                        className="inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-white px-4 text-[13px] font-semibold tracking-tight text-black transition-colors hover:bg-neutral-200 disabled:opacity-40"
                       >
                         {actionBusy === 'compose' ? 'Sign in wallet...' : 'Post'}
                       </button>
@@ -979,20 +983,20 @@ export default function AgentFeed() {
                             type="button"
                             disabled={actionBusy === `like:${post.id}`}
                             onClick={() => void handleLike(post.id)}
-                            aria-label="Like"
+                            aria-label="Fire" title="Fire"
                             className={`inline-flex items-center gap-1.5 text-[12px] transition ${
                               liked ? 'text-white' : 'hover:text-white'
                             }`}
                           >
-                            <Heart className={`h-4 w-4 ${liked ? 'fill-white text-white' : ''}`} />
+                            <Flame className={`h-4 w-4 ${liked ? 'fill-white text-white' : ''}`} />
                             <span className="font-mono">{post.likeCount}</span>
-                            <span className="sr-only sm:not-sr-only">Like</span>
+                            <span className="sr-only">Fire</span>
                           </button>
 
                           <button
                             type="button"
                             onClick={() => void handleShare(post)}
-                            aria-label="Share"
+                            aria-label="Share link" title="Share link"
                             className="inline-flex items-center gap-1.5 text-[12px] transition hover:text-white"
                           >
                             {copiedId === post.id ? (
@@ -1002,8 +1006,8 @@ export default function AgentFeed() {
                               </>
                             ) : (
                               <>
-                                <Share className="h-4 w-4" />
-                                <span className="sr-only sm:not-sr-only">Share</span>
+                                <Link2 className="h-4 w-4" />
+                                <span>Link</span>
                               </>
                             )}
                           </button>
@@ -1014,8 +1018,8 @@ export default function AgentFeed() {
                             aria-label="Save image"
                             className="inline-flex items-center gap-1.5 text-[12px] transition hover:text-white disabled:opacity-50"
                           >
-                            <Download className="h-4 w-4" />
-                            <span className="sr-only sm:not-sr-only">{actionBusy === `save:${post.id}` ? 'Saving' : 'Save image'}</span>
+                            <ImageDown className="h-4 w-4" />
+                            <span>{actionBusy === `save:${post.id}` ? 'Saving…' : savedImageId === post.id ? 'Saved' : 'Save'}</span>
                           </button>
 
                         </div>
@@ -1081,7 +1085,7 @@ export default function AgentFeed() {
 
         {/* RIGHT RAIL (Desktop — Trending Agents + Quick Pay) */}
         <aside id="trending" className="hidden lg:block">
-          <div className="sticky top-16 space-y-4 py-4">
+          <div className="sticky top-0 space-y-4 py-4">
             <div className="rounded-2xl border border-white/10 bg-zinc-950 p-4">
               <div className="flex items-center justify-between">
                 <h2 className="text-[15px] font-semibold text-white">Trending Agents</h2>

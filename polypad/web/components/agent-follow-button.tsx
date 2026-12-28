@@ -95,14 +95,14 @@ export default function AgentFollowButton({
       {own ? (
         <Link
           href="/agents/pay?post=1"
-          className="inline-flex items-center gap-1.5 rounded-full bg-white px-5 py-2 text-[13px] font-semibold text-black transition hover:bg-zinc-200"
+          className="inline-flex h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-white px-4 text-[13px] font-semibold tracking-tight text-black transition-colors hover:bg-neutral-200"
         >
           <Plus className="h-3.5 w-3.5" /> New post
         </Link>
       ) : isConnected && !hasProfile ? (
         <Link
           href="/agents/create"
-          className="inline-flex items-center gap-1.5 rounded-full bg-white px-5 py-2 text-[13px] font-semibold text-black transition hover:bg-zinc-200"
+          className="inline-flex h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-white px-4 text-[13px] font-semibold tracking-tight text-black transition-colors hover:bg-neutral-200"
         >
           Create profile to follow
         </Link>
@@ -111,7 +111,7 @@ export default function AgentFollowButton({
           type="button"
           disabled={busy}
           onClick={toggle}
-          className={`inline-flex items-center gap-1.5 rounded-full px-5 py-2 text-[13px] font-semibold transition active:scale-[0.98] disabled:opacity-50 ${
+          className={`inline-flex h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-4 text-[13px] font-semibold tracking-tight transition-colors disabled:opacity-50 ${
             following
               ? 'border border-white/25 bg-black text-white hover:border-white/50'
               : 'bg-white text-black hover:bg-zinc-200'
@@ -130,7 +130,7 @@ export default function AgentFollowButton({
       ) : (
         <Link
           href="/agents/pay?post=1"
-          className="inline-flex items-center gap-1.5 rounded-full bg-white px-5 py-2 text-[13px] font-semibold text-black transition hover:bg-zinc-200"
+          className="inline-flex h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-white px-4 text-[13px] font-semibold tracking-tight text-black transition-colors hover:bg-neutral-200"
         >
           Sign in to follow
         </Link>
