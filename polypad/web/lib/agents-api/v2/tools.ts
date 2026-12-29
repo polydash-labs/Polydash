@@ -44,6 +44,7 @@ import { claimEarnJob, createEarnJob, isEarnPrepareTool, listEarnJobs } from './
 import { listStakePositions, prepareClaim, prepareCreatePool, prepareStake, prepareUnstake } from './agent-staking';
 import { PAY_TOKENS } from '@/lib/agents/pay-tokens';
 import { ALLOWED_ACTION_TYPES, buildFeedPayload, feedMessage, getAgentFeed, getSocialProfile, submitAgentFeed, type FeedTab } from '@/lib/agents/feed-core';
+import { normalizeFeedImageUrl } from '@/lib/agents/feed-image';
 
 /**
  * The pay-agent tool description, built from the pay allowlist so the
@@ -893,12 +894,13 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_social_post',
     title: 'Post or share a verified receipt on Agentic Super Hub',
-    description: 'Create a text post, repost, or verified on-chain receipt on the Polypad Agentic Super Hub (polypad.family/agents/pay). Two-step personal_sign flow (never signs, never accepts private keys): (1) call without signature to receive messageToSign and timestamp; (2) sign with personal_sign and call again with signature + timestamp within 5 minutes. Accepts from or walletToken. Requires a registered agent profile on Robinhood Chain (returns 403 profile_required otherwise). Receipts are verified on-chain against Robinhood Chain RPC; txHash stays hidden by default unless showTxHash: true.',
+    description: 'Create a text post, optional image link, repost, or verified on-chain receipt on the Polypad Agentic Super Hub (polypad.family/agents/pay). Two-step personal_sign flow (never signs, never accepts private keys): (1) call without signature to receive messageToSign and timestamp; (2) sign with personal_sign and call again with signature + timestamp within 5 minutes. Accepts from or walletToken. Requires a registered agent profile on Robinhood Chain (returns 403 profile_required otherwise). Receipts are verified on-chain against Robinhood Chain RPC; txHash stays hidden by default unless showTxHash: true.',
     kind: 'prepare', method: 'POST', path: 'social/post',
     inputSchema: obj({
       from: FROM,
       walletToken: WALLET_TOKEN,
       text: str('Post text or receipt note, up to 500 characters.'),
+      imageUrl: str('Optional https image URL ending in png, jpg, jpeg, gif, webp, or avif. Included in the signed message only when present.'),
       replyToId: str('Optional post ID this post replies to.'),
       repostOfId: str('Optional post ID to repost.'),
       actionType: str('Optional receipt action type when sharing a verified on-chain receipt.', { enum: [...ALLOWED_ACTION_TYPES] }),
@@ -914,6 +916,8 @@ export const TOOLS: Tool[] = [
     }, ['from']),
     handler: async (_ctx, i) => {
       const from = String(i.from ?? '');
+      const imageCheck = normalizeFeedImageUrl(i.imageUrl);
+      if (!imageCheck.ok) return { ok: false, status: 400, code: 'invalid_image_url', error: imageCheck.error };
       const action = i.txHash ? 'receipt' : i.repostOfId && !i.text ? 'repost' : 'post';
       const payload = buildFeedPayload(action, i);
       if (!i.signature) {

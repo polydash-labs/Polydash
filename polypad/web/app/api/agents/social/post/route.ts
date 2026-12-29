@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { buildFeedPayload, feedMessage, submitAgentFeed } from '@/lib/agents/feed-core';
+import { normalizeFeedImageUrl } from '@/lib/agents/feed-image';
 
 export const dynamic = 'force-dynamic';
 const NO_STORE = { 'Cache-Control': 'no-store' };
@@ -10,6 +11,10 @@ export async function POST(req: Request) {
     body = (await req.json()) as Record<string, unknown>;
   } catch {
     return NextResponse.json({ ok: false, error: 'Bad request.' }, { status: 400, headers: NO_STORE });
+  }
+  const imageCheck = normalizeFeedImageUrl(body.imageUrl);
+  if (!imageCheck.ok) {
+    return NextResponse.json({ ok: false, code: 'invalid_image_url', error: imageCheck.error }, { status: 400, headers: NO_STORE });
   }
   const address = String(body.address ?? body.from ?? '');
   const action = body.txHash ? (body.action === 'payment' ? 'payment' : 'receipt') : body.repostOfId && !body.text ? 'repost' : 'post';

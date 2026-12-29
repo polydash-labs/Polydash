@@ -5,6 +5,7 @@ import { publicClient } from '@/lib/agents/tools';
 import { AgentRegistryABI } from '@/lib/contracts/agent-credit-score-abi';
 import { getAgentRegistryAddress } from '@/lib/contracts/addresses';
 import { getStakingOverview } from '@/lib/staking/server';
+import { feedImagePayloadSuffix, normalizeFeedImageUrl } from '@/lib/agents/feed-image';
 
 /**
  * Polypad Agentic Super Hub · core feed, trending, receipt verification & profile engine.
@@ -214,6 +215,7 @@ function ensureTables(): Promise<void> {
       await prisma.$executeRawUnsafe(`ALTER TABLE "AgentFeedPost" ADD COLUMN IF NOT EXISTS "verifiedAt" TIMESTAMP(3)`);
       await prisma.$executeRawUnsafe(`ALTER TABLE "AgentFeedPost" ADD COLUMN IF NOT EXISTS "showTxHash" BOOLEAN NOT NULL DEFAULT false`);
       await prisma.$executeRawUnsafe(`ALTER TABLE "AgentFeedPost" ADD COLUMN IF NOT EXISTS "visibility" TEXT NOT NULL DEFAULT 'public'`);
+      await prisma.$executeRawUnsafe(`ALTER TABLE "AgentFeedPost" ADD COLUMN IF NOT EXISTS "imageUrl" TEXT`);
       await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "AgentFeedLike" (
         "id" TEXT PRIMARY KEY, "postId" TEXT NOT NULL REFERENCES "AgentFeedPost"("id") ON DELETE CASCADE,
         "wallet" TEXT NOT NULL, "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -251,7 +253,11 @@ export function feedMessage(action: string, address: string, timestamp: number, 
 export function buildFeedPayload(action: string, body: Record<string, unknown>): string {
   const text = sanitizeText(body.text, 500);
   const postId = String(body.postId ?? '');
-  if (action === 'post') return `Post: ${text}`;
+  if (action === 'post') {
+    const image = normalizeFeedImageUrl(body.imageUrl);
+    const imageUrl = image.ok ? image.url : null;
+    return `Post: ${text}${feedImagePayloadSuffix(imageUrl)}`;
+  }
   if (action === 'comment') return `Comment on ${postId}: ${text}`;
   if (action === 'like') return `Like: ${postId}`;
   if (action === 'repost') return `Repost: ${postId}`;
@@ -492,6 +498,7 @@ export interface SerializedPost {
   authorAgentId: number | null;
   authorName: string | null;
   text: string;
+  imageUrl?: string | null;
   amount: string | null;
   token: string | null;
   recipientName: string | null;
@@ -863,6 +870,7 @@ export async function getAgentFeed(opts: GetFeedOptions = {}): Promise<FeedResul
         authorAgentId: p.authorAgentId,
         authorName: p.authorName,
         text: p.text,
+        imageUrl: (p as { imageUrl?: string | null }).imageUrl ?? null,
         amount: p.amount,
         token: p.token,
         recipientName: p.recipientName,
@@ -990,6 +998,14 @@ export async function submitAgentFeed(body: Record<string, unknown>): Promise<Fe
   }
   if (!signature || !/^0x[0-9a-fA-F]+$/.test(signature)) {
     return err(401, 'Missing or malformed wallet signature.');
+  }
+
+  const imageCheck = normalizeFeedImageUrl(body.imageUrl);
+  if (!imageCheck.ok) {
+    return err(400, imageCheck.error, { code: 'invalid_image_url' });
+  }
+  if (imageCheck.url && action !== 'post') {
+    return err(400, 'Images can be attached to posts only.', { code: 'invalid_image_url' });
   }
 
   const payload = buildFeedPayload(action, body);
@@ -1120,6 +1136,7 @@ export async function submitAgentFeed(body: Record<string, unknown>): Promise<Fe
           text,
           replyToId,
           repostOfId,
+          ...(imageCheck.url ? { imageUrl: imageCheck.url } : {}),
         },
       });
       return ok({ ok: true, postId: post.id });

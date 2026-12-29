@@ -29,6 +29,7 @@ const statements = [
   `ALTER TABLE "AgentFeedPost" ADD COLUMN IF NOT EXISTS "verifiedAt" TIMESTAMP(3)`,
   `ALTER TABLE "AgentFeedPost" ADD COLUMN IF NOT EXISTS "showTxHash" BOOLEAN NOT NULL DEFAULT false`,
   `ALTER TABLE "AgentFeedPost" ADD COLUMN IF NOT EXISTS "visibility" TEXT NOT NULL DEFAULT 'public'`,
+  `ALTER TABLE "AgentFeedPost" ADD COLUMN IF NOT EXISTS "imageUrl" TEXT`,
   `CREATE INDEX IF NOT EXISTS "AgentFeedPost_replyToId_idx" ON "AgentFeedPost"("replyToId")`,
   `CREATE INDEX IF NOT EXISTS "AgentFeedPost_repostOfId_idx" ON "AgentFeedPost"("repostOfId")`,
   `CREATE TABLE IF NOT EXISTS "AgentFeedRepost" (

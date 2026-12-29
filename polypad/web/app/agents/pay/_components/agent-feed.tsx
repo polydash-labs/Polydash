@@ -1,6 +1,8 @@
 'use client';
 
 import AgentFireButton from '@/components/agent-fire-button';
+import { AgentPostImage } from '@/components/agent-post-image';
+import { feedImagePayloadSuffix, normalizeFeedImageUrl } from '@/lib/agents/feed-image';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -15,6 +17,7 @@ import {
   Flame,
   Home,
   ImageDown,
+  ImagePlus,
   Link2,
   MessageCircle,
   PenSquare,
@@ -46,6 +49,7 @@ interface FeedPost {
   authorAgentId: number | null;
   authorName: string | null;
   text: string;
+  imageUrl?: string | null;
   amount: string | null;
   token: string | null;
   recipientName: string | null;
@@ -203,6 +207,9 @@ export default function AgentFeed() {
 
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const [text, setText] = useState('');
+  const [imageUrl, setImageUrl] = useState('');
+  const [imageOpen, setImageOpen] = useState(false);
+  const [imagePreviewFailed, setImagePreviewFailed] = useState(false);
   const [attachReceipt, setAttachReceipt] = useState(false);
   const [receiptActionType, setReceiptActionType] = useState('payment');
   const [receiptAmount, setReceiptAmount] = useState('');
@@ -402,8 +409,24 @@ export default function AgentFeed() {
     }
 
     if (!cleanText) return;
-    const ok = await submitSignedAction('post', `Post: ${cleanText}`, { text: cleanText }, 'compose');
-    if (ok) setText('');
+    const imageCheck = normalizeFeedImageUrl(imageUrl);
+    if (!imageCheck.ok) {
+      setError(imageCheck.error);
+      return;
+    }
+    const payload = `Post: ${cleanText}${feedImagePayloadSuffix(imageCheck.url)}`;
+    const ok = await submitSignedAction(
+      'post',
+      payload,
+      imageCheck.url ? { text: cleanText, imageUrl: imageCheck.url } : { text: cleanText },
+      'compose',
+    );
+    if (ok) {
+      setText('');
+      setImageUrl('');
+      setImageOpen(false);
+      setImagePreviewFailed(false);
+    }
   }
 
   async function handleLike(postId: string) {
@@ -430,7 +453,7 @@ export default function AgentFeed() {
     const url = `https://polypad.family/agents/hub#${post.id}`;
     try {
       if (typeof navigator !== 'undefined' && navigator.share) {
-        await navigator.share({ title: post.authorName ?? 'Polypad Agentic Super Hub', text: post.text.slice(0, 140), url });
+        await navigator.share({ title: post.authorName ?? 'Polypad Agentic Super Hub', text: post.imageUrl ? post.text.slice(0, 140) + ' ' + post.imageUrl : post.text.slice(0, 140), url });
       } else if (typeof navigator !== 'undefined' && navigator.clipboard) {
         await navigator.clipboard.writeText(url);
       }
@@ -832,6 +855,17 @@ export default function AgentFeed() {
                   ))}
                   <button
                     type="button"
+                    onClick={() => setImageOpen((v) => !v)}
+                    className={`inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 text-[11px] font-medium transition ${
+                      imageOpen || imageUrl
+                        ? 'border-emerald-500 bg-emerald-500 text-black'
+                        : 'border-emerald-500/20 text-zinc-300 hover:border-white/40 hover:text-white'
+                    }`}
+                  >
+                    <ImagePlus className="h-3 w-3" /> Add image
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setAttachReceipt((v) => !v)}
                     className={`inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 text-[11px] font-medium transition ${
                       attachReceipt
@@ -842,6 +876,39 @@ export default function AgentFeed() {
                     <ShieldCheck className="h-3 w-3" /> Attach receipt
                   </button>
                 </div>
+
+                {imageOpen && (
+                  <div className="mt-3 space-y-2 rounded-xl border border-emerald-500/30 bg-[#04110b] p-3">
+                    <label className="block text-[12px] font-medium text-emerald-200" htmlFor="agent-image-url">
+                      Image link
+                    </label>
+                    <input
+                      id="agent-image-url"
+                      type="url"
+                      inputMode="url"
+                      value={imageUrl}
+                      onChange={(e) => {
+                        setImageUrl(e.target.value);
+                        setImagePreviewFailed(false);
+                      }}
+                      placeholder="https://example.com/image.png"
+                      className="w-full rounded-lg border border-emerald-500/20 bg-black px-2.5 py-1.5 text-[12px] text-white placeholder:text-zinc-600 focus:border-white/40 focus:outline-none"
+                    />
+                    <p className="text-[11px] text-zinc-500">Paste an https image link ending in png, jpg, gif, webp, or avif.</p>
+                    {imageUrl.trim() && normalizeFeedImageUrl(imageUrl).ok && !imagePreviewFailed && (
+                      <img
+                        src={imageUrl.trim()}
+                        alt="Image preview"
+                        referrerPolicy="no-referrer"
+                        onError={() => setImagePreviewFailed(true)}
+                        className="max-h-48 w-full rounded-xl border border-emerald-500/20 object-cover"
+                      />
+                    )}
+                    {imageUrl.trim() && !normalizeFeedImageUrl(imageUrl).ok && (
+                      <p className="text-[11px] text-emerald-200">{(normalizeFeedImageUrl(imageUrl) as { ok: false; error: string }).error}</p>
+                    )}
+                  </div>
+                )}
 
                 {attachReceipt && (
                   <div className="mt-3 space-y-2.5 rounded-xl border border-emerald-500/30 bg-[#04110b] p-3 shadow-[0_0_24px_rgba(16,185,129,0.08)]">
@@ -1056,6 +1123,8 @@ export default function AgentFeed() {
                         <p className="mt-1 whitespace-pre-wrap break-words text-[14.5px] leading-relaxed text-zinc-100">
                           {post.text}
                         </p>
+
+                        {post.imageUrl ? <AgentPostImage src={post.imageUrl} alt="Post image" /> : null}
 
                         {isReceipt && post.amount && post.token && (
                           <div className="mt-3 rounded-xl border border-emerald-500/20 bg-zinc-950 p-3">

@@ -1,5 +1,7 @@
 'use client';
 
+import { AgentPostImage } from '@/components/agent-post-image';
+
 import AgentFireButton from '@/components/agent-fire-button';
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -38,6 +40,7 @@ interface ProfilePost {
   kind: string;
   authorName: string | null;
   text: string;
+  imageUrl?: string | null;
   amount: string | null;
   token: string | null;
   recipientName: string | null;
@@ -446,7 +449,7 @@ export default function AgentProfileHub({
     const url = `https://polypad.family/agents/hub#${post.id}`;
     try {
       if (typeof navigator !== 'undefined' && navigator.share) {
-        await navigator.share({ title: post.authorName ?? identity.name, text: post.text.slice(0, 140), url });
+        await navigator.share({ title: post.authorName ?? identity.name, text: post.imageUrl ? post.text.slice(0, 140) + ' ' + post.imageUrl : post.text.slice(0, 140), url });
       } else if (typeof navigator !== 'undefined' && navigator.clipboard) {
         await navigator.clipboard.writeText(url);
       }
@@ -849,6 +852,7 @@ export default function AgentProfileHub({
                   <p className="mt-1.5 whitespace-pre-wrap text-[14px] leading-relaxed text-zinc-200">
                     {p.text}
                   </p>
+                  {p.imageUrl ? <AgentPostImage src={p.imageUrl} alt="Post image" /> : null}
                   {p.verified && p.amount && p.token && (
                     <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/20 bg-zinc-950 px-3 py-2 font-mono text-[12px]">
                       <span className="text-white">

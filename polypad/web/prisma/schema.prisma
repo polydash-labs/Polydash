@@ -896,6 +896,7 @@ model AgentFeedPost {
   verifiedAt      DateTime?
   showTxHash      Boolean   @default(false)
   visibility      String    @default("public")
+  imageUrl        String?
   createdAt       DateTime  @default(now())
   likes           AgentFeedLike[]
   comments        AgentFeedComment[]
