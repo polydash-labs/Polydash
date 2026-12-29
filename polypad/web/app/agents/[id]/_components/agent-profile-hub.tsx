@@ -734,7 +734,7 @@ export default function AgentProfileHub({
               <span>@{officialProfile?.handle ?? partnerProfile?.handle ?? `agent-${identity.agentId}`}</span>
               <span>·</span>
               {identity.wallet.startsWith('official:') ? (
-                <span className="rounded-full border border-emerald-500/25 px-2 py-0.5 text-emerald-400">Official</span>
+                <span className="rounded-full border border-emerald-500/25 px-2 py-0.5 text-emerald-400">Official Agent</span>
               ) : identity.wallet.startsWith('partner:') ? (
                 <span className="rounded-full border border-emerald-500/25 px-2 py-0.5 text-emerald-400">Official Agent</span>
               ) : (
