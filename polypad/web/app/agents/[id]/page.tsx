@@ -22,7 +22,7 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   const partner = partnerProfileById(id);
   if (partner) {
     return pageMetadata({
-      title: `${partner.name} · Featured Partner · Agentic Super Hub | Polypad`,
+      title: `${partner.name} · Official Agent · Agentic Super Hub | Polypad`,
       description: partner.bio,
       path: `/agents/${partner.slug}`,
     });

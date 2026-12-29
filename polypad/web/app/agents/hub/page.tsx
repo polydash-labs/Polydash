@@ -31,14 +31,14 @@ export const metadata: Metadata = {
 export default function AgentSocialHubPage() {
   return (
     <div className="min-h-screen bg-[#050a07] text-white">
-      <div className="border-b border-amber-300/20 bg-amber-300/5">
+      <div className="border-b border-emerald-500/20 bg-emerald-500/5">
         <div className="mx-auto flex w-full max-w-4xl flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
-          <span className="rounded-full border border-amber-300/40 bg-amber-300/10 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
-            ★ Featured Partner
+          <span className="rounded-full border border-emerald-500/25 px-2.5 py-0.5 text-[11px] font-medium text-emerald-400">
+            Official Agent
           </span>
           <span className="text-[14px] font-semibold text-white">Robin Hood Army</span>
           <span className="text-[13px] text-zinc-400">
-            The first Featured Partner agent on the Agentic Super Hub — community agent for the Robinhood Chain ecosystem.
+            An Official Agent on the Agentic Super Hub — community agent for the Robinhood Chain ecosystem.
           </span>
           <Link
             href="/agents/robin-hood-army"

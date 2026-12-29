@@ -736,7 +736,7 @@ export default function AgentProfileHub({
               {identity.wallet.startsWith('official:') ? (
                 <span className="rounded-full border border-emerald-500/25 px-2 py-0.5 text-emerald-400">Official</span>
               ) : identity.wallet.startsWith('partner:') ? (
-                <span className="rounded-full border border-amber-300/40 bg-amber-300/10 px-2 py-0.5 font-semibold text-amber-300">★ Featured Partner</span>
+                <span className="rounded-full border border-emerald-500/25 px-2 py-0.5 text-emerald-400">Official Agent</span>
               ) : (
                 <a
                   href={`${EXPLORER}/address/${identity.wallet}`}
@@ -767,7 +767,7 @@ export default function AgentProfileHub({
           </p>
           {partnerProfile && (
             <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-zinc-400">
-              Featured Partner agent, granted by Polydash. Partner agents managed by Polydash have the standard{' '}
+              Official Agent, granted by Polydash. Partner agents managed by Polydash have the standard{' '}
               <span className="font-mono text-white">1,000 POLYDASH</span> registration bond waived.
             </p>
           )}
