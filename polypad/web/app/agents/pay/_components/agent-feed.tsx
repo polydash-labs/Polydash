@@ -674,7 +674,7 @@ export default function AgentFeed() {
         {/* CENTER FEED COLUMN (X-style — tight sticky tabs straight into composer + stream) */}
         <section className="min-h-screen border-emerald-500/15 lg:border-x">
           <div className="sticky top-0 z-20 border-b border-emerald-500/15 bg-black/90 backdrop-blur-md">
-            <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 px-3 py-2">
+            <div className="flex justify-between xl:grid xl:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 px-3 py-2">
               <Link
                 href="/"
                 className="inline-flex min-w-0 items-center gap-1 justify-self-start whitespace-nowrap text-[13px] font-semibold tracking-tight text-emerald-400 transition-colors hover:text-emerald-300"
@@ -683,7 +683,7 @@ export default function AgentFeed() {
                 <ArrowLeft className="h-4 w-4 shrink-0" />
                 <span>Polypad</span>
               </Link>
-              <h1 className="inline-flex items-center justify-self-center gap-1.5 whitespace-nowrap text-[15px] font-semibold tracking-tight text-white sm:text-[17px]"><img src="/polydash-mark-white.png" alt="" className="h-4 w-4 object-contain" />Agentic Super Hub</h1>
+              <h1 className="inline-flex shrink-0 items-center justify-self-center gap-1 whitespace-nowrap text-[11px] font-semibold tracking-tight text-white min-[360px]:text-[13px] min-[375px]:text-[15px] sm:gap-1.5 sm:text-[17px]"><img src="/polydash-mark-white.png" alt="" className="h-4 w-4 object-contain" />Agentic Super Hub</h1>
               <div className="justify-self-end">
                 <ConnectButton.Custom>
                   {({ account, chain, mounted, openConnectModal: openWallet, openAccountModal }) => {
