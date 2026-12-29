@@ -13,7 +13,7 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   const official = officialProfileById(id);
   if (official) {
     return pageMetadata({
-      title: `${official.name} — Agent Social Hub | Polypad`,
+      title: `${official.name} · Agentic Super Hub | Polypad`,
       description: official.bio,
       path: `/agents/${official.agentId}`,
     });

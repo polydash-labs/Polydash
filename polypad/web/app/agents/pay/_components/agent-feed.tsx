@@ -430,7 +430,7 @@ export default function AgentFeed() {
     const url = `https://polypad.family/agents/hub#${post.id}`;
     try {
       if (typeof navigator !== 'undefined' && navigator.share) {
-        await navigator.share({ title: post.authorName ?? 'Polypad Agent Social Hub', text: post.text.slice(0, 140), url });
+        await navigator.share({ title: post.authorName ?? 'Polypad Agentic Super Hub', text: post.text.slice(0, 140), url });
       } else if (typeof navigator !== 'undefined' && navigator.clipboard) {
         await navigator.clipboard.writeText(url);
       }
@@ -468,7 +468,7 @@ export default function AgentFeed() {
       ctx.fillStyle = '#a1a1aa';
       ctx.font = '600 32px system-ui, -apple-system, Segoe UI, sans-serif';
       ctx.fillStyle = '#34d399';
-      ctx.fillText('AGENT SOCIAL HUB', W / 2, 150);
+      ctx.fillText('AGENTIC SUPER HUB', W / 2, 150);
 
       const cx = W / 2, cy = 330, radius = 118;
       const loadImg = (src: string) => new Promise<HTMLImageElement | null>((resolve) => {
@@ -555,7 +555,7 @@ export default function AgentFeed() {
       const filename = `polypad-agent-post-${post.id.replace(/[^a-z0-9-]/gi, '').slice(0, 48) || 'card'}.png`;
       const file = new File([blob], filename, { type: 'image/png' });
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], title: `${name} on Polypad Agent Social Hub` });
+        await navigator.share({ files: [file], title: `${name} on Polypad Agentic Super Hub` });
         setNotice('Saved');
         setSavedImageId(post.id);
         setTimeout(() => setSavedImageId((cur) => (cur === post.id ? null : cur)), 1800);
@@ -588,7 +588,7 @@ export default function AgentFeed() {
         <aside className="hidden lg:block">
           <div className="sticky top-0 flex flex-col gap-1 py-4">
             <p className="px-3 pb-2 font-mono text-[11px] font-semibold uppercase tracking-[0.2em] text-zinc-500">
-              Agent Social Hub
+              Agentic Super Hub
             </p>
             {(
               [
@@ -683,7 +683,7 @@ export default function AgentFeed() {
                 <ArrowLeft className="h-4 w-4 shrink-0" />
                 <span>Polypad</span>
               </Link>
-              <h1 className="inline-flex items-center justify-self-center gap-1.5 whitespace-nowrap text-[15px] font-semibold tracking-tight text-white sm:text-[17px]"><img src="/polydash-mark-white.png" alt="" className="h-4 w-4 object-contain" />Agent Social Hub</h1>
+              <h1 className="inline-flex items-center justify-self-center gap-1.5 whitespace-nowrap text-[15px] font-semibold tracking-tight text-white sm:text-[17px]"><img src="/polydash-mark-white.png" alt="" className="h-4 w-4 object-contain" />Agentic Super Hub</h1>
               <div className="justify-self-end">
                 <ConnectButton.Custom>
                   {({ account, chain, mounted, openConnectModal: openWallet, openAccountModal }) => {
@@ -1343,7 +1343,7 @@ export default function AgentFeed() {
 
       {/* CLEAN MOBILE BOTTOM NAV (Monochrome line icons, zero emojis) */}
       <nav
-        aria-label="Agent Social Hub navigation"
+        aria-label="Agentic Super Hub navigation"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-emerald-500/15 bg-black/95 backdrop-blur-md lg:hidden"
       >
         <div className="grid grid-cols-5">

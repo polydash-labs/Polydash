@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Additive-only DDL migration for the Polypad Agent Social Hub (Dec 28, 2026).
+ * Additive-only DDL migration for the Polypad Agentic Super Hub (Dec 28, 2026).
  * Safe to run repeatedly (CREATE TABLE IF NOT EXISTS / ADD COLUMN IF NOT EXISTS).
  * Never drops, alters, or deletes existing data.
  */
@@ -49,4 +49,4 @@ const statements = [
 for (const stmt of statements) {
   await sql(stmt);
 }
-console.log('Agent Social Hub additive migration applied cleanly.');
+console.log('Agentic Super Hub additive migration applied cleanly.');

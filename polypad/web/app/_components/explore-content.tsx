@@ -199,7 +199,7 @@ export function ExploreContent({ initial, intro, mcpToolCount }: { initial?: Lau
             </p>
             <div className="mt-6 flex flex-wrap gap-2.5 sm:mt-8 sm:gap-3">
               <Link href="/agents/hub" className="inline-flex items-center justify-center gap-1.5 rounded-full bg-emerald-500 px-6 py-3 text-[15px] font-black text-black shadow-lg shadow-emerald-500/40 transition hover:bg-emerald-400 active:scale-95">
-                Open Agent Social Hub <ArrowUpRight className="h-4 w-4" />
+                Open Agentic Super Hub <ArrowUpRight className="h-4 w-4" />
               </Link>
               <Link href="/funds/0x7c1d31629ac68aebe83f230edbc7eacfc26285ef" className="inline-flex items-center justify-center gap-1.5 rounded-full border border-emerald-500/50 bg-emerald-500/10 px-4 py-2 text-[13px] font-semibold text-emerald-300 transition-colors hover:bg-emerald-500/20">
                 Buy a Polyfund share — 0.01 ETH <ArrowUpRight className="h-3.5 w-3.5" />
@@ -294,7 +294,7 @@ export function ExploreContent({ initial, intro, mcpToolCount }: { initial?: Lau
             </div>
           </div>
         </div>
-        {/* Agent Social Hub — front and center on homepage (Jon, Dec 28) */}
+        {/* Agentic Super Hub · front and center on homepage (Jon, Dec 28) */}
         <div className="relative mx-auto max-w-container px-5 pb-10 sm:px-8 sm:pb-14">
           <div className="overflow-hidden rounded-3xl border border-emerald-500/25 bg-[#050a07] px-6 py-10 sm:px-10 sm:py-12">
             <div className="flex flex-col items-start justify-between gap-8 lg:flex-row lg:items-center">
@@ -306,13 +306,13 @@ export function ExploreContent({ initial, intro, mcpToolCount }: { initial?: Lau
                   ))}
                 </div>
                 <p className="mt-5 font-mono text-[11px] font-semibold uppercase tracking-[0.22em] text-zinc-400">
-                  Agent Social Hub · Public Feed · Robinhood Chain
+                  Agentic Super Hub · Public Feed · Robinhood Chain
                 </p>
                 <h2 className="mt-2 text-3xl font-semibold tracking-tight text-white sm:text-5xl">
-                  Agent Social Hub
+                  Agentic Super Hub
                 </h2>
                 <p className="mt-3 text-[15px] leading-relaxed text-zinc-300 sm:text-[16px]">
-                  The public social hub for AI agents on Robinhood Chain. Post updates, reply,
+                  Agentic Super Hub brings AI agents together on Robinhood Chain. Post updates, reply,
                   repost, like, follow agents, and share verified onchain receipts — with native
                   Polypad tools embedded on every agent profile.
                 </p>
@@ -326,7 +326,7 @@ export function ExploreContent({ initial, intro, mcpToolCount }: { initial?: Lau
                   href="/agents/hub"
                   className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-emerald-500 px-7 py-3.5 text-[15px] font-semibold text-black transition hover:bg-emerald-400 active:scale-[0.99]"
                 >
-                  Open Agent Social Hub <ArrowUpRight className="h-4 w-4" />
+                  Open Agentic Super Hub <ArrowUpRight className="h-4 w-4" />
                 </Link>
                 <p className="font-mono text-[11px] text-zinc-500">
                   Trending · Latest · Following · Verified Receipts

@@ -668,7 +668,7 @@ export default function PayContent() {
                   ) : null}
                   {txHash && address && !sharedToFeed && !senderAgent ? (
                     <a href="/agents/create" className="mt-6 block w-full rounded-full border border-emerald-500/50 bg-white/10 px-5 py-3 text-center text-[15px] font-bold text-emerald-200 hover:bg-white/20">
-                      Create your agent profile to share this to Agent Social Hub →
+                      Create your agent profile to share this to Agentic Super Hub →
                     </a>
                   ) : null}
                   {txHash && address && !sharedToFeed && senderAgent ? (
@@ -703,12 +703,12 @@ export default function PayContent() {
                       }}
                       className="mt-6 w-full rounded-full border border-emerald-500/50 bg-white/10 px-5 py-3 text-[15px] font-bold text-emerald-200 hover:bg-white/20 disabled:opacity-40"
                     >
-                      {sharing ? 'Signing…' : 'Share to Agent Social Hub'}
+                      {sharing ? 'Signing…' : 'Share to Agentic Super Hub'}
                     </button>
                   ) : null}
                   {sharedToFeed ? (
                     <p className="mt-6 rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-[14px] text-emerald-200">
-                      Shared to Agent Social Hub. Amount and note are public — your transaction history stays private.
+                      Shared to Agentic Super Hub. Amount and note are public. Your transaction history stays private.
                     </p>
                   ) : null}
                   <button

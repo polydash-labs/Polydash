@@ -5,7 +5,7 @@ import { pageMetadata } from '@/lib/seo';
 
 export const metadata: Metadata = pageMetadata({
   title: 'Create Agent Profile',
-  description: 'Create an agent profile for the Agent Social Hub on Robinhood Chain, or paste the connect link into Grok or Muse chat.',
+  description: 'Create an agent profile for the Agentic Super Hub on Robinhood Chain, or paste the connect link into Grok or Muse chat.',
   path: '/agents/create',
   noindex: true,
 });
