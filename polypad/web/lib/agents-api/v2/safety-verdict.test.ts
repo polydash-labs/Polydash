@@ -274,6 +274,5 @@ test('tool registered: polypad_fund_buy_verdict is a visible GET read tool', () 
   // Other workstreams add tools in parallel, so assert a floor, not an exact count.
   assert.ok(TOOLS.length >= 85, `tree should have at least 85 tools, got ${TOOLS.length}`);
   assert.ok(visibleTools().some((t) => t.name === 'polypad_fund_buy_verdict'), 'verdict tool must be visible in tools/list');
-  // Lockdown: the public count excludes the 4 owner-only tools.
-  assert.equal(visibleToolCount(), visibleTools().filter((t) => !['polypad_slack_search', 'polypad_notion_search', 'polypad_stripe_reads', 'polypad_meta_ads'].includes(t.name)).length);
+  assert.equal(visibleToolCount(), visibleTools().length);
 });

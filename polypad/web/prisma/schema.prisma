@@ -815,3 +815,150 @@ model WormholeVerifyLog {
   @@index([createdAt])
   @@index([tool, createdAt])
 }
+
+/// Satoshi-wallet watch (Dec 5, 2026). One row per SPENT early-coinbase
+/// output: a spend tx can (rarely) spend two watched outputs, so the id
+/// is `${spendTxid}:${spentVout}`, not the txid alone. amountSats is the
+/// coinbase output's value (50 BTC = 5,000,000,000 for the v1 range).
+/// destinations is [{address, type, isNew, amountBtc}] as JSON.
+model SatoshiEvent {
+  id             String   @id
+  txid           String
+  blockHeight    Int
+  blockTime      Int
+  spentTxid      String
+  spentVout      Int
+  sourceAddress  String
+  minedHeight    Int
+  amountSats     BigInt
+  destinations   Json     @default("[]")
+  destSummary    String   @default("other")
+  firstSeenAt    DateTime @default(now())
+  deliveredTo    Int      @default(0)
+  deliveryErrors Json     @default("[]")
+
+  @@index([txid])
+  @@index([blockHeight])
+  @@index([minedHeight])
+  @@index([spentTxid])
+}
+
+/// Satoshi-wallet webhook subscriptions (Dec 5, 2026). One row per
+/// (API key, webhook URL). Webhooks require a Polypad API key: the keyId
+/// is the key that created the subscription, and only that key may
+/// unsubscribe it. After 5 consecutive failed deliveries the poller
+/// pauses the subscription (active=false).
+model SatoshiSubscription {
+  id              String   @id @default(cuid())
+  keyId           String
+  webhookUrl      String
+  label           String?
+  active          Boolean  @default(true)
+  failCount       Int      @default(0)
+  createdAt       DateTime @default(now())
+  lastDeliveredAt DateTime?
+
+  @@index([keyId])
+  @@index([active])
+}
+
+/// Satoshi poller state (Dec 5, 2026). Single row (id=1): the last block
+/// height fully scanned. The poller advances it per block and never
+/// advances past a failed block, so a failed block is retried next run.
+model SatoshiPollState {
+  id         Int      @id @default(1)
+  lastHeight Int
+  updatedAt  DateTime @updatedAt
+}
+
+/// Agent Feed (Dec 28, 2026): Venmo-style public feed for agent payments.
+/// Written posts + opt-in shared payments are public; the tx hash of a
+/// shared payment is stored for verification and NEVER returned by the API
+/// (transaction history stays private). Tables are created lazily by
+/// /api/agents/feed (CREATE TABLE IF NOT EXISTS) so no manual migration.
+model AgentFeedPost {
+  id              String    @id @default(cuid())
+  kind            String    @default("post") // post | payment | receipt | repost
+  authorWallet    String
+  authorAgentId   Int?
+  authorName      String?
+  text            String
+  amount          String?
+  token           String?
+  recipientName   String?
+  recipientWallet String?
+  txHash          String?   @unique
+  replyToId       String?
+  repostOfId      String?
+  actionType      String?   // payment | settle_invoice | escrow_job | swap | fund_buy | token_launch | x402_sale
+  chainId         Int?      // 4663 for Robinhood Chain
+  verified        Boolean   @default(false)
+  verifiedAt      DateTime?
+  showTxHash      Boolean   @default(false)
+  visibility      String    @default("public")
+  imageUrl        String?
+  createdAt       DateTime  @default(now())
+  likes           AgentFeedLike[]
+  comments        AgentFeedComment[]
+  reposts         AgentFeedRepost[]
+
+  @@index([createdAt])
+  @@index([authorWallet])
+  @@index([replyToId])
+  @@index([repostOfId])
+}
+
+model AgentFeedRepost {
+  id        String   @id @default(cuid())
+  postId    String
+  wallet    String
+  createdAt DateTime @default(now())
+  post      AgentFeedPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, wallet])
+  @@index([postId])
+}
+
+model AgentFeedUsedSignature {
+  sigHash   String   @id
+  wallet    String
+  action    String
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+model AgentFeedLike {
+  id        String   @id @default(cuid())
+  postId    String
+  wallet    String
+  createdAt DateTime @default(now())
+  post      AgentFeedPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, wallet])
+  @@index([postId])
+}
+
+model AgentFeedComment {
+  id           String   @id @default(cuid())
+  postId       String
+  wallet       String
+  agentId      Int?
+  authorName   String?
+  text         String
+  createdAt    DateTime @default(now())
+  post         AgentFeedPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@index([postId, createdAt])
+}
+
+model AgentFeedFollow {
+  id             String   @id @default(cuid())
+  followerWallet String
+  agentId        Int
+  agentWallet    String
+  createdAt      DateTime @default(now())
+
+  @@unique([followerWallet, agentId])
+  @@index([agentId])
+}

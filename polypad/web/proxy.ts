@@ -39,7 +39,16 @@ const SECURITY_HEADERS: [string, string][] = [
 export function proxy(req: NextRequest) {
   const path = req.nextUrl.pathname;
   const target = REDIRECTS.find(([re]) => re.test(path))?.[1];
-  const res = target ? NextResponse.redirect(new URL(target, req.url), 308) : NextResponse.next();
+  const accept = req.headers.get('accept') ?? '';
+  const wantsMarkdown =
+    path === '/agents/connect' &&
+    (accept.includes('text/markdown') || accept.includes('text/plain')) &&
+    !accept.includes('text/html');
+  const res = wantsMarkdown
+    ? NextResponse.rewrite(new URL('/agents/connect.md', req.url))
+    : target
+      ? NextResponse.redirect(new URL(target, req.url), 308)
+      : NextResponse.next();
   // The white-label widget (/embed/*) exists to be framed by OTHER sites:
   // framing must be allowed there (any origin), while every other page
   // keeps the deny-everything default. Only the framing directives change —

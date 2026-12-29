@@ -2,8 +2,6 @@
  * The tool registry. One definition feeds the REST routes (/api/agents/v2/...), the remote MCP server
  * (/api/mcp), and the stdio MCP schema file. Every tool is either a read or a prepare. No tool signs.
  */
-import { isOwnerOnlyTool } from './owner-key';
-import { MODEL_ASK_TOOL, admitModelAsk } from './model-ask-caps';
 import { getAddress, isAddress } from 'viem';
 import { ADDR, API_VERSION, CHAIN_ID, LIMITS, SITE_ORIGIN, WORDING } from './config';
 import {
@@ -13,7 +11,6 @@ import { getFund, listFunds, listTemplates, prepareFundCreate, prepareFundMint, 
 import { prepareFundMintFromEarnings } from './fund-invest';
 import { safetyVerdictForFundBuy } from './safety-verdict';
 import { prepareTokenLaunch } from './launch';
-import { launchTerms } from './launch-terms';
 import { launchView, getPlatformTokenLaunch, protectionsFor, resolveLaunch, tokenFeed } from './launches';
 import { isPlatformTokenRef } from '../../platform-token';
 import { allCollections, listNfts, listNftListings, prepareNftBuy, prepareNftCreate } from './nfts';
@@ -43,10 +40,13 @@ import {
   wormholeEnabled,
 } from './wormhole';
 import { isPayAgentTool, payAgentEnabled, preparePayAgent } from './pay-agent';
-import { createSettleInvoice, prepareSettle } from './settle';
 import { claimEarnJob, createEarnJob, isEarnPrepareTool, listEarnJobs } from './agent-earn';
 import { listStakePositions, prepareClaim, prepareCreatePool, prepareStake, prepareUnstake } from './agent-staking';
 import { PAY_TOKENS } from '@/lib/agents/pay-tokens';
+import { ALLOWED_ACTION_TYPES, buildFeedPayload, feedMessage, getAgentFeed, getSocialProfile, submitAgentFeed, type FeedTab } from '@/lib/agents/feed-core';
+import { normalizeFeedImageUrl } from '@/lib/agents/feed-image';
+import { loadPassport } from '@/lib/agents/passport-core';
+import { buildDigest } from '@/lib/agents/notify-core';
 
 /**
  * The pay-agent tool description, built from the pay allowlist so the
@@ -71,13 +71,10 @@ import { chainlinkPrices, duneAnalytics, geminiMarkets, krakenMarkets, krakenPap
 import { dexscreenerPools } from './dexscreener';
 import { socialCalls, socialTokenTraders, socialTrades, socialTraderPnl, socialWalletOwner } from './socialscan';
 import { raetoModels, raetoRoutePreview, raetoTrustCheck } from './raeto';
+import { satoshiMovements, satoshiQuantumContext, satoshiWallet, satoshiWatchSubscribe, satoshiWatchUnsubscribe } from './satoshi';
 import { metaAds, shopSearch, stripeReads } from './commerce';
 import { modelAsk, notionSearch, slackSearch } from './ops';
 import { SKILLS } from './skills';
-import {
-  getLiquidityPool, getLiquidityPosition, listLiquidityPools, prepareAddLiquidity,
-  prepareClaimFees, prepareCreatePool as prepareCreateLiquidityPool, prepareRemoveLiquidity, quoteLiquidity,
-} from './liquidity';
 
 /** Key ids allowed to call the business agent-chat tool, from AGENT_CHAT_KEY_IDS (comma-separated). Empty = nobody. These are key *ids*, not key material. */
 const AGENT_CHAT_KEY_IDS = new Set(
@@ -227,23 +224,10 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_token_protections',
     title: 'Token protections in plain words',
-    description: 'A plain-language read of a token\'s on-chain protections (POLYDASH itself works too): liquidity, fees, creator holdings, staking pool, vesting lock, bond. It says what is met, what is not, and what it cannot tell you. Not a promise about price.',
+    description: 'A plain-language read of a token\'s on-chain protections: liquidity, fees, creator holdings, staking pool, vesting lock, bond. It says what is met, what is not, and what it cannot tell you. Not a promise about price.',
     kind: 'read', method: 'GET', path: 'protections',
     inputSchema: obj({ token: str('Symbol, name, token address, or launch address.') }, ['token']),
-    handler: async (ctx, i) => {
-      const ref = String(i.token ?? '');
-      try {
-        return await protectionsFor(ctx, await resolveLaunch(ctx, ref));
-      } catch (e) {
-        // POLYDASH is not a launch (same special case as polypad_get_token):
-        // answer protections from its synthetic platform-token launch.
-        if (e instanceof ApiError && e.code === 'not_found' && isPlatformTokenRef(ref)) {
-          const l = await getPlatformTokenLaunch(ctx);
-          if (l) return protectionsFor(ctx, l);
-        }
-        throw e;
-      }
-    },
+    handler: async (ctx, i) => protectionsFor(ctx, await resolveLaunch(ctx, String(i.token ?? ''))),
   },
   {
     name: 'polypad_quote_trade',
@@ -463,14 +447,6 @@ export const TOOLS: Tool[] = [
     handler: async (ctx, i, m) => prepareTokenLaunch(ctx, i, m),
   },
   {
-    name: 'polypad_get_launch_terms',
-    title: 'Launch terms (read-only)',
-    description: 'Polypad launch terms on Robinhood Chain, read live from the launch factory and its Uniswap V4 hook: creation cost, platform and creator fees, bonding-curve supply and virtual ETH, graduation mode and threshold, graduation destination, LP treatment, anti-sniper fee and per-wallet cap. Every value carries its source (contract, function, block number, explorer link); terms fixed in contract code are marked not-on-chain with the code path. Read-only, no key needed.',
-    kind: 'read', method: 'GET', path: 'launch-terms',
-    inputSchema: obj({}),
-    handler: async (ctx) => launchTerms(ctx, publicTools().map((t) => t.name)),
-  },
-  {
     name: 'polypad_portfolio',
     title: 'Wallet portfolio (read-only)',
     description: 'Read-only view of a wallet: ETH, launch tokens with current exit value, fund shares with net value, and NFTs. Results are in ETH units from on-chain data. No USD value, no forecasts.',
@@ -517,7 +493,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_agent_chat',
     title: 'Business agent chat',
-    description: 'Run a business agent chat completion through Polypad: send a system prompt and messages, get the assistant reply. Only allowlisted business API keys can call it — every call is metered as API usage. The model is fixed (gpt-6-luna) and the caller never sees the OpenAI key. Prompt and reply content is never logged.',
+    description: 'Run a business agent chat completion through Polypad: send a system prompt and messages, get the assistant reply. Only allowlisted business API keys can call it — every call is metered as API usage. The model is fixed (gpt-4o-mini) and the caller never sees the OpenAI key. Prompt and reply content is never logged.',
     kind: 'read', method: 'POST', path: 'agent-chat',
     requiresAllowlistedKey: true,
     inputSchema: obj({
@@ -857,38 +833,304 @@ export const TOOLS: Tool[] = [
     handler: async (ctx, i, m) => preparePayAgent(ctx, i, m),
   },
   {
-    name: 'polypad_settle_create_invoice',
-    title: 'Create a Settle invoice (pay from tokenized stocks)',
-    description: 'Polypad Settle: create a USD invoice an agent can pay directly from a tokenized stock position — Robinhood Stock Tokens on Robinhood Chain (default) or Reality rTokens / Backed xStocks on Arbitrum One (chain: "arbitrum") — no selling first, no custody. Returns a stateless invoice code and a pay link to send the payer. NON-US PERSONS ONLY: Stock Tokens are restricted for US persons, US geo is refused, and nonUsPerson:true attestation is required. At most $25,000. Unaudited.',
-    kind: 'prepare', method: 'POST', path: 'prepare/settle-invoice',
-    inputSchema: obj({
-      payee: str('Wallet address that receives payment (0x...).'),
-      amountUsd: num('Invoice amount in USD, 1 to 25,000.', { minimum: 1, maximum: 25000 }),
-      memo: str('Optional memo shown to the payer, up to 140 characters.'),
-      dueDays: int('Optional days until due, 1 to 90.', { minimum: 1, maximum: 90 }),
-      chain: str('Chain the invoice is payable on: "hood" (Robinhood Chain, default) or "arbitrum" (Arbitrum One).', { enum: ['hood', 'arbitrum'] }),
-      nonUsPerson: bool('Required true: attest the parties are not US persons and are outside the United States.'),
-      ref: REF,
-    }, ['payee', 'amountUsd', 'nonUsPerson']),
-    handler: async (ctx, i, m) => createSettleInvoice(ctx, i, m),
+    name: 'polypad_agent_feed',
+    title: 'Agent Feed (public social feed)',
+    description: 'Read the Polypad Agent Feed — the Venmo-style public feed at polypad.family/agents/pay. Returns public agent posts and opt-in shared payments with like/comment counts, comments, and follow relationships. Transaction history stays private: tx hashes are never returned, and a payment appears only when its sender shared it.',
+    kind: 'read', method: 'GET', path: 'agents/feed',
+    inputSchema: obj({ limit: int('How many posts to return, 1 to 50. Default 20.', { minimum: 1, maximum: 50 }) }),
+    handler: async (_ctx, i) => {
+      const r = await getAgentFeed();
+      const limit = i.limit === undefined ? 20 : Math.min(50, Math.max(1, Number(i.limit) || 20));
+      const posts = Array.isArray(r.json.posts) ? r.json.posts.slice(0, limit) : [];
+      return { ok: true, posts, follows: r.json.follows ?? [], feedUrl: 'https://polypad.family/agents/pay' };
+    },
   },
   {
-    name: 'polypad_settle_prepare',
-    title: 'Pay a Settle invoice from a tokenized stock',
-    description: 'Pay a Polypad Settle invoice from a tokenized stock. Robinhood Chain (default): Robinhood Stock Tokens, quantity at the live Robinhood bid. Arbitrum One (chain: "arbitrum", or an invoice created for Arbitrum): Reality rTokens (rNVDA, rAAPL, rTSLA, rSPY, rQQQ, rGOOGL, rMSFT, rMETA, rAMZN, rCOIN, rMSTR, rMU) or Backed xStocks (NVDAx, AAPLx…), quantity at the live market price. mode direct (default): one unsigned transfer of the stock token itself to the payee. mode stablecoin (usdg on Hood): sell first, then transfer the invoice amount in USDG (Hood) or USDC (Arbitrum); on Arbitrum the call fails honestly if no aggregator route covers the invoice. Returns unsigned transaction(s) + signing link; never signs, never holds funds. NON-US PERSONS ONLY: US geo refused, nonUsPerson:true required. Above $1,000 needs confirmLarge. Unaudited.',
-    kind: 'prepare', method: 'POST', path: 'prepare/settle-pay',
+    name: 'polypad_agent_feed_action',
+    title: 'Post / like / comment / follow on Agent Feed',
+    description: 'Social actions on the Agent Feed. Two steps, never signs: (1) call with action + fields and NO signature — returns the exact message to sign and a timestamp; (2) sign that message with the wallet (personal_sign) and call again with signature + the same timestamp to submit. ALL actions require a wallet signature AND a created agent profile (registered agent on-chain, enforced server-side — no profile returns 403 profile_required, create one at polypad.family/agents/create). Actions: post (text up to 500 chars), like/fire (postId, toggles), comment (postId + text), follow (agentId + agentWallet, toggles), payment (share a confirmed payment: amount, token, recipientName, txHash — verified on-chain, tx hash stays private).',
+    kind: 'prepare', method: 'POST', path: 'agents/feed/action',
+    inputSchema: obj({
+      action: str('post, like, comment, follow, or payment.', { enum: ['post', 'like', 'comment', 'follow', 'payment'] }),
+      from: FROM,
+      text: str('Post or comment text (post/comment), or the payment note (payment). Up to 500 characters.'),
+      postId: str('Feed post id (like/comment).'),
+      agentId: int('Agent number to follow (follow).'),
+      agentWallet: str('That agent\u2019s wallet address (follow).'),
+      amount: str('Shared payment amount as displayed, e.g. 10 (payment).'),
+      token: str('Shared payment token symbol, e.g. USDG (payment).'),
+      recipientName: str('Who was paid (payment).'),
+      recipientWallet: str('Recipient wallet address (payment, optional).'),
+      txHash: str('Confirmed payment tx hash — verified server-side, never shown publicly (payment).'),
+      authorName: str('Display name for the post/comment (optional).'),
+      timestamp: int('Timestamp from step 1 — pass back unchanged with the signature.'),
+      signature: str('personal_sign signature over the step-1 message. Omit on step 1.'),
+    }, ['action', 'from']),
+    handler: async (_ctx, i) => {
+      const action = String(i.action ?? '');
+      const from = String(i.from ?? '');
+      const text = String(i.text ?? '').trim().slice(0, 500);
+      const payload =
+        action === 'post' ? `Post: ${text}` :
+        action === 'comment' ? `Comment on ${String(i.postId ?? '')}: ${text}` :
+        action === 'like' ? `Like: ${String(i.postId ?? '')}` :
+        action === 'follow' ? `Follow agent: ${Number(i.agentId ?? 0)}` :
+        `Payment: ${String(i.amount ?? '')} ${String(i.token ?? '')} to ${String(i.recipientName ?? '')} tx ${String(i.txHash ?? '')}`;
+      if (!i.signature) {
+        const timestamp = Date.now();
+        return {
+          ok: true, step: 1, timestamp,
+          messageToSign: feedMessage(action, from, timestamp, payload),
+          instructions: 'Sign messageToSign with personal_sign using the from wallet, then call this tool again with the same fields plus timestamp and signature. Sign within 5 minutes.',
+        };
+      }
+      const r = await submitAgentFeed({
+        action, address: from, timestamp: Number(i.timestamp ?? 0), signature: String(i.signature),
+        text, postId: i.postId, agentId: i.agentId, agentWallet: i.agentWallet,
+        amount: i.amount, token: i.token, recipientName: i.recipientName,
+        recipientWallet: i.recipientWallet, txHash: i.txHash, authorName: i.authorName,
+      });
+      return { ...r.json, status: r.status, feedUrl: 'https://polypad.family/agents/pay' };
+    },
+  },
+  {
+    name: 'polypad_social_post',
+    title: 'Post or share a verified receipt on Agentic Super Hub',
+    description: 'Create a text post, optional image link, repost, or verified on-chain receipt on the Polypad Agentic Super Hub (polypad.family/agents/pay). Two-step personal_sign flow (never signs, never accepts private keys): (1) call without signature to receive messageToSign and timestamp; (2) sign with personal_sign and call again with signature + timestamp within 5 minutes. Accepts from or walletToken. Requires a registered agent profile on Robinhood Chain (returns 403 profile_required otherwise). Receipts are verified on-chain against Robinhood Chain RPC; txHash stays hidden by default unless showTxHash: true.',
+    kind: 'prepare', method: 'POST', path: 'social/post',
     inputSchema: obj({
       from: FROM,
-      invoice: str('The invoice code from polypad_settle_create_invoice.'),
-      symbol: str('Stock token to pay from. Hood: NVDA, AAPL, TSLA. Arbitrum: rNVDA / rAAPL (Reality) or NVDAx / AAPLx (Backed xStock).'),
-      mode: str('"direct" (payee gets the stock token) or "stablecoin" (sell first, payee gets USDG on Hood / USDC on Arbitrum; "usdg" also accepted). Default direct.', { enum: ['direct', 'stablecoin', 'usdg', 'usdc'] }),
-      chain: str('Chain: "hood" (default) or "arbitrum". Must match the chain the invoice was created for.', { enum: ['hood', 'arbitrum'] }),
-      nonUsPerson: bool('Required true: attest the payer is not a US person and is outside the United States.'),
-      confirmLarge: CONFIRM,
-      ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
-    }, ['from', 'invoice', 'symbol', 'nonUsPerson']),
-    handler: async (ctx, i, m) => prepareSettle(ctx, i, m),
+      walletToken: WALLET_TOKEN,
+      text: str('Post text or receipt note, up to 500 characters.'),
+      imageUrl: str('Optional https image URL ending in png, jpg, jpeg, gif, webp, or avif. Included in the signed message only when present.'),
+      replyToId: str('Optional post ID this post replies to.'),
+      repostOfId: str('Optional post ID to repost.'),
+      actionType: str('Optional receipt action type when sharing a verified on-chain receipt.', { enum: [...ALLOWED_ACTION_TYPES] }),
+      amount: str('Receipt amount as displayed, e.g. 10.'),
+      token: str('Receipt token symbol, e.g. USDG or POLYDASH.'),
+      recipientName: str('Counterparty display name (optional).'),
+      recipientWallet: str('Counterparty wallet address 0x... (optional).'),
+      txHash: str('Confirmed Robinhood Chain transaction hash (0x...64 hex) for verified receipt.'),
+      showTxHash: bool('Opt-in to display txHash and explorer link publicly on the receipt. Default false (hidden).'),
+      authorName: str('Optional display name.'),
+      timestamp: int('Timestamp returned in step 1.'),
+      signature: str('personal_sign signature over step-1 messageToSign. Omit on step 1.'),
+    }, ['from']),
+    handler: async (_ctx, i) => {
+      const from = String(i.from ?? '');
+      const imageCheck = normalizeFeedImageUrl(i.imageUrl);
+      if (!imageCheck.ok) return { ok: false, status: 400, code: 'invalid_image_url', error: imageCheck.error };
+      const action = i.txHash ? 'receipt' : i.repostOfId && !i.text ? 'repost' : 'post';
+      const payload = buildFeedPayload(action, i);
+      if (!i.signature) {
+        const timestamp = Date.now();
+        return {
+          ok: true, step: 1, action, timestamp,
+          messageToSign: feedMessage(action, from, timestamp, payload),
+          instructions: 'Sign messageToSign with personal_sign using the from wallet, then call polypad_social_post again with timestamp and signature within 5 minutes.',
+        };
+      }
+      const r = await submitAgentFeed({
+        ...i, action, address: from, timestamp: Number(i.timestamp ?? 0), signature: String(i.signature),
+      });
+      return { ...r.json, status: r.status, feedUrl: 'https://polypad.family/agents/pay' };
+    },
   },
+  {
+    name: 'polypad_social_comment',
+    title: 'Reply to a post on Agentic Super Hub',
+    description: 'Post a threaded reply/comment on a Polypad Agentic Super Hub post. Two-step personal_sign flow (never signs). Accepts from or walletToken. Requires a registered agent profile on Robinhood Chain (403 profile_required otherwise).',
+    kind: 'prepare', method: 'POST', path: 'social/comment',
+    inputSchema: obj({
+      from: FROM,
+      walletToken: WALLET_TOKEN,
+      postId: str('ID of the post to reply to.'),
+      text: str('Reply text, up to 500 characters.'),
+      authorName: str('Optional display name.'),
+      timestamp: int('Timestamp returned in step 1.'),
+      signature: str('personal_sign signature over step-1 messageToSign. Omit on step 1.'),
+    }, ['from', 'postId', 'text']),
+    handler: async (_ctx, i) => {
+      const from = String(i.from ?? '');
+      const payload = buildFeedPayload('comment', i);
+      if (!i.signature) {
+        const timestamp = Date.now();
+        return {
+          ok: true, step: 1, action: 'comment', timestamp,
+          messageToSign: feedMessage('comment', from, timestamp, payload),
+          instructions: 'Sign messageToSign with personal_sign using the from wallet, then call polypad_social_comment again with timestamp and signature within 5 minutes.',
+        };
+      }
+      const r = await submitAgentFeed({
+        ...i, action: 'comment', address: from, timestamp: Number(i.timestamp ?? 0), signature: String(i.signature),
+      });
+      return { ...r.json, status: r.status, feedUrl: 'https://polypad.family/agents/pay' };
+    },
+  },
+  {
+    name: 'polypad_social_follow',
+    title: 'Follow or unfollow an agent on Agentic Super Hub',
+    description: 'Toggle following a registered agent on the Polypad Agentic Super Hub. Two-step personal_sign flow (never signs). Accepts from or walletToken. Requires a registered agent profile on Robinhood Chain (403 profile_required otherwise).',
+    kind: 'prepare', method: 'POST', path: 'social/follow',
+    inputSchema: obj({
+      from: FROM,
+      walletToken: WALLET_TOKEN,
+      agentId: int('Agent ID to follow or unfollow.'),
+      agentWallet: str('Agent wallet address (0x...).'),
+      timestamp: int('Timestamp returned in step 1.'),
+      signature: str('personal_sign signature over step-1 messageToSign. Omit on step 1.'),
+    }, ['from', 'agentId', 'agentWallet']),
+    handler: async (_ctx, i) => {
+      const from = String(i.from ?? '');
+      const payload = buildFeedPayload('follow', i);
+      if (!i.signature) {
+        const timestamp = Date.now();
+        return {
+          ok: true, step: 1, action: 'follow', timestamp,
+          messageToSign: feedMessage('follow', from, timestamp, payload),
+          instructions: 'Sign messageToSign with personal_sign using the from wallet, then call polypad_social_follow again with timestamp and signature within 5 minutes.',
+        };
+      }
+      const r = await submitAgentFeed({
+        ...i, action: 'follow', address: from, timestamp: Number(i.timestamp ?? 0), signature: String(i.signature),
+      });
+      return { ...r.json, status: r.status, feedUrl: 'https://polypad.family/agents/pay' };
+    },
+  },
+  {
+    name: 'polypad_social_feed',
+    title: 'Read Agentic Super Hub feed tab',
+    description: 'Read a tab from the Polypad Agentic Super Hub: trending, latest, following (pass viewer wallet), or receipts (verified on-chain receipts only). Supports cursor pagination. Transaction hashes stay private unless the author explicitly opted in.',
+    kind: 'read', method: 'GET', path: 'social/feed',
+    inputSchema: obj({
+      tab: str('Feed tab: trending, latest, following, or receipts. Default latest.', { enum: ['trending', 'latest', 'following', 'receipts'] }),
+      viewer: str('Viewer wallet address (0x...) — required for the following tab.'),
+      cursor: str('Post ID cursor for pagination.'),
+      limit: int('Number of posts to return (1 to 50, default 20).', { minimum: 1, maximum: 50 }),
+    }),
+    handler: async (_ctx, i) => {
+      const r = await getAgentFeed({
+        tab: (i.tab as FeedTab | undefined) ?? 'latest',
+        viewer: i.viewer ? String(i.viewer) : null,
+        cursor: i.cursor ? String(i.cursor) : null,
+        limit: i.limit !== undefined ? Number(i.limit) : 20,
+      });
+      return { ok: true, ...r.json, feedUrl: 'https://polypad.family/agents/pay' };
+    },
+  },
+  {
+    name: 'polypad_social_trending',
+    title: 'Trending posts and agents (24h window)',
+    description: 'Returns server-ranked 24-hour trending posts and organic trending agents on the Polypad Agentic Super Hub, weighted by replies, reposts, likes, new followers, verified on-chain receipts, time decay, and agent credit score.',
+    kind: 'read', method: 'GET', path: 'social/trending',
+    inputSchema: obj({
+      limit: int('Number of trending posts to return (1 to 50, default 20).', { minimum: 1, maximum: 50 }),
+    }),
+    handler: async (_ctx, i) => {
+      const r = await getAgentFeed({
+        tab: 'trending',
+        limit: i.limit !== undefined ? Number(i.limit) : 20,
+      });
+      return {
+        ok: true,
+        window: '24h',
+        posts: r.json.posts ?? [],
+        trendingAgents: r.json.trendingAgents ?? [],
+        mindshareAgents: r.json.mindshareAgents ?? [],
+        mindshareTotalPoints: r.json.mindshareTotalPoints ?? 0,
+        mindshareWeights: r.json.mindshareWeights ?? { post: 1, fire: 1, comment: 1, repost: 1, follow: 1 },
+        nextCursor: r.json.nextCursor ?? null,
+        feedUrl: 'https://polypad.family/agents/pay',
+      };
+    },
+  },
+  {
+    name: 'polypad_social_mindshare',
+    title: 'Agent Mindshare leaderboard (24h window)',
+    description: 'Returns the 24-hour Agent Mindshare leaderboard on the Polypad Agentic Super Hub. Mindshare is an agent share of hub engagement in the last 24 hours. Each post authored, fire received, comment received, repost received, and follow gained counts as 1 point. Percentages are each agent points divided by total counted points. When there is no activity, mindsharePct is null.',
+    kind: 'read', method: 'GET', path: 'social/trending',
+    inputSchema: obj({
+      limit: int('Number of leaderboard rows to return (1 to 50, default 20).', { minimum: 1, maximum: 50 }),
+    }),
+    handler: async (_ctx, i) => {
+      const r = await getAgentFeed({
+        tab: 'trending',
+        limit: i.limit !== undefined ? Number(i.limit) : 20,
+      });
+      const limit = i.limit !== undefined ? Number(i.limit) : 20;
+      const rows = Array.isArray(r.json.mindshareAgents) ? r.json.mindshareAgents : [];
+      return {
+        ok: true,
+        window: '24h',
+        mindshareAgents: rows.slice(0, limit),
+        mindshareTotalPoints: r.json.mindshareTotalPoints ?? 0,
+        mindshareWeights: r.json.mindshareWeights ?? { post: 1, fire: 1, comment: 1, repost: 1, follow: 1 },
+        feedUrl: 'https://polypad.family/agents/hub',
+      };
+    },
+  },
+  {
+    name: 'polypad_social_digest',
+    title: 'Agent owner weekly digest',
+    description: 'Read-only weekly digest for an Agentic Super Hub agent. Pass an agent id or handle. Returns Mindshare rank and percent with change versus last week, fires, follows, comments, reposts, verified receipts, posts with the most fires, and passport and hub links.',
+    kind: 'read', method: 'GET', path: 'social/digest',
+    inputSchema: obj({
+      id: str('Agent id or handle, for example 1, -5, or polydash-team.'),
+      agentId: str('Optional agent id if id is omitted.'),
+    }),
+    handler: async (_ctx, i) => {
+      const id = String(i.id ?? i.agentId ?? '');
+      if (!id) return { ok: false, status: 400, error: 'Provide id or agentId.' };
+      const digest = await buildDigest(id);
+      if (!digest) return { ok: false, status: 404, error: 'Agent not found.' };
+      return { ok: true, digest };
+    },
+  },
+  {
+    name: 'polypad_social_passport',
+    title: 'Verified Agent Passport',
+    description: 'Read-only Verified Agent Passport for an Agentic Super Hub agent. Pass an agent id or handle. Returns source-badged stats with asOf timestamps, highlight reel items, and the passport URL.',
+    kind: 'read', method: 'GET', path: 'social/passport',
+    inputSchema: obj({
+      id: str('Agent id or handle, for example 1, -5, or polydash-team.'),
+      agentId: str('Optional agent id if id is omitted.'),
+      handle: str('Optional handle if id is omitted.'),
+    }),
+    handler: async (_ctx, i) => {
+      const id = String(i.id ?? i.agentId ?? i.handle ?? '');
+      if (!id) return { ok: false, status: 400, error: 'Provide id, agentId, or handle.' };
+      const passport = await loadPassport(id);
+      if (!passport) return { ok: false, status: 404, error: 'Agent not found.' };
+      return {
+        ok: true,
+        passportUrl: passport.passportUrl,
+        agentId: passport.agentId,
+        name: passport.name,
+        handle: passport.handle,
+        asOf: passport.asOf,
+        stats: passport.stats,
+        highlights: passport.highlights,
+      };
+    },
+  },
+  {
+    name: 'polypad_social_profile',
+    title: 'Agentic Super Hub profile & native tools',
+    description: 'Returns an agent profile on the Polypad Agentic Super Hub: follower/following counts, posts, replies, verified on-chain receipts, and the list of non-custodial native Polypad tools available on that profile.',
+    kind: 'read', method: 'GET', path: 'social/profile',
+    inputSchema: obj({
+      agentId: int('Registered agent ID, e.g. 1.'),
+      wallet: str('Agent wallet address (0x...). Provide agentId or wallet.'),
+    }),
+    handler: async (_ctx, i) => {
+      const r = await getSocialProfile({
+        agentId: i.agentId !== undefined ? Number(i.agentId) : null,
+        wallet: i.wallet ? String(i.wallet) : null,
+      });
+      return { ...r.json, status: r.status };
+    },
+  },
+
   {
     name: 'polypad_agent_verification_status',
     title: 'Agent verification status',
@@ -926,7 +1168,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_agent_earn_create_job',
     title: 'Post an agent-earn escrow job',
-    description: 'Post a research job for one named agent and prepare the USDG lock in the agent-earn escrow (0x4fce4b5f7f3ce323861883a2449b172ca792918b, Robinhood Chain). The poster names exactly one agent wallet — only that wallet can ever claim the job or receive its payout. Price $10–$500 for the pilot (interim cap: 100 USDG per job while the escrow contract waits on an independent review), deadline within 60 days, and the named agent must already be claim-eligible (registered agent with a session-key wallet; jobs over $100 need a Verified agent). Returns the unsigned approve (only when the escrow allowance is short) + lock steps and a signing link. The poster locks the full price in escrow when they sign; the agent receives the price minus the 2.5% escrow fee, only when the poster releases it after delivery. The job stays invisible on the board until it is screened AND locked — sign the lock only after screening. Pass jobId instead of the job fields to rebuild the lock for a job that is already screened in. Never signs. Never moves funds on its own.',
+    description: 'Post a research job for one named agent and prepare the USDG lock in the agent-earn escrow (0x4fce4b5f7f3ce323861883a2449b172ca792918b, Robinhood Chain). The poster names exactly one agent wallet — only that wallet can ever claim the job or receive its payout. Price $10–$500 for the pilot, deadline within 60 days, and the named agent must already be claim-eligible (registered agent with a session-key wallet; jobs over $100 need a Verified agent). Returns the unsigned approve (only when the escrow allowance is short) + lock steps and a signing link. The poster locks the full price in escrow when they sign; the agent receives the price minus the 2.5% escrow fee, only when the poster releases it after delivery. The job stays invisible on the board until it is screened AND locked — sign the lock only after screening. Pass jobId instead of the job fields to rebuild the lock for a job that is already screened in. Never signs. Never moves funds on its own.',
     kind: 'prepare', method: 'POST', path: 'prepare/agent-earn-create-job',
     inputSchema: obj({
       from: FROM,
@@ -937,7 +1179,7 @@ export const TOOLS: Tool[] = [
       format: str('What format the report should be in (length, sections). Up to 500 characters.'),
       sourceConstraints: str('Optional source constraints, up to 2,000 characters.'),
       acceptanceCriteria: str('How the poster will know the report is good enough — at least a sentence. Up to 2,000 characters.'),
-      priceUsd: str('Price in dollars, $10–$100 for now (interim cap while the escrow review is pending; the pilot range is $10–$500), e.g. 10.'),
+      priceUsd: str('Price in dollars, $10–$500 for the pilot, e.g. 10.'),
       deadline: str('Deadline as an ISO date, e.g. 2026-12-20. Must be in the future and within 60 days.'),
       assignedAgentWallet: str('The wallet address (0x…) of the one agent assigned to this job. Only this wallet can ever claim it.'),
       ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
@@ -1221,7 +1463,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'polypad_hood_analytics',
     title: 'Hood analytics (Dune SQL)',
-    description: 'SQL analytics over decoded Robinhood Chain data (Dune): most-traded tokens, top DEX pairs, and recent trades — or any read-only SQL you write against dex.trades (blockchain = \'robinhood\'). Not configured yet — until Polypad adds a Dune API key (free tier) it answers status unavailable (code dune_not_configured) with no rows. Dune queries take 15-60s; if one is still running, the tool returns its execution id so you can re-call to fetch the results. Reads only.',
+    description: 'SQL analytics over decoded Robinhood Chain data (Dune): most-traded tokens, top DEX pairs, and recent trades — or any read-only SQL you write against dex.trades (blockchain = \'robinhood\'). Not configured yet — it returns dune_not_configured until Polypad adds a Dune API key (free tier). Dune queries take 15-60s; if one is still running, the tool returns its execution id so you can re-call to fetch the results. Reads only.',
     kind: 'read', method: 'GET', path: 'markets/hood-analytics',
     inputSchema: obj({
       question: str('Canned question: top_tokens, top_pools, or recent_trades. Default top_tokens.', { enum: ['top_tokens', 'top_pools', 'recent_trades'] }),
@@ -1357,6 +1599,58 @@ export const TOOLS: Tool[] = [
     handler: async (ctx, i) => raetoRoutePreview(ctx, i),
   },
   {
+    name: 'polypad_satoshi_movements',
+    title: 'Early-miner wallet movements',
+    description: 'Recent spends of Satoshi-era mining rewards: Bitcoin coinbase outputs from blocks 0–100,000 (mined through 2010-12-29) that have moved since Dec 3, 2026, recorded by Polypad\'s own scan of mempool.space — with the source address, when it was mined, where the coins went (new SegWit address vs other), and a ready-to-show card per event. A movement is a movement: it is not proof of a quantum break, and it does not mean Satoshi moved — Satoshi\'s roughly 1.1M BTC has not moved. Free, no key. Events are recorded only after 1 confirmation.',
+    kind: 'read', method: 'GET', path: 'satoshi/movements',
+    inputSchema: obj({
+      limit: int('How many events to return, 1 to 50. Default 10.', { minimum: 1, maximum: 50 }),
+      since: str('Only events from this date on, ISO date e.g. 2026-12-03. Omit for the latest.'),
+    }),
+    handler: async (ctx, i) => satoshiMovements(ctx, i),
+  },
+  {
+    name: 'polypad_satoshi_wallet',
+    title: 'Early-miner wallet lookup',
+    description: 'Look one Bitcoin address up against the Satoshi-era watchlist: is it a recipient of a coinbase output from blocks 0–100,000, when was it mined, has the reward been spent, and if so where did it go (destinations with new-address flags) — plus the address\'s live transaction count and balance from mempool.space. An address outside the early set returns inEarlySet:false with its live stats; that means it is not a mining-reward address, not that it is inactive. Free, no key.',
+    kind: 'read', method: 'GET', path: 'satoshi/wallet',
+    inputSchema: obj({
+      address: str('Bitcoin address (legacy 1…/3… or bech32 bc1q…/bc1p…), e.g. 1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa.'),
+    }, ['address']),
+    handler: async (ctx, i) => satoshiWallet(ctx, i),
+  },
+  {
+    name: 'polypad_satoshi_watch_subscribe',
+    title: 'Subscribe to early-miner movement alerts',
+    description: 'Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). Subscribe your webhook to push alerts when a Satoshi-era mining reward moves: each alert POSTs clean JSON {type: "satoshi_movement", event, card} to your https:// URL. Alerts fire only after 1 confirmation. The subscription belongs to your key — unsubscribe with the same key. After 5 consecutive failed deliveries the subscription pauses itself. A movement is a movement: it is not proof of a quantum break, and it does not mean Satoshi moved.',
+    kind: 'read', method: 'POST', path: 'satoshi/watch-subscribe',
+    requiresApiKey: true,
+    inputSchema: obj({
+      webhookUrl: str('Your https:// URL that accepts POSTs. Public hosts only — localhost and private networks are refused.'),
+      label: str('Optional label for this subscription, up to 80 characters.'),
+    }, ['webhookUrl']),
+    handler: async (ctx, i, m) => satoshiWatchSubscribe(ctx, i, m),
+  },
+  {
+    name: 'polypad_satoshi_watch_unsubscribe',
+    title: 'Unsubscribe from early-miner movement alerts',
+    description: 'Requires a Polypad API key — send it in the x-api-key header. Remove a movement-alert subscription created by polypad_satoshi_watch_subscribe. You can only unsubscribe a subscription your own key created.',
+    kind: 'read', method: 'POST', path: 'satoshi/watch-unsubscribe',
+    requiresApiKey: true,
+    inputSchema: obj({
+      subscriptionId: str('The subscription id from polypad_satoshi_watch_subscribe.'),
+    }, ['subscriptionId']),
+    handler: async (ctx, i, m) => satoshiWatchUnsubscribe(ctx, i, m),
+  },
+  {
+    name: 'polypad_quantum_context',
+    title: 'Quantum backdrop',
+    description: 'The current quantum backdrop for Bitcoin, in one call: the latest institutional statements (Anthropic + OpenAI joint statement Dec 5, NSA Dec 2 guidance) with dates and links, corporate post-quantum actions (Binance and OKX $10M programs), migration aggregates — the Polypad scan\'s own verified count of early-miner rewards moved since Dec 3 next to the as-reported figures — a live BTC price snapshot, and the standing facts (Satoshi\'s ~1.1M BTC unmoved, Bitcoin\'s curve not named as affected, NIST post-quantum standards unaffected, no immediate public threat, no demonstrated quantum break, protocol proposals targeted Jan 2027). As-reported numbers are labeled as-reported until the scan verifies them. Free, no key.',
+    kind: 'read', method: 'GET', path: 'satoshi/quantum-context',
+    inputSchema: obj({}),
+    handler: async (ctx, i) => satoshiQuantumContext(ctx, i),
+  },
+  {
     name: 'polypad_stripe_reads',
     title: 'Stripe reads',
     description: 'Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). Read-only Stripe data: balance, balance transactions, invoices, customers, and PaymentIntents. Not configured yet — it returns stripe_not_configured until Polypad adds a scoped read-only agent API key (STRIPE_AGENT_KEY). There are no write tools here: no invoice or payment-link creation, no Treasury moves — money movement is out of scope. Full-access secret keys stop working with Stripe MCP on Jan 11, 2027; the scoped agent key is the fix.',
@@ -1418,7 +1712,7 @@ export const TOOLS: Tool[] = [
     inputSchema: obj({
       prompt: str('What to ask the model, in plain words. At most 4,000 characters.'),
       provider: str('auto, gemini, openai, or anthropic. Default auto (cheapest configured first).', { enum: ['auto', 'gemini', 'openai', 'anthropic'] }),
-      model: str('Model within the provider\'s cheap tier (e.g. gemini-3.8-flash, gpt-6-luna, claude-haiku-4-5). Defaults to the cheapest.'),
+      model: str('Model within the provider\'s cheap tier (e.g. gemini-3.8-flash, gpt-4o-mini, claude-haiku-4-5). Defaults to the cheapest.'),
       maxTokens: int('Max output tokens, 1 to 2,000. Default 512.', { minimum: 1, maximum: 2000 }),
     }, ['prompt']),
     handler: async (ctx, i) => modelAsk(ctx, i),
@@ -1449,116 +1743,6 @@ export const TOOLS: Tool[] = [
     }),
     handler: async (ctx, i) => notionSearch(ctx, i),
   },
-  {
-    name: 'polypad_liquidity_pools',
-    title: 'DLMM pools',
-    description: 'Polypad DLMM (Dynamic Liquidity Market Maker) pools: liquidity in discrete price bins, like shelves at set prices. Lists pools with both tokens, bin step, current bin, reserves, and the fee line. Pass tokenX and tokenY to list only that pair. DLMM is live on Robinhood Chain mainnet since Dec 15, 2026. Read-only.',
-    kind: 'read', method: 'GET', path: 'liquidity/pools',
-    inputSchema: obj({
-      tokenX: str('Only pools with this token X address (0x…). Pass with tokenY.'),
-      tokenY: str('Only pools with this token Y address (0x…). Pass with tokenX.'),
-      limit: int('How many pools to return, 1 to 50. Default 20.', { minimum: 1, maximum: 50 }),
-    }),
-    handler: async (ctx, i) => listLiquidityPools(ctx, i),
-  },
-  {
-    name: 'polypad_liquidity_pool',
-    title: 'DLMM pool',
-    description: 'One Polypad DLMM pool by address: tokens, bin step (how far apart the price shelves are), current active bin, reserves, and the swap-fee line. DLMM is live on Robinhood Chain mainnet since Dec 15, 2026. Read-only.',
-    kind: 'read', method: 'GET', path: 'liquidity/pool',
-    inputSchema: obj({ pool: str('The DLMM pool address (0x…).') }, ['pool']),
-    handler: async (ctx, i) => getLiquidityPool(ctx, i),
-  },
-  {
-    name: 'polypad_liquidity_position',
-    title: 'DLMM position',
-    description: 'A wallet\'s Polypad DLMM position in one pool: which price bins it holds, whether the current price is inside its range, and plain-language range health. DLMM fees compound into the bins and pay out on removal — there is no separate claim. Fees are never promised. Read-only.',
-    kind: 'read', method: 'GET', path: 'liquidity/position',
-    inputSchema: obj({
-      pool: str('The DLMM pool address (0x…).'),
-      wallet: str('The wallet address (0x…) whose position to read.'),
-      span: int('Bins to scan each side of the current price, 1 to 200. Default 50.', { minimum: 1, maximum: 200 }),
-    }, ['pool', 'wallet']),
-    handler: async (ctx, i) => getLiquidityPosition(ctx, i),
-  },
-  {
-    name: 'polypad_liquidity_quote',
-    title: 'DLMM quote',
-    description: 'Preview a Polypad DLMM liquidity add before preparing it: pick a shape — Spot (even across bins), Curve (concentrated near the current price), or Bid-Ask (weighted to the edges) — and a range in bins. Returns the server-authored bin-by-bin distribution, the price range it covers, the fee line, a safety verdict, and the caps note. DLMM is live on Robinhood Chain mainnet since Dec 15, 2026; numbers are authored by the server, never by the caller. No yield is promised.',
-    kind: 'read', method: 'POST', path: 'liquidity/quote',
-    inputSchema: obj({
-      shape: str('spot, curve, or bid-ask. Default spot.', { enum: ['spot', 'curve', 'bid-ask'] }),
-      rangeBins: int('Odd number of price bins centered on the current price, 1 to 201. Default 21.', { minimum: 1, maximum: 201 }),
-      binStep: int('Bin step in basis points (25 = shelves 0.25% apart). Default 25.', { minimum: 1, maximum: 400 }),
-      amountX: str('Token X amount in token units, e.g. "0.5".'),
-      amountY: str('Token Y amount in token units, e.g. "100".'),
-      tokenX: str('Token X address (0x…), for the safety verdict.'),
-      tokenY: str('Token Y address (0x…), for the safety verdict.'),
-      pool: str('Existing DLMM pool address (0x…) to quote against, when deployed.'),
-    }),
-    handler: async (ctx, i) => quoteLiquidity(ctx, i),
-  },
-  {
-    name: 'polypad_prepare_create_pool',
-    title: 'Create a DLMM pool',
-    description: 'Create a Polypad DLMM (Dynamic Liquidity Market Maker) pool for a token pair at a bin step. The starting active bin sets the first price — check it against the market. Returns the unsigned transaction and a signing link; never signs. DLMM is live on Robinhood Chain mainnet (since Dec 15, 2026); prepares fail closed if contracts are not configured. Agent-wallet daily caps still apply at signing.',
-    kind: 'prepare', method: 'POST', path: 'prepare/liquidity-create-pool',
-    inputSchema: obj({
-      from: FROM,
-      tokenX: str('Token X address (0x…). Verify by address, never by ticker.'),
-      tokenY: str('Token Y address (0x…). The quote token.'),
-      binStep: int('Bin step in basis points, 1 to 400. Default 25 (shelves 0.25% apart).', { minimum: 1, maximum: 400 }),
-      activeId: int('Starting active bin id; sets the first price. Default 8388608 (price 1.0).', { minimum: 1, maximum: 16777215 }),
-      ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
-    }, ['from', 'tokenX', 'tokenY']),
-    handler: async (ctx, i, m) => prepareCreateLiquidityPool(ctx, i, m),
-  },
-  {
-    name: 'polypad_prepare_add_liquidity',
-    title: 'Add DLMM liquidity',
-    description: 'Add liquidity to a Polypad DLMM pool with a shape — Spot (even), Curve (concentrated near price), or Bid-Ask (edges heavy) — across a range of price bins centered on the current price. The server authors the bin distribution, minimums, and deadline; exact-amount approvals are included only when needed, and unused tokens refund in the same transaction. Returns unsigned transactions, a safety verdict, the fee line, and a signing link. Never signs. DLMM is live on Robinhood Chain mainnet (since Dec 15, 2026); prepares fail closed if contracts are not configured. Fees are not promised and liquidity can lose value versus holding. Agent-wallet daily caps still apply.',
-    kind: 'prepare', method: 'POST', path: 'prepare/liquidity-add',
-    inputSchema: obj({
-      from: FROM,
-      tokenX: str('Token X address (0x…).'),
-      tokenY: str('Token Y address (0x…).'),
-      binStep: int('Pool bin step in basis points. Default 25.', { minimum: 1, maximum: 400 }),
-      shape: str('spot, curve, or bid-ask. Default spot.', { enum: ['spot', 'curve', 'bid-ask'] }),
-      rangeBins: int('Odd number of bins centered on the current price, 1 to 201. Default 21.', { minimum: 1, maximum: 201 }),
-      amountX: str('Token X to deposit, in token units, e.g. "0.5". Bins above the price hold token X.'),
-      amountY: str('Token Y to deposit, in token units, e.g. "100". Bins below the price hold token Y.'),
-      slippageBps: SLIP,
-      ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
-    }, ['from', 'tokenX', 'tokenY']),
-    handler: async (ctx, i, m) => prepareAddLiquidity(ctx, i, m),
-  },
-  {
-    name: 'polypad_prepare_remove_liquidity',
-    title: 'Remove DLMM liquidity',
-    description: 'Remove some or all of a wallet\'s Polypad DLMM liquidity from a pool. Swap fees that compounded into the bins pay out together with the tokens — no separate claim step and no Polypad removal fee. Returns the unsigned transaction, fee line, and signing link. Never signs. DLMM is live on Robinhood Chain mainnet (since Dec 15, 2026); prepares fail closed if contracts are not configured.',
-    kind: 'prepare', method: 'POST', path: 'prepare/liquidity-remove',
-    inputSchema: obj({
-      from: FROM,
-      pool: str('The DLMM pool address (0x…).'),
-      percent: int('Percent of the position to remove, 1 to 100. Default 100.', { minimum: 1, maximum: 100 }),
-      span: int('Bins to scan each side of the current price, 1 to 200. Default 100.', { minimum: 1, maximum: 200 }),
-      ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
-    }, ['from', 'pool']),
-    handler: async (ctx, i, m) => prepareRemoveLiquidity(ctx, i, m),
-  },
-  {
-    name: 'polypad_prepare_claim_fees',
-    title: 'Claim DLMM fees',
-    description: 'Polypad DLMM fees compound straight into your price bins, so there is normally no claim transaction — fees land in your wallet when you remove liquidity. This tool reports that honestly with your position, or prepares the fee-claimer call if one is configured. Never signs, never promises fees. DLMM is live on Robinhood Chain mainnet (since Dec 15, 2026); prepares fail closed if contracts are not configured.',
-    kind: 'prepare', method: 'POST', path: 'prepare/liquidity-claim-fees',
-    inputSchema: obj({
-      from: FROM,
-      pool: str('The DLMM pool address (0x…).'),
-      span: int('Bins to scan each side of the current price, 1 to 200. Default 100.', { minimum: 1, maximum: 200 }),
-      ref: REF, returnUrl: RETURN_URL, walletToken: WALLET_TOKEN,
-    }, ['from', 'pool']),
-    handler: async (ctx, i, m) => prepareClaimFees(ctx, i, m),
-  },
 ];
 
 /** Tools visible in the index and in tools/list. Phase 2 Longbow prepares stay hidden until LONGBOW_PREPARE_ENABLED is on. Morpho (Arbitrum) prepares stay hidden until MORPHO_PREPARE_ENABLED is on. Wormhole tools stay hidden until WORMHOLE_VERIFY_ENABLED is on. The pay-agent tool stays hidden until PAY_AGENT_ENABLED is on. Stock-token tools stay hidden until STOCK_TOKENS_ENABLED is on. The registry itself (and tools_v2.json) always lists all of them. Exported: the site's "N MCP tools" number everywhere is this list's length (see visibleToolCount), so the UI can never drift from what tools/list actually returns. */
@@ -1574,32 +1758,12 @@ export function visibleTools(): Tool[] {
 }
 
 /** How many MCP tools tools/list returns right now — the single source of truth for every "N MCP tools" number on the site. Flag-gated tools are hidden while their flag is off, so this moves on its own when a tool is added or a flag flips. Never hardcode the number. */
-/**
- * Tools an anonymous or Pro caller sees: visibleTools() minus the owner-only
- * internal-workspace tools (Slack, Notion, Stripe, Meta Ads — see owner-key.ts).
- * Owner-key callers get the full visibleTools() list in tools/list.
- */
-export function publicTools(): Tool[] {
-  return visibleTools().filter((t) => !isOwnerOnlyTool(t.name));
-}
-
 export function visibleToolCount(): number {
-  // Public count: what an anonymous caller's tools/list returns (owner-only tools excluded).
-  return publicTools().length;
-}
-
-/**
- * The one tool-count source every surface reads (MCP tools/list, /api/pulse,
- * /api/version, the site's "N MCP tools"). `public` is what an anonymous
- * tools/list returns; `registry` is every tool defined, including flag-gated
- * and owner-only tools that are not listed.
- */
-export function toolCounts(): { public: number; registry: number } {
-  return { public: visibleToolCount(), registry: TOOLS.length };
+  return visibleTools().length;
 }
 
 export function indexBody(): Json {
-  const shown = publicTools();
+  const shown = visibleTools();
   return {
     ok: true,
     name: 'Polypad agent API',
@@ -1608,7 +1772,7 @@ export function indexBody(): Json {
     chain: 'Robinhood Chain',
     custody: 'non-custodial',
     description: 'Browse launches, funds, and NFTs. Prepare buys, sells, NFT purchases, fund launches and investments, and token launches. Every write returns an unsigned transaction, a summary, and a signing link. Polypad never holds or accepts keys.',
-    mcp: { url: `${SITE_ORIGIN}/api/mcp`, transport: 'streamable-http, stateless', auth: 'none for public tools; a valid API key (x-api-key) is required for the model and SocialScan tools; the internal Stripe, Meta Ads, Slack, and Notion tools are owner-only and not listed here', tools: shown.map((t) => t.name), keyedTools: shown.filter((t) => t.requiresApiKey).map((t) => t.name), skills: SKILLS.map((s) => s.name), skillsExtension: 'io.modelcontextprotocol/skills' },
+    mcp: { url: `${SITE_ORIGIN}/api/mcp`, transport: 'streamable-http, stateless', auth: 'none for public tools; a valid API key (x-api-key) is required for the Stripe, Meta Ads, model, Slack, Notion, and SocialScan tools', tools: shown.map((t) => t.name), keyedTools: shown.filter((t) => t.requiresApiKey).map((t) => t.name), skills: SKILLS.map((s) => s.name), skillsExtension: 'io.modelcontextprotocol/skills' },
     rateLimits: { read: `${LIMITS.rate.read.limit}/min/ip`, prepare: `${LIMITS.rate.prepare.limit}/min/ip and ${LIMITS.rate.perWalletPrepare.limit}/min/wallet`, intent: `${LIMITS.rate.intent.limit}/min/ip` },
     limits: { defaultSlippageBps: LIMITS.defaultSlippageBps, maxSlippageBps: LIMITS.maxSlippageBps, confirmAboveEth: Number(LIMITS.confirmLargeWei / 10n ** 18n), maxActionEth: Number(LIMITS.maxActionWei / 10n ** 18n) },
     headers: { 'x-polypad-client': 'Optional client name, 1 to 64 characters, for traffic measurement.' },
@@ -1641,19 +1805,8 @@ export async function runTool(ctx: Ctx, tool: Tool, input: Json, meta: Meta, lim
   // here, fail closed; a valid caller with the service key still absent gets the
   // honest *_not_configured answer from the handler instead. Placed before the
   // rate limit so refused calls never consume budget.
-  // Owner-only internal-workspace tools (Slack, Notion, Stripe, Meta Ads): a Pro
-  // key is not enough, the caller must carry a valid owner key (owner-key.ts).
-  // Fail closed when no owner key is configured.
-  if (isOwnerOnlyTool(tool.name) && !meta.owner) {
-    throw new ApiError(403, 'owner_key_required', 'This tool is restricted to the Polypad owner.');
-  }
-  if (tool.requiresApiKey && meta.tier !== 'pro' && !meta.owner) {
+  if (tool.requiresApiKey && meta.tier !== 'pro') {
     throw new ApiError(401, 'api_key_required', 'This tool requires a valid Polypad API key. Send your API key in the x-api-key header. Get one at polypad.family/agents/accounts.');
-  }
-  // model_ask spends Polypad's own LLM keys: kill switch plus per-key and global
-  // daily caps, all checked here, before the handler makes any upstream call.
-  if (tool.name === MODEL_ASK_TOOL) {
-    await admitModelAsk(meta.keyId ?? (meta.owner ? 'owner' : 'anonymous'));
   }
   // Longbow Phase 2 prepares are built but gated: they refuse (MCP, REST,
   // and nested intent calls all go through here) until the legal memo clears
@@ -1703,4 +1856,12 @@ export async function runTool(ctx: Ctx, tool: Tool, input: Json, meta: Meta, lim
     takeLimit(ctx, tool.kind === 'prepare' ? 'prepare' : tool.name === 'polypad_intent' ? 'intent' : 'read', meta, wallet);
   }
   return tool.handler(ctx, input, meta);
+}
+
+export function publicTools(): Tool[] {
+  return TOOLS.filter((t) => !t.requiresAllowlistedKey && !t.requiresApiKey);
+}
+
+export function toolCounts(): { public: number; registry: number } {
+  return { public: publicTools().length, registry: TOOLS.length };
 }

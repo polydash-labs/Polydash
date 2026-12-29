@@ -122,14 +122,6 @@
     padding-left: env(safe-area-inset-left, 0px);
   }
 
-  /* Mobile bottom nav (components/mobile-nav.tsx, ≤768px): reserve its
-     height so the footer and page ends are never covered by it. */
-  @media (max-width: 768px) {
-    body {
-      padding-bottom: calc(4rem + env(safe-area-inset-bottom, 0px));
-    }
-  }
-
   ::selection {
     background-color: hsl(var(--primary) / 0.2);
     color: hsl(var(--primary));
@@ -295,3 +287,30 @@ html:not(.dark) .hp-badge--none,
 .report-md pre code { background: transparent; padding: 0; }
 .report-md hr { margin: 2rem 0; border: 0; border-top: 1px solid rgba(255, 255, 255, 0.1); }
 .report-md blockquote { margin: 1rem 0; padding-left: 1rem; border-left: 2px solid rgba(255, 255, 255, 0.25); color: rgba(255, 255, 255, 0.55); }
+
+
+@keyframes agent-fire-pop {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.28); }
+  100% { transform: scale(1); }
+}
+@keyframes agent-fire-spark {
+  0% { transform: translate(-50%, -40%) scale(0.4); opacity: 0.9; }
+  100% { transform: translate(-50%, -120%) scale(1.4); opacity: 0; }
+}
+.agent-fire-burst { animation: agent-fire-pop 480ms ease-out; }
+.agent-fire-spark {
+  position: absolute;
+  left: 50%;
+  top: 40%;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: radial-gradient(circle, #fbbf24 0%, #34d399 55%, transparent 70%);
+  animation: agent-fire-spark 480ms ease-out forwards;
+  pointer-events: none;
+}
+.agent-fire-count { animation: agent-fire-pop 420ms ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .agent-fire-burst, .agent-fire-spark, .agent-fire-count { animation: none; }
+}

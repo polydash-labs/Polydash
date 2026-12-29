@@ -28,7 +28,6 @@ import { prisma } from '../../db';
 import {
   ApiError, optUint, reqAddress, scrub, type Ctx, type Meta,
 } from './core';
-import { INTERIM_MAX_USDG_PER_JOB, INTERIM_MAX_USDG_PER_JOB_UNITS, NO_INDEPENDENT_REVIEW_LINE, interimCapMessage } from './h1-interim';
 import { finishPrepared, validReturnUrl } from './prepared';
 import {
   AGENT_EARN_ESCROW_ADDRESS,
@@ -289,10 +288,6 @@ function validateNewJob(input: Record<string, unknown>): Omit<NewEarnJobInput, '
   if (!Number.isFinite(priceUsd) || priceUsd < MIN_JOB_PRICE_USD || priceUsd > MAX_JOB_PRICE_USD) {
     throw new ApiError(400, 'invalid_params', `The price must be between $${MIN_JOB_PRICE_USD} and $${MAX_JOB_PRICE_USD} for the pilot.`, { field: 'priceUsd' });
   }
-  // Interim per-job cap while the escrow review is pending (h1-interim.ts).
-  if (priceUsd > INTERIM_MAX_USDG_PER_JOB) {
-    throw new ApiError(400, 'job_over_interim_cap', interimCapMessage(String(priceUsd)), { field: 'priceUsd', capUsdg: INTERIM_MAX_USDG_PER_JOB });
-  }
   if (Number.isNaN(deadline.getTime()) || deadline.getTime() <= Date.now()) {
     throw new ApiError(400, 'invalid_params', 'Pick a deadline in the future.', { field: 'deadline' });
   }
@@ -395,10 +390,6 @@ async function prepareLock(
   const jobId = job.id as Hex;
   const priceUsd = usdgUnitsToUsd(job.priceUsdg);
   const amount = job.priceUsdg;
-  // Interim per-job cap while the escrow review is pending (h1-interim.ts).
-  if (amount > INTERIM_MAX_USDG_PER_JOB_UNITS) {
-    throw new ApiError(400, 'job_over_interim_cap', interimCapMessage(String(priceUsd)), { field: 'jobId', capUsdg: INTERIM_MAX_USDG_PER_JOB });
-  }
   if (!job.assignedAgentWallet) {
     throw new ApiError(409, 'job_not_screened', 'This job has no assigned agent — jobs posted before the v2 assignee rule cannot be locked through this tool.');
   }
@@ -450,7 +441,6 @@ async function prepareLock(
       youPay: `${formatUsdg(amount)} USDG (locked in escrow, not spent)`,
       fees: { escrowFeeBps: AGENT_EARN_FEE_BPS, escrowFeeUsdg: payout.fee.toString(), agentNetUsdg: payout.net.toString() },
       risks: [
-        NO_INDEPENDENT_REVIEW_LINE,
         'The USDG leaves your wallet into escrow when you sign — it is locked until you release it, a panel settles it, or you refund it.',
         'The job is invisible on the board until it is screened AND locked. Sign the lock only after screening.',
       ],
@@ -612,7 +602,6 @@ export async function claimEarnJob(
         `After claiming, deliver the work through the board — the poster then has 72 hours to release or dispute.`,
       ],
       risks: [
-        NO_INDEPENDENT_REVIEW_LINE,
         'Claiming records this wallet as the working agent — the payout can only ever go to this wallet.',
         'One claim at a time in the pilot: finish this job before claiming another.',
       ],

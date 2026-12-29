@@ -279,8 +279,8 @@ function payInput(over: Record<string, unknown> = {}) {
 test('flag: tool is registered (91 total) but hidden and refused while the flag is off', async () => {
   resetMock();
   process.env.PAY_AGENT_ENABLED = 'false';
-  // 91 in-tree (Dec 2: 88; +3 agent-earn board tools, Dec 3 strategy build).
-  assert.equal(TOOLS.length, 97); // +1 polypad_get_launch_terms (Dec 5, 2026)
+  // 101 in-tree (Dec 2: 88; +3 agent-earn board tools, Dec 3 strategy build; +5 Satoshi tools, Dec 5).
+  assert.equal(TOOLS.length, 103);
   assert.equal(TOOLS.some((t) => t.name === 'polypad_pay_agent'), true);
   assert.equal(payTool.path, 'prepare/pay-agent');
   assert.equal(payTool.kind, 'prepare');

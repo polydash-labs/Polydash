@@ -50,7 +50,6 @@ import {
   ApiError, cached, optUint, reqAddress, scrub,
   unitsDisplay, type Ctx, type Meta,
 } from './core';
-import { NO_INDEPENDENT_REVIEW_LINE } from './h1-interim';
 import { finishPrepared, validReturnUrl } from './prepared';
 import { STAKING_FACTORIES, STAKING_FACTORY_NEW } from '../../staking/factories';
 import { erc20Abi, stakingPoolAbi } from '../../staking/shared';
@@ -611,7 +610,6 @@ export async function prepareStake(
       youPay: `${unitsDisplay(amount, pool.stakeToken.decimals)} ${pool.stakeToken.symbol} (staked in the pool, not spent)`,
       fees: { claimFeeBps: pool.claimFeeBps, claimFeePercent: pool.claimFeeBps / 100 },
       risks: [
-        NO_INDEPENDENT_REVIEW_LINE,
         'The tokens leave your wallet into the pool when you sign — they stay yours and can be withdrawn at any time, but only by signing a withdraw.',
         'Rewards depend on the pool\u2019s live rate and the time staked. Nothing here promises a return.',
       ],
@@ -716,7 +714,6 @@ export async function prepareUnstake(
       ],
       youPay: 'Nothing — this returns staked tokens to the wallet',
       risks: [
-        NO_INDEPENDENT_REVIEW_LINE,
         'Withdrawing stops rewards on the withdrawn part from the moment the transaction lands.',
       ],
     },
@@ -788,7 +785,6 @@ export async function prepareClaim(
       youReceiveAtLeast: `${unitsDisplay(pos.earnedNet, pool.rewardToken.decimals)} ${pool.rewardToken.symbol}`,
       fees: { claimFeeBps: pool.claimFeeBps, claimFeePercent: pool.claimFeeBps / 100, feeAmount: fee.toString() },
       risks: [
-        NO_INDEPENDENT_REVIEW_LINE,
         'The claim fee is taken from the rewards at claim time — the net figure above is what lands in the wallet.',
       ],
     },
@@ -943,7 +939,6 @@ export async function prepareCreatePool(
       youPay: `${unitsDisplay(rewardAmount, rewardMeta.decimals)} ${rewardMeta.symbol} (moved into the new pool as its rewards when you sign)`,
       fees: { claimFeeBps, claimFeePercent: claimFeeBps / 100 },
       risks: [
-        NO_INDEPENDENT_REVIEW_LINE,
         'The rewards leave your wallet into the pool when you sign and pay out to stakers over the duration — they cannot be pulled back out early. After the pool ends, only rewards that were never allocated can be recovered by the creator.',
         'Pool terms (tokens, rewards, duration, fee) cannot be changed after creation. Check them before signing.',
         'Reward figures for stakers are live on-chain readings once the pool is live — nothing here promises a return.',

@@ -50,3 +50,11 @@ secrets/
 
 # TypeScript incremental build info
 *.tsbuildinfo
+
+# Added before syncing production source to GitHub
+.env*
+.vercel/
+node_modules/
+.next/
+!.env.example
+!polypad/web/.env.example

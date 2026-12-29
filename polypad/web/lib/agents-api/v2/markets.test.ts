@@ -347,11 +347,11 @@ function duneStubs() {
   };
 }
 
-test('duneAnalytics without a key answers unavailable (code dune_not_configured), not an error', async () => {
-  const out = await duneAnalytics(ctx(), { question: 'top_tokens' });
-  assert.equal(out.status, 'unavailable');
-  assert.equal(out.code, 'dune_not_configured');
-  assert.deepEqual(out.rows, []);
+test('duneAnalytics env-gates with dune_not_configured', async () => {
+  await assert.rejects(duneAnalytics(ctx(), { question: 'top_tokens' }), (e: unknown) => {
+    assert.ok(e instanceof ApiError && e.code === 'dune_not_configured' && e.status === 503);
+    return true;
+  });
 });
 
 test('duneAnalytics runs a canned question and returns rows', async () => {
@@ -399,7 +399,7 @@ test('registry: all six markets tools exist, are visible reads with GET paths', 
     assert.match(t?.path ?? '', /^markets\//);
     assert.equal(visibleTools().some((x) => x.name === name), true, `${name} must be visible`);
   }
-  assert.equal(visibleToolCount(), 73); // lockdown: -4 owner-only tools, +1 launch terms
+  assert.equal(visibleToolCount(), 76);
 });
 
 test('runTool: polypad_kraken_markets answers through the registry with a stubbed upstream', async () => {

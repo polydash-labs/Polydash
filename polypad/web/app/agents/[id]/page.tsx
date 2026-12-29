@@ -2,14 +2,22 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { pageMetadata } from '@/lib/seo';
 import { notFound } from 'next/navigation';
-import { Header } from '@/components/header';
-import { Footer } from '@/components/footer';
 import { readAgentIdentityCached, AgentNotFoundError, type AgentIdentity } from '@/lib/agents/identity';
+import { officialIdentity, officialProfileById } from '@/lib/agents/official-profiles';
 import { IdentityCard } from './_components/identity-card';
+import AgentProfileHub from './_components/agent-profile-hub';
 import { AgentCard, PageHero } from '@/app/agents/_components/agent-cards';
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   const { id } = await params;
+  const official = officialProfileById(id);
+  if (official) {
+    return pageMetadata({
+      title: `${official.name} · Agentic Super Hub | Polypad`,
+      description: official.bio,
+      path: `/agents/${official.agentId}`,
+    });
+  }
   const agentId = Number(id);
   if (!Number.isInteger(agentId) || agentId < 1) {
     return pageMetadata({
@@ -93,6 +101,17 @@ function AgentUnavailable({ agentId }: { agentId: number }) {
 
 export default async function AgentIdentityPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
+  const official = officialProfileById(id);
+  if (official) {
+    const identity = officialIdentity(official);
+    return (
+      <div className="min-h-screen flex flex-col bg-[#050a07] text-white">
+                <main className="flex-1">
+          <AgentProfileHub identity={identity}><IdentityCard identity={identity} /></AgentProfileHub>
+        </main>
+      </div>
+    );
+  }
   const agentId = Number(id);
   if (!Number.isInteger(agentId) || agentId < 1) notFound();
   let identity: AgentIdentity | null = null;
@@ -105,19 +124,17 @@ export default async function AgentIdentityPage({ params }: { params: Promise<{ 
     identity = null;
   }
   return (
-    <div className="min-h-screen flex flex-col bg-background text-white">
-      <Header />
-      <main className="flex-1">
+    <div className="min-h-screen flex flex-col bg-[#050a07] text-white">
+            <main className="flex-1">
         {identity ? (
           <>
             {identity.degraded && <DegradedBanner />}
-            <IdentityCard identity={identity} />
+            <AgentProfileHub identity={identity}><IdentityCard identity={identity} /></AgentProfileHub>
           </>
         ) : (
           <AgentUnavailable agentId={agentId} />
         )}
       </main>
-      <Footer />
     </div>
   );
 }

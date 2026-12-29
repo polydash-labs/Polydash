@@ -1,0 +1,17 @@
+{
+  "generatedAt": "2026-12-05T18:34:04.987Z",
+  "source": "mempool.space primary, blockstream.info fallback",
+  "startHeight": 0,
+  "endHeight": 999,
+  "blocksScanned": 1000,
+  "coinbaseOutputs": 1000,
+  "totalBtc": 50000,
+  "p2pkOutputs": 1000,
+  "nullAddressOutputs": 0,
+  "multiOutputCoinbases": 0,
+  "failures": [],
+  "complete": true,
+  "outFile": "/home/hatch/workspace/polypad-migration/nextjs_space/data/satoshi-watchlist-smoke.json",
+  "sha256": "b2cce1cd5fa77074305d9b19b166cbbc249560dbf28288bcb019b66beca25baf",
+  "durationMs": 266629
+}

@@ -14,6 +14,7 @@ import type { ReactNode } from 'react';
 import Link from 'next/link';
 import type { AgentIdentity } from '@/lib/agents/identity';
 import { AgentCard, AgentCardSub, AgentCardTitle, AgentStat, PageHero } from '@/app/agents/_components/agent-cards';
+import AgentFollowButton from '@/components/agent-follow-button';
 
 const EXPLORER = 'https://robinhoodchain.blockscout.com';
 
@@ -84,6 +85,8 @@ export function IdentityCard({ identity }: { identity: AgentIdentity }) {
           </>
         }
       />
+
+      <AgentFollowButton agentId={id} agentWallet={identity.wallet} />
 
       <div className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <AgentStat label="Credit score" value={identity.score ?? '—'} note={identity.scoreBand ? `${identity.scoreBand} band` : 'Not scored yet'} />

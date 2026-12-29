@@ -6,12 +6,7 @@
  * The /docs/tools page renders from that JSON, so the reference can never
  * drift from the code: if a tool changes, re-run this script.
  *
- *   LONGBOW_PREPARE_ENABLED=true WORMHOLE_VERIFY_ENABLED=true \
- *     PAY_AGENT_ENABLED=true STOCK_TOKENS_ENABLED=true \
- *     npm run docs:tools
- *
- * The env flags must match Production (Morpho prepares stay off) so the
- * per-tool `visible` flags match what tools/list returns live.
+ *   npx tsx scripts/generate-tool-reference.ts
  *
  * Do NOT edit the JSON by hand — edit the tool definitions (or the sample /
  * error maps in this file) and re-run.
@@ -81,30 +76,19 @@ const GROUPS: Record<string, string> = {
   polypad_prepare_morpho_add_collateral: 'Morpho (Arbitrum)',
   polypad_prepare_morpho_withdraw_collateral: 'Morpho (Arbitrum)',
   polypad_prepare_morpho_close: 'Morpho (Arbitrum)',
-  polypad_liquidity_pools: 'DLMM',
-  polypad_liquidity_pool: 'DLMM',
-  polypad_liquidity_position: 'DLMM',
-  polypad_liquidity_quote: 'DLMM',
-  polypad_prepare_create_pool: 'DLMM',
-  polypad_prepare_add_liquidity: 'DLMM',
-  polypad_prepare_remove_liquidity: 'DLMM',
-  polypad_prepare_claim_fees: 'DLMM',
-  polypad_stake_create_pool: 'Staking',
-  polypad_stake_claim: 'Staking',
-  polypad_stake_unstake: 'Staking',
-  polypad_stake_stake: 'Staking',
-  polypad_stake_positions: 'Staking',
-  polypad_agent_earn_claim_job: 'Agents',
-  polypad_agent_earn_create_job: 'Agents',
-  polypad_agent_earn_jobs: 'Agents',
-  polypad_get_launch_terms: 'Launch',
   polypad_verify_payment: 'Verify',
   polypad_verify_delivery: 'Verify',
   polypad_pay_agent: 'Pay',
-  polypad_settle_create_invoice: 'Settle',
-  polypad_settle_prepare: 'Settle',
   polypad_agent_verification_status: 'Agents',
   polypad_agent_verify_stake: 'Agents',
+  polypad_agent_earn_jobs: 'Agents',
+  polypad_agent_earn_create_job: 'Agents',
+  polypad_agent_earn_claim_job: 'Agents',
+  polypad_stake_positions: 'Staking',
+  polypad_stake_stake: 'Staking',
+  polypad_stake_unstake: 'Staking',
+  polypad_stake_claim: 'Staking',
+  polypad_stake_create_pool: 'Staking',
   polypad_stock_token_prices: 'Stock Tokens',
   polypad_stock_token_overview: 'Stock Tokens',
   polypad_stock_token_assets: 'Stock Tokens',
@@ -130,6 +114,11 @@ const GROUPS: Record<string, string> = {
   polypad_raeto_trust_check: 'Research',
   polypad_raeto_models: 'Research',
   polypad_raeto_route_preview: 'Research',
+  polypad_satoshi_movements: 'Research',
+  polypad_satoshi_wallet: 'Research',
+  polypad_satoshi_watch_subscribe: 'Research',
+  polypad_satoshi_watch_unsubscribe: 'Research',
+  polypad_quantum_context: 'Research',
   polypad_model_ask: 'Research',
   polypad_stripe_reads: 'Commerce',
   polypad_shop_search: 'Commerce',
@@ -243,10 +232,8 @@ const KNOWN_ERRORS: Record<string, { status: number; meaning: string }> = {
   notion_not_configured: { status: 503, meaning: 'Notion search is not configured yet — Polypad needs a Notion integration token (NOTION_API_KEY).' },
   notion_unavailable: { status: 503, meaning: 'Notion did not answer. Try again shortly.' },
   ambiguous_project: { status: 409, meaning: 'More than one project matches. Use the project slug.' },
-  invalid_invoice: { status: 400, meaning: 'The Settle invoice code is missing, mistyped, or could not be read. Ask the payee for a fresh code from polypad_settle_create_invoice.' },
-  settle_region_restricted: { status: 403, meaning: 'Polypad Settle is not available in the United States or its territories. Tokenized stocks are restricted for US persons.' },
-  settle_attestation_required: { status: 403, meaning: 'Settle is for non-US persons only. Resend with "nonUsPerson": true to attest the payer is not a US person and is outside the United States.' },
-  insufficient_liquidity: { status: 409, meaning: 'No aggregator route can cover the full invoice amount right now. Pay direct (the payee gets the stock token), try a smaller invoice, or try again shortly.' },
+  satoshi_unavailable: { status: 503, meaning: 'mempool.space and Blockstream did not answer, or the Satoshi watch store did not answer. Try again shortly.' },
+  not_your_subscription: { status: 403, meaning: 'This subscription belongs to a different API key. Unsubscribe with the same key that created it.' },
 };
 
 /** Errors every tool can return, whatever it does. */
@@ -277,8 +264,6 @@ const TOOL_ERRORS: Record<string, string[]> = {
   polypad_verify_payment: ['wormhole_verify_disabled', 'wormhole_budget_exceeded', 'wormhole_rate_limited', 'wormhole_unavailable'],
   polypad_verify_delivery: ['wormhole_verify_disabled'],
   polypad_pay_agent: ['pay_agent_disabled', 'agent_not_found', 'ambiguous_agent', 'amount_too_large', 'confirm_large_required', 'insufficient_balance', 'simulation_reverted', 'payload_too_large', 'key_material_rejected', 'price_unavailable', 'score_unavailable'],
-  polypad_settle_create_invoice: ['settle_region_restricted', 'settle_attestation_required', 'payload_too_large', 'key_material_rejected'],
-  polypad_settle_prepare: ['invalid_invoice', 'settle_region_restricted', 'settle_attestation_required', 'confirm_large_required', 'insufficient_balance', 'insufficient_liquidity', 'stock_token_halted', 'stock_tokens_unavailable', 'simulation_reverted', 'payload_too_large', 'key_material_rejected'],
   polypad_morpho_markets: ['morpho_unavailable'],
   polypad_morpho_market: ['not_found', 'ambiguous_market', 'morpho_unavailable'],
   polypad_morpho_position: ['not_found', 'ambiguous_market', 'morpho_unavailable'],
@@ -313,6 +298,11 @@ const TOOL_ERRORS: Record<string, string[]> = {
   polypad_raeto_trust_check: ['raeto_unavailable'],
   polypad_raeto_models: ['raeto_unavailable'],
   polypad_raeto_route_preview: ['raeto_unavailable'],
+  polypad_satoshi_movements: ['satoshi_unavailable'],
+  polypad_satoshi_wallet: ['satoshi_unavailable'],
+  polypad_satoshi_watch_subscribe: ['api_key_required', 'satoshi_unavailable'],
+  polypad_satoshi_watch_unsubscribe: ['api_key_required', 'not_your_subscription', 'satoshi_unavailable'],
+  polypad_quantum_context: ['satoshi_unavailable'],
   polypad_stripe_reads: ['api_key_required', 'stripe_not_configured', 'stripe_unavailable'],
   polypad_shop_search: ['shop_unavailable'],
   polypad_meta_ads: ['api_key_required', 'meta_ads_not_configured', 'meta_ads_unavailable'],
@@ -373,9 +363,6 @@ const SAMPLES: Record<string, unknown> = {
   agentMark: true,
   ref: 'grok',
   recipient: 'Quant Trader',
-  payee: EXAMPLE_WALLET,
-  invoice: 'example-invoice-code',
-  nonUsPerson: true,
   amountUsd: '10',
   side: 'buy',
   what: 'assets',
@@ -408,9 +395,7 @@ const SAMPLES: Record<string, unknown> = {
   entryPriceUsd: 60000,
 };
 
-function sampleFor(field: string, schema: Record<string, unknown>, toolName?: string): unknown {
-  if (toolName?.startsWith('polypad_settle_') && field === 'symbol') return 'NVDA';
-  if (toolName === 'polypad_settle_create_invoice' && field === 'amountUsd') return 10;
+function sampleFor(field: string, schema: Record<string, unknown>): unknown {
   if (field in SAMPLES) return SAMPLES[field];
   const s = schema as { enum?: unknown[]; minimum?: number; type?: string };
   if (Array.isArray(s.enum) && s.enum.length > 0) return s.enum[0];
@@ -434,7 +419,7 @@ function main() {
     const required = new Set(t.inputSchema.required ?? []);
     const exampleArgs: Record<string, unknown> = {};
     for (const field of Object.keys(props)) {
-      if (required.has(field)) exampleArgs[field] = sampleFor(field, props[field], t.name);
+      if (required.has(field)) exampleArgs[field] = sampleFor(field, props[field]);
     }
 
     const errorCodes = [...new Set([...UNIVERSAL_ERRORS, ...(TOOL_ERRORS[t.name] ?? [])])];

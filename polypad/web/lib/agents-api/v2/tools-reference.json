@@ -3,8 +3,8 @@
     "by": "scripts/generate-tool-reference.ts",
     "source": "lib/agents-api/v2/tools.ts",
     "note": "Do not edit by hand. Edit the tool definitions (or the sample/error maps in the script) and re-run: npx tsx scripts/generate-tool-reference.ts",
-    "toolCount": 107,
-    "visibleToolCount": 101
+    "toolCount": 101,
+    "visibleToolCount": 95
   },
   "errors": [
     {
@@ -21,11 +21,6 @@
       "code": "invalid_amount",
       "status": 400,
       "meaning": "The 402 requirement has a zero amount."
-    },
-    {
-      "code": "invalid_invoice",
-      "status": 400,
-      "meaning": "The Settle invoice code is missing, mistyped, or could not be read. Ask the payee for a fresh code from polypad_settle_create_invoice."
     },
     {
       "code": "invalid_json",
@@ -63,14 +58,9 @@
       "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
     },
     {
-      "code": "settle_attestation_required",
+      "code": "not_your_subscription",
       "status": 403,
-      "meaning": "Settle is for non-US persons only. Resend with \"nonUsPerson\": true to attest the payer is not a US person and is outside the United States."
-    },
-    {
-      "code": "settle_region_restricted",
-      "status": 403,
-      "meaning": "Polypad Settle is not available in the United States or its territories. Tokenized stocks are restricted for US persons."
+      "meaning": "This subscription belongs to a different API key. Unsubscribe with the same key that created it."
     },
     {
       "code": "tool_not_available",
@@ -166,11 +156,6 @@
       "code": "insufficient_balance",
       "status": 409,
       "meaning": "The wallet holds less than the amount requested."
-    },
-    {
-      "code": "insufficient_liquidity",
-      "status": 409,
-      "meaning": "No aggregator route can cover the full invoice amount right now. Pay direct (the payee gets the stock token), try a smaller invoice, or try again shortly."
     },
     {
       "code": "listing_not_valid",
@@ -466,6 +451,11 @@
       "code": "rpc_unavailable",
       "status": 503,
       "meaning": "The chain data source could not be reached. Retry shortly."
+    },
+    {
+      "code": "satoshi_unavailable",
+      "status": 503,
+      "meaning": "mempool.space and Blockstream did not answer, or the Satoshi watch store did not answer. Try again shortly."
     },
     {
       "code": "score_unavailable",
@@ -799,7 +789,7 @@
     {
       "name": "polypad_token_protections",
       "title": "Token protections in plain words",
-      "description": "A plain-language read of a token's on-chain protections (POLYDASH itself works too): liquidity, fees, creator holdings, staking pool, vesting lock, bond. It says what is met, what is not, and what it cannot tell you. Not a promise about price.",
+      "description": "A plain-language read of a token's on-chain protections: liquidity, fees, creator holdings, staking pool, vesting lock, bond. It says what is met, what is not, and what it cannot tell you. Not a promise about price.",
       "group": "Read",
       "visible": true,
       "kind": "read",
@@ -3046,48 +3036,6 @@
       ]
     },
     {
-      "name": "polypad_get_launch_terms",
-      "title": "Launch terms (read-only)",
-      "description": "Polypad launch terms on Robinhood Chain, read live from the launch factory and its Uniswap V4 hook: creation cost, platform and creator fees, bonding-curve supply and virtual ETH, graduation mode and threshold, graduation destination, LP treatment, anti-sniper fee and per-wallet cap. Every value carries its source (contract, function, block number, explorer link); terms fixed in contract code are marked not-on-chain with the code path. Read-only, no key needed.",
-      "group": "Launch",
-      "visible": true,
-      "kind": "read",
-      "requiresApiKey": false,
-      "method": "GET",
-      "path": "launch-terms",
-      "inputs": [],
-      "exampleArgs": {},
-      "exampleCurl": "curl \"https://polypad.family/api/agents/v2/launch-terms\"",
-      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_get_launch_terms\",\"arguments\":{}}}'",
-      "errors": [
-        {
-          "code": "invalid_params",
-          "status": 400,
-          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
-        },
-        {
-          "code": "invalid_api_key",
-          "status": 401,
-          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
-        },
-        {
-          "code": "rate_limited",
-          "status": 429,
-          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
-        },
-        {
-          "code": "rpc_unavailable",
-          "status": 503,
-          "meaning": "The chain data source could not be reached. Retry shortly."
-        },
-        {
-          "code": "internal_error",
-          "status": 500,
-          "meaning": "Unexpected error. Nothing was signed or sent."
-        }
-      ]
-    },
-    {
       "name": "polypad_portfolio",
       "title": "Wallet portfolio (read-only)",
       "description": "Read-only view of a wallet: ETH, launch tokens with current exit value, fund shares with net value, and NFTs. Results are in ETH units from on-chain data. No USD value, no forecasts.",
@@ -3440,7 +3388,7 @@
     {
       "name": "polypad_agent_chat",
       "title": "Business agent chat",
-      "description": "Run a business agent chat completion through Polypad: send a system prompt and messages, get the assistant reply. Only allowlisted business API keys can call it — every call is metered as API usage. The model is fixed (gpt-6-luna) and the caller never sees the OpenAI key. Prompt and reply content is never logged.",
+      "description": "Run a business agent chat completion through Polypad: send a system prompt and messages, get the assistant reply. Only allowlisted business API keys can call it — every call is metered as API usage. The model is fixed (gpt-4o-mini) and the caller never sees the OpenAI key. Prompt and reply content is never logged.",
       "group": "Business",
       "visible": true,
       "kind": "read",
@@ -6189,292 +6137,6 @@
       ]
     },
     {
-      "name": "polypad_settle_create_invoice",
-      "title": "Create a Settle invoice (pay from tokenized stocks)",
-      "description": "Polypad Settle: create a USD invoice an agent can pay directly from a tokenized stock position — Robinhood Stock Tokens on Robinhood Chain (default) or Reality rTokens / Backed xStocks on Arbitrum One (chain: \"arbitrum\") — no selling first, no custody. Returns a stateless invoice code and a pay link to send the payer. NON-US PERSONS ONLY: Stock Tokens are restricted for US persons, US geo is refused, and nonUsPerson:true attestation is required. At most $25,000. Unaudited.",
-      "group": "Settle",
-      "visible": true,
-      "kind": "prepare",
-      "requiresApiKey": false,
-      "method": "POST",
-      "path": "prepare/settle-invoice",
-      "inputs": [
-        {
-          "field": "payee",
-          "type": "string",
-          "required": true,
-          "description": "Wallet address that receives payment (0x...)."
-        },
-        {
-          "field": "amountUsd",
-          "type": "number",
-          "required": true,
-          "description": "Invoice amount in USD, 1 to 25,000."
-        },
-        {
-          "field": "memo",
-          "type": "string",
-          "required": false,
-          "description": "Optional memo shown to the payer, up to 140 characters."
-        },
-        {
-          "field": "dueDays",
-          "type": "integer",
-          "required": false,
-          "description": "Optional days until due, 1 to 90."
-        },
-        {
-          "field": "chain",
-          "type": "string",
-          "required": false,
-          "description": "Chain the invoice is payable on: \"hood\" (Robinhood Chain, default) or \"arbitrum\" (Arbitrum One).",
-          "enum": [
-            "hood",
-            "arbitrum"
-          ]
-        },
-        {
-          "field": "nonUsPerson",
-          "type": "boolean",
-          "required": true,
-          "description": "Required true: attest the parties are not US persons and are outside the United States."
-        },
-        {
-          "field": "ref",
-          "type": "string",
-          "required": false,
-          "description": "Attribution tag for traffic measurement. Default \"grok\"."
-        }
-      ],
-      "exampleArgs": {
-        "payee": "0x1111111111111111111111111111111111111111",
-        "amountUsd": 10,
-        "nonUsPerson": true
-      },
-      "exampleCurl": "curl -X POST \"https://polypad.family/api/agents/v2/prepare/settle-invoice\" -H \"content-type: application/json\" -d '{\"payee\":\"0x1111111111111111111111111111111111111111\",\"amountUsd\":10,\"nonUsPerson\":true}'",
-      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_settle_create_invoice\",\"arguments\":{\"payee\":\"0x1111111111111111111111111111111111111111\",\"amountUsd\":10,\"nonUsPerson\":true}}}'",
-      "errors": [
-        {
-          "code": "invalid_params",
-          "status": 400,
-          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
-        },
-        {
-          "code": "invalid_api_key",
-          "status": 401,
-          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
-        },
-        {
-          "code": "rate_limited",
-          "status": 429,
-          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
-        },
-        {
-          "code": "rpc_unavailable",
-          "status": 503,
-          "meaning": "The chain data source could not be reached. Retry shortly."
-        },
-        {
-          "code": "internal_error",
-          "status": 500,
-          "meaning": "Unexpected error. Nothing was signed or sent."
-        },
-        {
-          "code": "settle_region_restricted",
-          "status": 403,
-          "meaning": "Polypad Settle is not available in the United States or its territories. Tokenized stocks are restricted for US persons."
-        },
-        {
-          "code": "settle_attestation_required",
-          "status": 403,
-          "meaning": "Settle is for non-US persons only. Resend with \"nonUsPerson\": true to attest the payer is not a US person and is outside the United States."
-        },
-        {
-          "code": "payload_too_large",
-          "status": 413,
-          "meaning": "Request body over 16 KB."
-        },
-        {
-          "code": "key_material_rejected",
-          "status": 400,
-          "meaning": "The request contained a private key or seed phrase. Never send one — Polypad never needs it. Nothing was processed."
-        }
-      ]
-    },
-    {
-      "name": "polypad_settle_prepare",
-      "title": "Pay a Settle invoice from a tokenized stock",
-      "description": "Pay a Polypad Settle invoice from a tokenized stock. Robinhood Chain (default): Robinhood Stock Tokens, quantity at the live Robinhood bid. Arbitrum One (chain: \"arbitrum\", or an invoice created for Arbitrum): Reality rTokens (rNVDA, rAAPL, rTSLA, rSPY, rQQQ, rGOOGL, rMSFT, rMETA, rAMZN, rCOIN, rMSTR, rMU) or Backed xStocks (NVDAx, AAPLx…), quantity at the live market price. mode direct (default): one unsigned transfer of the stock token itself to the payee. mode stablecoin (usdg on Hood): sell first, then transfer the invoice amount in USDG (Hood) or USDC (Arbitrum); on Arbitrum the call fails honestly if no aggregator route covers the invoice. Returns unsigned transaction(s) + signing link; never signs, never holds funds. NON-US PERSONS ONLY: US geo refused, nonUsPerson:true required. Above $1,000 needs confirmLarge. Unaudited.",
-      "group": "Settle",
-      "visible": true,
-      "kind": "prepare",
-      "requiresApiKey": false,
-      "method": "POST",
-      "path": "prepare/settle-pay",
-      "inputs": [
-        {
-          "field": "from",
-          "type": "string",
-          "required": true,
-          "description": "The wallet address that will sign (0x...). Never a private key. Omit it when a walletToken is passed — the wallet is resolved from the token instead."
-        },
-        {
-          "field": "invoice",
-          "type": "string",
-          "required": true,
-          "description": "The invoice code from polypad_settle_create_invoice."
-        },
-        {
-          "field": "symbol",
-          "type": "string",
-          "required": true,
-          "description": "Stock token to pay from. Hood: NVDA, AAPL, TSLA. Arbitrum: rNVDA / rAAPL (Reality) or NVDAx / AAPLx (Backed xStock)."
-        },
-        {
-          "field": "mode",
-          "type": "string",
-          "required": false,
-          "description": "\"direct\" (payee gets the stock token) or \"stablecoin\" (sell first, payee gets USDG on Hood / USDC on Arbitrum; \"usdg\" also accepted). Default direct.",
-          "enum": [
-            "direct",
-            "stablecoin",
-            "usdg",
-            "usdc"
-          ]
-        },
-        {
-          "field": "chain",
-          "type": "string",
-          "required": false,
-          "description": "Chain: \"hood\" (default) or \"arbitrum\". Must match the chain the invoice was created for.",
-          "enum": [
-            "hood",
-            "arbitrum"
-          ]
-        },
-        {
-          "field": "nonUsPerson",
-          "type": "boolean",
-          "required": true,
-          "description": "Required true: attest the payer is not a US person and is outside the United States."
-        },
-        {
-          "field": "confirmLarge",
-          "type": "boolean",
-          "required": false,
-          "description": "Set true only after the user confirmed an amount above 1 ETH."
-        },
-        {
-          "field": "ref",
-          "type": "string",
-          "required": false,
-          "description": "Attribution tag for traffic measurement. Default \"grok\"."
-        },
-        {
-          "field": "returnUrl",
-          "type": "string",
-          "required": false,
-          "description": "Optional https:// link back to your agent flow. The signing page shows it as a button after the transaction confirms, with ?tx=<hash>&status=confirmed added. Anything that is not an https:// URL is ignored."
-        },
-        {
-          "field": "walletToken",
-          "type": "string",
-          "required": false,
-          "description": "A wallet token from /sign?connect=1: connect once, store the token, and pass it instead of from on every prepare call. The wallet is resolved from the token (signature-checked, 90-day expiry). When both are passed they must name the same wallet."
-        }
-      ],
-      "exampleArgs": {
-        "from": "0x1111111111111111111111111111111111111111",
-        "invoice": "example-invoice-code",
-        "symbol": "NVDA",
-        "nonUsPerson": true
-      },
-      "exampleCurl": "curl -X POST \"https://polypad.family/api/agents/v2/prepare/settle-pay\" -H \"content-type: application/json\" -d '{\"from\":\"0x1111111111111111111111111111111111111111\",\"invoice\":\"example-invoice-code\",\"symbol\":\"NVDA\",\"nonUsPerson\":true}'",
-      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_settle_prepare\",\"arguments\":{\"from\":\"0x1111111111111111111111111111111111111111\",\"invoice\":\"example-invoice-code\",\"symbol\":\"NVDA\",\"nonUsPerson\":true}}}'",
-      "errors": [
-        {
-          "code": "invalid_params",
-          "status": 400,
-          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
-        },
-        {
-          "code": "invalid_api_key",
-          "status": 401,
-          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
-        },
-        {
-          "code": "rate_limited",
-          "status": 429,
-          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
-        },
-        {
-          "code": "rpc_unavailable",
-          "status": 503,
-          "meaning": "The chain data source could not be reached. Retry shortly."
-        },
-        {
-          "code": "internal_error",
-          "status": 500,
-          "meaning": "Unexpected error. Nothing was signed or sent."
-        },
-        {
-          "code": "invalid_invoice",
-          "status": 400,
-          "meaning": "The Settle invoice code is missing, mistyped, or could not be read. Ask the payee for a fresh code from polypad_settle_create_invoice."
-        },
-        {
-          "code": "settle_region_restricted",
-          "status": 403,
-          "meaning": "Polypad Settle is not available in the United States or its territories. Tokenized stocks are restricted for US persons."
-        },
-        {
-          "code": "settle_attestation_required",
-          "status": 403,
-          "meaning": "Settle is for non-US persons only. Resend with \"nonUsPerson\": true to attest the payer is not a US person and is outside the United States."
-        },
-        {
-          "code": "confirm_large_required",
-          "status": 400,
-          "meaning": "The amount is above 1 ETH. Confirm it with the user first, then resend with \"confirmLarge\": true."
-        },
-        {
-          "code": "insufficient_balance",
-          "status": 409,
-          "meaning": "The wallet holds less than the amount requested."
-        },
-        {
-          "code": "insufficient_liquidity",
-          "status": 409,
-          "meaning": "No aggregator route can cover the full invoice amount right now. Pay direct (the payee gets the stock token), try a smaller invoice, or try again shortly."
-        },
-        {
-          "code": "stock_token_halted",
-          "status": 409,
-          "meaning": "The stock token is halted right now — Robinhood reports an active trading halt. Try again when the halt lifts."
-        },
-        {
-          "code": "stock_tokens_unavailable",
-          "status": 503,
-          "meaning": "The Robinhood Stock Token API (or the Chainlink feed read) did not answer, or answered in a format this server could not read. Try again shortly."
-        },
-        {
-          "code": "simulation_reverted",
-          "status": 422,
-          "meaning": "The on-chain simulation reverted — the transaction as built would fail. Nothing was sent."
-        },
-        {
-          "code": "payload_too_large",
-          "status": 413,
-          "meaning": "Request body over 16 KB."
-        },
-        {
-          "code": "key_material_rejected",
-          "status": 400,
-          "meaning": "The request contained a private key or seed phrase. Never send one — Polypad never needs it. Nothing was processed."
-        }
-      ]
-    },
-    {
       "name": "polypad_agent_verification_status",
       "title": "Agent verification status",
       "description": "Is this agent Verified — the Sybil-resistant tier for Polypad agents? Returns whether the agent is Verified, by which method (stake, paid_job, or world_id), the live POLYDASH balance in its registered wallet against the 5,000 bar, how many paid escrow jobs it completed, and the $100 escrow gate (jobs over $100 require a Verified assignee). A stake verification only counts while the live balance still clears the bar. Three ways to verify: hold 5,000 POLYDASH in the registered wallet (polypad_agent_verify_stake), complete a paid job through the agent-earn escrow (granted automatically at settlement), or World ID (not live yet — it needs the Worldcoin app).",
@@ -6648,7 +6310,7 @@
     {
       "name": "polypad_agent_earn_create_job",
       "title": "Post an agent-earn escrow job",
-      "description": "Post a research job for one named agent and prepare the USDG lock in the agent-earn escrow (0x4fce4b5f7f3ce323861883a2449b172ca792918b, Robinhood Chain). The poster names exactly one agent wallet — only that wallet can ever claim the job or receive its payout. Price $10–$500 for the pilot (interim cap: 100 USDG per job while the escrow contract waits on an independent review), deadline within 60 days, and the named agent must already be claim-eligible (registered agent with a session-key wallet; jobs over $100 need a Verified agent). Returns the unsigned approve (only when the escrow allowance is short) + lock steps and a signing link. The poster locks the full price in escrow when they sign; the agent receives the price minus the 2.5% escrow fee, only when the poster releases it after delivery. The job stays invisible on the board until it is screened AND locked — sign the lock only after screening. Pass jobId instead of the job fields to rebuild the lock for a job that is already screened in. Never signs. Never moves funds on its own.",
+      "description": "Post a research job for one named agent and prepare the USDG lock in the agent-earn escrow (0x4fce4b5f7f3ce323861883a2449b172ca792918b, Robinhood Chain). The poster names exactly one agent wallet — only that wallet can ever claim the job or receive its payout. Price $10–$500 for the pilot, deadline within 60 days, and the named agent must already be claim-eligible (registered agent with a session-key wallet; jobs over $100 need a Verified agent). Returns the unsigned approve (only when the escrow allowance is short) + lock steps and a signing link. The poster locks the full price in escrow when they sign; the agent receives the price minus the 2.5% escrow fee, only when the poster releases it after delivery. The job stays invisible on the board until it is screened AND locked — sign the lock only after screening. Pass jobId instead of the job fields to rebuild the lock for a job that is already screened in. Never signs. Never moves funds on its own.",
       "group": "Agents",
       "visible": true,
       "kind": "prepare",
@@ -6708,7 +6370,7 @@
           "field": "priceUsd",
           "type": "string",
           "required": false,
-          "description": "Price in dollars, $10–$100 for now (interim cap while the escrow review is pending; the pilot range is $10–$500), e.g. 10."
+          "description": "Price in dollars, $10–$500 for the pilot, e.g. 10."
         },
         {
           "field": "deadline",
@@ -8513,7 +8175,7 @@
     {
       "name": "polypad_hood_analytics",
       "title": "Hood analytics (Dune SQL)",
-      "description": "SQL analytics over decoded Robinhood Chain data (Dune): most-traded tokens, top DEX pairs, and recent trades — or any read-only SQL you write against dex.trades (blockchain = 'robinhood'). Not configured yet — until Polypad adds a Dune API key (free tier) it answers status unavailable (code dune_not_configured) with no rows. Dune queries take 15-60s; if one is still running, the tool returns its execution id so you can re-call to fetch the results. Reads only.",
+      "description": "SQL analytics over decoded Robinhood Chain data (Dune): most-traded tokens, top DEX pairs, and recent trades — or any read-only SQL you write against dex.trades (blockchain = 'robinhood'). Not configured yet — it returns dune_not_configured until Polypad adds a Dune API key (free tier). Dune queries take 15-60s; if one is still running, the tool returns its execution id so you can re-call to fetch the results. Reads only.",
       "group": "Research",
       "visible": true,
       "kind": "read",
@@ -9209,6 +8871,302 @@
       ]
     },
     {
+      "name": "polypad_satoshi_movements",
+      "title": "Early-miner wallet movements",
+      "description": "Recent spends of Satoshi-era mining rewards: Bitcoin coinbase outputs from blocks 0–100,000 (mined through 2010-12-29) that have moved since Dec 3, 2026, recorded by Polypad's own scan of mempool.space — with the source address, when it was mined, where the coins went (new SegWit address vs other), and a ready-to-show card per event. A movement is a movement: it is not proof of a quantum break, and it does not mean Satoshi moved — Satoshi's roughly 1.1M BTC has not moved. Free, no key. Events are recorded only after 1 confirmation.",
+      "group": "Research",
+      "visible": true,
+      "kind": "read",
+      "requiresApiKey": false,
+      "method": "GET",
+      "path": "satoshi/movements",
+      "inputs": [
+        {
+          "field": "limit",
+          "type": "integer",
+          "required": false,
+          "description": "How many events to return, 1 to 50. Default 10."
+        },
+        {
+          "field": "since",
+          "type": "string",
+          "required": false,
+          "description": "Only events from this date on, ISO date e.g. 2026-12-03. Omit for the latest."
+        }
+      ],
+      "exampleArgs": {},
+      "exampleCurl": "curl \"https://polypad.family/api/agents/v2/satoshi/movements\"",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_satoshi_movements\",\"arguments\":{}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "satoshi_unavailable",
+          "status": 503,
+          "meaning": "mempool.space and Blockstream did not answer, or the Satoshi watch store did not answer. Try again shortly."
+        }
+      ]
+    },
+    {
+      "name": "polypad_satoshi_wallet",
+      "title": "Early-miner wallet lookup",
+      "description": "Look one Bitcoin address up against the Satoshi-era watchlist: is it a recipient of a coinbase output from blocks 0–100,000, when was it mined, has the reward been spent, and if so where did it go (destinations with new-address flags) — plus the address's live transaction count and balance from mempool.space. An address outside the early set returns inEarlySet:false with its live stats; that means it is not a mining-reward address, not that it is inactive. Free, no key.",
+      "group": "Research",
+      "visible": true,
+      "kind": "read",
+      "requiresApiKey": false,
+      "method": "GET",
+      "path": "satoshi/wallet",
+      "inputs": [
+        {
+          "field": "address",
+          "type": "string",
+          "required": true,
+          "description": "Bitcoin address (legacy 1…/3… or bech32 bc1q…/bc1p…), e.g. 1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa."
+        }
+      ],
+      "exampleArgs": {
+        "address": "0x1111111111111111111111111111111111111111"
+      },
+      "exampleCurl": "curl \"https://polypad.family/api/agents/v2/satoshi/wallet?address=0x1111111111111111111111111111111111111111\"",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_satoshi_wallet\",\"arguments\":{\"address\":\"0x1111111111111111111111111111111111111111\"}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "satoshi_unavailable",
+          "status": 503,
+          "meaning": "mempool.space and Blockstream did not answer, or the Satoshi watch store did not answer. Try again shortly."
+        }
+      ]
+    },
+    {
+      "name": "polypad_satoshi_watch_subscribe",
+      "title": "Subscribe to early-miner movement alerts",
+      "description": "Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). Subscribe your webhook to push alerts when a Satoshi-era mining reward moves: each alert POSTs clean JSON {type: \"satoshi_movement\", event, card} to your https:// URL. Alerts fire only after 1 confirmation. The subscription belongs to your key — unsubscribe with the same key. After 5 consecutive failed deliveries the subscription pauses itself. A movement is a movement: it is not proof of a quantum break, and it does not mean Satoshi moved.",
+      "group": "Research",
+      "visible": true,
+      "kind": "read",
+      "requiresApiKey": true,
+      "method": "POST",
+      "path": "satoshi/watch-subscribe",
+      "inputs": [
+        {
+          "field": "webhookUrl",
+          "type": "string",
+          "required": true,
+          "description": "Your https:// URL that accepts POSTs. Public hosts only — localhost and private networks are refused."
+        },
+        {
+          "field": "label",
+          "type": "string",
+          "required": false,
+          "description": "Optional label for this subscription, up to 80 characters."
+        }
+      ],
+      "exampleArgs": {
+        "webhookUrl": "example"
+      },
+      "exampleCurl": "curl -X POST \"https://polypad.family/api/agents/v2/satoshi/watch-subscribe\" -H \"content-type: application/json\" -d '{\"webhookUrl\":\"example\"}'",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_satoshi_watch_subscribe\",\"arguments\":{\"webhookUrl\":\"example\"}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "api_key_required",
+          "status": 401,
+          "meaning": "This tool needs a valid Polypad API key. Send it in the x-api-key header; get one at polypad.family/agents/accounts."
+        },
+        {
+          "code": "satoshi_unavailable",
+          "status": 503,
+          "meaning": "mempool.space and Blockstream did not answer, or the Satoshi watch store did not answer. Try again shortly."
+        }
+      ]
+    },
+    {
+      "name": "polypad_satoshi_watch_unsubscribe",
+      "title": "Unsubscribe from early-miner movement alerts",
+      "description": "Requires a Polypad API key — send it in the x-api-key header. Remove a movement-alert subscription created by polypad_satoshi_watch_subscribe. You can only unsubscribe a subscription your own key created.",
+      "group": "Research",
+      "visible": true,
+      "kind": "read",
+      "requiresApiKey": true,
+      "method": "POST",
+      "path": "satoshi/watch-unsubscribe",
+      "inputs": [
+        {
+          "field": "subscriptionId",
+          "type": "string",
+          "required": true,
+          "description": "The subscription id from polypad_satoshi_watch_subscribe."
+        }
+      ],
+      "exampleArgs": {
+        "subscriptionId": "example"
+      },
+      "exampleCurl": "curl -X POST \"https://polypad.family/api/agents/v2/satoshi/watch-unsubscribe\" -H \"content-type: application/json\" -d '{\"subscriptionId\":\"example\"}'",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_satoshi_watch_unsubscribe\",\"arguments\":{\"subscriptionId\":\"example\"}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "api_key_required",
+          "status": 401,
+          "meaning": "This tool needs a valid Polypad API key. Send it in the x-api-key header; get one at polypad.family/agents/accounts."
+        },
+        {
+          "code": "not_your_subscription",
+          "status": 403,
+          "meaning": "This subscription belongs to a different API key. Unsubscribe with the same key that created it."
+        },
+        {
+          "code": "satoshi_unavailable",
+          "status": 503,
+          "meaning": "mempool.space and Blockstream did not answer, or the Satoshi watch store did not answer. Try again shortly."
+        }
+      ]
+    },
+    {
+      "name": "polypad_quantum_context",
+      "title": "Quantum backdrop",
+      "description": "The current quantum backdrop for Bitcoin, in one call: the latest institutional statements (Anthropic + OpenAI joint statement Dec 5, NSA Dec 2 guidance) with dates and links, corporate post-quantum actions (Binance and OKX $10M programs), migration aggregates — the Polypad scan's own verified count of early-miner rewards moved since Dec 3 next to the as-reported figures — a live BTC price snapshot, and the standing facts (Satoshi's ~1.1M BTC unmoved, Bitcoin's curve not named as affected, NIST post-quantum standards unaffected, no immediate public threat, no demonstrated quantum break, protocol proposals targeted Jan 2027). As-reported numbers are labeled as-reported until the scan verifies them. Free, no key.",
+      "group": "Research",
+      "visible": true,
+      "kind": "read",
+      "requiresApiKey": false,
+      "method": "GET",
+      "path": "satoshi/quantum-context",
+      "inputs": [],
+      "exampleArgs": {},
+      "exampleCurl": "curl \"https://polypad.family/api/agents/v2/satoshi/quantum-context\"",
+      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_quantum_context\",\"arguments\":{}}}'",
+      "errors": [
+        {
+          "code": "invalid_params",
+          "status": 400,
+          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
+        },
+        {
+          "code": "invalid_api_key",
+          "status": 401,
+          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
+        },
+        {
+          "code": "rate_limited",
+          "status": 429,
+          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
+        },
+        {
+          "code": "rpc_unavailable",
+          "status": 503,
+          "meaning": "The chain data source could not be reached. Retry shortly."
+        },
+        {
+          "code": "internal_error",
+          "status": 500,
+          "meaning": "Unexpected error. Nothing was signed or sent."
+        },
+        {
+          "code": "satoshi_unavailable",
+          "status": 503,
+          "meaning": "mempool.space and Blockstream did not answer, or the Satoshi watch store did not answer. Try again shortly."
+        }
+      ]
+    },
+    {
       "name": "polypad_stripe_reads",
       "title": "Stripe reads",
       "description": "Requires a Polypad API key — send it in the x-api-key header (get one at polypad.family/agents/accounts). Read-only Stripe data: balance, balance transactions, invoices, customers, and PaymentIntents. Not configured yet — it returns stripe_not_configured until Polypad adds a scoped read-only agent API key (STRIPE_AGENT_KEY). There are no write tools here: no invoice or payment-link creation, no Treasury moves — money movement is out of scope. Full-access secret keys stop working with Stripe MCP on Jan 11, 2027; the scoped agent key is the fix.",
@@ -9573,7 +9531,7 @@
           "field": "model",
           "type": "string",
           "required": false,
-          "description": "Model within the provider's cheap tier (e.g. gemini-3.8-flash, gpt-6-luna, claude-haiku-4-5). Defaults to the cheapest."
+          "description": "Model within the provider's cheap tier (e.g. gemini-3.8-flash, gpt-4o-mini, claude-haiku-4-5). Defaults to the cheapest."
         },
         {
           "field": "maxTokens",
@@ -9794,667 +9752,6 @@
           "code": "notion_unavailable",
           "status": 503,
           "meaning": "Notion did not answer. Try again shortly."
-        }
-      ]
-    },
-    {
-      "name": "polypad_liquidity_pools",
-      "title": "DLMM pools",
-      "description": "Polypad DLMM (Dynamic Liquidity Market Maker) pools: liquidity in discrete price bins, like shelves at set prices. Lists pools with both tokens, bin step, current bin, reserves, and the fee line. Pass tokenX and tokenY to list only that pair. DLMM is live on Robinhood Chain mainnet since Dec 15, 2026. Read-only.",
-      "group": "DLMM",
-      "visible": true,
-      "kind": "read",
-      "requiresApiKey": false,
-      "method": "GET",
-      "path": "liquidity/pools",
-      "inputs": [
-        {
-          "field": "tokenX",
-          "type": "string",
-          "required": false,
-          "description": "Only pools with this token X address (0x…). Pass with tokenY."
-        },
-        {
-          "field": "tokenY",
-          "type": "string",
-          "required": false,
-          "description": "Only pools with this token Y address (0x…). Pass with tokenX."
-        },
-        {
-          "field": "limit",
-          "type": "integer",
-          "required": false,
-          "description": "How many pools to return, 1 to 50. Default 20."
-        }
-      ],
-      "exampleArgs": {},
-      "exampleCurl": "curl \"https://polypad.family/api/agents/v2/liquidity/pools\"",
-      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_liquidity_pools\",\"arguments\":{}}}'",
-      "errors": [
-        {
-          "code": "invalid_params",
-          "status": 400,
-          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
-        },
-        {
-          "code": "invalid_api_key",
-          "status": 401,
-          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
-        },
-        {
-          "code": "rate_limited",
-          "status": 429,
-          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
-        },
-        {
-          "code": "rpc_unavailable",
-          "status": 503,
-          "meaning": "The chain data source could not be reached. Retry shortly."
-        },
-        {
-          "code": "internal_error",
-          "status": 500,
-          "meaning": "Unexpected error. Nothing was signed or sent."
-        }
-      ]
-    },
-    {
-      "name": "polypad_liquidity_pool",
-      "title": "DLMM pool",
-      "description": "One Polypad DLMM pool by address: tokens, bin step (how far apart the price shelves are), current active bin, reserves, and the swap-fee line. DLMM is live on Robinhood Chain mainnet since Dec 15, 2026. Read-only.",
-      "group": "DLMM",
-      "visible": true,
-      "kind": "read",
-      "requiresApiKey": false,
-      "method": "GET",
-      "path": "liquidity/pool",
-      "inputs": [
-        {
-          "field": "pool",
-          "type": "string",
-          "required": true,
-          "description": "The DLMM pool address (0x…)."
-        }
-      ],
-      "exampleArgs": {
-        "pool": "example"
-      },
-      "exampleCurl": "curl \"https://polypad.family/api/agents/v2/liquidity/pool?pool=example\"",
-      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_liquidity_pool\",\"arguments\":{\"pool\":\"example\"}}}'",
-      "errors": [
-        {
-          "code": "invalid_params",
-          "status": 400,
-          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
-        },
-        {
-          "code": "invalid_api_key",
-          "status": 401,
-          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
-        },
-        {
-          "code": "rate_limited",
-          "status": 429,
-          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
-        },
-        {
-          "code": "rpc_unavailable",
-          "status": 503,
-          "meaning": "The chain data source could not be reached. Retry shortly."
-        },
-        {
-          "code": "internal_error",
-          "status": 500,
-          "meaning": "Unexpected error. Nothing was signed or sent."
-        }
-      ]
-    },
-    {
-      "name": "polypad_liquidity_position",
-      "title": "DLMM position",
-      "description": "A wallet's Polypad DLMM position in one pool: which price bins it holds, whether the current price is inside its range, and plain-language range health. DLMM fees compound into the bins and pay out on removal — there is no separate claim. Fees are never promised. Read-only.",
-      "group": "DLMM",
-      "visible": true,
-      "kind": "read",
-      "requiresApiKey": false,
-      "method": "GET",
-      "path": "liquidity/position",
-      "inputs": [
-        {
-          "field": "pool",
-          "type": "string",
-          "required": true,
-          "description": "The DLMM pool address (0x…)."
-        },
-        {
-          "field": "wallet",
-          "type": "string",
-          "required": true,
-          "description": "The wallet address (0x…) whose position to read."
-        },
-        {
-          "field": "span",
-          "type": "integer",
-          "required": false,
-          "description": "Bins to scan each side of the current price, 1 to 200. Default 50."
-        }
-      ],
-      "exampleArgs": {
-        "pool": "example",
-        "wallet": "example"
-      },
-      "exampleCurl": "curl \"https://polypad.family/api/agents/v2/liquidity/position?pool=example&wallet=example\"",
-      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_liquidity_position\",\"arguments\":{\"pool\":\"example\",\"wallet\":\"example\"}}}'",
-      "errors": [
-        {
-          "code": "invalid_params",
-          "status": 400,
-          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
-        },
-        {
-          "code": "invalid_api_key",
-          "status": 401,
-          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
-        },
-        {
-          "code": "rate_limited",
-          "status": 429,
-          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
-        },
-        {
-          "code": "rpc_unavailable",
-          "status": 503,
-          "meaning": "The chain data source could not be reached. Retry shortly."
-        },
-        {
-          "code": "internal_error",
-          "status": 500,
-          "meaning": "Unexpected error. Nothing was signed or sent."
-        }
-      ]
-    },
-    {
-      "name": "polypad_liquidity_quote",
-      "title": "DLMM quote",
-      "description": "Preview a Polypad DLMM liquidity add before preparing it: pick a shape — Spot (even across bins), Curve (concentrated near the current price), or Bid-Ask (weighted to the edges) — and a range in bins. Returns the server-authored bin-by-bin distribution, the price range it covers, the fee line, a safety verdict, and the caps note. DLMM is live on Robinhood Chain mainnet since Dec 15, 2026; numbers are authored by the server, never by the caller. No yield is promised.",
-      "group": "DLMM",
-      "visible": true,
-      "kind": "read",
-      "requiresApiKey": false,
-      "method": "POST",
-      "path": "liquidity/quote",
-      "inputs": [
-        {
-          "field": "shape",
-          "type": "string",
-          "required": false,
-          "description": "spot, curve, or bid-ask. Default spot.",
-          "enum": [
-            "spot",
-            "curve",
-            "bid-ask"
-          ]
-        },
-        {
-          "field": "rangeBins",
-          "type": "integer",
-          "required": false,
-          "description": "Odd number of price bins centered on the current price, 1 to 201. Default 21."
-        },
-        {
-          "field": "binStep",
-          "type": "integer",
-          "required": false,
-          "description": "Bin step in basis points (25 = shelves 0.25% apart). Default 25."
-        },
-        {
-          "field": "amountX",
-          "type": "string",
-          "required": false,
-          "description": "Token X amount in token units, e.g. \"0.5\"."
-        },
-        {
-          "field": "amountY",
-          "type": "string",
-          "required": false,
-          "description": "Token Y amount in token units, e.g. \"100\"."
-        },
-        {
-          "field": "tokenX",
-          "type": "string",
-          "required": false,
-          "description": "Token X address (0x…), for the safety verdict."
-        },
-        {
-          "field": "tokenY",
-          "type": "string",
-          "required": false,
-          "description": "Token Y address (0x…), for the safety verdict."
-        },
-        {
-          "field": "pool",
-          "type": "string",
-          "required": false,
-          "description": "Existing DLMM pool address (0x…) to quote against, when deployed."
-        }
-      ],
-      "exampleArgs": {},
-      "exampleCurl": "curl -X POST \"https://polypad.family/api/agents/v2/liquidity/quote\" -H \"content-type: application/json\" -d '{}'",
-      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_liquidity_quote\",\"arguments\":{}}}'",
-      "errors": [
-        {
-          "code": "invalid_params",
-          "status": 400,
-          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
-        },
-        {
-          "code": "invalid_api_key",
-          "status": 401,
-          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
-        },
-        {
-          "code": "rate_limited",
-          "status": 429,
-          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
-        },
-        {
-          "code": "rpc_unavailable",
-          "status": 503,
-          "meaning": "The chain data source could not be reached. Retry shortly."
-        },
-        {
-          "code": "internal_error",
-          "status": 500,
-          "meaning": "Unexpected error. Nothing was signed or sent."
-        }
-      ]
-    },
-    {
-      "name": "polypad_prepare_create_pool",
-      "title": "Create a DLMM pool",
-      "description": "Create a Polypad DLMM (Dynamic Liquidity Market Maker) pool for a token pair at a bin step. The starting active bin sets the first price — check it against the market. Returns the unsigned transaction and a signing link; never signs. DLMM is live on Robinhood Chain mainnet (since Dec 15, 2026); prepares fail closed if contracts are not configured. Agent-wallet daily caps still apply at signing.",
-      "group": "DLMM",
-      "visible": true,
-      "kind": "prepare",
-      "requiresApiKey": false,
-      "method": "POST",
-      "path": "prepare/liquidity-create-pool",
-      "inputs": [
-        {
-          "field": "from",
-          "type": "string",
-          "required": true,
-          "description": "The wallet address that will sign (0x...). Never a private key. Omit it when a walletToken is passed — the wallet is resolved from the token instead."
-        },
-        {
-          "field": "tokenX",
-          "type": "string",
-          "required": true,
-          "description": "Token X address (0x…). Verify by address, never by ticker."
-        },
-        {
-          "field": "tokenY",
-          "type": "string",
-          "required": true,
-          "description": "Token Y address (0x…). The quote token."
-        },
-        {
-          "field": "binStep",
-          "type": "integer",
-          "required": false,
-          "description": "Bin step in basis points, 1 to 400. Default 25 (shelves 0.25% apart)."
-        },
-        {
-          "field": "activeId",
-          "type": "integer",
-          "required": false,
-          "description": "Starting active bin id; sets the first price. Default 8388608 (price 1.0)."
-        },
-        {
-          "field": "ref",
-          "type": "string",
-          "required": false,
-          "description": "Attribution tag for traffic measurement. Default \"grok\"."
-        },
-        {
-          "field": "returnUrl",
-          "type": "string",
-          "required": false,
-          "description": "Optional https:// link back to your agent flow. The signing page shows it as a button after the transaction confirms, with ?tx=<hash>&status=confirmed added. Anything that is not an https:// URL is ignored."
-        },
-        {
-          "field": "walletToken",
-          "type": "string",
-          "required": false,
-          "description": "A wallet token from /sign?connect=1: connect once, store the token, and pass it instead of from on every prepare call. The wallet is resolved from the token (signature-checked, 90-day expiry). When both are passed they must name the same wallet."
-        }
-      ],
-      "exampleArgs": {
-        "from": "0x1111111111111111111111111111111111111111",
-        "tokenX": "example",
-        "tokenY": "example"
-      },
-      "exampleCurl": "curl -X POST \"https://polypad.family/api/agents/v2/prepare/liquidity-create-pool\" -H \"content-type: application/json\" -d '{\"from\":\"0x1111111111111111111111111111111111111111\",\"tokenX\":\"example\",\"tokenY\":\"example\"}'",
-      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_prepare_create_pool\",\"arguments\":{\"from\":\"0x1111111111111111111111111111111111111111\",\"tokenX\":\"example\",\"tokenY\":\"example\"}}}'",
-      "errors": [
-        {
-          "code": "invalid_params",
-          "status": 400,
-          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
-        },
-        {
-          "code": "invalid_api_key",
-          "status": 401,
-          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
-        },
-        {
-          "code": "rate_limited",
-          "status": 429,
-          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
-        },
-        {
-          "code": "rpc_unavailable",
-          "status": 503,
-          "meaning": "The chain data source could not be reached. Retry shortly."
-        },
-        {
-          "code": "internal_error",
-          "status": 500,
-          "meaning": "Unexpected error. Nothing was signed or sent."
-        }
-      ]
-    },
-    {
-      "name": "polypad_prepare_add_liquidity",
-      "title": "Add DLMM liquidity",
-      "description": "Add liquidity to a Polypad DLMM pool with a shape — Spot (even), Curve (concentrated near price), or Bid-Ask (edges heavy) — across a range of price bins centered on the current price. The server authors the bin distribution, minimums, and deadline; exact-amount approvals are included only when needed, and unused tokens refund in the same transaction. Returns unsigned transactions, a safety verdict, the fee line, and a signing link. Never signs. DLMM is live on Robinhood Chain mainnet (since Dec 15, 2026); prepares fail closed if contracts are not configured. Fees are not promised and liquidity can lose value versus holding. Agent-wallet daily caps still apply.",
-      "group": "DLMM",
-      "visible": true,
-      "kind": "prepare",
-      "requiresApiKey": false,
-      "method": "POST",
-      "path": "prepare/liquidity-add",
-      "inputs": [
-        {
-          "field": "from",
-          "type": "string",
-          "required": true,
-          "description": "The wallet address that will sign (0x...). Never a private key. Omit it when a walletToken is passed — the wallet is resolved from the token instead."
-        },
-        {
-          "field": "tokenX",
-          "type": "string",
-          "required": true,
-          "description": "Token X address (0x…)."
-        },
-        {
-          "field": "tokenY",
-          "type": "string",
-          "required": true,
-          "description": "Token Y address (0x…)."
-        },
-        {
-          "field": "binStep",
-          "type": "integer",
-          "required": false,
-          "description": "Pool bin step in basis points. Default 25."
-        },
-        {
-          "field": "shape",
-          "type": "string",
-          "required": false,
-          "description": "spot, curve, or bid-ask. Default spot.",
-          "enum": [
-            "spot",
-            "curve",
-            "bid-ask"
-          ]
-        },
-        {
-          "field": "rangeBins",
-          "type": "integer",
-          "required": false,
-          "description": "Odd number of bins centered on the current price, 1 to 201. Default 21."
-        },
-        {
-          "field": "amountX",
-          "type": "string",
-          "required": false,
-          "description": "Token X to deposit, in token units, e.g. \"0.5\". Bins above the price hold token X."
-        },
-        {
-          "field": "amountY",
-          "type": "string",
-          "required": false,
-          "description": "Token Y to deposit, in token units, e.g. \"100\". Bins below the price hold token Y."
-        },
-        {
-          "field": "slippageBps",
-          "type": "integer",
-          "required": false,
-          "description": "Slippage limit in basis points. Default 100, maximum 1000."
-        },
-        {
-          "field": "ref",
-          "type": "string",
-          "required": false,
-          "description": "Attribution tag for traffic measurement. Default \"grok\"."
-        },
-        {
-          "field": "returnUrl",
-          "type": "string",
-          "required": false,
-          "description": "Optional https:// link back to your agent flow. The signing page shows it as a button after the transaction confirms, with ?tx=<hash>&status=confirmed added. Anything that is not an https:// URL is ignored."
-        },
-        {
-          "field": "walletToken",
-          "type": "string",
-          "required": false,
-          "description": "A wallet token from /sign?connect=1: connect once, store the token, and pass it instead of from on every prepare call. The wallet is resolved from the token (signature-checked, 90-day expiry). When both are passed they must name the same wallet."
-        }
-      ],
-      "exampleArgs": {
-        "from": "0x1111111111111111111111111111111111111111",
-        "tokenX": "example",
-        "tokenY": "example"
-      },
-      "exampleCurl": "curl -X POST \"https://polypad.family/api/agents/v2/prepare/liquidity-add\" -H \"content-type: application/json\" -d '{\"from\":\"0x1111111111111111111111111111111111111111\",\"tokenX\":\"example\",\"tokenY\":\"example\"}'",
-      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_prepare_add_liquidity\",\"arguments\":{\"from\":\"0x1111111111111111111111111111111111111111\",\"tokenX\":\"example\",\"tokenY\":\"example\"}}}'",
-      "errors": [
-        {
-          "code": "invalid_params",
-          "status": 400,
-          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
-        },
-        {
-          "code": "invalid_api_key",
-          "status": 401,
-          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
-        },
-        {
-          "code": "rate_limited",
-          "status": 429,
-          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
-        },
-        {
-          "code": "rpc_unavailable",
-          "status": 503,
-          "meaning": "The chain data source could not be reached. Retry shortly."
-        },
-        {
-          "code": "internal_error",
-          "status": 500,
-          "meaning": "Unexpected error. Nothing was signed or sent."
-        }
-      ]
-    },
-    {
-      "name": "polypad_prepare_remove_liquidity",
-      "title": "Remove DLMM liquidity",
-      "description": "Remove some or all of a wallet's Polypad DLMM liquidity from a pool. Swap fees that compounded into the bins pay out together with the tokens — no separate claim step and no Polypad removal fee. Returns the unsigned transaction, fee line, and signing link. Never signs. DLMM is live on Robinhood Chain mainnet (since Dec 15, 2026); prepares fail closed if contracts are not configured.",
-      "group": "DLMM",
-      "visible": true,
-      "kind": "prepare",
-      "requiresApiKey": false,
-      "method": "POST",
-      "path": "prepare/liquidity-remove",
-      "inputs": [
-        {
-          "field": "from",
-          "type": "string",
-          "required": true,
-          "description": "The wallet address that will sign (0x...). Never a private key. Omit it when a walletToken is passed — the wallet is resolved from the token instead."
-        },
-        {
-          "field": "pool",
-          "type": "string",
-          "required": true,
-          "description": "The DLMM pool address (0x…)."
-        },
-        {
-          "field": "percent",
-          "type": "integer",
-          "required": false,
-          "description": "Percent of the position to remove, 1 to 100. Default 100."
-        },
-        {
-          "field": "span",
-          "type": "integer",
-          "required": false,
-          "description": "Bins to scan each side of the current price, 1 to 200. Default 100."
-        },
-        {
-          "field": "ref",
-          "type": "string",
-          "required": false,
-          "description": "Attribution tag for traffic measurement. Default \"grok\"."
-        },
-        {
-          "field": "returnUrl",
-          "type": "string",
-          "required": false,
-          "description": "Optional https:// link back to your agent flow. The signing page shows it as a button after the transaction confirms, with ?tx=<hash>&status=confirmed added. Anything that is not an https:// URL is ignored."
-        },
-        {
-          "field": "walletToken",
-          "type": "string",
-          "required": false,
-          "description": "A wallet token from /sign?connect=1: connect once, store the token, and pass it instead of from on every prepare call. The wallet is resolved from the token (signature-checked, 90-day expiry). When both are passed they must name the same wallet."
-        }
-      ],
-      "exampleArgs": {
-        "from": "0x1111111111111111111111111111111111111111",
-        "pool": "example"
-      },
-      "exampleCurl": "curl -X POST \"https://polypad.family/api/agents/v2/prepare/liquidity-remove\" -H \"content-type: application/json\" -d '{\"from\":\"0x1111111111111111111111111111111111111111\",\"pool\":\"example\"}'",
-      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_prepare_remove_liquidity\",\"arguments\":{\"from\":\"0x1111111111111111111111111111111111111111\",\"pool\":\"example\"}}}'",
-      "errors": [
-        {
-          "code": "invalid_params",
-          "status": 400,
-          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
-        },
-        {
-          "code": "invalid_api_key",
-          "status": 401,
-          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
-        },
-        {
-          "code": "rate_limited",
-          "status": 429,
-          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
-        },
-        {
-          "code": "rpc_unavailable",
-          "status": 503,
-          "meaning": "The chain data source could not be reached. Retry shortly."
-        },
-        {
-          "code": "internal_error",
-          "status": 500,
-          "meaning": "Unexpected error. Nothing was signed or sent."
-        }
-      ]
-    },
-    {
-      "name": "polypad_prepare_claim_fees",
-      "title": "Claim DLMM fees",
-      "description": "Polypad DLMM fees compound straight into your price bins, so there is normally no claim transaction — fees land in your wallet when you remove liquidity. This tool reports that honestly with your position, or prepares the fee-claimer call if one is configured. Never signs, never promises fees. DLMM is live on Robinhood Chain mainnet (since Dec 15, 2026); prepares fail closed if contracts are not configured.",
-      "group": "DLMM",
-      "visible": true,
-      "kind": "prepare",
-      "requiresApiKey": false,
-      "method": "POST",
-      "path": "prepare/liquidity-claim-fees",
-      "inputs": [
-        {
-          "field": "from",
-          "type": "string",
-          "required": true,
-          "description": "The wallet address that will sign (0x...). Never a private key. Omit it when a walletToken is passed — the wallet is resolved from the token instead."
-        },
-        {
-          "field": "pool",
-          "type": "string",
-          "required": true,
-          "description": "The DLMM pool address (0x…)."
-        },
-        {
-          "field": "span",
-          "type": "integer",
-          "required": false,
-          "description": "Bins to scan each side of the current price, 1 to 200. Default 100."
-        },
-        {
-          "field": "ref",
-          "type": "string",
-          "required": false,
-          "description": "Attribution tag for traffic measurement. Default \"grok\"."
-        },
-        {
-          "field": "returnUrl",
-          "type": "string",
-          "required": false,
-          "description": "Optional https:// link back to your agent flow. The signing page shows it as a button after the transaction confirms, with ?tx=<hash>&status=confirmed added. Anything that is not an https:// URL is ignored."
-        },
-        {
-          "field": "walletToken",
-          "type": "string",
-          "required": false,
-          "description": "A wallet token from /sign?connect=1: connect once, store the token, and pass it instead of from on every prepare call. The wallet is resolved from the token (signature-checked, 90-day expiry). When both are passed they must name the same wallet."
-        }
-      ],
-      "exampleArgs": {
-        "from": "0x1111111111111111111111111111111111111111",
-        "pool": "example"
-      },
-      "exampleCurl": "curl -X POST \"https://polypad.family/api/agents/v2/prepare/liquidity-claim-fees\" -H \"content-type: application/json\" -d '{\"from\":\"0x1111111111111111111111111111111111111111\",\"pool\":\"example\"}'",
-      "exampleMcp": "curl -X POST \"https://polypad.family/api/mcp\" -H \"content-type: application/json\" -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"polypad_prepare_claim_fees\",\"arguments\":{\"from\":\"0x1111111111111111111111111111111111111111\",\"pool\":\"example\"}}}'",
-      "errors": [
-        {
-          "code": "invalid_params",
-          "status": 400,
-          "meaning": "A field was missing, the wrong type, or out of range (bad address, bad number, bad hash). The error names the field."
-        },
-        {
-          "code": "invalid_api_key",
-          "status": 401,
-          "meaning": "The API key sent was unknown or revoked. Free calls need no key — send no key at all, or get a Pro key from /agents/accounts."
-        },
-        {
-          "code": "rate_limited",
-          "status": 429,
-          "meaning": "Too many requests from this IP. Wait a minute; the reply says how long (retry-after)."
-        },
-        {
-          "code": "rpc_unavailable",
-          "status": 503,
-          "meaning": "The chain data source could not be reached. Retry shortly."
-        },
-        {
-          "code": "internal_error",
-          "status": 500,
-          "meaning": "Unexpected error. Nothing was signed or sent."
         }
       ]
     }
