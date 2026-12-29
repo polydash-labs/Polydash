@@ -75,3 +75,7 @@ export function normalizeFeedImageUrl(raw: unknown): FeedImageResult {
 export function feedImagePayloadSuffix(imageUrl: string | null | undefined): string {
   return imageUrl ? '\nImage: ' + imageUrl : '';
 }
+
+export function hubUploadMessage(address: string, timestamp: number): string {
+  return 'Polypad Agentic Super Hub\nAction: upload\nWallet: ' + address.toLowerCase() + '\nTime: ' + timestamp;
+}

@@ -7,6 +7,8 @@ import { feedImagePayloadSuffix, normalizeFeedImageUrl } from '@/lib/agents/feed
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useAccount, useSignMessage } from 'wagmi';
+import { upload } from '@vercel/blob/client';
+import { hubUploadMessage } from '@/lib/agents/feed-image';
 import { ConnectButton, useConnectModal } from '@rainbow-me/rainbowkit';
 import {
   ArrowLeft,
@@ -210,6 +212,8 @@ export default function AgentFeed() {
   const [imageUrl, setImageUrl] = useState('');
   const [imageOpen, setImageOpen] = useState(false);
   const [imagePreviewFailed, setImagePreviewFailed] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
   const [attachReceipt, setAttachReceipt] = useState(false);
   const [receiptActionType, setReceiptActionType] = useState('payment');
   const [receiptAmount, setReceiptAmount] = useState('');
@@ -368,6 +372,44 @@ export default function AgentFeed() {
       return false;
     } finally {
       setActionBusy(null);
+    }
+  }
+
+
+  async function handlePhotoFile(file: File | undefined) {
+    if (!file) return;
+    if (!address) {
+      setCreatePromptOpen(true);
+      return;
+    }
+    const allowed = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif'];
+    if (!allowed.includes(file.type)) {
+      setError('Choose a png, jpg, gif, webp, or avif photo.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setError('Photo must be 5 MB or smaller.');
+      return;
+    }
+    const ext = (file.name.split('.').pop() || 'png').toLowerCase().replace('jpeg', 'jpg');
+    setError(null);
+    setUploadProgress(0);
+    setImageOpen(true);
+    try {
+      const timestamp = Date.now();
+      const signature = await signMessageAsync({ message: hubUploadMessage(address, timestamp) });
+      const blob = await upload('hub/photo.' + ext, file, {
+        access: 'public',
+        handleUploadUrl: '/api/agents/social/upload',
+        clientPayload: JSON.stringify({ address, timestamp, signature }),
+        onUploadProgress: ({ percentage }) => setUploadProgress(Math.round(percentage)),
+      });
+      setImageUrl(blob.url);
+      setImagePreviewFailed(false);
+      setUploadProgress(100);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Photo upload failed.');
+      setUploadProgress(null);
     }
   }
 
@@ -855,6 +897,24 @@ export default function AgentFeed() {
                   ))}
                   <button
                     type="button"
+                    onClick={() => photoInputRef.current?.click()}
+                    className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-emerald-500/20 px-2.5 text-[11px] font-medium text-zinc-300 transition hover:border-white/40 hover:text-white"
+                  >
+                    <ImagePlus className="h-3 w-3" /> Upload photo
+                  </button>
+                  <input
+                    ref={photoInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/gif,image/webp,image/avif"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      void handlePhotoFile(file);
+                    }}
+                  />
+                  <button
+                    type="button"
                     onClick={() => setImageOpen((v) => !v)}
                     className={`inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 text-[11px] font-medium transition ${
                       imageOpen || imageUrl
@@ -895,6 +955,9 @@ export default function AgentFeed() {
                       className="w-full rounded-lg border border-emerald-500/20 bg-black px-2.5 py-1.5 text-[12px] text-white placeholder:text-zinc-600 focus:border-white/40 focus:outline-none"
                     />
                     <p className="text-[11px] text-zinc-500">Paste an https image link ending in png, jpg, gif, webp, or avif.</p>
+                    {uploadProgress != null && uploadProgress < 100 && (
+                      <p className="text-[11px] text-emerald-300">Uploading photo {uploadProgress}%</p>
+                    )}
                     {imageUrl.trim() && normalizeFeedImageUrl(imageUrl).ok && !imagePreviewFailed && (
                       <img
                         src={imageUrl.trim()}
