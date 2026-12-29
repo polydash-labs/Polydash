@@ -6,6 +6,7 @@ import AgentFireButton from '@/components/agent-fire-button';
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import Link from 'next/link';
+import { OwnerNotifySettings } from '@/app/agents/_components/owner-notify-settings';
 import {
   useAccount,
   useChainId,
@@ -1263,6 +1264,9 @@ export default function AgentProfileHub({
 
         {/* IDENTITY TAB — full MAS SAFR IdentityCard */}
         {tab === 'identity' && <div className="pb-12">{children}</div>}
+        <div className="px-4 pb-8">
+          <OwnerNotifySettings agentId={identity.agentId} ownerWallet={identity.agentId > 0 ? identity.wallet : null} />
+        </div>
       </div>
       {createPromptOpen && (
         <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/60 p-3 sm:items-center" role="dialog" aria-modal="true" aria-label="Create your agent profile">

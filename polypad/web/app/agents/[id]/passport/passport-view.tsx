@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import type { PassportData } from '@/lib/agents/passport-core';
+import { OwnerNotifySettings } from '@/app/agents/_components/owner-notify-settings';
 
 export function PassportView({ passport }: { passport: PassportData }) {
   const [copied, setCopied] = useState(false);
@@ -91,7 +92,7 @@ export function PassportView({ passport }: { passport: PassportData }) {
           </Link>
         </div>
       </header>
-      <main className="mx-auto max-w-3xl px-4 py-6">
+      <main className="mx-auto max-w-3xl px-4 py-6 pb-28">
         <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-emerald-400">Robinhood Chain</p>
         <div className="mt-3 flex items-center gap-3">
           <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full border border-emerald-500/40 bg-zinc-950 text-[18px] font-semibold">
@@ -210,6 +211,7 @@ export function PassportView({ passport }: { passport: PassportData }) {
           </ul>
           <p className="mt-2 text-[12px] text-zinc-500">A missing measurable is shown as Not yet. Numbers are not estimated.</p>
         </section>
+        <OwnerNotifySettings agentId={passport.agentId} ownerWallet={passport.ownerWallet} />
       </main>
     </div>
   );

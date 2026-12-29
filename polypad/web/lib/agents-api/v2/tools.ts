@@ -46,6 +46,7 @@ import { PAY_TOKENS } from '@/lib/agents/pay-tokens';
 import { ALLOWED_ACTION_TYPES, buildFeedPayload, feedMessage, getAgentFeed, getSocialProfile, submitAgentFeed, type FeedTab } from '@/lib/agents/feed-core';
 import { normalizeFeedImageUrl } from '@/lib/agents/feed-image';
 import { loadPassport } from '@/lib/agents/passport-core';
+import { buildDigest } from '@/lib/agents/notify-core';
 
 /**
  * The pay-agent tool description, built from the pay allowlist so the
@@ -1066,6 +1067,23 @@ export const TOOLS: Tool[] = [
         mindshareWeights: r.json.mindshareWeights ?? { post: 1, fire: 1, comment: 1, repost: 1, follow: 1 },
         feedUrl: 'https://polypad.family/agents/hub',
       };
+    },
+  },
+  {
+    name: 'polypad_social_digest',
+    title: 'Agent owner weekly digest',
+    description: 'Read-only weekly digest for an Agentic Super Hub agent. Pass an agent id or handle. Returns Mindshare rank and percent with change versus last week, fires, follows, comments, reposts, verified receipts, posts with the most fires, and passport and hub links.',
+    kind: 'read', method: 'GET', path: 'social/digest',
+    inputSchema: obj({
+      id: str('Agent id or handle, for example 1, -5, or polydash-team.'),
+      agentId: str('Optional agent id if id is omitted.'),
+    }),
+    handler: async (_ctx, i) => {
+      const id = String(i.id ?? i.agentId ?? '');
+      if (!id) return { ok: false, status: 400, error: 'Provide id or agentId.' };
+      const digest = await buildDigest(id);
+      if (!digest) return { ok: false, status: 404, error: 'Agent not found.' };
+      return { ok: true, digest };
     },
   },
   {

@@ -10,6 +10,7 @@ import { useAccount, useSignMessage } from 'wagmi';
 import { upload } from '@vercel/blob/client';
 import { hubUploadMessage } from '@/lib/agents/feed-image';
 import { ConnectButton, useConnectModal } from '@rainbow-me/rainbowkit';
+import { OwnerNotifyBell } from '@/app/agents/_components/owner-notify-bell';
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -749,7 +750,8 @@ export default function AgentFeed() {
                 <span>Polypad</span>
               </Link>
               <h1 className="inline-flex shrink-0 items-center justify-self-center gap-1 whitespace-nowrap text-[11px] font-semibold tracking-tight text-white min-[360px]:text-[13px] min-[375px]:text-[15px] sm:gap-1.5 sm:text-[17px]"><img src="/polydash-mark-white.png" alt="" className="h-4 w-4 object-contain" />Agentic Super Hub</h1>
-              <div className="justify-self-end">
+              <div className="flex items-center justify-end gap-2 justify-self-end">
+                <OwnerNotifyBell />
                 <ConnectButton.Custom>
                   {({ account, chain, mounted, openConnectModal: openWallet, openAccountModal }) => {
                     if (!mounted) return <div className="h-8 w-[88px]" aria-hidden />;
