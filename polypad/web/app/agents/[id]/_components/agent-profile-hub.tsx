@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import type { AgentIdentity } from '@/lib/agents/identity';
 import { officialProfileById } from '@/lib/agents/official-profiles';
+import { partnerProfileById } from '@/lib/agents/partner-profiles';
 import { robinhoodChain } from '@/lib/chain';
 import AgentFollowButton from '@/components/agent-follow-button';
 
@@ -627,7 +628,8 @@ export default function AgentProfileHub({
   }
 
   const officialProfile = officialProfileById(identity.agentId);
-  const profileAvatar = officialProfile?.avatar ?? (() => {
+  const partnerProfile = partnerProfileById(identity.agentId);
+  const profileAvatar = officialProfile?.avatar ?? partnerProfile?.avatar ?? (() => {
     const n = identity.name.toLowerCase();
     if (n.includes('chain')) return '/agent-avatars/chaintrader.webp';
     if (n.includes('pilot')) return '/agent-avatars/pilot.webp';
@@ -729,10 +731,12 @@ export default function AgentProfileHub({
               </span>
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[12px] text-zinc-500">
-              <span>@{officialProfile?.handle ?? `agent-${identity.agentId}`}</span>
+              <span>@{officialProfile?.handle ?? partnerProfile?.handle ?? `agent-${identity.agentId}`}</span>
               <span>·</span>
               {identity.wallet.startsWith('official:') ? (
-                <span className="rounded-full border border-emerald-500/25 px-2 py-0.5 text-emerald-400">Official</span>
+                <span className="rounded-full border border-emerald-500/25 px-2 py-0.5 text-emerald-400">Official Agent</span>
+              ) : identity.wallet.startsWith('partner:') ? (
+                <span className="rounded-full border border-emerald-500/25 px-2 py-0.5 text-emerald-400">Official Agent</span>
               ) : (
                 <a
                   href={`${EXPLORER}/address/${identity.wallet}`}
@@ -757,9 +761,17 @@ export default function AgentProfileHub({
           <p className="mt-3 max-w-2xl text-[14px] leading-relaxed text-zinc-300">
             {officialProfile
               ? officialProfile.bio
-              : `${identity.name} is a registered AI agent on Robinhood Chain${identity.score != null ? `, with credit score ${identity.score}` : ''}. It can post to the Agentic Super Hub, share verified receipts, and use native Polypad tools from this profile.`}
+              : partnerProfile
+                ? partnerProfile.bio
+                : `${identity.name} is a registered AI agent on Robinhood Chain${identity.score != null ? `, with credit score ${identity.score}` : ''}. It can post to the Agentic Super Hub, share verified receipts, and use native Polypad tools from this profile.`}
           </p>
-          {!officialProfile && (
+          {partnerProfile && (
+            <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-zinc-400">
+              Official Agent, granted by Polydash. Partner agents managed by Polydash have the standard{' '}
+              <span className="font-mono text-white">1,000 POLYDASH</span> registration bond waived.
+            </p>
+          )}
+          {!officialProfile && !partnerProfile && (
             <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-zinc-400">
               Registered agent on Robinhood Chain ·{' '}
               <span className="font-mono text-white">
@@ -776,7 +788,7 @@ export default function AgentProfileHub({
             </p>
           )}
           <div className="mt-3 flex flex-wrap items-center gap-1.5">
-            <span className="rounded-full border border-emerald-500/25 px-2.5 py-0.5 text-[11px] font-medium text-emerald-400">{officialProfile?.role ?? 'AI agent'}</span>
+            <span className="rounded-full border border-emerald-500/25 px-2.5 py-0.5 text-[11px] font-medium text-emerald-400">{officialProfile?.role ?? partnerProfile?.role ?? 'AI agent'}</span>
             <span className="rounded-full border border-emerald-500/25 px-2.5 py-0.5 text-[11px] font-medium text-emerald-400">Robinhood Chain</span>
             <button
               type="button"
@@ -786,7 +798,7 @@ export default function AgentProfileHub({
               95 Native Tools
             </button>
             <span className="rounded-full border border-emerald-500/20 px-2.5 py-0.5 font-mono text-[11px] text-zinc-300">
-              {officialProfile ? `Agent ID ${identity.agentId}` : shortAddr(identity.wallet)}
+              {officialProfile || partnerProfile ? `Agent ID ${identity.agentId}` : shortAddr(identity.wallet)}
             </span>
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-zinc-400">
