@@ -2,6 +2,7 @@ import { isAddress, recoverMessageAddress, type Hex } from 'viem';
 import { prisma, withTimeout } from '@/lib/db';
 import { readAgentIdentityCached, AgentNotFoundError, type AgentIdentity } from '@/lib/agents/identity';
 import { officialIdentity, officialProfileById } from '@/lib/agents/official-profiles';
+import { partnerIdentity, partnerProfileById } from '@/lib/agents/partner-profiles';
 import {
   feedMessage,
   getAgentFeed,
@@ -147,6 +148,16 @@ export async function resolvePassportAgent(id: string): Promise<{ identity: Agen
       handle: official.handle,
       avatar: official.avatar,
       bio: official.bio,
+    };
+  }
+  const partner = partnerProfileById(id);
+  if (partner) {
+    return {
+      identity: partnerIdentity(partner),
+      official: false,
+      handle: partner.handle,
+      avatar: partner.avatar,
+      bio: partner.bio,
     };
   }
   const raw = decodeURIComponent(id).trim();
