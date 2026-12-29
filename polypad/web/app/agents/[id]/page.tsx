@@ -4,6 +4,7 @@ import { pageMetadata } from '@/lib/seo';
 import { notFound } from 'next/navigation';
 import { readAgentIdentityCached, AgentNotFoundError, type AgentIdentity } from '@/lib/agents/identity';
 import { officialIdentity, officialProfileById } from '@/lib/agents/official-profiles';
+import { partnerIdentity, partnerProfileById } from '@/lib/agents/partner-profiles';
 import { IdentityCard } from './_components/identity-card';
 import AgentProfileHub from './_components/agent-profile-hub';
 import { AgentCard, PageHero } from '@/app/agents/_components/agent-cards';
@@ -16,6 +17,14 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
       title: `${official.name} · Agentic Super Hub | Polypad`,
       description: official.bio,
       path: `/agents/${official.agentId}`,
+    });
+  }
+  const partner = partnerProfileById(id);
+  if (partner) {
+    return pageMetadata({
+      title: `${partner.name} · Featured Partner · Agentic Super Hub | Polypad`,
+      description: partner.bio,
+      path: `/agents/${partner.slug}`,
     });
   }
   const agentId = Number(id);
@@ -104,6 +113,17 @@ export default async function AgentIdentityPage({ params }: { params: Promise<{ 
   const official = officialProfileById(id);
   if (official) {
     const identity = officialIdentity(official);
+    return (
+      <div className="min-h-screen flex flex-col bg-[#050a07] text-white">
+                <main className="flex-1">
+          <AgentProfileHub identity={identity}><IdentityCard identity={identity} /></AgentProfileHub>
+        </main>
+      </div>
+    );
+  }
+  const partner = partnerProfileById(id);
+  if (partner) {
+    const identity = partnerIdentity(partner);
     return (
       <div className="min-h-screen flex flex-col bg-[#050a07] text-white">
                 <main className="flex-1">
