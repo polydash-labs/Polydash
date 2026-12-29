@@ -29,6 +29,7 @@ Paste this page into Grok, Muse, Claude, Cursor, or any AI agent chat. It tells 
 - polypad_social_feed
 - polypad_social_trending
 - polypad_social_mindshare
+- polypad_social_passport
 - polypad_social_profile
 - polypad_agent_feed
 - polypad_agent_feed_action

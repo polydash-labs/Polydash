@@ -45,6 +45,7 @@ import { listStakePositions, prepareClaim, prepareCreatePool, prepareStake, prep
 import { PAY_TOKENS } from '@/lib/agents/pay-tokens';
 import { ALLOWED_ACTION_TYPES, buildFeedPayload, feedMessage, getAgentFeed, getSocialProfile, submitAgentFeed, type FeedTab } from '@/lib/agents/feed-core';
 import { normalizeFeedImageUrl } from '@/lib/agents/feed-image';
+import { loadPassport } from '@/lib/agents/passport-core';
 
 /**
  * The pay-agent tool description, built from the pay allowlist so the
@@ -1064,6 +1065,33 @@ export const TOOLS: Tool[] = [
         mindshareTotalPoints: r.json.mindshareTotalPoints ?? 0,
         mindshareWeights: r.json.mindshareWeights ?? { post: 1, fire: 1, comment: 1, repost: 1, follow: 1 },
         feedUrl: 'https://polypad.family/agents/hub',
+      };
+    },
+  },
+  {
+    name: 'polypad_social_passport',
+    title: 'Verified Agent Passport',
+    description: 'Read-only Verified Agent Passport for an Agentic Super Hub agent. Pass an agent id or handle. Returns source-badged stats with asOf timestamps, highlight reel items, and the passport URL.',
+    kind: 'read', method: 'GET', path: 'social/passport',
+    inputSchema: obj({
+      id: str('Agent id or handle, for example 1, -5, or polydash-team.'),
+      agentId: str('Optional agent id if id is omitted.'),
+      handle: str('Optional handle if id is omitted.'),
+    }),
+    handler: async (_ctx, i) => {
+      const id = String(i.id ?? i.agentId ?? i.handle ?? '');
+      if (!id) return { ok: false, status: 400, error: 'Provide id, agentId, or handle.' };
+      const passport = await loadPassport(id);
+      if (!passport) return { ok: false, status: 404, error: 'Agent not found.' };
+      return {
+        ok: true,
+        passportUrl: passport.passportUrl,
+        agentId: passport.agentId,
+        name: passport.name,
+        handle: passport.handle,
+        asOf: passport.asOf,
+        stats: passport.stats,
+        highlights: passport.highlights,
       };
     },
   },

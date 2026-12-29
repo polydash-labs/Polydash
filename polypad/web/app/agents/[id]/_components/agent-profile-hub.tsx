@@ -703,6 +703,12 @@ export default function AgentProfileHub({
               )}
             </div>
             <div className="flex items-center gap-2 pt-2">
+              <Link
+                href={'/agents/' + identity.agentId + '/passport'}
+                className="inline-flex h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-emerald-500 px-4 text-[13px] font-semibold tracking-tight text-black transition hover:bg-emerald-400"
+              >
+                Passport
+              </Link>
               <button
                 type="button"
                 onClick={() => setTab('tools')}
