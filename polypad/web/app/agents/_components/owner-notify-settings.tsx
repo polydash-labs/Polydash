@@ -50,6 +50,34 @@ export function OwnerNotifySettings({ agentId, ownerWallet }: { agentId: number;
 
   if (!isOwner) return null;
 
+
+  async function sendTest() {
+    if (!address) return;
+    setNote('');
+    try {
+      const prep = await fetch('/api/agents/social/digest/test', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ address, agentId }),
+      });
+      const prepared = await prep.json();
+      if (!prep.ok || !prepared.messageToSign) {
+        setNote(prepared.error || 'Could not prepare the test digest signature.');
+        return;
+      }
+      const signature = await signMessageAsync({ message: prepared.messageToSign });
+      const done = await fetch('/api/agents/social/digest/test', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ address, agentId, timestamp: prepared.timestamp, signature }),
+      });
+      const result = await done.json();
+      setNote(done.ok ? 'Test digest sent.' : result.error || 'The test digest was not sent.');
+    } catch {
+      setNote('Test digest signature was cancelled.');
+    }
+  }
+
   async function save() {
     if (!address) return;
     setNote('');
@@ -103,10 +131,13 @@ export function OwnerNotifySettings({ agentId, ownerWallet }: { agentId: number;
           placeholder="Optional email"
         />
       </label>
-      <p className="mt-2 text-[12px] text-zinc-500">Email delivery is not configured yet. The address is stored for the digest when sending is enabled. Browser push is not available because push keys are not configured.</p>
+      <p className="mt-2 text-[12px] text-zinc-500">The weekly digest can be emailed to the saved address once the sending domain is verified. Browser push is not available because push keys are not configured.</p>
       <div className="mt-3 flex flex-wrap gap-2">
         <button type="button" onClick={() => void save()} className="inline-flex h-9 items-center rounded-full bg-emerald-500 px-4 text-[13px] font-semibold text-black">
           Save notification settings
+        </button>
+        <button type="button" onClick={() => void sendTest()} className="inline-flex h-9 items-center rounded-full border border-emerald-500/30 px-4 text-[13px] font-semibold text-emerald-300">
+          Send me a test digest
         </button>
         <Link href={'/agents/' + agentId + '/digest'} className="inline-flex h-9 items-center rounded-full border border-emerald-500/30 px-4 text-[13px] font-semibold text-emerald-300">
           Digest preview

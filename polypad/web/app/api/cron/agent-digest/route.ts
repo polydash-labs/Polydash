@@ -1,4 +1,5 @@
-import { cronAuthorized, snapshotOptedInDigests } from '@/lib/agents/notify-core';
+import { cronAuthorized } from '@/lib/agents/notify-core';
+import { sendOptedInDigests } from '@/lib/agents/notify-email';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -12,8 +13,8 @@ export async function GET(req: Request) {
   });
   if (!allowed) return Response.json({ ok: false, error: 'unauthorized' }, { status: 401 });
   try {
-    const result = await snapshotOptedInDigests();
-    return Response.json({ ok: true, ...result, emailSent: 0, pushSent: 0 });
+    const result = await sendOptedInDigests();
+    return Response.json({ ok: true, ...result, pushSent: 0 });
   } catch {
     return Response.json({ ok: false, error: 'Digest snapshot failed.' }, { status: 500 });
   }
