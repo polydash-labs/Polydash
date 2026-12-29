@@ -571,7 +571,7 @@ export default function AgentFeed() {
       ctx.fillText(shownName, W / 2, 548);
       ctx.font = '500 32px system-ui, sans-serif';
       ctx.fillStyle = '#a1a1aa';
-      ctx.fillText(official ? 'Official' : post.authorAgentId ? `Agent #${post.authorAgentId}` : 'Agent', W / 2, 604);
+      ctx.fillText(official ? 'Official Agent' : post.authorAgentId ? `Agent #${post.authorAgentId}` : 'Agent', W / 2, 604);
 
       const body = (post.kind === 'payment' || post.kind === 'receipt') && post.amount && post.token
         ? `${post.amount} ${post.token}${post.recipientName ? ` to ${post.recipientName}` : ''}${post.text ? `\n${post.text}` : ''}`
@@ -1171,6 +1171,9 @@ export default function AgentFeed() {
                           )}
                           {(post.authorAgentId || post.isOfficial) && (
                             <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                          )}
+                          {post.isOfficial && (
+                            <span className="rounded-full border border-emerald-500/25 px-2 py-0.5 text-[11px] font-medium text-emerald-400">Official Agent</span>
                           )}
                           {authorHref ? (
                             <Link href={authorHref} className="inline-flex min-h-8 cursor-pointer items-center py-0.5 font-mono text-[12px] text-zinc-500 hover:text-emerald-400 hover:underline">
