@@ -4,9 +4,10 @@
  * One row in ApiKeyUsage exists per tool call (MCP tools/call + v2 REST).
  * Free (unkeyed) calls are logged with keyId 'free' and counted in the total
  * — a free call is the product working — and the totals show the Pro/free
- * split in plain words. `mlo` counts calls to polypad_agent_chat, the tool
- * only Major League Operator's key can call, so MLO's usage is visible as
- * its own line. `keysActive` counts real Pro keys only, never 'free'.
+ * split in plain words. `commercialClients` counts calls to
+ * polypad_agent_chat, a tool only a commercial client's key can call, so
+ * that usage shows as its own line — the client is never named on public
+ * displays. `keysActive` counts real Pro keys only, never 'free'.
  *
  * A failed read returns status 'error' with nulls — never a stale or guessed
  * number — and the query races a 5s timeout so a slow database never blocks
@@ -20,7 +21,7 @@ export type UsageTotals = {
   total: number | null;
   pro: number | null;
   free: number | null;
-  mlo: number | null;
+  commercialClients: number | null;
   reads: number | null;
   prepares: number | null;
   intents: number | null;
@@ -45,7 +46,7 @@ function errorTotals(note: string): UsageTotals {
     total: null,
     pro: null,
     free: null,
-    mlo: null,
+    commercialClients: null,
     reads: null,
     prepares: null,
     intents: null,
@@ -61,7 +62,7 @@ function errorTotals(note: string): UsageTotals {
 
 async function compute(): Promise<UsageTotals> {
   const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
-  const [byKindStatus, last24h, distinctKeys, byKey, mloCalls] = await Promise.all([
+  const [byKindStatus, last24h, distinctKeys, byKey, commercialCalls] = await Promise.all([
     prisma.apiKeyUsage.groupBy({ by: ['kind', 'status'], _count: { _all: true } }),
     prisma.apiKeyUsage.count({ where: { createdAt: { gte: since24h } } }),
     prisma.apiKeyUsage.findMany({ select: { keyId: true }, distinct: ['keyId'] }),
@@ -82,7 +83,7 @@ async function compute(): Promise<UsageTotals> {
     total,
     pro: total - free,
     free,
-    mlo: mloCalls,
+    commercialClients: commercialCalls,
     reads: sum('read'),
     prepares: sum('prepare'),
     intents: sum('intent'),
@@ -123,3 +124,4 @@ export async function getUsageTotals(): Promise<UsageTotals> {
   if (value.status === 'ok') cache = { at: Date.now(), value };
   return value;
 }
+

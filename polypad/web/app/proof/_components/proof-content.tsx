@@ -390,8 +390,11 @@ export function ProofContent({ snapshot }: { snapshot: ProofSnapshot }) {
                   {usage.rateLimited ? ` · ${usage.rateLimited} rate-limited` : ''}
                 </p>
                 <p className="mt-3 text-[13px] leading-relaxed text-white/60">
-                  {usage.pro?.toLocaleString('en-US')} from paid Pro keys · {usage.free?.toLocaleString('en-US')} free ·{' '}
-                  {usage.last24h?.toLocaleString('en-US')} in the last 24 hours · {usage.keysActive} Pro keys active.
+                  {usage.pro?.toLocaleString('en-US')} from paid Pro keys · {usage.free?.toLocaleString('en-US')} free
+                  {usage.commercialClients
+                    ? ` · ${usage.commercialClients.toLocaleString('en-US')} from commercial clients`
+                    : ''}{' '}
+                  · {usage.last24h?.toLocaleString('en-US')} in the last 24 hours · {usage.keysActive} Pro keys active.
                 </p>
               </div>
               <div className={PLAIN_CARD}>
@@ -463,3 +466,4 @@ export function ProofContent({ snapshot }: { snapshot: ProofSnapshot }) {
     </div>
   );
 }
+
